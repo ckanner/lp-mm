@@ -35,7 +35,7 @@ func (r Runtime) rekey(ctx context.Context, env []string, out io.Writer, pool po
 	}
 	setup, err := readWallet(r.WalletFile, r.WalletOrigin)
 	if err != nil {
-		return errConfig
+		return err
 	}
 	cfg, _ := r.connection() // The checked directory always makes one.
 	cfg.MaxConns = 1

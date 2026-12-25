@@ -20,6 +20,13 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
     UNION ALL SELECT 'kyc_paired_reviews', count(*), 0 FROM kyc_paired_reviews WHERE reason_key_version <> sqlc.arg(key_version)::integer OR decision_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'kyc_review_events', count(*), 0 FROM kyc_review_events WHERE note_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'kyc_attachments', count(*), 0 FROM kyc_attachments WHERE dek_key_version <> sqlc.arg(key_version)::integer
+    -- So are the payers, and what a case was decided on.
+    UNION ALL SELECT 'channel_transfers', count(*), 0 FROM channel_transfers WHERE counterparty_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'channel_cases', count(*), 0 FROM channel_cases WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR evidence_key_version <> sqlc.arg(key_version)::integer
+        OR replaced_key_version <> sqlc.arg(key_version)::integer
+    -- Withdrawals name a payout target for ever, also a deleted one.
+    UNION ALL SELECT 'wallet_beneficiaries', count(*), 0 FROM wallet_beneficiaries WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer OR target_key_version <> sqlc.arg(key_version)::integer
+        OR target_hmac_key_version <> sqlc.arg(key_version)::integer
 ) held WHERE held.table_name = ANY(sqlc.arg(tables)::text[]) ORDER BY array_position(sqlc.arg(tables)::text[], held.table_name);
 
 -- name: OtherWalletKeys :many
@@ -28,11 +35,9 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
 -- list with the columns of the database.
 SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
     SELECT 'wallet_virtual_accounts' AS table_name, count(*) AS rows FROM wallet_virtual_accounts WHERE details_key_version <> sqlc.arg(key_version)::integer OR account_hmac_key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'wallet_beneficiaries', count(*) FROM wallet_beneficiaries WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer OR target_key_version <> sqlc.arg(key_version)::integer OR target_hmac_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer OR evidence_key_version <> sqlc.arg(key_version)::integer OR counterparty_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'channel_transfers', count(*) FROM channel_transfers WHERE counterparty_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_payouts', count(*) FROM wallet_payouts WHERE target_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_convert_orders', count(*) FROM wallet_convert_orders WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer
@@ -58,8 +63,8 @@ SELECT count(*) FROM wallet_rekeys WHERE rekey_id > sqlc.arg(mark) AND table_nam
 -- name: NextWalletUserKey :one
 -- The user comes before his changes and links, in the order of every use case.
 SELECT u.uid, u.email_cipher, u.email_key_version, u.email_hmac, u.email_hmac_key_version FROM wallet_users u
-WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid > sqlc.arg(after) AND (u.email_hmac_key_version < sqlc.arg(key_version)
-    OR EXISTS (SELECT FROM wallet_email_changes c WHERE c.entity_id = u.entity_id AND c.uid = u.uid AND c.new_email_hmac_key_version < sqlc.arg(key_version))
+WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid > sqlc.arg(after) AND (least(u.email_hmac_key_version, u.email_key_version) < sqlc.arg(key_version)::integer
+    OR EXISTS (SELECT FROM wallet_email_changes c WHERE c.entity_id = u.entity_id AND c.uid = u.uid AND least(c.new_email_hmac_key_version, c.old_email_hmac_key_version, c.new_email_key_version) < sqlc.arg(key_version)::integer)
     OR EXISTS (SELECT FROM wallet_email_tokens t WHERE t.entity_id = u.entity_id AND t.uid = u.uid AND t.target_email_hmac_key_version < sqlc.arg(key_version)))
 ORDER BY u.uid LIMIT 1 FOR NO KEY UPDATE;
 
@@ -77,7 +82,7 @@ WHERE entity_id = sqlc.arg(entity_id) AND factor_id > sqlc.arg(after) AND secret
 
 -- name: NextWalletMailKey :one
 SELECT mail_id, template, payload_hmac, payload_hmac_key_version, payload_cipher, payload_key_version FROM wallet_mail_outbox
-WHERE entity_id = sqlc.arg(entity_id) AND mail_id > sqlc.arg(after) AND payload_hmac_key_version < sqlc.arg(key_version) ORDER BY mail_id LIMIT 1 FOR NO KEY UPDATE;
+WHERE entity_id = sqlc.arg(entity_id) AND mail_id > sqlc.arg(after) AND least(payload_hmac_key_version, payload_key_version) < sqlc.arg(key_version)::integer ORDER BY mail_id LIMIT 1 FOR NO KEY UPDATE;
 
 -- name: RekeyWalletUser :exec
 UPDATE wallet_users SET email_cipher = sqlc.arg(email_cipher), email_key_version = sqlc.arg(key_version), email_hmac = sqlc.arg(email_hmac), email_hmac_key_version = sqlc.arg(key_version)
@@ -103,7 +108,7 @@ WHERE entity_id = sqlc.arg(entity_id) AND mail_id = sqlc.arg(mail_id);
 -- use case, then the draft, the submitted versions and the documents.
 SELECT u.uid FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid > sqlc.arg(after) AND (
     EXISTS (SELECT FROM kyc_drafts d WHERE d.entity_id = u.entity_id AND d.uid = u.uid AND d.payload_key_version < sqlc.arg(key_version))
-    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (a.payload_key_version < sqlc.arg(key_version)
+    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (least(a.payload_key_version, a.content_hmac_key_version) < sqlc.arg(key_version)
         OR EXISTS (SELECT FROM kyc_beneficial_owners o WHERE o.entity_id = a.entity_id AND o.application_id = a.application_id AND o.version = a.version AND o.details_key_version < sqlc.arg(key_version))
         OR EXISTS (SELECT FROM kyc_paired_reviews p WHERE p.entity_id = a.entity_id AND p.application_id = a.application_id AND p.version = a.version
             AND (p.reason_key_version < sqlc.arg(key_version) OR p.decision_key_version < sqlc.arg(key_version)))
@@ -117,7 +122,7 @@ WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND payload_key_ve
 
 -- name: KycApplicationKeys :many
 SELECT application_id, version, applicant_type, schema_version, content_hmac, content_hmac_key_version, payload_cipher, payload_key_version FROM kyc_applications
-WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND payload_key_version < sqlc.arg(key_version) ORDER BY application_id, version FOR NO KEY UPDATE;
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND least(payload_key_version, content_hmac_key_version) < sqlc.arg(key_version)::integer ORDER BY application_id, version FOR NO KEY UPDATE;
 
 -- name: KycOwnerKeys :many
 SELECT o.application_id, o.version, o.owner_id, o.principal, coalesce(o.ownership_percent::text, '')::text AS percent, o.controls, o.details_cipher, o.details_key_version
@@ -163,3 +168,32 @@ WHERE entity_id = sqlc.arg(entity_id) AND review_id = sqlc.arg(review_id);
 
 -- name: RekeyKycDocument :exec
 UPDATE kyc_attachments SET dek_cipher = sqlc.arg(dek_cipher), dek_key_version = sqlc.arg(key_version) WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND attachment_id = sqlc.arg(attachment_id);
+
+-- name: NextChannelTransferKey :one
+SELECT transfer_id, counterparty_cipher, counterparty_key_version::integer AS counterparty_key_version FROM channel_transfers
+WHERE entity_id = sqlc.arg(entity_id) AND transfer_id > sqlc.arg(after) AND counterparty_key_version < sqlc.arg(key_version)::integer ORDER BY transfer_id LIMIT 1 FOR NO KEY UPDATE;
+
+-- name: RekeyChannelTransfer :exec
+UPDATE channel_transfers SET counterparty_cipher = sqlc.arg(counterparty_cipher), counterparty_key_version = sqlc.arg(key_version)::integer
+WHERE entity_id = sqlc.arg(entity_id) AND transfer_id = sqlc.arg(transfer_id);
+
+-- name: NextChannelCaseKey :one
+SELECT case_id, kind, subject, content_hmac, content_hmac_key_version, evidence_cipher, evidence_key_version, replaced_cipher, coalesce(replaced_key_version, 0)::integer AS replaced_key_version FROM channel_cases
+WHERE entity_id = sqlc.arg(entity_id) AND case_id > sqlc.arg(after) AND least(content_hmac_key_version, evidence_key_version, replaced_key_version) < sqlc.arg(key_version)::integer ORDER BY case_id LIMIT 1 FOR NO KEY UPDATE;
+
+-- name: RekeyChannelCase :exec
+-- Only an adopted report has replaced something.
+UPDATE channel_cases SET content_hmac = sqlc.arg(content_hmac), content_hmac_key_version = sqlc.arg(key_version)::integer, evidence_cipher = sqlc.arg(evidence_cipher), evidence_key_version = sqlc.arg(key_version)::integer,
+    replaced_cipher = sqlc.narg(replaced_cipher)::bytea, replaced_key_version = CASE WHEN sqlc.narg(replaced_cipher)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END
+WHERE entity_id = sqlc.arg(entity_id) AND case_id = sqlc.arg(case_id);
+
+-- name: NextWalletPayeeKey :one
+-- One that a withdrawal has saved along the way has no intent.
+SELECT beneficiary_id, wallet_account_id, rail, display_target, intent_hmac, coalesce(intent_hmac_key_version, 0)::integer AS intent_hmac_key_version, target_cipher, target_key_version, target_hmac, target_hmac_key_version
+FROM wallet_beneficiaries WHERE entity_id = sqlc.arg(entity_id) AND beneficiary_id > sqlc.arg(after)
+    AND least(intent_hmac_key_version, target_key_version, target_hmac_key_version) < sqlc.arg(key_version)::integer ORDER BY beneficiary_id LIMIT 1 FOR NO KEY UPDATE;
+
+-- name: RekeyWalletPayee :exec
+UPDATE wallet_beneficiaries SET target_cipher = sqlc.arg(target_cipher), target_key_version = sqlc.arg(key_version)::integer, target_hmac = sqlc.arg(target_hmac), target_hmac_key_version = sqlc.arg(key_version)::integer,
+    intent_hmac = sqlc.narg(intent_hmac)::bytea, intent_hmac_key_version = CASE WHEN sqlc.narg(intent_hmac)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END
+WHERE entity_id = sqlc.arg(entity_id) AND beneficiary_id = sqlc.arg(beneficiary_id);

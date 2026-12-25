@@ -46,7 +46,8 @@ def prepare(manifest, secret, digest):
         args = ["/opt/pgsql/bin/postgres", "-D", str(DATA / "data")]
         for setting in (f"listen_addresses={db}", "port=59871", "ssl=on", "ssl_min_protocol_version=TLSv1.3",
                         "unix_socket_directories=", f"hba_file={RUN}/hba", f"ssl_cert_file={RUN}/crt",
-                        f"ssl_key_file={RUN}/key", f"ssl_ca_file={RUN}/ca", f"lpmm.runtime={DATA}"):
+                        f"ssl_key_file={RUN}/key", f"ssl_ca_file={RUN}/ca", f"lpmm.runtime={DATA}",
+                        "log_error_verbosity=terse"):
             args.extend(["-c", setting])
         return files, args, {}
 

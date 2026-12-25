@@ -14,13 +14,15 @@
 
 -- A change of the key: every changed digest and sealed value comes with a higher
 -- version of its key, and nothing else changes. Where a row has digests, at least
--- one of them changes as well. A sealed value alone may only change in a row that
--- has none at all, like the seed of an authenticator or the draft of a customer.
+-- one of them changes as well. A sealed value alone may only change where no digest
+-- has an older key than the new one: in a row without any, like the seed of an
+-- authenticator, or if a process that knew only the older key has written it since.
 -- The new value cannot be compared with the old one here. What was empty before
 -- stays empty: a value that appears is no change of a key.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_rotates(was jsonb, now jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-    SELECT coalesce((bool_or(k LIKE '%\_hmac') OR NOT EXISTS (SELECT FROM jsonb_object_keys(now) d WHERE d LIKE '%\_hmac')) AND bool_and(coalesce(was ->> k IS NOT NULL AND now ->> k IS NOT NULL AND CASE
+    SELECT coalesce((bool_or(k LIKE '%\_hmac') OR NOT EXISTS (SELECT FROM jsonb_each_text(now) d WHERE d.key LIKE '%\_hmac\_key\_version'
+            AND d.value::int < (SELECT max(n.value::int) FROM jsonb_each_text(now) n WHERE n.key LIKE '%\_key\_version' AND now -> n.key IS DISTINCT FROM was -> n.key))) AND bool_and(coalesce(was ->> k IS NOT NULL AND now ->> k IS NOT NULL AND CASE
         WHEN k LIKE '%\_hmac' THEN (now ->> (k || '_key_version'))::int > (was ->> (k || '_key_version'))::int
         WHEN k LIKE '%\_cipher' THEN (now ->> (left(k, -7) || '_key_version'))::int > (was ->> (left(k, -7) || '_key_version'))::int
         WHEN k LIKE '%\_hmac\_key\_version' THEN now -> left(k, -12) <> was -> left(k, -12)
@@ -48,7 +50,7 @@ CREATE TABLE wallet_key_versions (
     table_name text NOT NULL CHECK (table_name ~ '^[a-z][a-z_]{0,62}$'),
     key_column text NOT NULL CHECK (key_column ~ '^[a-z][a-z_]{0,50}_key_version$'),
     key_version integer NOT NULL CHECK (key_version > 1),
-    registered_by text NOT NULL CHECK (registered_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    registered_by text NOT NULL CHECK (registered_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reference text NOT NULL CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     registered_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     closed_at timestamptz,
@@ -661,8 +663,11 @@ CREATE TABLE wallet_login_guards (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     -- PAIR is one address from one source. PROOF counts the guesses of whoever
     -- already has the password or a session. CODE and FUND count the looks at a
-    -- second secret, whatever becomes of the identity. The rest counts mails.
-    kind text NOT NULL CHECK (kind IN ('EMAIL', 'PAIR', 'IP', 'PROOF', 'CODE', 'CODE_DAY', 'FUND', 'FUND_DAY', 'SIGNUP', 'MAIL', 'FORGOT', 'FORGOT_DAY', 'FORGOT_PAIR', 'NOTICE_DAY')),
+    -- second secret, whatever becomes of the identity. NUMBER counts requests under a
+    -- number that has other content, TARGET_TOKEN links for another payout target.
+    -- The rest counts mails.
+    kind text NOT NULL CHECK (kind IN ('EMAIL', 'PAIR', 'IP', 'PROOF', 'CODE', 'CODE_DAY', 'FUND', 'FUND_DAY', 'SIGNUP', 'MAIL', 'FORGOT', 'FORGOT_DAY', 'FORGOT_PAIR', 'NOTICE_DAY',
+        'NUMBER', 'NUMBER_DAY', 'TARGET_TOKEN', 'TARGET_TOKEN_DAY', 'TARGET_MAIL', 'TARGET_MAIL_DAY')),
     subject_hmac bytea NOT NULL CHECK (octet_length(subject_hmac) = 32),
     subject_hmac_key_version integer NOT NULL CHECK (subject_hmac_key_version > 0),
     failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),

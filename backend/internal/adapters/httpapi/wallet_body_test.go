@@ -202,6 +202,9 @@ func TestWalletSameNumberWhileFrozen(t *testing.T) {
 // Whatever has a client number in the contract and a use case here keeps the promise.
 func TestWalletNumberedRoutes(t *testing.T) {
 	want := []string{submitRoute}
+	if !slices.Contains(numbered, addPayeeRoute) {
+		t.Error("a payout target has a number")
+	}
 	for route := range counterFor(t, browserFor(id.Wallet), newClerk()).calls() {
 		if _, path, _ := strings.Cut(route, " "); strings.HasPrefix(route, "POST ") && slices.ContainsFunc(slices.Collect(maps.Keys(wallet.BodyLimits)), func(other string) bool {
 			return strings.HasPrefix(other, "GET "+path+"/by-client-id/")

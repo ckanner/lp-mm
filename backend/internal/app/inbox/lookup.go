@@ -2,6 +2,8 @@ package inbox
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,9 +27,28 @@ type Lookup struct {
 	// our number of a payout, the provider's number of an account, or the key of
 	// a transfer.
 	Reference string
+	// Transfer is the identity behind that key, which the provider has to be asked
+	// for. It is empty for anything but a movement.
+	Transfer ports.TransferID
 	// Recorded means that the platform has a record of its own about it. Those
 	// are asked about first, and there is always room for them.
 	Recorded bool
+}
+
+// ErrTaken means that somebody else has the question by now. Nothing of the answer
+// may stay.
+var ErrTaken = errors.New("the question belongs to somebody else")
+
+// Question is a Lookup that the caller has for a while. Owner and Attempt prove that
+// it is still his when he answers. Until only says how long that lasts.
+type Question struct {
+	Lookup
+	ID      int64
+	Owner   string
+	Attempt int32 // Which question about it this is.
+	Misses  int32 // After how many of the earlier ones we knew no more than before.
+	Until   time.Time
+	Cases   []int64 // Whose decision was to ask, and which open again if nothing comes of it.
 }
 
 // Standing says what the platform knows about the thing that a message names.
@@ -75,11 +96,27 @@ func (l Listener[T]) usable() bool {
 	return storable.MatchString(l.Environment) && len(l.Rules) > 0
 }
 
-// about names the question behind an event. The subject has it at its end.
+// Moved reads the identity of a movement out of its event. A rule gets it only after
+// it has been found complete.
+func Moved(e Event) (ports.TransferID, error) {
+	line, err := strconv.ParseUint(e.Detail["line_index"], 10, 31)
+	return ports.TransferID{Env: e.Detail["env"], ProviderAccount: e.Detail["provider_account"], Asset: e.Detail["asset"], Network: e.Detail["network"],
+		ExternalTxID: e.Detail["external_tx_id"], LineIndex: uint32(line)}, err
+}
+
+// about names the question behind an event. The subject has it at its end. A
+// screening is asked about together with its transfer. A movement needs all of its
+// identity, in this environment, or it cannot be asked for.
 func (l Listener[T]) about(e Event) (Lookup, bool) {
 	_, rest, _ := strings.Cut(e.Fact.Subject, ":")
 	number, named := strings.CutPrefix(rest, e.Key.Provider+":")
-	return Lookup{Provider: e.Key.Provider, Environment: l.Environment, Kind: e.Kind, Reference: number}, named && storable.MatchString(number)
+	q := Lookup{Provider: e.Key.Provider, Environment: l.Environment, Kind: e.Kind, Reference: number}
+	if e.Kind == ports.EventTransfer || e.Kind == ports.EventScreening {
+		id, err := Moved(e)
+		q.Kind, q.Transfer = ports.EventTransfer, id
+		named = named && err == nil && id.Env == l.Environment && id.Valid() && id.Key() == number
+	}
+	return q, named && storable.MatchString(number)
 }
 
 // hear turns a message into a question. Nothing that it says is kept but the

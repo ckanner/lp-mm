@@ -156,9 +156,10 @@ type persistentService struct {
 	db      localCluster
 	proxies map[id.Surface]string
 	pin     pinGeneration
-	// Both are missing in every process but the wallet.
+	// All are missing in every process but the wallet.
 	accounts httpapi.Accounts
 	papers   httpapi.Applications
+	payees   httpapi.Payees
 	courier  *walletauth.Courier
 	// Only the console shows documents.
 	viewer *kyc.Viewer
@@ -211,18 +212,21 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 	}
 	var accounts httpapi.Accounts
 	var papers httpapi.Applications
+	var targets httpapi.Payees
 	var courier *walletauth.Courier
 	if cfg.customers != nil {
-		var refused, unknown error
-		accounts, courier, refused = walletAccounts(cfg.customers, db)
+		service, letters, refused := walletAccounts(cfg.customers, db)
+		var unknown, unready error
 		papers, unknown = walletApplications(cfg.customers, db)
-		if err = errors.Join(refused, unknown); err != nil {
+		targets, unready = walletPayees(cfg.customers, service, db)
+		accounts, courier = service, letters
+		if err = errors.Join(refused, unknown, unready); err != nil {
 			return persistentService{}, err
 		}
 	} else if cfg.Action == "wallet" {
 		slog.Warn("钱包未配置客户密钥，认证接口全部不可用")
 	}
-	return persistentService{viewer: viewer, accounts: accounts, papers: papers, courier: courier, localSites: &localSites{
+	return persistentService{viewer: viewer, accounts: accounts, papers: papers, payees: targets, courier: courier, localSites: &localSites{
 		enabled:       cfg.enabled,
 		localScenario: x, trading: trading, control: control, ops: console, halts: postgres.NewHalts(db.halts), cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
@@ -322,7 +326,7 @@ func (r persistentService) bindAPI(ln net.Listener, site id.Surface, origin stri
 		return h, errors.Join(r.sessions(b, r.ops).Bind(h), (httpapi.OpsConsole{Browser: b, Run: r.halts.Console(ops.WithPages(r.operate, r.viewer, time.Now))}).Bind(h))
 	case id.Wallet:
 		h := httpapi.CustomerWallet(secure)
-		return h, httpapi.Wallet{Browser: b, Problem: walletProblem, Accounts: r.accounts, Applications: r.papers, Decode: wire.DecodeWallet, Encode: wire.EncodeWallet}.Bind(h)
+		return h, httpapi.Wallet{Browser: b, Problem: walletProblem, Accounts: r.accounts, Applications: r.papers, Payees: r.payees, Decode: wire.DecodeWallet, Encode: wire.EncodeWallet}.Bind(h)
 	}
 	return nil, errSurface
 }

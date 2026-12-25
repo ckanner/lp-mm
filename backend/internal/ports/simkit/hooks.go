@@ -202,12 +202,13 @@ type transferFrame struct {
 	Destination  string               `json:"destination"`
 	Contract     string               `json:"contract,omitempty"`
 	Risk         ports.Risk           `json:"risk,omitempty"`
+	Depth        uint32               `json:"confirmations,omitempty"`
 	At           time.Time            `json:"at"`
 }
 
 func frameTransfer(t ports.Transfer) transferFrame {
 	return transferFrame{TransferID: t.ID, Kind: t.Kind, Status: t.Status, Amount: t.Amount.String(), Deducted: t.Deducted.String(),
-		PayoutID: t.PayoutID, Counterparty: t.Counterparty.Reveal(), Destination: t.Destination, Contract: t.Contract, Risk: t.Risk, At: t.At}
+		PayoutID: t.PayoutID, Counterparty: t.Counterparty.Reveal(), Destination: t.Destination, Contract: t.Contract, Risk: t.Risk, Depth: t.Confirmations, At: t.At}
 }
 
 type numbers struct{ bad bool }
@@ -243,7 +244,7 @@ func (f Frame) Transfer() (ports.Transfer, error) {
 	var n numbers
 	err := f.Into(&w)
 	t := ports.Transfer{ID: w.TransferID, Kind: w.Kind, Status: w.Status, Amount: n.read(w.Asset, w.Amount), Deducted: n.read(w.Asset, w.Deducted),
-		PayoutID: w.PayoutID, Counterparty: ports.NewSecret(w.Counterparty), Destination: w.Destination, Contract: w.Contract, Risk: w.Risk, At: w.At}
+		PayoutID: w.PayoutID, Counterparty: ports.NewSecret(w.Counterparty), Destination: w.Destination, Contract: w.Contract, Risk: w.Risk, Confirmations: w.Depth, At: w.At}
 	if err != nil || n.bad || !t.Valid() {
 		return ports.Transfer{}, ports.ErrMalformed
 	}

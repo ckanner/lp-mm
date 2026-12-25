@@ -76,11 +76,18 @@ func (t Tiers) valid() bool { return t.Own > 0 && t.Own <= t.Near && t.Near <= t
 // network that asks for the first time waits for the usual interval only, until
 // the address has got Fresh letters. The slowest interval is half the life of a
 // link, so a customer who has to wait has one that still works.
+//
+// Numbers bounds two mistakes of somebody who is signed in, each with a count of its
+// own: a number that has other content already, and a link for another payout
+// target. Either would let a thief of the session try out account numbers. Targets
+// are the letters about payout targets that one customer gets in a day, one in each
+// Resend. The business has not confirmed these three yet.
 type Rules struct {
 	Window             time.Duration
 	Pair, Peer         Tiers // Attempts of one window.
 	Email, Proof       int
-	Guess              Daily
+	Guess, Numbers     Daily
+	Targets            int
 	Letters, Fresh     int           // To one address in a day.
 	Slow               time.Duration // The longest interval between them.
 	Device             time.Duration // How long a browser stays known to an account.
@@ -97,7 +104,7 @@ const Day = 24 * time.Hour
 
 func Standard() Rules {
 	return Rules{
-		Window: 15 * time.Minute, Pair: Tiers{5, 10, 20}, Peer: Tiers{30, 60, 120}, Email: 50, Proof: 5, Guess: Daily{5, 10}, Letters: 10, Fresh: 40, Slow: 15 * time.Minute, Device: 90 * Day,
+		Window: 15 * time.Minute, Pair: Tiers{5, 10, 20}, Peer: Tiers{30, 60, 120}, Email: 50, Proof: 5, Guess: Daily{5, 10}, Numbers: Daily{5, 10}, Targets: 10, Letters: 10, Fresh: 40, Slow: 15 * time.Minute, Device: 90 * Day,
 		Resend: time.Minute, Link: 30 * time.Minute,
 		Full: 12 * time.Hour, Idle: 30 * time.Minute, Rescue: 30 * time.Minute,
 		Enrol: 10 * time.Minute, Cooldown: Day, Review: 7 * Day,
@@ -105,7 +112,7 @@ func Standard() Rules {
 }
 
 func (r Rules) Valid() bool {
-	return r.Pair.valid() && r.Peer.valid() && 2*r.Pair.Wide < r.Email && min(r.Proof, r.Guess.Window, r.Letters) > 0 && r.Guess.Window <= r.Guess.Day && r.Letters <= r.Fresh && r.Resend <= r.Slow && 2*r.Slow <= r.Link && min(r.Window, r.Device, r.Resend, r.Link, r.Full, r.Idle, r.Rescue, r.Enrol, r.Review) > 0 &&
+	return r.Pair.valid() && r.Peer.valid() && 2*r.Pair.Wide < r.Email && min(r.Proof, r.Guess.Window, r.Letters, r.Numbers.Window, r.Targets) > 0 && r.Guess.Window <= r.Guess.Day && r.Numbers.Window <= r.Numbers.Day && r.Letters <= r.Fresh && r.Resend <= r.Slow && 2*r.Slow <= r.Link && min(r.Window, r.Device, r.Resend, r.Link, r.Full, r.Idle, r.Rescue, r.Enrol, r.Review) > 0 &&
 		r.Link <= Day && max(r.Full, r.Rescue) <= 30*Day && r.Device <= 180*Day && r.Review <= 7*Day &&
 		r.Cooldown >= Day && r.Cooldown <= 30*Day && r.Cooldown%time.Hour == 0
 }

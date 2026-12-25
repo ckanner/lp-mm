@@ -79,6 +79,8 @@ type inboxCase struct {
 func openInbox(t *testing.T) *inboxCase {
 	t.Helper()
 	c := &inboxCase{openTables(t, "00041_wallet_cashflows"), newInboxKeys()}
+	// What follows from a message is a journal here, without a deposit that names it.
+	c.run(t, unexplained)
 	requireOK(t, c.ledger(t).WithinFacts(t.Context(), func(f *postgres.Facts) error {
 		for _, a := range []postgres.Account{{Key: "wallet:inbox-vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main"},
 			{Key: "wallet:inbox-client", Category: "CLIENT", Owner: "w1", Subaccount: "wallet_available"}} {
@@ -278,14 +280,14 @@ func TestWalletInboxRoom(t *testing.T) {
 			return err
 		}))
 	}
-	about := inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: "T1"}
+	about := movement("T1")
 	with := func(change func(*inbox.Lookup)) inbox.Lookup { q := about; change(&q); return q }
 	second, third := with(func(q *inbox.Lookup) { q.Reference = "T2" }), with(func(q *inbox.Lookup) { q.Reference = "T3" })
 	ask(about, true)
 	ask(second, true)
 	ask(third, false)
 	ask(about, true) // It has its place already.
-	for _, other := range []func(*inbox.Lookup){func(q *inbox.Lookup) { q.Kind = ports.EventPayout }, func(q *inbox.Lookup) { q.Environment = "production" }, func(q *inbox.Lookup) { q.Provider = "other" }} {
+	for _, other := range []func(*inbox.Lookup){func(q *inbox.Lookup) { q.Kind, q.Transfer = ports.EventPayout, ports.TransferID{} }, func(q *inbox.Lookup) { q.Environment = "production" }, func(q *inbox.Lookup) { q.Provider = "other" }} {
 		ask(with(other), true)
 	}
 	third.Recorded = true

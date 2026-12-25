@@ -42,7 +42,7 @@ func (q *Queries) CountWalletRekeys(ctx context.Context, arg CountWalletRekeysPa
 
 const kycApplicationKeys = `-- name: KycApplicationKeys :many
 SELECT application_id, version, applicant_type, schema_version, content_hmac, content_hmac_key_version, payload_cipher, payload_key_version FROM kyc_applications
-WHERE entity_id = $1 AND uid = $2 AND payload_key_version < $3 ORDER BY application_id, version FOR NO KEY UPDATE
+WHERE entity_id = $1 AND uid = $2 AND least(payload_key_version, content_hmac_key_version) < $3::integer ORDER BY application_id, version FOR NO KEY UPDATE
 `
 
 type KycApplicationKeysParams struct {
@@ -380,6 +380,70 @@ func (q *Queries) KycPairKeys(ctx context.Context, arg KycPairKeysParams) ([]Kyc
 	return items, nil
 }
 
+const nextChannelCaseKey = `-- name: NextChannelCaseKey :one
+SELECT case_id, kind, subject, content_hmac, content_hmac_key_version, evidence_cipher, evidence_key_version, replaced_cipher, coalesce(replaced_key_version, 0)::integer AS replaced_key_version FROM channel_cases
+WHERE entity_id = $1 AND case_id > $2 AND least(content_hmac_key_version, evidence_key_version, replaced_key_version) < $3::integer ORDER BY case_id LIMIT 1 FOR NO KEY UPDATE
+`
+
+type NextChannelCaseKeyParams struct {
+	EntityID   string
+	After      int64
+	KeyVersion int32
+}
+
+type NextChannelCaseKeyRow struct {
+	CaseID                int64
+	Kind                  string
+	Subject               string
+	ContentHmac           []byte
+	ContentHmacKeyVersion int32
+	EvidenceCipher        []byte
+	EvidenceKeyVersion    int32
+	ReplacedCipher        []byte
+	ReplacedKeyVersion    int32
+}
+
+func (q *Queries) NextChannelCaseKey(ctx context.Context, arg NextChannelCaseKeyParams) (NextChannelCaseKeyRow, error) {
+	row := q.db.QueryRow(ctx, nextChannelCaseKey, arg.EntityID, arg.After, arg.KeyVersion)
+	var i NextChannelCaseKeyRow
+	err := row.Scan(
+		&i.CaseID,
+		&i.Kind,
+		&i.Subject,
+		&i.ContentHmac,
+		&i.ContentHmacKeyVersion,
+		&i.EvidenceCipher,
+		&i.EvidenceKeyVersion,
+		&i.ReplacedCipher,
+		&i.ReplacedKeyVersion,
+	)
+	return i, err
+}
+
+const nextChannelTransferKey = `-- name: NextChannelTransferKey :one
+SELECT transfer_id, counterparty_cipher, counterparty_key_version::integer AS counterparty_key_version FROM channel_transfers
+WHERE entity_id = $1 AND transfer_id > $2 AND counterparty_key_version < $3::integer ORDER BY transfer_id LIMIT 1 FOR NO KEY UPDATE
+`
+
+type NextChannelTransferKeyParams struct {
+	EntityID   string
+	After      string
+	KeyVersion int32
+}
+
+type NextChannelTransferKeyRow struct {
+	TransferID             string
+	CounterpartyCipher     []byte
+	CounterpartyKeyVersion int32
+}
+
+func (q *Queries) NextChannelTransferKey(ctx context.Context, arg NextChannelTransferKeyParams) (NextChannelTransferKeyRow, error) {
+	row := q.db.QueryRow(ctx, nextChannelTransferKey, arg.EntityID, arg.After, arg.KeyVersion)
+	var i NextChannelTransferKeyRow
+	err := row.Scan(&i.TransferID, &i.CounterpartyCipher, &i.CounterpartyKeyVersion)
+	return i, err
+}
+
 const nextWalletFactorKey = `-- name: NextWalletFactorKey :one
 SELECT factor_id, uid, secret_cipher, secret_key_version FROM wallet_totp_factors
 WHERE entity_id = $1 AND factor_id > $2 AND secret_key_version < $3 ORDER BY factor_id LIMIT 1 FOR NO KEY UPDATE
@@ -413,7 +477,7 @@ func (q *Queries) NextWalletFactorKey(ctx context.Context, arg NextWalletFactorK
 const nextWalletKycKey = `-- name: NextWalletKycKey :one
 SELECT u.uid FROM wallet_users u WHERE u.entity_id = $1 AND u.uid > $2 AND (
     EXISTS (SELECT FROM kyc_drafts d WHERE d.entity_id = u.entity_id AND d.uid = u.uid AND d.payload_key_version < $3)
-    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (a.payload_key_version < $3
+    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (least(a.payload_key_version, a.content_hmac_key_version) < $3
         OR EXISTS (SELECT FROM kyc_beneficial_owners o WHERE o.entity_id = a.entity_id AND o.application_id = a.application_id AND o.version = a.version AND o.details_key_version < $3)
         OR EXISTS (SELECT FROM kyc_paired_reviews p WHERE p.entity_id = a.entity_id AND p.application_id = a.application_id AND p.version = a.version
             AND (p.reason_key_version < $3 OR p.decision_key_version < $3))
@@ -439,7 +503,7 @@ func (q *Queries) NextWalletKycKey(ctx context.Context, arg NextWalletKycKeyPara
 
 const nextWalletMailKey = `-- name: NextWalletMailKey :one
 SELECT mail_id, template, payload_hmac, payload_hmac_key_version, payload_cipher, payload_key_version FROM wallet_mail_outbox
-WHERE entity_id = $1 AND mail_id > $2 AND payload_hmac_key_version < $3 ORDER BY mail_id LIMIT 1 FOR NO KEY UPDATE
+WHERE entity_id = $1 AND mail_id > $2 AND least(payload_hmac_key_version, payload_key_version) < $3::integer ORDER BY mail_id LIMIT 1 FOR NO KEY UPDATE
 `
 
 type NextWalletMailKeyParams struct {
@@ -471,10 +535,54 @@ func (q *Queries) NextWalletMailKey(ctx context.Context, arg NextWalletMailKeyPa
 	return i, err
 }
 
+const nextWalletPayeeKey = `-- name: NextWalletPayeeKey :one
+SELECT beneficiary_id, wallet_account_id, rail, display_target, intent_hmac, coalesce(intent_hmac_key_version, 0)::integer AS intent_hmac_key_version, target_cipher, target_key_version, target_hmac, target_hmac_key_version
+FROM wallet_beneficiaries WHERE entity_id = $1 AND beneficiary_id > $2
+    AND least(intent_hmac_key_version, target_key_version, target_hmac_key_version) < $3::integer ORDER BY beneficiary_id LIMIT 1 FOR NO KEY UPDATE
+`
+
+type NextWalletPayeeKeyParams struct {
+	EntityID   string
+	After      string
+	KeyVersion int32
+}
+
+type NextWalletPayeeKeyRow struct {
+	BeneficiaryID        string
+	WalletAccountID      string
+	Rail                 string
+	DisplayTarget        string
+	IntentHmac           []byte
+	IntentHmacKeyVersion int32
+	TargetCipher         []byte
+	TargetKeyVersion     int32
+	TargetHmac           []byte
+	TargetHmacKeyVersion int32
+}
+
+// One that a withdrawal has saved along the way has no intent.
+func (q *Queries) NextWalletPayeeKey(ctx context.Context, arg NextWalletPayeeKeyParams) (NextWalletPayeeKeyRow, error) {
+	row := q.db.QueryRow(ctx, nextWalletPayeeKey, arg.EntityID, arg.After, arg.KeyVersion)
+	var i NextWalletPayeeKeyRow
+	err := row.Scan(
+		&i.BeneficiaryID,
+		&i.WalletAccountID,
+		&i.Rail,
+		&i.DisplayTarget,
+		&i.IntentHmac,
+		&i.IntentHmacKeyVersion,
+		&i.TargetCipher,
+		&i.TargetKeyVersion,
+		&i.TargetHmac,
+		&i.TargetHmacKeyVersion,
+	)
+	return i, err
+}
+
 const nextWalletUserKey = `-- name: NextWalletUserKey :one
 SELECT u.uid, u.email_cipher, u.email_key_version, u.email_hmac, u.email_hmac_key_version FROM wallet_users u
-WHERE u.entity_id = $1 AND u.uid > $2 AND (u.email_hmac_key_version < $3
-    OR EXISTS (SELECT FROM wallet_email_changes c WHERE c.entity_id = u.entity_id AND c.uid = u.uid AND c.new_email_hmac_key_version < $3)
+WHERE u.entity_id = $1 AND u.uid > $2 AND (least(u.email_hmac_key_version, u.email_key_version) < $3::integer
+    OR EXISTS (SELECT FROM wallet_email_changes c WHERE c.entity_id = u.entity_id AND c.uid = u.uid AND least(c.new_email_hmac_key_version, c.old_email_hmac_key_version, c.new_email_key_version) < $3::integer)
     OR EXISTS (SELECT FROM wallet_email_tokens t WHERE t.entity_id = u.entity_id AND t.uid = u.uid AND t.target_email_hmac_key_version < $3))
 ORDER BY u.uid LIMIT 1 FOR NO KEY UPDATE
 `
@@ -532,11 +640,9 @@ func (q *Queries) OpenWalletKeys(ctx context.Context, arg OpenWalletKeysParams) 
 const otherWalletKeys = `-- name: OtherWalletKeys :many
 SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
     SELECT 'wallet_virtual_accounts' AS table_name, count(*) AS rows FROM wallet_virtual_accounts WHERE details_key_version <> $1::integer OR account_hmac_key_version <> $1::integer
-    UNION ALL SELECT 'wallet_beneficiaries', count(*) FROM wallet_beneficiaries WHERE intent_hmac_key_version <> $1::integer OR target_key_version <> $1::integer OR target_hmac_key_version <> $1::integer
     UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer OR evidence_key_version <> $1::integer OR counterparty_key_version <> $1::integer
     UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer
     UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> $1::integer
-    UNION ALL SELECT 'channel_transfers', count(*) FROM channel_transfers WHERE counterparty_key_version <> $1::integer
     UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer
     UNION ALL SELECT 'wallet_payouts', count(*) FROM wallet_payouts WHERE target_key_version <> $1::integer
     UNION ALL SELECT 'wallet_convert_orders', count(*) FROM wallet_convert_orders WHERE intent_hmac_key_version <> $1::integer
@@ -591,6 +697,56 @@ func (q *Queries) RegisterWalletKeys(ctx context.Context, arg RegisterWalletKeys
 		arg.RegisteredBy,
 		arg.Reference,
 		arg.Columns,
+	)
+	return err
+}
+
+const rekeyChannelCase = `-- name: RekeyChannelCase :exec
+UPDATE channel_cases SET content_hmac = $1, content_hmac_key_version = $2::integer, evidence_cipher = $3, evidence_key_version = $2::integer,
+    replaced_cipher = $4::bytea, replaced_key_version = CASE WHEN $4::bytea IS NOT NULL THEN $2::integer END
+WHERE entity_id = $5 AND case_id = $6
+`
+
+type RekeyChannelCaseParams struct {
+	ContentHmac    []byte
+	KeyVersion     int32
+	EvidenceCipher []byte
+	ReplacedCipher []byte
+	EntityID       string
+	CaseID         int64
+}
+
+// Only an adopted report has replaced something.
+func (q *Queries) RekeyChannelCase(ctx context.Context, arg RekeyChannelCaseParams) error {
+	_, err := q.db.Exec(ctx, rekeyChannelCase,
+		arg.ContentHmac,
+		arg.KeyVersion,
+		arg.EvidenceCipher,
+		arg.ReplacedCipher,
+		arg.EntityID,
+		arg.CaseID,
+	)
+	return err
+}
+
+const rekeyChannelTransfer = `-- name: RekeyChannelTransfer :exec
+UPDATE channel_transfers SET counterparty_cipher = $1, counterparty_key_version = $2::integer
+WHERE entity_id = $3 AND transfer_id = $4
+`
+
+type RekeyChannelTransferParams struct {
+	CounterpartyCipher []byte
+	KeyVersion         int32
+	EntityID           string
+	TransferID         string
+}
+
+func (q *Queries) RekeyChannelTransfer(ctx context.Context, arg RekeyChannelTransferParams) error {
+	_, err := q.db.Exec(ctx, rekeyChannelTransfer,
+		arg.CounterpartyCipher,
+		arg.KeyVersion,
+		arg.EntityID,
+		arg.TransferID,
 	)
 	return err
 }
@@ -804,6 +960,33 @@ func (q *Queries) RekeyWalletMail(ctx context.Context, arg RekeyWalletMailParams
 	return err
 }
 
+const rekeyWalletPayee = `-- name: RekeyWalletPayee :exec
+UPDATE wallet_beneficiaries SET target_cipher = $1, target_key_version = $2::integer, target_hmac = $3, target_hmac_key_version = $2::integer,
+    intent_hmac = $4::bytea, intent_hmac_key_version = CASE WHEN $4::bytea IS NOT NULL THEN $2::integer END
+WHERE entity_id = $5 AND beneficiary_id = $6
+`
+
+type RekeyWalletPayeeParams struct {
+	TargetCipher  []byte
+	KeyVersion    int32
+	TargetHmac    []byte
+	IntentHmac    []byte
+	EntityID      string
+	BeneficiaryID string
+}
+
+func (q *Queries) RekeyWalletPayee(ctx context.Context, arg RekeyWalletPayeeParams) error {
+	_, err := q.db.Exec(ctx, rekeyWalletPayee,
+		arg.TargetCipher,
+		arg.KeyVersion,
+		arg.TargetHmac,
+		arg.IntentHmac,
+		arg.EntityID,
+		arg.BeneficiaryID,
+	)
+	return err
+}
+
 const rekeyWalletToken = `-- name: RekeyWalletToken :exec
 UPDATE wallet_email_tokens SET target_email_hmac = $1, target_email_hmac_key_version = $2 WHERE token_hash = $3
 `
@@ -909,6 +1092,13 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
     UNION ALL SELECT 'kyc_paired_reviews', count(*), 0 FROM kyc_paired_reviews WHERE reason_key_version <> $1::integer OR decision_key_version <> $1::integer
     UNION ALL SELECT 'kyc_review_events', count(*), 0 FROM kyc_review_events WHERE note_key_version <> $1::integer
     UNION ALL SELECT 'kyc_attachments', count(*), 0 FROM kyc_attachments WHERE dek_key_version <> $1::integer
+    -- So are the payers, and what a case was decided on.
+    UNION ALL SELECT 'channel_transfers', count(*), 0 FROM channel_transfers WHERE counterparty_key_version <> $1::integer
+    UNION ALL SELECT 'channel_cases', count(*), 0 FROM channel_cases WHERE content_hmac_key_version <> $1::integer OR evidence_key_version <> $1::integer
+        OR replaced_key_version <> $1::integer
+    -- Withdrawals name a payout target for ever, also a deleted one.
+    UNION ALL SELECT 'wallet_beneficiaries', count(*), 0 FROM wallet_beneficiaries WHERE intent_hmac_key_version <> $1::integer OR target_key_version <> $1::integer
+        OR target_hmac_key_version <> $1::integer
 ) held WHERE held.table_name = ANY($2::text[]) ORDER BY array_position($2::text[], held.table_name)
 `
 

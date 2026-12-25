@@ -186,7 +186,7 @@ flowchart TB
 | 忘记登录密码 | 否 | 重置新值 | — | — | 必验一次性邮件链接 | 吊销全部旧会话（`identity_revision+1`）+ **24h 提现冷静期** |
 | 忘记资金密码 / 丢失 2FA 设备 | 是 | 必验 | 重置新值 | 丢失 2FA 走人工合规复核+活体/证件核验 | 必验 | 审核通过后吊销旧会话/旧因子 + **强制 24h 提现冷静期** |
 | 修改登录密 / 资金密 / 换绑邮箱 | 是 | 必验 | 改资金密验旧值 | 已绑则必验 | 换邮箱必验新旧邮箱 | 旧邮件链接立即作废 + **24h 提现冷静期** |
-| 新增收款银行或链上地址 | 是 | — | 必验 | 必验 | 必验 | 确认邮件绑定所填目标，写明由申请人填写的标签，以及完整链上地址或户名、银行与账号后四位；仅支持新增与删除（禁直接编辑，删后保留历史引用）；新增标「未核验新目标」，删后再加不继承旧核验资格 |
+| 新增收款银行或链上地址 | 是 | — | 必验 | 必验 | 必验 | 冷静期内拒绝；确认邮件绑定所填目标，写明由申请人填写的标签，以及完整链上地址或户名、银行与账号尾号（8 位及以上露四位，不足 8 位露两位）；仅支持新增与删除（禁直接编辑，删后保留历史引用）；新增标「未核验新目标」，删后再加不继承旧核验资格 |
 | **发起 USD / USDT 提现** | 是 | — | **必验** | **必验（防重放）** | — | 未设资金密或未绑 2FA 拒绝；走 4 层统一锁序裁决 |
 | 钱包一键兑换 | 是 | — | — | — | — | 15 秒服务端强校验 + 单笔上限 + 策略与熔断联动 |
 
@@ -246,7 +246,7 @@ stateDiagram-v2
 
 严格分离三类身份，消除多明细、乱序、回调与对账并发冲突：
 1. **Webhook 投递身份**：`(provider, delivery_event_id)` 存入持久化收件箱 `channel_webhook_events`（防重放并校同号异内容冲突）；
-2. **外部资金明细身份**：`(env, provider_account, asset, network, external_tx_id, line_index)` 唯一确定一笔真实资金转移（兼容同链交易哈希含多笔转账，以及 Webhook 与账单补拉并发发现同一笔钱）；
+2. **外部资金明细身份**：`(environment, provider_account, asset, network, external_tx_id, line_index)` 唯一确定一笔真实资金转移（兼容同链交易哈希含多笔转账，以及 Webhook 与账单补拉并发发现同一笔钱）。通知只触发查询，明细只由我方查询或对账单写入；美元电汇另按 `(environment, provider_account, external_tx_id, line_index)` 唯一，防止同一笔以两种网络各记一次；
 3. **内部入账身份**：`deposit_id` 及对应复式凭证 `journal_id`。
 
 ```mermaid
@@ -278,16 +278,16 @@ stateDiagram-v2
 ### 4.4 提现四级身份、四层统一锁序与崩溃恢复（解决 P0-06、P0-07）
 
 **四级业务身份**：
-- `client_withdrawal_id`（客户稳定意图号：同主体、同意图、同内容重放返回原单，异内容冲突拒绝，彻底防断线双击建双单）；
+- `client_withdrawal_id`（客户稳定意图号：同主体、同意图、同内容重放返回原单，异内容冲突拒绝，彻底防断线双击建双单）。收款方式、提现与兑换的客户编号只收字母、数字、`_`、`-`，最长 64 位，不含斜线；
 - `withdrawal_id`（内部提现主单号）；
 - `payout_id`（外部付款业务号，发送权唯一标识）；
 - `provider_event_id`（外部回调事件号）。
 
 ```mermaid
 stateDiagram-v2
-    [*] --> FROZEN_EVALUATING: 验资金密+2FA+地址格式，统一锁序冻结并预约额度
+    [*] --> FROZEN_EVALUATING: 验资金密+2FA+地址格式，不在冷静期，统一锁序冻结并预约额度
     FROZEN_EVALUATING --> PENDING_PAYOUT: 命中4层自动放行(无硬阻断)
-    FROZEN_EVALUATING --> PENDING_REVIEW: 触发大额/累计/全局/新地址/冷静期(人工审)
+    FROZEN_EVALUATING --> PENDING_REVIEW: 触发大额/累计/全局/新地址(人工审)
 
     PENDING_REVIEW --> PENDING_PAYOUT: 运营主管审批通过(复核无硬阻断)
     PENDING_REVIEW --> REJECTED_REFUNDED: 运营拒绝(同事务解冻并释放配额)
@@ -321,7 +321,7 @@ stateDiagram-v2
 同一提现的两笔付款都已付时，提现按应付金额完成，多付部分自动登记待追偿（来源付款、金额、币种）。提现已全额退款后又报已付，同样登记。待追偿未结清前，该账户不得新建提现，也不得发送提现付款，挂账退回不受限。之后退回的钱先冲抵待追偿，余下的才按退汇立账。
 
 - **四层自动放行与统一锁序（杜绝死锁与并发超发）**：
-  1. 全部相关事务严格遵循同一锁序：`control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → 来源（withdrawal、充值单或退汇） → 处置单 → 付款 → wallet_account → ledger_accounts(按主键升序)`；
+  1. 全部相关事务严格遵循同一锁序：`wallet_users（只有客户发起的事务需要） → control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → 来源（withdrawal、充值单或退汇） → 处置单 → 付款 → wallet_account → ledger_accounts(按 account_key, currency 升序)`。不需要的对象可以跳过，不得倒序；冷静期内提交提现与新增收款方式都直接拒绝，不转人工；
   2. 同事务完成 4 层判断（单笔上限 ∧ 数据库权威时钟滑动 24h 单客累计 ∧ 全局 1h/24h 熔断池 ∧ 收款目标已首次人工核验且满冷却、无冷静期/告警）、额度预约占用、冻结凭证写入；`PENDING_PAYOUT`、`DISPATCHING`、`SENT_PROCESSING`、`UNKNOWN_RECONCILING` 均持续保留自动配额占用；
   3. **执行前二次复核与硬阻断区分**：在人工审批通过及执行器领取发送权（`PENDING_PAYOUT → DISPATCHING`）前，重新核验账户状态、合规禁付、安全冷静期、控制版本与收款快照；明确区分「升级人工审条件（如超额/新地址）」与「硬阻断条件（账户合规冻结/强制停发/收款目标被撤）」，硬阻断下即便人工审批亦不得放行出款；
   4. **事实归并器不变量**：同步 HTTP 响应、异步 Webhook 与定时查证共用同一带版本条件的事实归并器，已终态单据拒绝被迟到旧响应回退；发单前崩溃重启默认转 `UNKNOWN_RECONCILING` 走查证，保证**最多一次授权外部发送（0 或 1 次）**，绝不自动重发、绝不凭“查空”擅自退款。
@@ -426,8 +426,8 @@ type Provider interface {
   - `00037_wallet_ledger.sql`：`CUSTODY` 分类、`business_scope` 业务域列与索引、托管子账 `CHECK (balance <= 0)`、`currency_exposures` 视图升级；
   - `00038_wallet_auth.sql`：`wallet_users`、`wallet_email_tokens`、`wallet_login_credentials`、`wallet_fund_passwords`、`wallet_totp_factors`、`wallet_sessions`、`wallet_security_cooldowns`、`wallet_security_events`；
   - `00039_wallet_kyc.sql`：`kyc_applications`（不可变版本）、`kyc_beneficial_owners`、`kyc_attachments`（含隔离检测状态）、`kyc_review_events`、`wallet_provisioning_steps`；
-  - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）、`channel_facts` 与 `channel_fact_seals`（按主题的最新事实与内容封印）；
-  - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_withdrawals`（四级身份与双轨状态机）、`withdraw_auto_policies`、`withdraw_quota_reservations`；
+  - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）、`channel_facts` 与 `channel_fact_seals`（按主题的最新事实与内容封印）、`channel_accounts`（供应商账号）、`channel_own_receivers`（公司自有位置）、`channel_cases`（两人决定的矛盾与异常案件）；
+  - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_deposit_policies`（各网络的到账认定与最低金额）、`wallet_withdrawals`（四级身份与双轨状态机）、`withdraw_auto_policies`、`withdraw_quota_reservations`；
   - `00038`～`00041` 的完整表清单、错误码 `LP013`～`LP016` 以及与第 4 节状态图的差异见 [OC02 交付记录](../delivery/OC02.md#第二批钱包业务表)，状态名以契约为准；
   - `00042_wallet_convert.sql`：`wallet_convert_policies`、`wallet_convert_quotes`、`wallet_convert_orders`、`risk_events` 扩展 `kind='WALLET'` 与风险腿/任务触发兼容；
   - `00043_wallet_recon.sql`：`wallet_recon_runs`（独立于 `00016` 12 项数组）、通道健康快照与异常挂账追踪视图；同步更新 `infra_restart_test.go` 的 `managedMigrationCount = 43` 与恢复指纹。

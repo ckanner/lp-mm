@@ -183,6 +183,7 @@ port = 59871
 shared_buffers = '16MB'
 max_connections = 32
 lpmm.demo = '{root}'
+log_error_verbosity = terse
 """)
     ctl = [tools / "pg_ctl", "-w", "-t", "15", "-D", data]
     try:

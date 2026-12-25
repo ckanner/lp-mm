@@ -74,19 +74,22 @@ const runtimeGrant = `
 // Customer identity, KYC, channel and cash records. The service role appends
 // to all of them and changes only the columns named here, which are the ones
 // their triggers let move, digests and sealed values only to a later key that the
-// owner has registered. It reads that register and never writes it. Nobody but
+// owner has registered. It reads that register and never writes it. The numbers of
+// requests are written by a trigger only, with the rights of the owner. Nobody but
 // the owner deletes, and no other login role, the receipt importer included,
 // reads any of them. No service role makes
 // temporary tables: with its own table and trigger it could call the functions
 // that write protected history.
 const walletGrant = `
  REVOKE INSERT,UPDATE ON wallet_key_versions FROM lpmm_app;
+ REVOKE INSERT ON channel_requests FROM lpmm_app;
+ ALTER FUNCTION channel_request() SECURITY DEFINER;
  REVOKE UPDATE ON
   wallet_rekeys,wallet_users,wallet_login_credentials,wallet_fund_passwords,wallet_totp_factors,wallet_email_tokens,wallet_email_changes,
   wallet_sessions,wallet_devices,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_recovery_lapses,wallet_mail_outbox,
   kyc_drafts,kyc_applications,kyc_beneficial_owners,kyc_attachments,kyc_application_attachments,kyc_paired_reviews,kyc_review_events,
   kyc_attachment_views,kyc_field_views,wallet_accounts,wallet_provisioning_steps,wallet_virtual_accounts,wallet_crypto_addresses,
-  wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_lookups,channel_facts,channel_fact_seals,channel_transfers,wallet_deposits,wallet_hold_actions,
+  wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_lookups,channel_facts,channel_fact_seals,channel_requests,channel_registrations,channel_accounts,channel_own_receivers,channel_cases,channel_transfers,wallet_deposit_policies,wallet_deposits,wallet_hold_actions,
   wallet_deposit_events,withdraw_auto_policies,wallet_withdrawals,wallet_payouts,wallet_payout_facts,wallet_payout_bounces,wallet_overpayments,wallet_controls,
   wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations,
   wallet_convert_policies,wallet_convert_quotes,wallet_convert_orders,wallet_recon_runs,channel_balance_snapshots,channel_health FROM lpmm_app;
@@ -115,9 +118,13 @@ const walletGrant = `
   evidence_cipher,evidence_key_version,counterparty_cipher,counterparty_key_version) ON channel_webhook_events TO lpmm_app;
  GRANT UPDATE(stage,outcome,progress,registered,unverified,observed_at,cost_asset,cost_amount,cost_at,cost_stage,cost_progress,
   cost_conflicts,source_channel,source_reference,changed_at) ON channel_facts TO lpmm_app;
- GRANT UPDATE(recorded,due_at,triggers,claimed_triggers,claimed_by,claimed_until,attempts,ended_at,result) ON channel_lookups TO lpmm_app;
+ GRANT UPDATE(status,decided_by,decision_request,decided_at,return_reason) ON channel_registrations TO lpmm_app;
+ GRANT UPDATE(recorded,due_at,triggers,claimed_triggers,claimed_by,claimed_until,attempts,misses,case_ids,ended_at,result) ON channel_lookups TO lpmm_app;
  GRANT UPDATE(seal_hmac,seal_hmac_key_version) ON channel_fact_seals TO lpmm_app;
- GRANT UPDATE(wallet_account_id,status,confirmations,kyt_result,name_result,journal_id,held,returned,released,remaining,reversal_journal_id,reversed,
+ GRANT UPDATE(last_seen_at,seen,confirmations,required_confirmations,policy_version,status,decision,asked_movement,grounds,decided_digest,proposed_by,propose_request,proposed_at,approved_by,approve_request,approved_at,due_at,execute_by,attempts,
+  recall_by,recall_request,recall_reason,recalled_at,executed_at,closed_at,returned_by,return_reason,replaced_cipher,replaced_key_version,content_hmac,content_hmac_key_version,evidence_cipher,evidence_key_version) ON channel_cases TO lpmm_app;
+ GRANT UPDATE(counterparty_cipher,counterparty_key_version,destination,destination_missing,amount,deducted,adopted_case_id) ON channel_transfers TO lpmm_app;
+ GRANT UPDATE(wallet_account_id,amount,status,confirmations,required_confirmations,policy_version,kyt_result,name_result,hold_reasons,journal_id,held,returned,released,remaining,reversal_journal_id,reversed,
   recovery_due,recovery_reference,recovery_at,claimed_by,claim_reference,claimed_at,revision,status_at) ON wallet_deposits TO lpmm_app;
  GRANT UPDATE(status,settled,charged_fee,journal_id,status_at) ON wallet_hold_actions TO lpmm_app;
  GRANT UPDATE(settled,charged_fee,released,remaining_frozen,returned,status,failure_reason,revision,status_at,completed_at,intent_hmac,intent_hmac_key_version) ON wallet_withdrawals TO lpmm_app;
@@ -132,7 +139,8 @@ const walletGrant = `
 
 const walletPrivileges = `
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_key_versions','INSERT,UPDATE')
- AND (SELECT count(*)=55 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+ AND NOT has_any_column_privilege('lpmm_app','public.channel_requests','INSERT,UPDATE')
+ AND (SELECT count(*)=61 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_')
  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_' AND (

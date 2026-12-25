@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -17,10 +18,13 @@ import (
 )
 
 var (
-	ErrInvalid       = errors.New("invalid financial fact")
-	ErrConflict      = errors.New("conflicting fact or reversal")
-	ErrCapacity      = errors.New("capacity unavailable")
-	ErrUnbalanced    = errors.New("incomplete or unbalanced journal")
+	ErrInvalid    = errors.New("invalid financial fact")
+	ErrConflict   = errors.New("conflicting fact or reversal")
+	ErrCapacity   = errors.New("capacity unavailable")
+	ErrUnbalanced = errors.New("incomplete or unbalanced journal")
+	// ErrNoAccount means that an account was never opened. Nothing is posted until
+	// somebody opens it.
+	ErrNoAccount     = fmt.Errorf("an account is not open: %w", ErrUnbalanced)
 	ErrOverdraft     = errors.New("insufficient wallet balance")
 	ErrCommitUnknown = errors.New("unknown commit result: look up original business key")
 )

@@ -193,9 +193,10 @@ func TestWalletLogsNothing(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(before); hlog.SetOutput(os.Stderr) })
 	c := counterFor(t, browserFor(id.Wallet), newClerk())
 	bodies := maps.Clone(securityBodies)
+	maps.Copy(bodies, payeeBody)
 	maps.Copy(bodies, map[string]proto.Message{registerRoute: &wallet.RegisterRequest{Email: "person@example.test", Password: "login", Locale: "en-US"}, signInRoute: signInBody,
 		verifyRoute: &wallet.TokenRequest{Token: "the link"}, sendRoute: &wallet.Nothing{}, renewRoute: &wallet.Nothing{}, signOutRoute: &wallet.Nothing{}})
-	secrets := []string{"person@", "next@", "correct horse", "the link", "login", "current", "123456", "the wealth", "the owner", c.clerk.live.Cookie(), c.clerk.live.CSRF()}
+	secrets := []string{"person@", "next@", "correct horse", "the link", "login", "current", "123456", "the wealth", "the owner", "the label", "the holder", "the bank", "DE00123", c.clerk.live.Cookie(), c.clerk.live.CSRF()}
 	for route, body := range bodies {
 		text := fmt.Sprint(body)
 		for name, fail := range map[string]func(){

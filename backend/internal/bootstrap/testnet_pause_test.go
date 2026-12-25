@@ -142,6 +142,54 @@ func TestTestnetPauseLimits(t *testing.T) {
 	}
 }
 
+// A lost read of a running worker closes the book and opens a new generation.
+// The first read of a generation has nothing to fall back on and ends it all.
+// A throttled read is still kept, and any other failure still ends the process.
+func TestTestnetSnapshotMiss(t *testing.T) {
+	out := logged(t)
+	stopping, stop := context.WithCancel(t.Context())
+	stop()
+	for name, c := range map[string]struct {
+		failure  string
+		pause    time.Duration
+		initial  bool
+		reopen   bool
+		want     error
+		recorded int
+	}{
+		"first round": {"throttled snapshot", -time.Minute, true, false, venue.ErrUnavailable, 0},
+		"running":     {"throttled snapshot", -time.Minute, false, true, venue.ErrUnavailable, 0},
+		"throttled":   {"throttled snapshot", time.Minute, false, true, errDepthDisconnected, 1},
+		"other":       {"snapshot", 0, false, false, errStep, 0},
+		"stopping":    {"throttled snapshot", -time.Minute, false, true, venue.ErrUnavailable, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, d, v := trialTest(t)
+			ctx := t.Context()
+			if name == "stopping" {
+				ctx = stopping
+			}
+			out.Reset()
+			if !c.initial {
+				w.next = time.Now().Add(-time.Second)
+			}
+			recorded := 0
+			w.keep = func(context.Context, time.Time) error { recorded++; return nil }
+			v.failure, v.pause = c.failure, c.pause
+			err := w.cycle(ctx, time.Now())
+			if told := strings.Contains(out.String(), "测试网账户读取失败"); told != (c.reopen && name != "stopping") {
+				t.Fatal("log", told)
+			}
+			if !errors.Is(err, c.want) || errors.Is(err, errDepthDisconnected) != c.reopen || recorded != c.recorded {
+				t.Fatal(err, recorded)
+			}
+			if len(d.stocks) != 0 || len(v.sent) != 0 || w.warmRevision != 0 {
+				t.Fatal("went on without an account", d.stocks, v.sent)
+			}
+		})
+	}
+}
+
 // stopOrder is given while the worker waits.
 type stopOrder struct {
 	handoffSource

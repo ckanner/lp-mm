@@ -24,6 +24,7 @@ const (
 	OpQuery     = simkit.OpQuery
 	OpPayout    = simkit.OpPayout
 	OpStatement = simkit.OpStatement
+	OpTransfer  = simkit.OpTransfer
 )
 
 var dollars = simkit.Pool{Asset: "USD"}

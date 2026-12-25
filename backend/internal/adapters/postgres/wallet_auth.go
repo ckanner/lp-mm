@@ -19,7 +19,9 @@ import (
 
 // WalletAuth implements walletauth.Store for one legal entity. Lock order: the
 // counters (source, pair, address), the address, the user, then sessions and
-// links of the user.
+// links of the user. The counters of the payout targets belong to one user and to
+// nobody else's request, so they come after the user. A request that needs both
+// kinds counts the shared ones in a transaction of their own.
 type WalletAuth struct {
 	kycDesk
 	store *Store
@@ -37,12 +39,15 @@ const (
 	guardAsked   = "FORGOT_PAIR"
 	guardProof   = "PROOF"
 	guardNotice  = "NOTICE_DAY"
+	guardNumber  = "NUMBER"
+	guardLink    = "TARGET_TOKEN"
+	guardTarget  = "TARGET_MAIL"
 	daily        = "_DAY" // Of the same kind, for a whole day.
 	mailAttempts = 5
 )
 
 func NewWalletAuth(store *Store, entity string, vault *Vault, rules walletauth.Rules) (*WalletAuth, error) {
-	if !vault.usable() || !vault.kyc.usable() {
+	if !vault.usable() || !vault.kyc.usable() || !vault.review.usable() {
 		return nil, ErrVaultKeys
 	}
 	if store == nil || !identifier.MatchString(entity) || !rules.Valid() {
@@ -443,7 +448,12 @@ func (s *WalletAuth) notify(ctx context.Context, f *Facts, who subject, to diges
 // send stores the link and its letter together. Whoever repeats the letter
 // later repeats this one.
 func (s *WalletAuth) send(ctx context.Context, f *Facts, uid string, link walletauth.Link) error {
-	if err := f.q.AddWalletToken(ctx, db.AddWalletTokenParams{EntityID: s.entity, Uid: uid, Purpose: link.Purpose, TokenHash: link.Digest, LifeUs: micros(s.rules.Link)}); err != nil {
+	return s.sendFor(ctx, f, uid, "", link)
+}
+
+// sendFor binds the link to a subject, without which it is of no use.
+func (s *WalletAuth) sendFor(ctx context.Context, f *Facts, uid, about string, link walletauth.Link) error {
+	if err := f.q.AddWalletToken(ctx, db.AddWalletTokenParams{EntityID: s.entity, Uid: uid, Purpose: link.Purpose, Subject: about, TokenHash: link.Digest, LifeUs: micros(s.rules.Link)}); err != nil {
 		return err
 	}
 	return f.q.AddWalletMail(ctx, s.letter(uid, link))
