@@ -246,6 +246,10 @@ function Recovery({ id, desk, back }: { id: string; desk: Desk; back: () => void
   );
 }
 
+const effects: Record<WalletRecovery["kind"], string> = {
+  LOST_TOTP: "客户可以重新绑定动态码",
+  LOST_FUND_PASSWORD: "客户提交的新资金密码随即启用",
+};
 const consents: Record<Consent, string> = { AGREE: "同意恢复", REFUSE: "拒绝恢复" };
 function Decide({
   row,
@@ -352,9 +356,11 @@ function Decide({
           ))}
         </fieldset>
         <p className="ops-muted">
-          {row.agreedBy
-            ? "已有一人同意，您再同意将立即生效，客户可以重新绑定。"
-            : "目前还没有人同意，您同意后还需另一位在到期前同意才生效。提交时如已有一人同意，本次不会受理，须重新核对。"}
+          {current !== "REFUSE" &&
+            row.actions.includes("AGREE") &&
+            (row.agreedBy
+              ? `已有一人同意，您再同意将立即生效，${effects[row.kind]}。`
+              : "目前还没有人同意，您同意后还需另一位在到期前同意才生效。提交同意时如已有一人同意，本次同意不会受理，须重新核对。")}
           拒绝后申请关闭，客户需重新提交。
         </p>
         <label>

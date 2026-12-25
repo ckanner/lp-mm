@@ -2,7 +2,7 @@ import type { WalletOwner, WalletPaper } from "@lpmm/contracts/walletreview";
 import type { Access } from "@lpmm/session/identity";
 import { grouped } from "@lpmm/ui/Amount";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { mediaName, paperStates, slots } from "./walletLabels";
 import { lookPaper, type PaperRequest, useLook } from "./walletLooks";
 
@@ -49,6 +49,7 @@ function Paper({
 }: Shared & { paper: WalletPaper }) {
   const clock = useBusinessTime();
   const heading = useId();
+  const title = useRef<HTMLHeadingElement>(null);
   const [large, enlarge] = useState(false);
   // The page that was asked for last. A failure or the end of the two minutes leads back to it.
   const [wanted, want] = useState(1);
@@ -73,13 +74,20 @@ function Paper({
     : open
       ? `用原编号重试第 ${wanted} 页`
       : `打开第 ${wanted} 页`;
+  function hide() {
+    close();
+    // The button may go as well.
+    title.current?.focus();
+  }
   // The same words as on the button, and then which document it is.
   const named = (text: string) => `${text}，${name}`;
   return (
     <li>
       <section className="wallet-paper" aria-labelledby={heading}>
         <div className="ops-heading">
-          <h4 id={heading}>{name}</h4>
+          <h4 id={heading} ref={title} tabIndex={-1}>
+            {name}
+          </h4>
           <span>
             {mediaName(paper.mediaType)} · {grouped(paper.sizeBytes)} 字节
           </span>
@@ -129,7 +137,7 @@ function Paper({
               className="ops-secondary"
               aria-label={named(label)}
               aria-disabled={!!busy}
-              onClick={() => (value ? close() : open ? retry(open) : show(wanted))}
+              onClick={() => (value ? hide() : open ? retry(open) : show(wanted))}
             >
               {label}
             </button>

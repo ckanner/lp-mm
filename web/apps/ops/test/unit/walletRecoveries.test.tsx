@@ -119,7 +119,9 @@ test("第二位同意须写理由并核对，第一位的理由此前不显示",
   expect(screen.getByText("compliance-a")).toBeVisible();
   expect(screen.getByText(/第一位的理由在您决定之后才显示/)).toBeVisible();
   expect(screen.queryByText("同意理由")).toBeNull();
-  expect(decide().getByText(/已有一人同意，您再同意将立即生效/)).toBeVisible();
+  expect(
+    decide().getByText(/已有一人同意，您再同意将立即生效，客户可以重新绑定动态码。/),
+  ).toBeVisible();
   expect(button("下一步：核对决定")).toBeDisabled();
   click("同意恢复");
   expect(button("下一步：核对同意恢复")).toBeDisabled();
@@ -158,11 +160,15 @@ test("第一位同意写明还需另一位，拒绝则直接关闭", async () =>
   expect(screen.getByText(/先前的同意已失效/)).toBeVisible();
   expect(decide().getByText(/还需另一位在到期前同意才生效/)).toBeVisible();
   click("同意恢复");
+  expect(decide().getByText(/如已有一人同意，本次同意不会受理/)).toBeVisible();
   enter("内部理由（必填）", "证件照片不清晰");
   click("下一步：核对同意恢复");
   expect(decide().getByText("目前无人同意，还需另一位同意")).toBeVisible();
   click("返回修改");
   click("拒绝恢复");
+  // A refusal closes the request, whoever has agreed.
+  expect(decide().queryByText(/不会受理/)).toBeNull();
+  expect(decide().getByText(/^拒绝后申请关闭/)).toBeVisible();
   click("下一步：核对拒绝恢复");
   expect(decide().getByText("决定人")).toBeVisible();
   expect(decide().getByText("立即关闭申请")).toBeVisible();
@@ -180,8 +186,22 @@ test.each([
 ])("不能同意的原因 %s 有说明与去向，仍可拒绝", async (blocked, text) => {
   await open({ blocked, unseen: [], actions: ["REFUSE"] });
   expect(decide().getByText(text)).toBeVisible();
+  expect(decide().queryByText(/您再同意/)).toBeNull();
   expect(screen.queryByRole("button", { name: "同意恢复" })).toBeNull();
   expect(button("拒绝恢复")).toBeEnabled();
+});
+
+test("重设资金密码生效后写明启用新密码，不提动态码", async () => {
+  await open({
+    ...ready,
+    kind: "LOST_FUND_PASSWORD",
+    applicationId: "",
+    version: "",
+    applicationStatus: "",
+    enrolled: [],
+    papers: [],
+  });
+  expect(decide().getByText(/将立即生效，客户提交的新资金密码随即启用。/)).toBeVisible();
 });
 
 test("重设资金密码不要求比对证件，已决定的申请显示两人与理由且不能再办", async () => {

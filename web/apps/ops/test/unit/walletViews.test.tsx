@@ -169,7 +169,10 @@ test("清空依据编号后仍可隐藏已打开的原文和附件，不能再�
   click("隐藏第 1 页，护照资料页");
   expect(screen.queryByRole("img")).toBeNull();
   expect(paperBox().queryByRole("button")).toBeNull();
+  // The button has gone. Whoever uses the keyboard goes on from here.
+  expect(screen.getByRole("heading", { name: "护照资料页" })).toHaveFocus();
   click("隐藏原文，姓名与出生信息");
+  expect(screen.getByRole("heading", { name: "姓名与出生信息" })).toHaveFocus();
   expect(screen.queryByText("SYNTHETIC")).toBeNull();
   expect(button("查看原文，姓名与出生信息")).toBeDisabled();
   expect(sent(client, pagePath)).toHaveLength(1);

@@ -1,6 +1,6 @@
 import type { WalletApplication, WalletField, WalletOwner } from "@lpmm/contracts/walletreview";
 import type { Access } from "@lpmm/session/identity";
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { answer, fields, sections } from "./walletLabels";
 import { lookFields, useLook } from "./walletLooks";
 
@@ -62,13 +62,21 @@ function Group({
   fields: shown,
 }: Place & { section: string; ownerId: string; title: string; fields: readonly WalletField[] }) {
   const heading = useId();
+  const name = useRef<HTMLHeadingElement>(null);
   const { look, retry, close, value, busy, notice, open } = useLook(access, lookFields);
   const label = value ? "隐藏原文" : open ? "用原编号重试" : "查看原文";
+  function hide() {
+    close();
+    // Without a reference the button cannot be used any more.
+    name.current?.focus();
+  }
   const plain = value && new Map(value.map((item) => [item.field, item.value]));
   return (
     <section className="wallet-group" aria-labelledby={heading} data-open={!!value}>
       <div className="wallet-group-head">
-        <h4 id={heading}>{title}</h4>
+        <h4 id={heading} ref={name} tabIndex={-1}>
+          {title}
+        </h4>
         {section && (
           <button
             type="button"
@@ -78,7 +86,7 @@ function Group({
             aria-disabled={!!busy || undefined}
             onClick={() =>
               value
-                ? close()
+                ? hide()
                 : open
                   ? retry(open)
                   : look({
