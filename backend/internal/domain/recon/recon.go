@@ -88,8 +88,30 @@ type Source struct{ Venue, Account string }
 type Sheet struct {
 	Entity, Cursor string
 	Source
-	CutUS int64
-	Rows  []Datum
+	CutUS  int64
+	Rows   []Datum
+	Origin *Origin `json:",omitempty"`
+}
+
+// Origin lets a person put the same questions to the source again. It never
+// names the account or carries a credential.
+type Origin struct {
+	SinceUS       int64 // Earlier business belongs to the opening balance.
+	ClockUS       int64 // How far the source's clock is ahead of ours.
+	Orders, Fills Earlier
+	Reads         []Read
+}
+
+// Earlier counts what the opening balance covers and is therefore not compared.
+type Earlier struct {
+	Count  int
+	LastID string
+	LastUS int64
+}
+type Read struct {
+	Query, SHA256      string
+	SentUS, ReceivedUS int64
+	Rows               int
 }
 type Metric struct {
 	Check, Trace string
