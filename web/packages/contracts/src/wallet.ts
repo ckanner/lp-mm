@@ -10,13 +10,14 @@ import {
   countries,
   enUS,
   kycFields,
+  queries,
   walletFormats,
   walletValues,
   zhCN,
 } from "../gen/wallet_spec";
 
 export * from "../gen/wallet_pb";
-export { brand, kycFields, walletValues };
+export { brand, kycFields, queries, walletValues };
 
 type Values = typeof walletValues;
 export type Currency = keyof Values["currencies"];

@@ -91,17 +91,17 @@ func TestWalletSubmit(t *testing.T) {
 			}
 		}
 	}
-	k.far = kyc.Progress{Standing: kyc.Standing{ID: "P1", Type: "BUSINESS", Status: "REJECTED_KYC_VENDOR", Reason: "Send it again.", Version: 2, SubmittedAt: walletNow},
+	k.far = kyc.Progress{Standing: kyc.Standing{ID: "P1", Type: "BUSINESS", Status: "REJECTED_KYC_VENDOR", Reason: "Send it again.", Version: 2, SubmittedAt: walletNow, Again: true},
 		Stages: []kyc.Stage{{Name: "INTERNAL", Status: "APPROVED", DecidedAt: walletNow}, {Name: "PROVISIONING", Status: "WAITING"}}}
 	at := "2026-01-02T03:04:05.678Z"
-	answers("rejected", &wallet.KycProgress{ApplicationId: "P1", Version: 2, ApplicantType: "BUSINESS", Status: "REJECTED_KYC_VENDOR", RejectionReason: new("Send it again."), SubmittedAt: &at,
+	answers("rejected", &wallet.KycProgress{ApplicationId: "P1", Version: 2, ApplicantType: "BUSINESS", Status: "REJECTED_KYC_VENDOR", RejectionReason: new("Send it again."), SubmittedAt: &at, CanResubmit: true,
 		Stages: []*wallet.KycStage{{Stage: "INTERNAL", Status: "APPROVED", DecidedAt: &at}, {Stage: "PROVISIONING", Status: "WAITING"}}})
 	if k.order != (kyc.Request{Key: "S1", ID: "P1", Revision: 4}) {
 		t.Error("another request arrived", k.order)
 	}
 	// Nothing is invented for a customer who has not submitted yet.
-	k.far = kyc.Progress{Standing: kyc.Standing{Status: "UNSUBMITTED"}}
-	answers("unsubmitted", &wallet.KycProgress{Status: "UNSUBMITTED"})
+	k.far = kyc.Progress{Standing: kyc.Standing{Status: "UNSUBMITTED"}, Banking: true}
+	answers("unsubmitted", &wallet.KycProgress{Status: "UNSUBMITTED", BankingOpen: true})
 
 	k.calls = nil
 	c.expect("revision", c.call(submitRoute, &wallet.KycSubmitRequest{Revision: "99999999999999999999"}), 400, "INVALID_REQUEST")

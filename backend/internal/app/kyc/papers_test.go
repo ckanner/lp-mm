@@ -145,7 +145,7 @@ func TestExpects(t *testing.T) {
 		}
 	}
 	s.Files = nil
-	refused(t, "no document store", s.Expects(writer, Upload{Document: Document{Slot: "passport"}, ID: paperNo, MediaType: image}), Unavailable)
+	refused(t, "no document store", s.Expects(writer, Upload{Document: Document{Slot: "passport"}, ID: paperNo, MediaType: image}), Shut)
 }
 
 func TestUpload(t *testing.T) {

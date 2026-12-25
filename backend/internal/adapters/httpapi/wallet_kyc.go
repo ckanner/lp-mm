@@ -97,7 +97,8 @@ func progressed(p kyc.Progress, err error) (proto.Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &wallet.KycProgress{ApplicationId: p.ID, Version: uint32(p.Version), ApplicantType: p.Type, Status: p.Status, SubmittedAt: known(instant(p.SubmittedAt)), RejectionReason: known(p.Reason)}
+	out := &wallet.KycProgress{ApplicationId: p.ID, Version: uint32(p.Version), ApplicantType: p.Type, Status: p.Status, SubmittedAt: known(instant(p.SubmittedAt)), RejectionReason: known(p.Reason),
+		CanResubmit: p.Again, BankingOpen: p.Banking}
 	for _, s := range p.Stages {
 		out.Stages = append(out.Stages, &wallet.KycStage{Stage: s.Name, Status: s.Status, DecidedAt: known(instant(s.DecidedAt))})
 	}

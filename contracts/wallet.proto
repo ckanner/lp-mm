@@ -193,8 +193,17 @@ message KycProgress {
   // Text approved for the customer. Provider diagnostics stay internal.
   optional string rejection_reason = 6;
   optional string submitted_at = 7;
+  // After a refusal: the customer may correct the draft and submit it again. False if
+  // somebody has to release the application first, and in every other state.
+  bool can_resubmit = 8;
+  // Whether this installation can open bank accounts at all. While it cannot, an
+  // application rests at APPROVED_KYC_VENDOR.
+  bool banking_open = 9;
 }
-// The body of the upload is the raw file. It is not part of any JSON message.
+// The body of the upload is the raw file. It is not part of any JSON message, so slot
+// and ownerId are query parameters, each at most once and never empty. ownerId only
+// goes with a document of one owner. UPLOADS_CLOSED: no document is taken here, and a
+// retry does not help. UNAVAILABLE: send the same document again after Retry-After.
 message UploadRequest {
   string attachment_id = 1;
   string slot = 2;
@@ -203,7 +212,8 @@ message UploadRequest {
 message AttachmentLookup {
   string attachment_id = 1;
 }
-// The identity document of an account recovery. Its slot is always recoveryIdentity.
+// The identity document of an account recovery. Its slot, again a query parameter, is
+// always recoveryIdentity.
 message RecoveryUploadRequest {
   string attachment_id = 1;
   string slot = 2;

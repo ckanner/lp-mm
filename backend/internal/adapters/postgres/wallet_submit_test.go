@@ -141,19 +141,20 @@ func TestWalletStanding(t *testing.T) {
 	event := func(to, reason string, after time.Duration) []any {
 		return []any{to, reason, stamp(walletAt.Add(after))}
 	}
-	steps := []sqlStep{row, rowOf("KycReviews", event("PENDING_INTERNAL", "", 0), event("REJECTED_INTERNAL", "Send it again.", time.Hour))}
+	busy, idle := rowOf("KycUnderWay", true), rowOf("KycUnderWay", false)
+	steps := []sqlStep{row, idle, rowOf("KycReviews", event("PENDING_INTERNAL", "", 0), event("REJECTED_INTERNAL", "Send it again.", time.Hour))}
 	walletPath(t, "read", steps, nil, read)
 	_ = walletRun(t, steps, nil, read)
-	want := kyc.Standing{ID: "P1", Type: "INDIVIDUAL", Status: "REJECTED_INTERNAL", Reason: "Send it again.", Version: 2, SubmittedAt: walletAt,
+	want := kyc.Standing{ID: "P1", Type: "INDIVIDUAL", Status: "REJECTED_INTERNAL", Reason: "Send it again.", Version: 2, SubmittedAt: walletAt, Again: true,
 		Reached: map[string]time.Time{"PENDING_INTERNAL": walletAt, "REJECTED_INTERNAL": walletAt.Add(time.Hour)}}
 	if !reflect.DeepEqual(got, want) {
 		t.Error("another standing", got)
 	}
 	// A word on anything but the present refusal is not for this answer, and an
 	// account that was stopped for a while is as old as it was.
-	steps = []sqlStep{rowOf("KycStanding", "P1", int64(2), "INDIVIDUAL", "ACTIVE", stamp(walletAt)),
+	steps = []sqlStep{rowOf("KycStanding", "P1", int64(2), "INDIVIDUAL", "ACTIVE", stamp(walletAt)), busy,
 		rowOf("KycReviews", event("ACTIVE", "", 0), event("SUSPENDED", "Under review.", time.Hour), event("ACTIVE", "Welcome back.", 2*time.Hour))}
-	if err := walletRun(t, steps, nil, read); err != nil || got.Reason != "" || !got.Reached["ACTIVE"].Equal(walletAt) {
+	if err := walletRun(t, steps, nil, read); err != nil || got.Reason != "" || got.Again || !got.Reached["ACTIVE"].Equal(walletAt) {
 		t.Error("another history", got, err)
 	}
 	if err := walletRun(t, []sqlStep{sqlError("KycStanding", pgx.ErrNoRows)}, nil, read); err != nil || !reflect.DeepEqual(got, kyc.Standing{Status: "UNSUBMITTED"}) {

@@ -63,7 +63,8 @@ export const walletValues = {
     "ALLOCATING_ADDRESSES",
     "PROVISIONING_REVIEW",
     "ACTIVE",
-    "SUSPENDED"
+    "SUSPENDED",
+    "CLOSED"
   ],
   "sessionScopes": [
     "FULL",
@@ -175,6 +176,7 @@ export const walletValues = {
     "ATTACHMENT_INVALID": 422,
     "ATTACHMENT_TOO_LARGE": 413,
     "ATTACHMENT_PENDING": 409,
+    "UPLOADS_CLOSED": 422,
     "TARGET_INVALID": 422,
     "AMOUNT_BELOW_MINIMUM": 422,
     "AMOUNT_ABOVE_MAXIMUM": 422,
@@ -1253,6 +1255,9 @@ export const walletFormats = {
     "EmailChange": [
       {"if":{"field":"status","in":["COMPLETED"]},"then":{"all":[{"field":"new_confirmed","in":[true]},{"any":[{"field":"old_required","in":[false]},{"field":"old_confirmed","in":[true]}]}]}}
     ],
+    "KycProgress": [
+      {"if":{"field":"can_resubmit","in":[true]},"then":{"field":"status","in":["REJECTED_INTERNAL","REJECTED_KYC_VENDOR","REJECTED_VA_PROVIDER","CLOSED"]}}
+    ],
     "WithdrawalPreviewRequest": [
       {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
     ],
@@ -1325,6 +1330,7 @@ export const zhCN = {
   "problem.ATTACHMENT_INVALID": "文件无法识别，请上传 JPEG、PNG 或 PDF",
   "problem.ATTACHMENT_TOO_LARGE": "文件超过大小上限",
   "problem.ATTACHMENT_PENDING": "附件仍在安全检测中，请稍后再提交",
+  "problem.UPLOADS_CLOSED": "附件上传尚未开放，请联系客服",
   "problem.TARGET_INVALID": "收款账户或钱包地址不正确",
   "problem.AMOUNT_BELOW_MINIMUM": "金额低于最小限额",
   "problem.AMOUNT_ABOVE_MAXIMUM": "金额超过最大限额",
@@ -1349,6 +1355,7 @@ export const zhCN = {
   "kycStatus.PROVISIONING_REVIEW": "账户开通处理中",
   "kycStatus.ACTIVE": "已开通",
   "kycStatus.SUSPENDED": "已暂停",
+  "kycStatus.CLOSED": "开户已终止",
   "stage.INTERNAL": "平台初审",
   "stage.KYC_VENDOR": "身份核验",
   "stage.VA_PROVIDER": "开户机构审核",
@@ -1778,6 +1785,7 @@ export const enUS = {
   "problem.ATTACHMENT_INVALID": "The file cannot be accepted. Upload a JPEG, PNG or PDF.",
   "problem.ATTACHMENT_TOO_LARGE": "The file exceeds the size limit.",
   "problem.ATTACHMENT_PENDING": "Your documents are still being checked. Please submit again later.",
+  "problem.UPLOADS_CLOSED": "Document upload is not open yet. Please contact support.",
   "problem.TARGET_INVALID": "The receiving account or wallet address is not valid.",
   "problem.AMOUNT_BELOW_MINIMUM": "The amount is below the minimum.",
   "problem.AMOUNT_ABOVE_MAXIMUM": "The amount is above the maximum.",
@@ -1802,6 +1810,7 @@ export const enUS = {
   "kycStatus.PROVISIONING_REVIEW": "Account setup is being completed",
   "kycStatus.ACTIVE": "Active",
   "kycStatus.SUSPENDED": "Suspended",
+  "kycStatus.CLOSED": "Application closed",
   "stage.INTERNAL": "Initial review",
   "stage.KYC_VENDOR": "Identity verification",
   "stage.VA_PROVIDER": "Banking partner review",
@@ -2248,4 +2257,35 @@ export const bodyLimits = {
   "PUT /wallet/v1/kyc/attachments/:attachmentId": 5242880,
   "PUT /wallet/v1/recovery/attachments/:attachmentId": 5242880,
   "POST /wallet/v1/email/verify": 65536
+} as const;
+export const queries = {
+  "GET /wallet/v1/transactions/export": [
+    "type",
+    "status",
+    "currency",
+    "from",
+    "to",
+    "cursor",
+    "limit"
+  ],
+  "GET /wallet/v1/beneficiaries": [
+    "cursor",
+    "limit"
+  ],
+  "GET /wallet/v1/transactions": [
+    "type",
+    "status",
+    "currency",
+    "from",
+    "to",
+    "cursor",
+    "limit"
+  ],
+  "PUT /wallet/v1/kyc/attachments/:attachmentId": [
+    "slot",
+    "ownerId"
+  ],
+  "PUT /wallet/v1/recovery/attachments/:attachmentId": [
+    "slot"
+  ]
 } as const;

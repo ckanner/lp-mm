@@ -191,12 +191,16 @@ func TestReadProgress(t *testing.T) {
 		"PROVISIONING_REVIEW":  "APPROVED@APPROVED_INTERNAL APPROVED@APPROVED_KYC_VENDOR APPROVED@VA_OPENED IN_PROGRESS",
 		"ACTIVE":               "APPROVED@APPROVED_INTERNAL APPROVED@APPROVED_KYC_VENDOR APPROVED@VA_OPENED APPROVED@ACTIVE",
 		"SUSPENDED":            "APPROVED@APPROVED_INTERNAL APPROVED@APPROVED_KYC_VENDOR APPROVED@VA_OPENED APPROVED@ACTIVE",
+		Closed:                 "APPROVED@APPROVED_INTERNAL APPROVED@APPROVED_KYC_VENDOR APPROVED@VA_OPENED REJECTED@CLOSED",
 		Unsubmitted:            "",
 	}
 	if len(values.KycStatuses) != len(want) || len(position) != len(want)-1 {
 		t.Fatal("another set of statuses", values.KycStatuses)
 	}
 	for _, status := range values.KycStatuses {
+		if status == Closed {
+			delete(reached, "ACTIVE") // Such an account is suspended instead.
+		}
 		store.at = Standing{ID: "P1", Status: status, Reason: "a word", Reached: reached}
 		got, err := s.ReadProgress(t.Context(), writer)
 		var said []string
@@ -216,8 +220,27 @@ func TestReadProgress(t *testing.T) {
 			t.Error(status, said, err)
 		}
 	}
+	// An application is closed wherever it was, and the rest of it never comes.
+	delete(reached, "APPROVED_KYC_VENDOR")
+	store.at = Standing{Status: Closed, Reached: reached}
+	got, err := s.ReadProgress(t.Context(), writer)
+	if err != nil || got.Stages[0].Status != "APPROVED" || got.Stages[1].Status != "REJECTED" || !got.Stages[1].DecidedAt.Equal(reached[Closed]) || got.Stages[2].Status != "WAITING" || got.Stages[3].Status != "WAITING" {
+		t.Error("closed early", got.Stages, err)
+	}
+	// What the store found a moment later is about the next status.
+	for status, again := range map[string]bool{"REJECTED_INTERNAL": true, "PENDING_INTERNAL": false, "SUSPENDED": false, Unsubmitted: false} {
+		s.Banking = again
+		store.at = Standing{Status: status, Again: status != Unsubmitted}
+		if got, err = s.ReadProgress(t.Context(), writer); err != nil || got.Again != again || got.Banking != again {
+			t.Error("another future", status, got.Again, got.Banking, err)
+		}
+	}
+	store.at.Again, store.at.Status = false, "REJECTED_INTERNAL"
+	if got, err = s.ReadProgress(t.Context(), writer); err != nil || got.Again {
+		t.Error("released by nobody", err)
+	}
 	store.at.Status = "SOMETHING_ELSE"
-	_, err := s.ReadProgress(t.Context(), writer)
+	_, err = s.ReadProgress(t.Context(), writer)
 	refused(t, "unknown status", err, Unavailable)
 	store.err = errors.New("broken")
 	if _, err = s.ReadProgress(t.Context(), writer); err != store.err || !slices.Equal(slices.Compact(store.asked), []string{"U1"}) {

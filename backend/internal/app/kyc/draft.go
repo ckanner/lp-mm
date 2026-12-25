@@ -101,9 +101,11 @@ type Service struct {
 	Matrix *Matrix
 	// Files is missing where no document store is configured. Then no document is
 	// accepted, and everything else works.
-	Files  docstore.Writer
-	Report func(code string) // Receives codes only.
-	Now    func() time.Time
+	Files docstore.Writer
+	// Banking says that this process has a provider of bank accounts.
+	Banking bool
+	Report  func(code string) // Receives codes only.
+	Now     func() time.Time
 }
 
 // The answer repeats the content beside a list of documents, and is bounded too.

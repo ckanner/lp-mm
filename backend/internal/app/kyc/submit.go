@@ -17,6 +17,9 @@ const (
 	Pending    = "ATTACHMENT_PENDING"
 )
 
+// Closed ends an application that was never opened.
+const Closed = "CLOSED"
+
 // Submitted is the first status of every version. Whatever comes after it is
 // decided elsewhere. Unsubmitted is the answer while there is no version.
 const (
@@ -54,6 +57,7 @@ type Standing struct {
 	Version                  int64
 	SubmittedAt              time.Time
 	Reached                  map[string]time.Time // Since when it had a status first.
+	Again                    bool                 // Nothing is under way, and nobody has to release the next version.
 }
 
 // Stage is one of the steps that the customer sees.
@@ -64,7 +68,8 @@ type Stage struct {
 
 type Progress struct {
 	Standing
-	Stages []Stage
+	Stages  []Stage
+	Banking bool // Whether anybody can get a bank account here.
 }
 
 // stages in their order, with the status that ends each of them.
@@ -82,31 +87,41 @@ var position = map[string]struct {
 	"PENDING_KYC_VENDOR": {1, "IN_PROGRESS"}, "REJECTED_KYC_VENDOR": {1, "REJECTED"}, "APPROVED_KYC_VENDOR": {2, "WAITING"},
 	"PENDING_VA_PROVIDER": {2, "IN_PROGRESS"}, "REJECTED_VA_PROVIDER": {2, "REJECTED"}, "VA_OPENED": {3, "WAITING"},
 	"ALLOCATING_ADDRESSES": {3, "IN_PROGRESS"}, "PROVISIONING_REVIEW": {3, "IN_PROGRESS"}, "ACTIVE": {4, ""}, "SUSPENDED": {4, ""},
+	Closed: {0, "REJECTED"},
 }
 
 // Submit turns the draft into the next version. The same request again gives the
 // first answer, whatever has happened to the version since.
 func (s Service) Submit(ctx context.Context, who Customer, in Request) (Progress, error) {
 	at, err := s.Store.Submit(ctx, who, in, s.version)
-	return shown(at, err)
+	return s.shown(at, err)
 }
 
 // ReadProgress answers with the last version.
 func (s Service) ReadProgress(ctx context.Context, who Customer) (Progress, error) {
 	at, err := s.Store.Standing(ctx, who.UID)
-	return shown(at, err)
+	return s.shown(at, err)
 }
 
-func shown(at Standing, err error) (Progress, error) {
-	out := Progress{Standing: at}
-	if err != nil || at.Status == Unsubmitted {
-		return out, err
+func (s Service) shown(at Standing, err error) (Progress, error) {
+	if err != nil {
+		return Progress{}, err
+	}
+	out := Progress{Standing: at, Banking: s.Banking}
+	if at.Status == Unsubmitted {
+		return out, nil
 	}
 	here, ok := position[at.Status]
 	if !ok {
 		return Progress{}, Refusal{Code: Unavailable}
 	}
+	// Both answers of the store may be of different moments.
+	out.Again = at.Again && here.next == "REJECTED"
 	for i, k := range stages {
+		// It was closed at the first stage that it has not passed.
+		if _, passed := at.Reached[k.passed]; at.Status == Closed && i == here.passed && passed {
+			here.passed++
+		}
 		stage := Stage{Name: k.name, Status: "WAITING"}
 		switch {
 		case i < here.passed:

@@ -116,8 +116,12 @@ func (s *WalletAuth) Standing(ctx context.Context, uid string) (out kyc.Standing
 		if err != nil {
 			return granted, err
 		}
+		busy, err := f.q.KycUnderWay(ctx, db.KycUnderWayParams{EntityID: s.entity, Uid: uid})
+		if err != nil {
+			return granted, err
+		}
 		reviews, err := f.q.KycReviews(ctx, db.KycReviewsParams{EntityID: s.entity, ApplicationID: row.ApplicationID, Version: row.Version})
-		out = kyc.Standing{ID: row.ApplicationID, Type: row.ApplicantType, Status: row.Status, Version: row.Version, SubmittedAt: moment(row.SubmittedAt), Reached: map[string]time.Time{}}
+		out = kyc.Standing{Again: !busy, ID: row.ApplicationID, Type: row.ApplicantType, Status: row.Status, Version: row.Version, SubmittedAt: moment(row.SubmittedAt), Reached: map[string]time.Time{}}
 		for _, r := range reviews {
 			if _, before := out.Reached[r.ToStatus]; !before {
 				out.Reached[r.ToStatus] = moment(r.CreatedAt)
