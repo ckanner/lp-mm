@@ -42,6 +42,11 @@ func try(what string) int {
 		if errno != 0 {
 			err = errno
 		}
+	case "another process":
+		_, _, errno := syscall.RawSyscall(syscall.SYS_TGKILL, uintptr(os.Getppid()), uintptr(os.Getppid()), 0) // Only whether it may.
+		if errno != 0 {
+			err = errno
+		}
 	case "code":
 		_, err = syscall.Mmap(-1, 0, 4096, syscall.PROT_READ|syscall.PROT_EXEC, syscall.MAP_ANON|syscall.MAP_PRIVATE)
 	case "code later":
@@ -57,7 +62,7 @@ func try(what string) int {
 }
 
 func TestConfined(t *testing.T) {
-	for _, what := range []string{"nothing", "network", "file", "program", "process", "code", "code later"} {
+	for _, what := range []string{"nothing", "network", "file", "program", "process", "another process", "code", "code later"} {
 		for _, sealed := range []bool{false, true} {
 			name := what
 			if sealed {
@@ -77,6 +82,7 @@ func TestConfined(t *testing.T) {
 // The program as it is released, with its real limits.
 func TestDrawsConfined(t *testing.T) {
 	small, large := asPNG(t, photo(20, 10, color.White)), asJPEG(t, photo(4000, 3000, color.Gray{Y: 200}))
+	whole := asPNG(t, photo(8192, 5120, color.White)) // Exactly as much memory as a picture may have.
 	for name, x := range map[string]struct {
 		kind    string
 		body    []byte
@@ -87,6 +93,7 @@ func TestDrawsConfined(t *testing.T) {
 		// Go looks at its share of the processors every second.
 		"longer than a second": {pageimage.PDF, pictured(t, 30000), 1131, ""},
 		"small":                {pageimage.PNG, small, 20, ""}, "large": {pageimage.JPEG, large, pageimage.Side, ""},
+		"the largest": {pageimage.PNG, whole, pageimage.Side, ""}, "the largest in scans": {pageimage.JPEG, gradual(3344, 3344), pageimage.Side, ""}, "one more": {pageimage.PNG, claims(whole, 8192, 5121), 0, pageimage.TooLarge},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := exec.Command(os.Args[0], "-code", compiled(), "-type", x.kind) //nolint:gosec // The test program itself.

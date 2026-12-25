@@ -139,6 +139,11 @@ func openReview(console *postgres.Store, who *reviewer, terms ReviewTerms) *kyc.
 		// This one waits for nobody but its own program, and not for long.
 		if err := pages.Check(context.Background()); err != nil {
 			missing = err.Error()
+			// What the program has written about itself is in no log. Whoever has to know
+			// starts it by hand.
+			if why := pageimage.Reason(""); errors.As(err, &why) {
+				missing = "转换程序没有画出检查用的一页：" + string(why)
+			}
 		}
 	}
 	if missing != "" {

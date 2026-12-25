@@ -139,6 +139,7 @@ func TestDocumentsRefused(t *testing.T) {
 		"locked": {pageimage.PDF, locked(), pageimage.Locked}, "empty": {pageimage.PDF, nil, pageimage.Damaged}, "cut off": {pageimage.PDF, whole[:len(whole)/3], pageimage.Damaged},
 		"not a document": {pageimage.PDF, bytes.Repeat([]byte("%PDF<"), 1000), pageimage.Damaged}, "a photo": {pageimage.PDF, asPNG(t, photo(4, 4, color.Black)), pageimage.Damaged},
 		"long page":      {pageimage.PDF, drawn("0 0 14401 600", "", ""), pageimage.TooLarge},
+		"a line":         {pageimage.PDF, drawn("0 0 600 0.5", "", ""), pageimage.Damaged},
 		"too many bytes": {pageimage.PDF, append(slices.Clone(whole), make([]byte, pageimage.MaxBody)...), pageimage.TooLarge},
 		"other type":     {pageimage.JPEG, asPNG(t, photo(4, 4, color.Black)), pageimage.Damaged}, "another type": {pageimage.PNG, asJPEG(t, photo(4, 4, color.Black)), pageimage.Damaged},
 		"half a photo": {pageimage.JPEG, asJPEG(t, photo(640, 480, color.Black))[:700], pageimage.Damaged},
@@ -158,9 +159,9 @@ func TestDocumentsRefused(t *testing.T) {
 	}
 }
 
-// claims is the picture of one pixel that says that it has this size.
-func claims(t *testing.T, w, h uint32) []byte {
-	b := asPNG(t, photo(1, 1, color.Black))
+// claims lets a PNG say that it has this size.
+func claims(b []byte, w, h uint32) []byte {
+	b = bytes.Clone(b)
 	binary.BigEndian.PutUint32(b[16:], w)
 	binary.BigEndian.PutUint32(b[20:], h)
 	binary.BigEndian.PutUint32(b[29:], crc32.ChecksumIEEE(b[12:29]))
@@ -174,11 +175,6 @@ func TestPhotos(t *testing.T) {
 	}
 	if h, pixels := view(t, pageimage.JPEG, asJPEG(t, photo(4000, 3000, color.RGBA{G: 200, A: 255}))); h != (pageimage.Header{Width: 1600, Height: 1200, Pages: 1}) || !near(h, pixels, 50, 50, 0, 200, 0) {
 		t.Error(h, pixels[:3])
-	}
-	for height, want := range map[uint32]pageimage.Reason{6400: pageimage.Damaged, 6401: pageimage.TooLarge} {
-		if h, _ := view(t, pageimage.PNG, claims(t, 8192, height)); h.Refused != want {
-			t.Error(height, h)
-		}
 	}
 }
 
@@ -222,6 +218,21 @@ func TestMemoryRunsOut(t *testing.T) {
 		t.Error("half a page", err)
 	}
 	e.Free()
+}
+
+// A document that names a file gets nothing, because there are none.
+func TestNoFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "page.pdf")
+	if err := os.WriteFile(path, written(1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := open(compiled())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc, err := e.FPDF_LoadDocument(&requests.FPDF_LoadDocument{Path: &path}); err == nil {
+		t.Error("reads files", doc.Document)
+	}
 }
 
 // broken is the library that fails at this step.
@@ -360,6 +371,9 @@ func TestCannotWork(t *testing.T) {
 	}
 }
 
+// own is the number of the process in these tests.
+const own = 4711
+
 // decide runs the filter as the kernel does.
 func decide(t *testing.T, architecture, number uint32, args ...uint32) uint32 {
 	t.Helper()
@@ -368,7 +382,7 @@ func decide(t *testing.T, architecture, number uint32, args ...uint32) uint32 {
 		data[16+8*uint32(i)] = a //nolint:gosec // A few.
 	}
 	var a uint32
-	list := filter()
+	list := filter(own)
 	for at := 0; at < len(list); at++ {
 		switch i := list[at]; i.code {
 		case 0x20:
@@ -401,6 +415,7 @@ func TestFilter(t *testing.T) {
 		"fork": {here, 57, nil, kill}, "clone3": {here, 435, nil, kill}, "ptrace": {here, 101, nil, kill}, "signal": {here, 62, nil, kill}, "io_uring": {here, 425, nil, kill}, "ioctl": {here, 16, nil, kill},
 		"memory": {here, 9, []uint32{0, 0, 3}, ok}, "code": {here, 9, []uint32{0, 0, 5}, kill}, "protect": {here, 10, []uint32{0, 0, 1}, ok}, "into code": {here, 10, []uint32{0, 0, 7}, kill},
 		"thread": {here, 56, []uint32{0x50f00}, ok}, "process": {here, 56, []uint32{17}, kill}, "name": {here, 157, []uint32{0x53564d41}, 0x00050016},
+		"its thread": {here, 234, []uint32{own, 9, 23}, ok}, "another process": {here, 234, []uint32{own + 1, 9, 23}, kill}, "all of them": {here, 234, []uint32{1<<32 - 1, 9, 9}, kill}, "tkill": {here, 200, []uint32{own, 9}, kill},
 		"32 bits": {0x40000003, 0, nil, kill}, "x32": {here, 0x40000000, nil, kill},
 	} {
 		if got := decide(t, x.architecture, x.number, x.args...); got != x.want {

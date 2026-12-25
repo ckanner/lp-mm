@@ -2,7 +2,9 @@ package pageimage
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +35,13 @@ func TestDraw(t *testing.T) {
 	if err = refused("say {\"Refused\":\"TOO_MANY_PAGES\"}\n"); !errors.As(err, &why) || why != "TOO_MANY_PAGES" || why.Error() != "no picture of this page: TOO_MANY_PAGES" {
 		t.Error(err)
 	}
-	if err = refused("other"); !errors.Is(err, preview.ErrFailed) || !errors.Is(err, Stopped) {
+	// What the program has written stays here.
+	if err = refused("other"); !errors.Is(err, preview.ErrFailed) || !errors.Is(err, Stopped) || strings.Contains(err.Error(), "no idea") {
+		t.Error(err)
+	}
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	if _, err = c.Draw(gone, in); err != preview.ErrFailed {
 		t.Error(err)
 	}
 	c.busy <- struct{}{}

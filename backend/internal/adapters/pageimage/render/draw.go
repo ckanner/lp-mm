@@ -25,12 +25,13 @@ import (
 
 const (
 	maxPixels = 50 << 20  // Of a photo. The largest telephones make 48 million.
+	minPoints = 1         // Of the shorter side of a page.
 	maxPoints = 14400     // Of the side of a page, as Acrobat has it.
 	linear    = 128 << 20 // Bytes of the memory in which a PDF is drawn.
 )
 
-// picture decodes a photo. What else is in the file, such as the place where it
-// was taken, stays behind.
+// picture decodes a photo, unless that takes more memory than there is. What else is
+// in the file, such as the place where it was taken, stays behind.
 func picture(body []byte, j job) (image.Image, int, error) {
 	size, decode := png.DecodeConfig, png.Decode
 	if j.kind == pageimage.JPEG {
@@ -40,7 +41,9 @@ func picture(body []byte, j job) (image.Image, int, error) {
 	switch {
 	case err != nil:
 		return nil, 0, err
-	case c.Width*c.Height > maxPixels:
+	case min(c.Width, c.Height) < 1:
+		return nil, 0, pageimage.Damaged
+	case c.Width*c.Height > maxPixels, needs(j.kind, body, c.Width, c.Height) > decoded:
 		return nil, 0, pageimage.TooLarge
 	case j.page > 1:
 		return nil, 0, pageimage.NoPage
@@ -121,6 +124,8 @@ func (e *engine) sheet(body []byte, j job) (image.Image, int, error) {
 	switch {
 	case err != nil:
 		return nil, 0, err
+	case !(min(size.Width, size.Height) >= minPoints): // Also if it is no number.
+		return nil, 0, pageimage.Damaged
 	case max(size.Width, size.Height) > maxPoints:
 		return nil, 0, pageimage.TooLarge
 	}

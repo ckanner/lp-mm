@@ -61,8 +61,9 @@ type Page struct {
 	Plain bool
 }
 
-// failure keeps what the process said about itself. It never comes from the
-// document, but it is only meant for the check at the start.
+// failure keeps what the process said about itself, for the check at the start,
+// which draws a page of its own. Nothing of a document may reach a log or an answer,
+// so Draw hands on the Reason alone.
 type failure struct {
 	Reason
 	detail string
@@ -161,7 +162,9 @@ trailer << /Root 1 0 R >>
 `
 
 // Check says why no page can be shown here: files that are not those of the
-// release, another processor, or a system that does not confine the process.
+// release, another processor, or a system that does not confine the process. The
+// program must not have added code of its own, which it would do for another
+// processor.
 func (c *Converter) Check(ctx context.Context) error {
 	if err := c.complete(); err != nil {
 		return err
@@ -174,7 +177,7 @@ func (c *Converter) Check(ctx context.Context) error {
 	if left.R > 10 || right.R < 245 {
 		return errors.New("the page of the check looks wrong")
 	}
-	return nil
+	return c.complete()
 }
 
 // complete compares the directory with its list, which names every file.

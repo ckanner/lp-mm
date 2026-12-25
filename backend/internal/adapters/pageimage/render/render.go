@@ -102,6 +102,9 @@ func (k kernel) convert(code string, j job, in io.Reader, out io.Writer) error {
 	}
 	var pixels []byte
 	pixels, h.Width, h.Height = shrink(img)
+	if j.kind == pageimage.JPEG {
+		pixels, h.Width, h.Height = upright(pixels, h.Width, h.Height, held(body))
+	}
 	if err := json.NewEncoder(out).Encode(h); err != nil {
 		return err
 	}

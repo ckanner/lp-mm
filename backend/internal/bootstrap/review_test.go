@@ -255,7 +255,7 @@ func TestReviewKeysReachTheConsole(t *testing.T) {
 func drawer(t *testing.T, page string) string {
 	t.Helper()
 	dir := t.TempDir()
-	script := "#!/bin/sh\n/bin/cat > /dev/null\nif [ \"$8\" != 20 ]; then exit 1; fi\n/bin/cat \"$2/page\"\n"
+	script := "#!/bin/sh\n/bin/cat > /dev/null\nif [ \"$8\" != 20 ]; then echo words of its own >&2; exit 1; fi\n/bin/cat \"$2/page\"\n"
 	checkLocal(t, errors.Join(os.Mkdir(filepath.Join(dir, "code"), 0o700), os.WriteFile(filepath.Join(dir, "code", "page"), []byte(page), 0o600), os.WriteFile(filepath.Join(dir, "lpmm-page"), []byte(script), 0o700)))
 	list := fmt.Sprintf("%x  code/page\n%x  lpmm-page\n", sha256.Sum256([]byte(page)), sha256.Sum256([]byte(script)))
 	checkLocal(t, os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(list), 0o600))
@@ -303,6 +303,7 @@ func TestPreviewOfDocuments(t *testing.T) {
 		"no store":          {keys, ReviewTerms{PreviewDir: drawer(t, halved)}, "未配置附件存储"},
 		"no program":        {whole, ReviewTerms{}, "未指定转换程序目录"},
 		"another program":   {whole, ReviewTerms{PreviewDir: altered}, "the files are not those of the release"},
+		"no page":           {whole, ReviewTerms{PreviewDir: drawer(t, halved), PreviewPages: 5}, "检查用的一页：STOPPED"},
 		"another page":      {whole, ReviewTerms{PreviewDir: drawer(t, strings.ReplaceAll(halved, "\xff", "\x00"))}, "looks wrong"},
 		"no keys, and said": {nil, ReviewTerms{PreviewDir: drawer(t, halved)}, "开户复核密钥"},
 	} {
@@ -310,7 +311,7 @@ func TestPreviewOfDocuments(t *testing.T) {
 		console := postgres.New(nil)
 		viewer := openReview(console, c.who, c.terms)
 		reviews := reflect.ValueOf(console).Elem().FieldByName("reviews")
-		if reviews.FieldByName("Preview").Bool() != (c.says == "") || !strings.Contains(out.String(), c.says) || (c.says == "") != (out.Len() == 0) || strings.Count(out.String(), "\n") > 1 {
+		if reviews.FieldByName("Preview").Bool() != (c.says == "") || !strings.Contains(out.String(), c.says) || (c.says == "") != (out.Len() == 0) || strings.Count(out.String(), "\n") > 1 || strings.Contains(out.String(), "words of its own") {
 			t.Error(name, out)
 		}
 		if want := c.terms.views(); reviews.FieldByName("Views").FieldByName("Hour").Int() != want.Hour || reviews.FieldByName("Views").FieldByName("Day").Int() != want.Day {

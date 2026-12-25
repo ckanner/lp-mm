@@ -17,8 +17,10 @@ func (c *Converter) Draw(ctx context.Context, in preview.Sheet) (preview.Picture
 		return preview.Picture{}, preview.ErrBusy
 	case errors.As(err, &why) && why != TimedOut && why != Stopped:
 		return preview.Picture{}, preview.Refused(why)
+	case errors.As(err, &why):
+		return preview.Picture{}, fmt.Errorf("%w: %w", preview.ErrFailed, why)
 	case err != nil:
-		return preview.Picture{}, fmt.Errorf("%w: %w", preview.ErrFailed, err)
+		return preview.Picture{}, preview.ErrFailed
 	}
 	return preview.Picture{PNG: Mark(page.Image, in.Staff, in.At, in.Operation), Pages: page.Pages, Plain: page.Plain}, nil
 }

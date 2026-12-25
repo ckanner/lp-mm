@@ -3,6 +3,7 @@ package render
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"syscall"
 	"unsafe"
@@ -10,7 +11,7 @@ import (
 
 // The numbers are those of Linux on amd64. Nothing is drawn anywhere else.
 const (
-	sysMmap, sysMprotect, sysClone, sysPrctl, sysSeccomp = 9, 10, 56, 157, 317
+	sysMmap, sysMprotect, sysClone, sysPrctl, sysTgkill, sysSeccomp = 9, 10, 56, 157, 234, 317
 
 	noNewPrivileges = 38         // prctl
 	setFilter       = 1          // seccomp, for every thread with syncThreads
@@ -28,7 +29,7 @@ var calls = []uint32{
 	0, 1, 3, 11, 13, 14, 15, // read, write, close, munmap, rt_sigaction, rt_sigprocmask, rt_sigreturn
 	24, 28, 35, 39, 60, 131, // sched_yield, madvise, nanosleep, getpid, exit, sigaltstack
 	186, 202, 219, 228, 231, // gettid, futex, restart_syscall, clock_gettime, exit_group
-	233, 234, 281, 318, // epoll_ctl, tgkill, epoll_pwait, getrandom
+	233, 281, 318, // epoll_ctl, epoll_pwait, getrandom
 }
 
 // instruction is struct sock_filter, and program struct sock_fprog.
@@ -44,8 +45,9 @@ type program struct {
 }
 
 // filter ends the process at the first call that is not on the list. Memory never
-// becomes executable, and only threads are made.
-func filter() []instruction {
+// becomes executable, only threads are made, and only those of this process get a
+// signal, which Go sends to one that has run for long.
+func filter(own uint32) []instruction {
 	const load, equal, bits, answer = 0x20, 0x15, 0x45, 0x06
 	const number, architecture, first, third = 0, 4, 16, 32 // Where the call and its arguments are.
 	p := []instruction{{load, 0, 0, architecture}, {equal, 1, 0, machine}, {answer, 0, 0, killProcess}, {load, 0, 0, number}}
@@ -55,7 +57,8 @@ func filter() []instruction {
 	for _, c := range []uint32{sysMmap, sysMprotect} {
 		p = append(p, instruction{equal, 0, 4, c}, instruction{load, 0, 0, third}, instruction{bits, 0, 1, executable}, instruction{answer, 0, 0, killProcess}, instruction{answer, 0, 0, allow})
 	}
-	return append(p, instruction{equal, 0, 4, sysClone}, instruction{load, 0, 0, first}, instruction{bits, 1, 0, threads}, instruction{answer, 0, 0, killProcess}, instruction{answer, 0, 0, allow},
+	return append(p, instruction{equal, 0, 4, sysTgkill}, instruction{load, 0, 0, first}, instruction{equal, 1, 0, own}, instruction{answer, 0, 0, killProcess}, instruction{answer, 0, 0, allow},
+		instruction{equal, 0, 4, sysClone}, instruction{load, 0, 0, first}, instruction{bits, 1, 0, threads}, instruction{answer, 0, 0, killProcess}, instruction{answer, 0, 0, allow},
 		// Go gives its memory a name, and carries on when it may not.
 		instruction{equal, 0, 1, sysPrctl}, instruction{answer, 0, 0, answerInvalid}, instruction{answer, 0, 0, killProcess})
 }
@@ -78,8 +81,8 @@ func (k kernel) bound() error {
 
 // seal takes everything else from the process, for good.
 func (k kernel) seal() error {
-	runtime.LockOSThread() // Both calls are about the thread that makes them.
-	list := filter()
+	runtime.LockOSThread()              // Both calls are about the thread that makes them.
+	list := filter(uint32(os.Getpid())) //nolint:gosec // The kernel counts them up to 2^22.
 	p := &program{uint16(len(list)), &list[0]}
 	var pin runtime.Pinner
 	defer pin.Unpin()

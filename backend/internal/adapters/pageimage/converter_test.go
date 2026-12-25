@@ -49,7 +49,11 @@ func actor(in io.Reader) int {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGSYS)
 		time.Sleep(time.Minute)
 	case "%PDF-1.4\n1": // The page of the check.
-		look, _ := os.ReadFile(filepath.Join(filepath.Dir(os.Args[0]), "code", "page"))
+		code := filepath.Join(filepath.Dir(os.Args[0]), "code")
+		if _, err := os.Stat(filepath.Join(code, "compiles")); err == nil {
+			_ = os.WriteFile(filepath.Join(code, "more"), nil, 0o600)
+		}
+		look, _ := os.ReadFile(filepath.Join(code, "page"))
 		_, _ = os.Stdout.Write(look)
 	default:
 		fmt.Fprintln(os.Stderr, "lpmm-page: no idea")
@@ -58,16 +62,22 @@ func actor(in io.Reader) int {
 	return 0
 }
 
-// stage is a directory as a release has it, with the actor in it.
-func stage(t *testing.T, look string) *Converter {
+// stage is a directory as a release has it, with the actor in it. More are empty
+// files of the release.
+func stage(t *testing.T, look string, more ...string) *Converter {
 	t.Helper()
 	dir := t.TempDir()
 	self, err := os.Executable()
 	if err = errors.Join(err, os.Symlink(self, filepath.Join(dir, program)), os.Mkdir(filepath.Join(dir, "code"), 0o700), os.WriteFile(filepath.Join(dir, "code", "page"), []byte(look), 0o600)); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range more {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var list strings.Builder
-	for _, name := range []string{"code/page", program} {
+	for _, name := range append(more, "code/page", program) {
 		body, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
@@ -193,6 +203,10 @@ func TestCheck(t *testing.T) {
 	}
 	if err := stage(t, "{\"Refused\":\"DAMAGED\"}\n").Check(t.Context()); err != Damaged {
 		t.Error(err)
+	}
+	// The page looks right, but the program had to make its own code for it.
+	if err := stage(t, good, "code/compiles").Check(t.Context()); err == nil || !strings.Contains(err.Error(), "not those of the release") {
+		t.Error("compiled on site", err)
 	}
 	for name, change := range map[string]func(dir string) error{
 		"no list": func(dir string) error { return os.Remove(filepath.Join(dir, listed)) },
