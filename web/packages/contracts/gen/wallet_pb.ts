@@ -1624,8 +1624,10 @@ export const WithdrawalPreviewSchema: GenMessage<WithdrawalPreview> = /*@__PURE_
  * again brings the first order. Replay is judged before any secret, under the same lock.
  * Once there is an order under the number, only these answers are possible: that order,
  * CONFLICT, RESULT_UNKNOWN, or RATE_LIMITED after too many conflicts, also for the same
- * content. So after a submission whose outcome is unknown, no refusal under the same number
- * says that there is no withdrawal: look it up first, and only then report the refusal.
+ * content. Those may have come from another tab, which shares the number. So RATE_LIMITED
+ * never says that there is no withdrawal, even to a page whose every answer was clear, and
+ * after a submission whose outcome is unknown no refusal under the same number does: look
+ * it up first, and only then report the refusal.
  * OUTSTANDING_DUE, here and for a preview: the account owes something that is still being
  * checked. A retry does not help, support does. SECURITY_COOLDOWN also refuses to add a
  * payout method.

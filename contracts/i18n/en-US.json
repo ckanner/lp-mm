@@ -618,6 +618,7 @@
   "withdraw.new": "Use a new recipient",
   "withdraw.other": "Choose another recipient",
   "withdraw.available": "Available balance",
+  "withdraw.availableHint": "Whether you can withdraw, and how much, is decided when you submit.",
   "withdraw.fill": "Withdrawal details",
   "withdraw.confirm": "Check and confirm",
   "withdraw.order": "Withdrawal status",
@@ -647,6 +648,7 @@
   "withdraw.unclear": "The result of an earlier submission is still not confirmed. It may be processing. If you submit again, the same reference is used, so there will be one withdrawal at most.",
   "withdraw.stuck": "There is already a withdrawal for this submission, but we cannot find it right now. Look it up again in a moment. If that does not help, contact {supportEmail}.",
   "withdraw.notFound": "We cannot find your last submission right now. It may still be processing. If you continue, the same reference is used, so there will be one withdrawal at most. If it stays missing, contact {supportEmail}.",
+  "withdraw.lookupOver": "This page has stopped looking by itself. Choose “Look it up again” for the latest result.",
   "withdraw.resume": "Continue to withdraw",
   "withdraw.storage": "This browser does not let this site keep the withdrawal reference, so a withdrawal could not be found again after a refresh. Allow this site to store data, or use another browser.",
   "withdraw.existsHint": "The saved recipient has a different account holder or bank name. Choose “Change” and do not save this one, or delete the saved one first.",
@@ -658,6 +660,7 @@
   "withdraw.goOn": "Continue with the new one",
   "withdraw.discard": "Discard what I entered",
   "withdraw.earlier": "The withdrawal above already exists and may be the one you have just submitted. Check its amount and recipient. Continue only if you really need another withdrawal.",
+  "withdraw.unlike": "The withdrawal above was accepted, but it differs from what you confirmed. Please do not submit it again. Check it and contact {supportEmail}.",
   "withdraw.number": "Withdrawal number",
   "withdraw.target": "Account or address",
   "withdraw.createdAt": "Submitted",
@@ -674,5 +677,6 @@
   "withdraw.support": "Contact support: {supportEmail}",
   "notice.withdrawalSent": "Your withdrawal has been submitted.",
   "notice.withdrawalFound": "We found your withdrawal. It was submitted only once.",
+  "notice.withdrawalUnlike": "The accepted withdrawal differs from what you confirmed. Please check it first.",
   "notice.withdrawalEarlier": "We found an existing withdrawal. Please check it first."
 }

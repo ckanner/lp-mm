@@ -1952,6 +1952,7 @@ export const zhCN = {
   "withdraw.new": "使用新的收款方式",
   "withdraw.other": "更换收款方式",
   "withdraw.available": "可用余额",
+  "withdraw.availableHint": "能否提现及额度以提交时核定为准",
   "withdraw.fill": "填写提现信息",
   "withdraw.confirm": "核对并确认",
   "withdraw.order": "提现进度",
@@ -1981,6 +1982,7 @@ export const zhCN = {
   "withdraw.unclear": "此前一次提交的结果仍未确认，可能还在处理。再次提交会沿用同一编号，最多产生一笔提现。",
   "withdraw.stuck": "这次提交已有对应的提现单，但暂时查不到。请稍后再查一次，仍查不到时请联系 {supportEmail}。",
   "withdraw.notFound": "暂时查不到上一次提交的提现，它可能仍在处理。继续提现会沿用同一编号，最多产生一笔。持续查不到时，请联系 {supportEmail}。",
+  "withdraw.lookupOver": "本页已停止自动查询，请点“再查一次”查看最新结果。",
   "withdraw.resume": "继续提现",
   "withdraw.storage": "此浏览器不允许本网站保存提现编号，刷新后将无法查回原提现单，因此不能在这里提现。请允许本网站保存数据，或更换浏览器。",
   "withdraw.existsHint": "已保存的收款方式中，户名或银行名与本次填写的不同。请点“修改”改为不保存，或先删除已保存的那一个。",
@@ -1992,6 +1994,7 @@ export const zhCN = {
   "withdraw.goOn": "继续本次提现",
   "withdraw.discard": "放弃本次填写",
   "withdraw.earlier": "上面是已有的一笔提现，可能就是您刚才提交的那一笔。请先核对金额与收款方，确实需要再提一笔时，才继续本次提现。",
+  "withdraw.unlike": "上面这笔提现已受理，但与您确认的内容不同。请勿再次提交，核对后请联系 {supportEmail}。",
   "withdraw.number": "提现单号",
   "withdraw.target": "收款账户或地址",
   "withdraw.createdAt": "提交时间",
@@ -2008,6 +2011,7 @@ export const zhCN = {
   "withdraw.support": "联系客服：{supportEmail}",
   "notice.withdrawalSent": "提现已提交",
   "notice.withdrawalFound": "已查到这笔提现，没有重复提交。",
+  "notice.withdrawalUnlike": "已受理的提现与您确认的内容不同，请先核对。",
   "notice.withdrawalEarlier": "查到一笔已有的提现，请先核对。"
 } as const;
 export const enUS = {
@@ -2630,6 +2634,7 @@ export const enUS = {
   "withdraw.new": "Use a new recipient",
   "withdraw.other": "Choose another recipient",
   "withdraw.available": "Available balance",
+  "withdraw.availableHint": "Whether you can withdraw, and how much, is decided when you submit.",
   "withdraw.fill": "Withdrawal details",
   "withdraw.confirm": "Check and confirm",
   "withdraw.order": "Withdrawal status",
@@ -2659,6 +2664,7 @@ export const enUS = {
   "withdraw.unclear": "The result of an earlier submission is still not confirmed. It may be processing. If you submit again, the same reference is used, so there will be one withdrawal at most.",
   "withdraw.stuck": "There is already a withdrawal for this submission, but we cannot find it right now. Look it up again in a moment. If that does not help, contact {supportEmail}.",
   "withdraw.notFound": "We cannot find your last submission right now. It may still be processing. If you continue, the same reference is used, so there will be one withdrawal at most. If it stays missing, contact {supportEmail}.",
+  "withdraw.lookupOver": "This page has stopped looking by itself. Choose “Look it up again” for the latest result.",
   "withdraw.resume": "Continue to withdraw",
   "withdraw.storage": "This browser does not let this site keep the withdrawal reference, so a withdrawal could not be found again after a refresh. Allow this site to store data, or use another browser.",
   "withdraw.existsHint": "The saved recipient has a different account holder or bank name. Choose “Change” and do not save this one, or delete the saved one first.",
@@ -2670,6 +2676,7 @@ export const enUS = {
   "withdraw.goOn": "Continue with the new one",
   "withdraw.discard": "Discard what I entered",
   "withdraw.earlier": "The withdrawal above already exists and may be the one you have just submitted. Check its amount and recipient. Continue only if you really need another withdrawal.",
+  "withdraw.unlike": "The withdrawal above was accepted, but it differs from what you confirmed. Please do not submit it again. Check it and contact {supportEmail}.",
   "withdraw.number": "Withdrawal number",
   "withdraw.target": "Account or address",
   "withdraw.createdAt": "Submitted",
@@ -2686,6 +2693,7 @@ export const enUS = {
   "withdraw.support": "Contact support: {supportEmail}",
   "notice.withdrawalSent": "Your withdrawal has been submitted.",
   "notice.withdrawalFound": "We found your withdrawal. It was submitted only once.",
+  "notice.withdrawalUnlike": "The accepted withdrawal differs from what you confirmed. Please check it first.",
   "notice.withdrawalEarlier": "We found an existing withdrawal. Please check it first."
 } as const;
 export const bodyLimits = {
