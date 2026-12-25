@@ -294,6 +294,8 @@ class DemoSafety(unittest.TestCase):
                 demo.signal_check(samples)
         with self.assertRaises(demo.LocalError):
             demo.signal_check({"items": samples["items"][:12]})
+        with self.assertRaises(demo.LocalError):
+            demo.signal_check({"items": samples["items"] + samples["items"][-1:]})
         for i, value in [(2, "15000"), (3, "90000"), (3, "-1")]:
             data = samples["items"][i]["diagnostics"][1]
             with patch.dict(data, {"value": value}), self.assertRaises(demo.LocalError):

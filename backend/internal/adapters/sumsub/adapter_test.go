@@ -659,6 +659,7 @@ func TestDecisions(t *testing.T) {
 			t.Error(name, err)
 		}
 	}
+	o.replies[lookup] = reply{404, `{"code":404}`, nil}
 	if _, err = a.FindReview(t.Context(), asked("")); !errors.Is(err, kyc.ErrHidden) {
 		t.Error("a 404 is no plain no", err)
 	}
