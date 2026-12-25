@@ -1,4 +1,10 @@
-import { type Currency, compareAmounts, type Rail, walletValues } from "@lpmm/contracts/wallet";
+import {
+  type Currency,
+  compareAmounts,
+  keccak,
+  type Rail,
+  walletValues,
+} from "@lpmm/contracts/wallet";
 import { type Gateway, type Input, type Output, refusalOf, type Session } from "./api";
 import { endsWith, numberOf, type Wanted } from "./recipient";
 
@@ -18,8 +24,8 @@ export type Plan = Readonly<{
 export type Offer = Readonly<{ plan: Plan; terms: Terms }>;
 /**
  * "found": the answer was lost or a refusal, and the order is certainly this one.
- * "earlier": it may be that of a request before, so what is on this page may not have
- * been accepted.
+ * "earlier": it may be that of a request before, or is not about what was asked, so what
+ * is on this page may not have been accepted.
  */
 export type Sent = "sent" | "found" | "earlier";
 export type Withdrawing = Readonly<{
@@ -39,6 +45,12 @@ export type Withdrawing = Readonly<{
 export const currencyOf = (rail: string): Currency => walletValues.rails[rail as Rail];
 const same = (left: string, right: string, rail: Rail) =>
   compareAmounts(left, right, currencyOf(rail)) === 0;
+
+/** Where the number of a customer is kept. Who that is cannot be read there. */
+export function placeOf(uid: string): string {
+  const digest = keccak(uid).slice(0, 2);
+  return `lpmm:withdrawal:wallet:${digest.map((part) => part.toString(16).padStart(16, "0")).join("")}`;
+}
 
 /** Everything but the number, the secrets and the token, like the digest of the server. */
 function contentOf({ plan: { amount, bearer, email, to }, terms: { feeRevision } }: Offer) {
@@ -94,11 +106,15 @@ export type Withdrawal = Readonly<{
   next: (order: Order) => void;
   /**
    * Reads the order again for as long as it is under way or not there yet, ever more rarely.
-   * Tells what went wrong each time, or that nothing did. Asked by the customer, it reads
-   * at once.
+   * An order that is not there yet, or that the customer has asked for, is read at once.
+   * Without the customer it ends after ten minutes in all, so that it does not keep a
+   * session alive that nobody uses. A page in the background is covered, and follows nothing.
    */
-  follow: (session: Session, tell: (error?: unknown) => void, now: boolean) => () => void;
+  follow: (session: Session, tell: (news: News) => void, asked: boolean) => () => void;
 }>;
+/** What went wrong, if anything, and whether the order is open but not read again. */
+export type News = Readonly<{ error?: unknown; over: boolean }>;
+const patience = 600000;
 
 /**
  * One intent has one number. It is on disk before the request leaves, and nothing else
@@ -114,12 +130,15 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
   // a clear answer. After a reload that is not known any more, and then an order that is
   // found is never taken for the last request.
   let entry: Readonly<{ id: string; mine: boolean; tried: Offer[] }> | undefined;
+  // How much longer the page may ask by itself. Only something that the customer does
+  // brings a new one.
+  let budget = { left: patience };
   const listeners = new Set<() => void>();
   function publish(next: Withdrawing) {
     state = { ...state, ...next };
     for (const listener of listeners) listener();
   }
-  const keyOf = () => `lpmm:withdrawal:wallet:${customer}`;
+  const keyOf = () => placeOf(`${customer}`);
   function kept(): string | undefined {
     try {
       const id = localStorage.getItem(keyOf()) ?? "";
@@ -138,6 +157,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
   }
   function clear() {
     life = {};
+    budget = { left: patience };
     state = {};
     publish({ before: customer && kept() });
   }
@@ -216,6 +236,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
     },
     async submit({ mailToken, ...secrets }, session) {
       const turn = life;
+      budget = { left: patience };
       const offer = state.offer as Offer;
       const held = kept();
       if (entry && held && held !== entry.id) {
@@ -237,22 +258,25 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
       let outcome: Sent = "sent";
       try {
         order = checked(await gateway.call("submitWithdrawal", request, session), id);
+        // The customer agreed to other terms than these.
+        if (!isOf(order, offer)) outcome = "earlier";
       } catch (error) {
         const code = refusalOf(error)?.code;
         if (!code) tried.push(offer);
         const conflict = code === "CONFLICT";
         // A refusal is only about this request. One before it, whose answer was lost or is
         // not known any more, may have its order all the same.
-        if (conflict || tried.length || !mine)
-          order = await lookup(id, session).catch(() => undefined);
+        const open = conflict || tried.length > 0 || !mine;
+        if (open) order = await lookup(id, session).catch(() => undefined);
         // The customer has to see the new fee, and to agree to it with new secrets.
         const renewed =
           code === "FEE_CHANGED" && !order
             ? await ask(offer.plan, session).catch(() => undefined)
             : offer;
-        if (turn !== life) throw error;
+        // Nobody is there to see the order. All that can be said is that it is not over.
+        if (turn !== life) throw open ? missing() : error;
         if (!order) {
-          const doubt = conflict ? "stuck" : tried.length || !mine ? "unclear" : undefined;
+          const doubt = conflict ? "stuck" : open ? "unclear" : undefined;
           publish({ offer: renewed, doubt });
           throw conflict ? missing() : error;
         }
@@ -280,9 +304,13 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
       entry = undefined;
       publish({ order: undefined, before: kept() });
     },
-    follow(session, tell, now) {
+    follow(session, tell, asked) {
       let live = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let delay = 5000;
+      if (asked) budget = { left: patience };
+      const mine = budget;
+      const end = performance.now() + mine.left;
       async function read() {
         const { before, order } = state;
         if (!order) return lookup(`${before}`, session);
@@ -291,27 +319,30 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
         if (next.withdrawalId !== withdrawalId) throw new TypeError("unexpected order");
         return next;
       }
-      async function look(delay: number) {
-        let failure: unknown;
+      async function look() {
+        let error: unknown;
         try {
           const order = await read();
           if (live) publish({ order, before: undefined });
-        } catch (error) {
-          failure = error;
+        } catch (failure) {
+          error = failure;
         }
-        if (!live) return;
-        tell(failure);
-        later(delay);
+        if (live) later(error);
       }
-      function later(delay: number) {
-        if (state.before || state.order?.displayStatus === "PROCESSING")
-          timer = setTimeout(look, delay, Math.min(delay * 2, 60000));
+      function later(error?: unknown) {
+        const open = state.before !== undefined || state.order?.displayStatus === "PROCESSING";
+        const over = open && performance.now() + delay > end;
+        tell({ error, over });
+        if (!open || over) return;
+        timer = setTimeout(look, delay);
+        delay = Math.min(delay * 2, 60000);
       }
-      if (now) look(5000);
-      else later(5000);
+      if (asked || state.before) look();
+      else later();
       return () => {
         live = false;
         clearTimeout(timer);
+        mine.left = end - performance.now();
       };
     },
   };

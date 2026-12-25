@@ -1,8 +1,14 @@
-import { amountUnits, type MessageKey, type Rail, walletValues } from "@lpmm/contracts/wallet";
+import {
+  amountUnits,
+  type Currency,
+  type MessageKey,
+  type Rail,
+  walletValues,
+} from "@lpmm/contracts/wallet";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { isEmail, refusalOf } from "./api";
-import { Act, Form, Press, useHeading, type Visit } from "./Form";
-import { Fact } from "./Funds";
+import { isEmail, type Output, refusalOf } from "./api";
+import { Form, Press, Problem, useHeading, type Visit } from "./Form";
+import { Fact, only } from "./Funds";
 import { code, type Field, fundProof } from "./fields";
 import { formatMoney, formatTime } from "./format";
 import { Mail } from "./Mail";
@@ -12,6 +18,7 @@ import type { Own } from "./Settings";
 import { useText } from "./text";
 import {
   currencyOf,
+  type News,
   type Offer,
   type Order,
   type Saved,
@@ -84,23 +91,68 @@ function Target({ saved }: { saved: Saved }) {
   );
 }
 
-/** What a request before may have come to, for as long as nobody knows. */
-function Doubt({ visit, session, doubt }: Own & Pick<Withdrawing, "doubt">) {
+/**
+ * What a request before may have come to, for as long as nobody knows. It keeps its own
+ * news, so that whatever else the server refuses stays on the page beside it.
+ */
+function Doubt({ visit, session, doubt }: Own & { doubt: "unclear" | "stuck" }) {
+  const { desk, busy } = visit;
   const { t } = useText();
-  if (!doubt) return null;
+  const [news, tell] = useState<MessageKey>();
+  const looking = news === "form.loading";
+  async function look() {
+    if (busy || looking) return;
+    tell("form.loading");
+    try {
+      await desk.withdrawal.find(session);
+    } catch (error) {
+      tell("withdraw.missed");
+      if (refusalOf(error)?.code === "UNAUTHENTICATED") desk.doubt(session.csrf);
+    }
+  }
   return (
     <>
       <p>{t(doubt === "stuck" ? "withdraw.stuck" : "withdraw.unclear")}</p>
-      <Act
-        visit={visit}
-        plain
-        action="action.checkOrder"
-        run={async () => {
-          await visit.desk.withdrawal.find(session);
-          return "same";
-        }}
-      />
+      {news && <p role="status">{t(news)}</p>}
+      <div className="kyc-actions">
+        <Press type="button" className="wallet-plain" blocked={busy || looking} onClick={look}>
+          {t("action.checkOrder")}
+        </Press>
+      </div>
     </>
+  );
+}
+
+/**
+ * What the customer has in that currency. It only informs: the server judges the amount,
+ * and nothing waits for this.
+ */
+function Available({ visit, session, currency }: Own & { currency: Currency }) {
+  const { desk } = visit;
+  const { t } = useText();
+  const [items, show] = useState<Output<"readAssets">["items"]>();
+  useEffect(() => {
+    let live = true;
+    desk.call("readAssets", {}, session).then(
+      (overview) => {
+        if (live) show(overview.items);
+      },
+      (error) => {
+        if (!live) return;
+        show([]);
+        if (refusalOf(error)?.code === "UNAUTHENTICATED") desk.doubt(session.csrf);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [desk, session]);
+  const row = only((items ?? []).filter((item) => item.currency === currency));
+  const none = t(items ? "assets.none" : "form.loading");
+  return (
+    <dl className="facts">
+      <Fact name="withdraw.available">{row ? formatMoney(row.available, currency) : none}</Fact>
+    </dl>
   );
 }
 
@@ -124,6 +176,7 @@ function Fill({ visit, session, to }: Own & { to: Saved | "new" }) {
   return (
     <>
       {saved && <Target saved={saved} />}
+      {rail && <Available visit={visit} session={session} currency={currencyOf(rail)} />}
       <Form
         visit={visit}
         fields={fields}
@@ -170,24 +223,10 @@ const notices = {
 } as const satisfies Record<Sent, MessageKey>;
 
 /** The terms are those of the server. The customer agrees to exactly what is shown. */
-function Confirm({
-  visit,
-  session,
-  offer,
-  doubt,
-}: Own & { offer: Offer; doubt: Withdrawing["doubt"] }) {
+function Terms({ offer: { plan, terms } }: { offer: Offer }) {
   const { t } = useText();
-  const { desk, work, busy } = visit;
-  const { recipient, withdrawal } = desk;
-  const { token, wanted: mailed } = useSyncExternalStore(recipient.subscribe, recipient.read);
-  const { plan, terms } = offer;
   const { to } = plan;
-  const currency = currencyOf(plan.rail);
-  const money = (value: string) => formatMoney(value, currency);
-  const wanted = "wanted" in to && to.keep ? to.wanted : undefined;
-  const same = wanted && JSON.stringify(mailed?.request) === JSON.stringify(wanted.request);
-  const { issue } = work;
-  const refused = issue?.kind === "refused" ? issue.code : undefined;
+  const money = (value: string) => formatMoney(value, currencyOf(plan.rail));
   return (
     <>
       {"saved" in to ? <Target saved={to.saved} /> : <Facts wanted={to.wanted} />}
@@ -204,6 +243,22 @@ function Confirm({
         <Fact name="withdraw.revision">{terms.feeRevision}</Fact>
         <Fact name="withdraw.email">{plan.email}</Fact>
       </dl>
+    </>
+  );
+}
+
+function Confirm({ visit, session, offer }: Own & { offer: Offer }) {
+  const { t } = useText();
+  const { desk, work, busy } = visit;
+  const { recipient, withdrawal } = desk;
+  const { token, wanted: mailed } = useSyncExternalStore(recipient.subscribe, recipient.read);
+  const { to } = offer.plan;
+  const wanted = "wanted" in to && to.keep ? to.wanted : undefined;
+  const same = wanted && JSON.stringify(mailed?.request) === JSON.stringify(wanted.request);
+  const { issue } = work;
+  const refused = issue?.kind === "refused" ? issue.code : undefined;
+  return (
+    <>
       {wanted && !(same && token) ? (
         <>
           <p>{t("withdraw.mail")}</p>
@@ -239,7 +294,6 @@ function Confirm({
           {refused === "BENEFICIARY_EXISTS" && <p>{t("withdraw.existsHint")}</p>}
         </Form>
       )}
-      <Doubt visit={visit} session={session} doubt={doubt} />
       <div className="kyc-actions">
         <Press
           type="button"
@@ -297,28 +351,28 @@ function Result({ order }: { order: Order }) {
 }
 
 /** Keeps reading the order while it is on this page. Nothing is sent again by itself. */
-function useFollow({ desk }: Visit, session: Own["session"], id: string, now: boolean) {
+function useFollow({ desk }: Visit, session: Own["session"], id: string) {
   const { withdrawal } = desk;
   const [round, again] = useState(0);
-  const [news, tell] = useState<"read" | "failed">();
+  const [news, tell] = useState<News>();
   // biome-ignore lint/correctness/useExhaustiveDependencies: another order starts anew.
   useEffect(
     () =>
       withdrawal.follow(
         session,
-        (error) => {
-          tell(error === undefined ? "read" : "failed");
-          if (refusalOf(error)?.code === "UNAUTHENTICATED") desk.doubt(session.csrf);
+        (next) => {
+          tell(next);
+          if (refusalOf(next.error)?.code === "UNAUTHENTICATED") desk.doubt(session.csrf);
         },
-        now || round > 0,
+        round > 0,
       ),
-    [desk, withdrawal, session, id, now, round],
+    [desk, withdrawal, session, id, round],
   );
   const look = () => {
     tell(undefined);
     again(round + 1);
   };
-  return { failed: news === "failed", look };
+  return { failed: news?.error !== undefined, over: news?.over, look };
 }
 
 function Progress({
@@ -331,7 +385,7 @@ function Progress({
   const { desk } = visit;
   const { withdrawal } = desk;
   const { withdrawalId, createdAt, completedAt, chargeBearer, failureReasonCode } = order;
-  const { failed, look } = useFollow(visit, session, withdrawalId, false);
+  const { failed, over, look } = useFollow(visit, session, withdrawalId);
   const money = (value: string) => formatMoney(value, currencyOf(order.rail));
   const status = order.displayStatus as "PROCESSING" | "COMPLETED" | "FAILED";
   return (
@@ -341,7 +395,7 @@ function Progress({
           <strong>{t(`displayStatus.${status}`)}</strong>
           <span>{t(`detailStatus.${order.detailStatus as "COMPLETED"}`)}</span>
         </p>
-        {status === "PROCESSING" && <p>{t("withdraw.pending")}</p>}
+        {status === "PROCESSING" && <p>{t(over ? "withdraw.paused" : "withdraw.pending")}</p>}
         {failed && <p>{t("withdraw.stale")}</p>}
       </div>
       <dl className="facts">
@@ -352,7 +406,7 @@ function Progress({
         )}
         <Fact name="withdraw.requested">{money(order.requestedAmount)}</Fact>
         <Fact name="withdraw.fee">{money(order.feeAmount)}</Fact>
-        <Fact name="withdraw.net">{money(order.netAmount)}</Fact>
+        {status === "PROCESSING" && <Fact name="withdraw.net">{money(order.netAmount)}</Fact>}
         <Fact name="recipients.rail">{t(`rail.${order.rail as Rail}`)}</Fact>
         <Fact name="withdraw.target">{order.displayTarget}</Fact>
         {chargeBearer && (
@@ -398,7 +452,7 @@ function Progress({
 /** Looks up what became of a request before. */
 function Before({ visit, session, before }: Own & { before: string }) {
   const { t } = useText();
-  const { failed, look } = useFollow(visit, session, before, true);
+  const { failed, look } = useFollow(visit, session, before);
   return (
     <>
       {failed ? (
@@ -459,7 +513,8 @@ export function Withdraw({ visit, session }: Own) {
   const [keeps] = useState(withdrawal.keeps);
   const { order, before, offer, to, doubt } = state;
   const step = stepOf(state);
-  const heading = useHeading(step);
+  // The form goes away when there is nothing left to submit, and the focus with it.
+  const heading = useHeading(`${step} ${doubt}`);
   return (
     <>
       <h2 ref={heading} tabIndex={-1}>
@@ -482,10 +537,15 @@ export function Withdraw({ visit, session }: Own) {
           {!keeps && <p className="notice">{t("withdraw.storage")}</p>}
           {keeps && step === "choose" && <Choose visit={visit} session={session} />}
           {step === "fill" && to && <Fill visit={visit} session={session} to={to} />}
-          {step === "confirm" && offer && (
-            <Confirm visit={visit} session={session} offer={offer} doubt={doubt} />
+          {step === "confirm" && offer && <Terms offer={offer} />}
+          {step === "confirm" && offer && doubt !== "stuck" && (
+            <Confirm visit={visit} session={session} offer={offer} />
           )}
+          {doubt === "stuck" && <Problem visit={visit} unknown="withdraw.unknown" />}
         </Needs>
+      )}
+      {doubt && step !== "order" && step !== "before" && (
+        <Doubt key={doubt} visit={visit} session={session} doubt={doubt} />
       )}
     </>
   );

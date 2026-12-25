@@ -3,7 +3,7 @@ import type { Input } from "../../packages/wallet/src/api";
 import { address, code, fundPassword } from "../../packages/wallet/test/funds";
 import { buttonTab } from "./buttonTab";
 import { open, type Reader, readable, reader, start, stored } from "./walletPage";
-import type { WalletServer } from "./walletServer";
+import { Refusal, type WalletServer } from "./walletServer";
 
 const target = { chain: { network: "TRC20", address } };
 const bank = {
@@ -66,8 +66,14 @@ for (const width of [375, 1440])
       await on.press("withdraw.preview");
       await expect(on.field("withdraw.bearer")).toBeFocused();
       await on.see("withdraw.amountInvalid");
+      await on.see("withdraw.available");
+      await expect(on.main.getByText("1,250.50 USD", { exact: true })).toBeVisible();
       await on.inspect("wallet-withdraw-fill");
       await on.field("withdraw.bearer").selectOption("OUR");
+      await on.field("withdraw.amountUsd").fill("1000.01");
+      await on.press("withdraw.preview");
+      await on.alarm("form.aboveMaximum", { limit: "1,000.00 USD" });
+      await on.inspect("wallet-withdraw-limit");
       await on.field("withdraw.amountUsd").fill("1000");
       await on.press("withdraw.preview");
       await on.step("withdraw.confirm");
@@ -98,6 +104,8 @@ for (const width of [375, 1440])
       for (const text of ["600.00 USD", "1.20 USD", "398.80 USD", "50.00 USD"])
         await expect(on.main.getByText(text, { exact: true })).toBeVisible();
       await on.see("failureReason.BANK_REJECTED");
+      await on.see("withdraw.returnedHint");
+      await expect(on.main.getByText("998.00 USD", { exact: true })).toHaveCount(0);
       await on.inspect("wallet-withdraw-result");
       expect(funds.orders).toHaveLength(1);
       const kept = await stored(page);
@@ -274,6 +282,81 @@ test("提现 · 有款项待核对、冷静期与未设密码时说明原因，�
   await on.see("problem.FUND_PASSWORD_REQUIRED");
   await expect(on.button(on.t("withdraw.new"))).toHaveCount(0);
   expect(server.sent("submitWithdrawal")).toBe(0);
+});
+
+test("提现 · 不能提现时仍可查询此前未确认的一笔，编号冲突又查不到时只留查询与客服", async ({
+  context,
+  page,
+}) => {
+  const server = await start(context);
+  const { funds } = server.bank;
+  funds.keep("Cold wallet", target);
+  const { lose } = watch(server);
+  const on = await open(page, "withdraw", "zh-CN", 375);
+  const left = () => on.main.getByRole("button").allTextContents();
+  await pick(on);
+  await preview(on);
+  lose(false);
+  await prove(on);
+  await on.alarm("withdraw.unknown");
+  funds.due = true;
+  await prove(on);
+  await on.alarm("problem.OUTSTANDING_DUE");
+  await on.see("withdraw.unclear");
+  await on.press("action.checkOrder");
+  await on.see("withdraw.missed");
+  await on.alarm("problem.OUTSTANDING_DUE");
+  expect(await left()).toEqual([on.t("action.checkOrder")]);
+  await on.inspect("wallet-withdraw-due-unclear");
+  funds.due = false;
+  await page.reload();
+  await on.alarm("withdraw.notFound");
+  await on.press("withdraw.resume");
+  await pick(on);
+  await preview(on);
+  server.next.set("submitWithdrawal", () => {
+    throw new Refusal("CONFLICT");
+  });
+  await prove(on);
+  await on.alarm("withdraw.unknown");
+  await expect(on.main.getByText(on.t("withdraw.stuck"), { exact: true })).toBeVisible();
+  expect(await left()).toEqual([on.t("action.checkOrder")]);
+  await expect(
+    on.main.getByRole("heading", { level: 2, name: on.t("withdraw.confirm") }),
+  ).toBeFocused();
+  await on.inspect("wallet-withdraw-stuck");
+  expect(funds.orders).toHaveLength(0);
+  expect(server.outside).toEqual([]);
+});
+
+test("提现 · 进度十分钟后不再自动更新并说明，手动刷新后继续", async ({ context, page }) => {
+  test.setTimeout(60000);
+  const server = await start(context);
+  server.bank.funds.keep("Cold wallet", target);
+  await page.clock.install();
+  const on = await open(page, "withdraw", "zh-CN", 375);
+  await pick(on);
+  await preview(on);
+  await prove(on);
+  await on.step("withdraw.order");
+  await on.see("withdraw.pending");
+  const paused = on.main.getByText(on.t("withdraw.paused"), { exact: true });
+  // Every answer has to come in before the next wait begins.
+  await expect(async () => {
+    await page.clock.runFor(30000);
+    await page.waitForLoadState("networkidle");
+    await expect(paused).toBeVisible({ timeout: 100 });
+  }).toPass({ timeout: 45000, intervals: [50] });
+  const reads = server.sent("readWithdrawal");
+  expect(reads).toBeGreaterThan(5);
+  expect(reads).toBeLessThan(14);
+  await on.inspect("wallet-withdraw-paused");
+  await page.clock.runFor(300000);
+  await page.waitForLoadState("networkidle");
+  expect(server.sent("readWithdrawal")).toBe(reads);
+  await on.press("withdraw.refresh");
+  await on.see("withdraw.pending");
+  expect(server.sent("readWithdrawal")).toBe(reads + 1);
 });
 
 test("提现 · 只用键盘完成两步确认与再办一笔，焦点不丢失", async ({

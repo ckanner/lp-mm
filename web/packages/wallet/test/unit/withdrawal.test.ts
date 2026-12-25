@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Input } from "../../src/api";
+import { type Input, refusalOf } from "../../src/api";
 import { wantedOf } from "../../src/recipient";
 import { WalletFailure } from "../../src/session";
-import { createWithdrawal, type Plan } from "../../src/withdrawal";
+import { createWithdrawal, type Plan, placeOf } from "../../src/withdrawal";
 import { address, code, fundPassword, fundsServer } from "../funds";
 import { account, gatewayOf } from "../sample";
 
@@ -17,7 +17,7 @@ afterEach(() => {
 
 const lost = new TypeError("lost");
 const secrets = { fundPassword, otp: code };
-const key = `lpmm:withdrawal:wallet:${account.uid}`;
+const key = placeOf(account.uid);
 const chain = { chain: { network: "TRC20", address } };
 const bank = {
   bank: {
@@ -29,7 +29,9 @@ const bank = {
   },
 };
 
-function start(server = fundsServer((name, until) => new WalletFailure(name, until))) {
+function start(
+  server = fundsServer((name, until, limit) => new WalletFailure(name, until, [], limit)),
+) {
   const { funds, handlers } = server;
   const saved = funds.saved[0] ?? funds.keep("Cold wallet", chain);
   const gateway = gatewayOf(account, handlers);
@@ -100,6 +102,10 @@ test("费用只取服务端预览，提交带回同一费率版本；磁盘上�
   });
   expect(gateway.call.mock.calls[0]?.[1]).toEqual({ rail: "TRC20", amount: "100" });
   expect({ ...localStorage }).toEqual({ [key]: input?.clientWithdrawalId });
+  // Nor does the key tell whose it is.
+  expect(key).toMatch(/^lpmm:withdrawal:wallet:[0-9a-f]{32}$/);
+  expect(key).not.toContain(account.uid);
+  expect(placeOf("U0002")).not.toBe(key);
   const { order, offer, to } = withdrawal.read();
   expect(order).toMatchObject({ requestedAmount: "100.000000", netAmount: "98.000000" });
   expect([offer, to]).toEqual([undefined, undefined]);
@@ -402,10 +408,10 @@ test("刷新后先查上次的编号，没查到就逐次放慢再查，查到�
   await expect(first.sendLost(false)).rejects.toBe(lost);
   const { withdrawal, gateway } = start(first.server);
   const tell = vi.fn();
-  const stop = withdrawal.follow(account, tell, true);
+  const stop = withdrawal.follow(account, tell, false);
   await vi.advanceTimersByTimeAsync(0);
   expect(tell).toHaveBeenCalledTimes(1);
-  expect(tell.mock.lastCall?.[0]).toBeInstanceOf(WalletFailure);
+  expect(tell.mock.lastCall?.[0].error).toBeInstanceOf(WalletFailure);
   await vi.advanceTimersByTimeAsync(5000);
   expect(tell).toHaveBeenCalledTimes(2);
   first.handlers.submitWithdrawal(first.inputs()[0] as Input<"submitWithdrawal">);
@@ -555,7 +561,7 @@ test("换人或退出即清，迟到的答复不再改动页面；同一客户�
   const losing = withdrawal.submit(secrets, account);
   withdrawal.clear();
   settle();
-  await expect(losing).rejects.toBe(lost);
+  await expect(losing).rejects.toThrow("lookup");
   expect(withdrawal.read().order).toBeUndefined();
   gateway.call.mockImplementationOnce(async (_, input) => {
     await late();
@@ -578,12 +584,12 @@ test("进度轮询逐次放慢到一分钟，结束即停；读取失败照实�
   expect(reads()).toBe(0);
   await vi.advanceTimersByTimeAsync(1);
   expect(reads()).toBe(1);
-  expect(tell).toHaveBeenLastCalledWith(undefined);
+  expect(tell).toHaveBeenLastCalledWith({ error: undefined, over: false });
   gateway.call.mockRejectedValueOnce(lost);
   await vi.advanceTimersByTimeAsync(9999);
   expect(reads()).toBe(1);
   await vi.advanceTimersByTimeAsync(1);
-  expect(tell).toHaveBeenLastCalledWith(lost);
+  expect(tell).toHaveBeenLastCalledWith({ error: lost, over: false });
   for (const [at, count] of [
     [20000, 3],
     [40000, 4],
@@ -599,7 +605,7 @@ test("进度轮询逐次放慢到一分钟，结束即停；读取失败照实�
     async () => ({ ...funds.orders[0], withdrawalId: "W0" }) as never,
   );
   await vi.advanceTimersByTimeAsync(60000);
-  expect(tell.mock.lastCall?.[0]).toBeInstanceOf(TypeError);
+  expect(tell.mock.lastCall?.[0].error).toBeInstanceOf(TypeError);
   funds.move("COMPLETED", { settledAmount: "98.000000", chargedFeeAmount: "2.000000" });
   await vi.advanceTimersByTimeAsync(60000);
   expect(withdrawal.read().order?.displayStatus).toBe("COMPLETED");
@@ -636,4 +642,113 @@ test("离开页面即停止轮询，在途的答复不再写入", async () => {
   withdrawal.follow(account, tell, false)();
   await vi.advanceTimersByTimeAsync(600000);
   expect(gateway.call.mock.calls).toHaveLength(calls);
+});
+
+test("没有客户操作时轮询合计最多十分钟，切走再回来不重新计时，客户刷新才重新开始", async () => {
+  const { withdrawal, gateway, send } = start();
+  await send();
+  const reads = () => gateway.call.mock.calls.filter(([name]) => name === "readWithdrawal").length;
+  const tell = vi.fn();
+  const first = withdrawal.follow(account, tell, false);
+  await vi.advanceTimersByTimeAsync(300000);
+  first();
+  expect(tell).toHaveBeenLastCalledWith({ error: undefined, over: false });
+  // In the background the page follows nothing, and that time does not count.
+  const before = reads();
+  await vi.advanceTimersByTimeAsync(3600000);
+  expect(reads()).toBe(before);
+  const second = withdrawal.follow(account, tell, false);
+  await vi.advanceTimersByTimeAsync(300000);
+  expect(tell).toHaveBeenLastCalledWith({ error: undefined, over: true });
+  const all = reads();
+  expect(all).toBeGreaterThan(before + 5);
+  await vi.advanceTimersByTimeAsync(3600000);
+  expect(reads()).toBe(all);
+  second();
+  tell.mockClear();
+  withdrawal.follow(account, tell, false)();
+  expect(tell.mock.calls).toEqual([[{ error: undefined, over: true }]]);
+  const third = withdrawal.follow(account, tell, true);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(reads()).toBe(all + 2);
+  expect(tell).toHaveBeenLastCalledWith({ error: undefined, over: false });
+  third();
+});
+
+test("换到别的页面再回来、再次提交都是客户的操作，轮询重新计时", async () => {
+  const { withdrawal, send, sendLost } = start();
+  const tell = vi.fn();
+  const waited = async () => {
+    const stop = withdrawal.follow(account, tell, false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tell.mock.lastCall?.[0].over).toBe(false);
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(tell.mock.lastCall?.[0].over).toBe(true);
+    return stop;
+  };
+  await expect(sendLost(false)).rejects.toBe(lost);
+  withdrawal.clear();
+  const stop = await waited();
+  // The page lets go only after it has been left.
+  withdrawal.clear();
+  stop();
+  (await waited())();
+  withdrawal.resume();
+  await send();
+  withdrawal.follow(account, tell, false)();
+  expect(tell.mock.lastCall?.[0].over).toBe(false);
+});
+
+test("离开页面后：查到原单、答 CONFLICT、此前有未知提交或编号不是本页的，都算结果未知，不算被拒", async () => {
+  const leave = async (
+    { withdrawal, gateway, plan, handlers }: ReturnType<typeof start>,
+    name: "OTP_INVALID" | "CONFLICT",
+    late?: Input<"submitWithdrawal">,
+  ) => {
+    await withdrawal.preview(plan, account);
+    gateway.call.mockImplementationOnce(async () => {
+      withdrawal.clear();
+      if (late) handlers.submitWithdrawal(late);
+      throw new WalletFailure(name);
+    });
+    return withdrawal.submit(secrets, account).catch((error) => refusalOf(error)?.code);
+  };
+  // Nothing was open: that is a refusal, and nothing else.
+  expect(await leave(start(), "OTP_INVALID")).toBe("OTP_INVALID");
+  for (const [name, arrives] of [
+    ["OTP_INVALID", true],
+    ["OTP_INVALID", false],
+    ["CONFLICT", true],
+  ] as const) {
+    localStorage.clear();
+    const page = start();
+    await expect(page.sendLost(false)).rejects.toBe(lost);
+    const [first] = page.inputs();
+    expect(await leave(page, name, arrives ? first : undefined), name).toBeUndefined();
+    expect(page.funds.orders).toHaveLength(arrives ? 1 : 0);
+    expect(localStorage.getItem(key)).toBe(first?.clientWithdrawalId);
+  }
+  localStorage.clear();
+  expect(await leave(start(), "CONFLICT")).toBeUndefined();
+  localStorage.setItem(key, "2".repeat(36));
+  expect(await leave(start(), "OTP_INVALID")).toBeUndefined();
+});
+
+test("受理的答复与确认过的金额、渠道或尾号不符时，不说成已提交，请客户先核对", async () => {
+  for (const change of [
+    { requestedAmount: "900.000000" },
+    { feeAmount: "3.000000" },
+    { rail: "SOL" },
+    { displayTarget: "****0000" },
+  ]) {
+    localStorage.clear();
+    const { withdrawal, gateway, plan, handlers } = start();
+    await withdrawal.preview(plan, account);
+    gateway.call.mockImplementationOnce(async (_, input) => ({
+      ...handlers.submitWithdrawal(input as Input<"submitWithdrawal">),
+      ...change,
+    }));
+    expect(await withdrawal.submit(secrets, account), JSON.stringify(change)).toBe("earlier");
+    expect(withdrawal.read()).toMatchObject({ order: change, offer: { plan } });
+  }
 });

@@ -1,6 +1,6 @@
 import type { Rail } from "@lpmm/contracts/wallet";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Input } from "../../src/api";
+import { type Input, refusalOf } from "../../src/api";
 import { clean, flaw } from "../../src/fields";
 import { createRecipient, fieldsOf, wantedOf } from "../../src/recipient";
 import { WalletFailure } from "../../src/session";
@@ -519,12 +519,31 @@ test("离开后才得知原来那次已保存，下一次仍换新编号", async
     recipient.clear();
     throw lost;
   });
-  await expect(recipient.add(wanted, secrets, account)).rejects.toBe(lost);
+  await expect(recipient.add(wanted, secrets, account)).rejects.toThrow("lookup");
   const next = wantedOf("SOL", { label: "Next", "SOL.address": address });
   await confirmed(next);
   expect(await recipient.add(next, secrets, account)).toBe("added");
   const [first, second] = inputs().map((input) => input.clientBeneficiaryId);
   expect(second).not.toBe(first);
+});
+
+test("离开后才收到拒绝：此前有未知提交时算结果未知，没有才算被拒", async () => {
+  const { recipient, gateway, confirmed } = start();
+  const leave = (name: "OTP_INVALID" | "CONFLICT") => {
+    gateway.call.mockImplementationOnce(async () => {
+      recipient.clear();
+      throw refuse(name);
+    });
+    return recipient.add(wanted, secrets, account).catch((error) => refusalOf(error)?.code);
+  };
+  await confirmed();
+  expect(await leave("OTP_INVALID")).toBe("OTP_INVALID");
+  await confirmed();
+  expect(await leave("CONFLICT")).toBeUndefined();
+  await confirmed();
+  gateway.call.mockRejectedValueOnce(lost);
+  await expect(recipient.add(wanted, secrets, account)).rejects.toThrow();
+  expect(await leave("OTP_INVALID")).toBeUndefined();
 });
 
 test("上一位客户晚到的成功不影响下一位正在使用的编号", async () => {

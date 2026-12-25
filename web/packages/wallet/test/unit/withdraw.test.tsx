@@ -6,6 +6,7 @@ import type { Input } from "../../src/api";
 import { formatTime } from "../../src/format";
 import { type Session, WalletFailure } from "../../src/session";
 import { WalletApp } from "../../src/WalletApp";
+import { placeOf } from "../../src/withdrawal";
 import { address, code, fundPassword, fundsServer } from "../funds";
 import { account, gatewayOf, linksOf } from "../sample";
 
@@ -17,8 +18,9 @@ beforeEach(() => {
 });
 const own: Session = { ...account, locale: "zh-CN" };
 const lost = new TypeError("lost");
-const key = `lpmm:withdrawal:wallet:${account.uid}`;
-const newServer = () => fundsServer((name, until) => new WalletFailure(name, until));
+const key = placeOf(account.uid);
+const newServer = () =>
+  fundsServer((name, until, limit) => new WalletFailure(name, until, [], limit));
 
 function open(session: Partial<Session> = {}, server = newServer(), path = "/withdraw") {
   window.history.replaceState(null, "", `/app#${path}`);
@@ -187,17 +189,126 @@ test("费率变更时显示新费用，要求重新输入密码再确认", async
   expect(inputs().map((row) => row.feeRevision)).toEqual(["4", "5"]);
 });
 
-test("预览被拒或没有答复时留在填写页", async () => {
-  const { lose } = open({}, saved());
+test("预览被拒或没有答复时留在填写页，超限时写明服务端给出的限额", async () => {
+  const { gateway, lose } = open({}, saved());
   await pick();
   await fill("withdraw.amountUsdt", "5");
   await press("withdraw.preview");
-  await alarm("problem.AMOUNT_BELOW_MINIMUM");
+  await alarm("form.belowMinimum", { limit: "10.000000 USDT" });
+  await fill("withdraw.amountUsdt", "1001");
+  await press("withdraw.preview");
+  await alarm("form.aboveMaximum", { limit: "1,000.000000 USDT" });
+  for (const name of ["AMOUNT_BELOW_MINIMUM", "AMOUNT_ABOVE_MAXIMUM"] as const) {
+    gateway.call.mockRejectedValueOnce(new WalletFailure(name));
+    await press("withdraw.preview");
+    await alarm(`problem.${name}`);
+  }
   lose();
   await press("withdraw.preview");
   await alarm("withdraw.previewUnknown");
   await press("withdraw.other");
   await step("withdraw.choose");
+});
+
+test("提交时才超限，也写明限额，编号不变", async () => {
+  const { funds, numbers } = open({}, saved());
+  await pick();
+  await preview();
+  funds.fee = { ...funds.fee, maximum: "50" };
+  await prove();
+  await alarm("form.aboveMaximum", { limit: "50.000000 USDT" });
+  await press("action.change");
+  await preview("50");
+  await prove();
+  await step("withdraw.order");
+  expect(numbers()).toBe(1);
+});
+
+test("填写时显示该币种可用余额；没有、重复或读不到时写暂无，不挡提交", async () => {
+  const first = open({}, saved());
+  await pick();
+  await waitFor(() => expect(fact("withdraw.available")).toHaveTextContent("320.123456 USDT"));
+  await press("withdraw.other");
+  await press("withdraw.new");
+  await step("withdraw.fill");
+  gone("withdraw.available");
+  await userEvent.selectOptions(field("recipients.rail"), "USD_ABA");
+  await waitFor(() => expect(fact("withdraw.available")).toHaveTextContent("1,250.50 USD"));
+  first.unmount();
+
+  const { gateway, funds } = open({}, saved());
+  const { items } = funds.overview;
+  const none = zh("assets.none");
+  for (const rows of [items.slice(0, 1), [...items, ...items.slice(1)]]) {
+    funds.overview = { ...funds.overview, items: rows };
+    await pick();
+    await waitFor(() => expect(fact("withdraw.available")).toHaveTextContent(none));
+    await press("withdraw.other");
+  }
+  // Neither a loss nor a slow answer is in the way.
+  await screen.findByRole("button", { name: /^提现到这里/ });
+  gateway.call.mockRejectedValueOnce(lost);
+  await pick();
+  await waitFor(() => expect(fact("withdraw.available")).toHaveTextContent(none));
+  await preview();
+  for (const late of [() => funds.overview, () => Promise.reject(lost)]) {
+    const { wait, release } = hold();
+    gateway.call.mockImplementationOnce(() => wait.then(late));
+    await press("action.change");
+    await step("withdraw.fill");
+    expect(fact("withdraw.available")).toHaveTextContent(zh("form.loading"));
+    await preview();
+    await release();
+    await step("withdraw.confirm");
+  }
+  gateway.call.mockRejectedValueOnce(new WalletFailure("UNAUTHENTICATED"));
+  gateway.read.mockResolvedValue(null);
+  await press("action.change");
+  await screen.findByRole("heading", { level: 1, name: zh("page.signIn") });
+});
+
+test("页面在后台时不查进度；十分钟后停下并说明，点刷新后继续", async () => {
+  const server = saved();
+  const first = open({}, server);
+  await pick();
+  await preview();
+  await prove();
+  await step("withdraw.order");
+  first.unmount();
+  vi.useFakeTimers();
+  try {
+    const { count } = open({}, server);
+    const pass = (time: number) => act(() => vi.advanceTimersByTimeAsync(time));
+    const look = (hidden: boolean) => {
+      vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+      return act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    };
+    const text = (name: MessageKey) => screen.queryByText(zh(name));
+    await pass(0);
+    expect(text("withdraw.pending")).toBeVisible();
+    await pass(5000);
+    expect(count("readWithdrawal")).toBe(1);
+    await look(true);
+    await pass(3600000);
+    expect(count("readWithdrawal")).toBe(1);
+    await look(false);
+    await pass(5000);
+    expect(count("readWithdrawal")).toBe(2);
+    await pass(600000);
+    expect(text("withdraw.paused")).toBeVisible();
+    expect(text("withdraw.pending")).toBeNull();
+    const all = count("readWithdrawal");
+    await pass(3600000);
+    expect(count("readWithdrawal")).toBe(all);
+    act(() => button(zh("withdraw.refresh")).click());
+    await pass(0);
+    expect(count("readWithdrawal")).toBe(all + 1);
+    expect(text("withdraw.pending")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("断线：说明可能仍在处理，可查原单；再提交被拒也先查，沿用编号，只有一笔", async () => {
@@ -209,6 +320,7 @@ test("断线：说明可能仍在处理，可查原单；再提交被拒也先�
   await alarm("withdraw.unknown");
   expect(await see("withdraw.unclear")).toBeVisible();
   await press("action.checkOrder");
+  expect(await see("withdraw.missed")).toBeVisible();
   await alarm("withdraw.unknown");
   expect(count("lookupWithdrawal")).toBe(2);
   await prove("000000");
@@ -266,6 +378,12 @@ test("冲突却查不到时给出客服并可再查；放弃本次填写后只�
   await prove();
   const stuck = await screen.findByText(/已有对应的提现单/);
   expect(stuck).toHaveTextContent(brand.supportEmail);
+  // Nothing can be sent any more, only looked up.
+  await alarm("withdraw.unknown");
+  expect(actions().map((one) => one.textContent)).toEqual([zh("action.checkOrder")]);
+  expect(screen.queryByLabelText(zh("page.fundPassword"))).toBeNull();
+  expect(screen.getByRole("heading", { level: 2 })).toHaveFocus();
+  expect(fact("withdraw.requested")).toHaveTextContent("60.000000 USDT");
   arrive();
   await press("action.checkOrder");
   await step("withdraw.order");
@@ -376,6 +494,8 @@ test("进度按状态写明三项去向，合计、退汇与失败原因分别�
   expect(fact("withdraw.completedAt")).toHaveTextContent(completedAt);
   gone("withdraw.pending");
   gone("withdraw.returned");
+  // What was expected is no longer what has come.
+  gone("withdraw.net");
 
   funds.move("BOUNCED_RECORDED", {
     settledAmount: "98.000000",
@@ -555,6 +675,88 @@ test("冷静期：说明解除时间，提现与添加收款方式都没有入�
   gateway.call.mockRejectedValueOnce(new WalletFailure("SECURITY_COOLDOWN"));
   await press("withdraw.preview");
   await alarm("problem.SECURITY_COOLDOWN");
+});
+
+test("待追偿或冷静期收起表单时，此前未确认的提示与查询仍在", async () => {
+  const until = "2099-01-01T00:00:00.000Z";
+  for (const [name, reason] of [
+    ["OUTSTANDING_DUE", "problem.OUTSTANDING_DUE"],
+    ["SECURITY_COOLDOWN", "problem.SECURITY_COOLDOWN"],
+  ] as const) {
+    localStorage.clear();
+    const page = open({}, saved());
+    await pick();
+    await preview();
+    page.lose();
+    await prove();
+    await alarm("withdraw.unknown");
+    page.gateway.call.mockRejectedValueOnce(new WalletFailure(name));
+    await prove();
+    await alarm(reason);
+    expect(screen.queryByLabelText(zh("page.fundPassword"))).toBeNull();
+    expect(await see("withdraw.unclear")).toBeVisible();
+    expect(actions().map((one) => one.textContent)).toEqual([zh("action.checkOrder")]);
+    // Looking it up does not bring the form back.
+    await press("action.checkOrder");
+    expect(await see("withdraw.missed")).toBeVisible();
+    await alarm(reason);
+    page.arrive();
+    await press("action.checkOrder");
+    await step("withdraw.order");
+    page.unmount();
+  }
+  // The same while the fields are filled in again.
+  localStorage.clear();
+  const { funds, lose, gateway } = open({}, saved());
+  await pick();
+  await preview();
+  lose();
+  await prove();
+  await alarm("withdraw.unknown");
+  await press("action.change");
+  funds.cooldown = until;
+  await press("withdraw.preview");
+  await screen.findByRole("alert");
+  expect(await see("withdraw.unclear")).toBeVisible();
+  const { wait, release } = hold();
+  gateway.call.mockImplementationOnce(async () => {
+    await wait;
+    throw new WalletFailure("UNAUTHENTICATED");
+  });
+  gateway.read.mockResolvedValue(null);
+  await press("action.checkOrder");
+  expect(await see("form.loading")).toBeVisible();
+  const asked = gateway.call.mock.calls.length;
+  await press("action.checkOrder");
+  expect(gateway.call.mock.calls).toHaveLength(asked);
+  await release();
+  await screen.findByRole("heading", { level: 1, name: zh("page.signIn") });
+});
+
+test("离开后才知道此前那次可能已受理时，不说操作没有完成", async () => {
+  for (const name of ["OTP_INVALID", "CONFLICT"] as const) {
+    localStorage.clear();
+    const page = open({}, saved());
+    await pick();
+    await preview();
+    page.lose();
+    await prove();
+    await alarm("withdraw.unknown");
+    const { wait, release } = hold();
+    page.gateway.call.mockImplementationOnce(async () => {
+      await wait;
+      page.arrive();
+      throw new WalletFailure(name);
+    });
+    await prove();
+    visit("account");
+    await release();
+    expect(await see("form.unknown")).toBeVisible();
+    expect(screen.queryByText(/操作没有完成/)).toBeNull();
+    visit("withdraw");
+    await step("withdraw.order");
+    page.unmount();
+  }
 });
 
 test("未设资金密码与动态码时给出去处；浏览器不能保存编号时不许提现", async () => {

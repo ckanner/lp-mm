@@ -252,6 +252,9 @@
 .wallet-result {
   margin-top: 24px;
 }
+.facts + .wallet-problem {
+  margin-top: 16px;
+}
 .wallet-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));

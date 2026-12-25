@@ -280,7 +280,8 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
             .catch(() => undefined);
         const found = saved !== undefined;
         if (found) free(clientBeneficiaryId);
-        if (turn !== life) throw error;
+        // Nobody is there to see the record. All that can be said is that it is not over.
+        if (turn !== life) throw conflict || unclear.length ? new Error("lookup") : error;
         // The record may be that of a request before. It does not show the whole target, so
         // one that fits another request just as well proves nothing about this one.
         const record = saved;

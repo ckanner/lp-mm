@@ -15,7 +15,7 @@ import {
 import type { Session } from "./api";
 import type { Desk, Task, Work } from "./desk";
 import { clean, type Field, flaw } from "./fields";
-import { formatLeft, formatTime } from "./format";
+import { formatLeft, formatMoney, formatTime } from "./format";
 import type { Issue } from "./issue";
 import type { Link } from "./links";
 import { useText } from "./text";
@@ -93,6 +93,8 @@ function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKe
   if (issue.until && issue.code === "ACCOUNT_LOCKED") return "form.locked";
   if (issue.until && issue.code === "RATE_LIMITED") return "form.limited";
   if (issue.until && issue.code === "SECURITY_COOLDOWN") return "account.cooldown";
+  if (issue.limit)
+    return issue.code === "AMOUNT_BELOW_MINIMUM" ? "form.belowMinimum" : "form.aboveMaximum";
   return `problem.${issue.code}`;
 }
 
@@ -110,10 +112,12 @@ export function Problem({ visit, unknown }: { visit: Visit; unknown?: MessageKey
   if (!issue) return null;
   const until = issue.kind === "refused" && issue.until;
   const time = until ? formatTime(minuteOf(until), locale) : "";
+  const broken = issue.kind === "refused" && issue.limit;
+  const limit = broken ? formatMoney(broken.amount, broken.currency) : "";
   const doubt = issue.kind === "unknown" && !unknown;
   return (
     <div className="wallet-problem">
-      <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"), { time })}</p>
+      <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"), { time, limit })}</p>
       {issue.kind === "refused" && issue.offline && <p role="alert">{t("form.offline")}</p>}
       {(doubt || (issue.kind === "refused" && stale.includes(issue.code))) && (
         <button type="button" className="wallet-plain" onClick={desk.check}>

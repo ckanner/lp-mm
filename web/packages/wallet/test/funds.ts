@@ -7,7 +7,7 @@ import {
   type Rail,
   walletValues,
 } from "@lpmm/contracts/wallet";
-import type { CallName, Input, Output } from "../src/api";
+import type { CallName, Input, Limit, Output } from "../src/api";
 
 type Saved = Output<"addBeneficiary">;
 type Target = Input<"sendBeneficiaryMail">;
@@ -69,7 +69,7 @@ const currencyOf = (rail: string): Currency => walletValues.rails[rail as Rail];
  * answer is judged in the order of the server: a replay first, then the account, then the
  * secrets, then the target, the fee, the limits and the balance.
  */
-export function fundsServer(refuse: (code: ProblemCode, until?: string) => Error) {
+export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: Limit) => Error) {
   const letters = new Map<string, string>();
   const digests = new Map<string, string>();
   const used = new Set<string>();
@@ -143,8 +143,10 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string) => Error
     const currency = currencyOf(rail);
     if (halted) throw refuse("WITHDRAWALS_HALTED");
     if (due) throw refuse("OUTSTANDING_DUE");
-    if (compareAmounts(amount, fee.minimum, currency) < 0) throw refuse("AMOUNT_BELOW_MINIMUM");
-    if (compareAmounts(amount, fee.maximum, currency) > 0) throw refuse("AMOUNT_ABOVE_MAXIMUM");
+    if (compareAmounts(amount, fee.minimum, currency) < 0)
+      throw refuse("AMOUNT_BELOW_MINIMUM", undefined, { amount: fee.minimum, currency });
+    if (compareAmounts(amount, fee.maximum, currency) > 0)
+      throw refuse("AMOUNT_ABOVE_MAXIMUM", undefined, { amount: fee.maximum, currency });
     const units = [amount, fee.amount].map((text) => amountUnits(text, currency, true));
     const [whole, part] = units as [bigint, bigint];
     return {
