@@ -92,8 +92,8 @@ type Checker struct {
 	Wait    func(context.Context, time.Duration)
 	Report  func(code string) // Receives codes only.
 
-	unchecked, useless line
-	swept              time.Time
+	unchecked, useless, lostNew, lostClean line
+	nextSweep                              time.Time
 }
 
 // Run ends with ctx. After a failure it rests longer each time.
@@ -263,11 +263,16 @@ func (c *Checker) discard(ctx context.Context, object string, from ...docstore.A
 // before it deletes the first one: a wrong database would not know any object.
 func (c *Checker) sweep(ctx context.Context) error {
 	now := c.Now()
-	if now.Before(c.swept.Add(sweepEvery)) {
+	if now.Before(c.nextSweep) {
 		return nil
 	}
-	for _, area := range []docstore.Area{docstore.Quarantine, docstore.Clean} {
-		orphans, err := c.orphans(ctx, area, now.Add(-orphanAge))
+	// What fails here must not slow down the rounds that check documents.
+	c.nextSweep = now.Add(mostRest)
+	for _, lost := range []struct {
+		area docstore.Area
+		line *line
+	}{{docstore.Quarantine, &c.lostNew}, {docstore.Clean, &c.lostClean}} {
+		orphans, err := c.orphans(ctx, lost.area, now.Add(-orphanAge))
 		if err != nil {
 			return err
 		}
@@ -275,13 +280,17 @@ func (c *Checker) sweep(ctx context.Context) error {
 			c.Report(failure(errOrphans))
 			continue
 		}
-		for _, object := range orphans {
-			if err = c.discard(ctx, object, area); err != nil {
-				return err
+		if err = c.walk(ctx, lost.line, func(_ context.Context, after Held) (Held, bool, error) {
+			at := slices.IndexFunc(orphans, func(name string) bool { return name > after.ID })
+			if at < 0 {
+				return Held{}, false, nil
 			}
+			return Held{Paper: Paper{ID: orphans[at]}}, true, nil
+		}, func(ctx context.Context, h Held) error { return stored(c.discard(ctx, h.ID, lost.area)) }); err != nil {
+			return err
 		}
 	}
-	c.swept = now
+	c.nextSweep = now.Add(sweepEvery)
 	return nil
 }
 

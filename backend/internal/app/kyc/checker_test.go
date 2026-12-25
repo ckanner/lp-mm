@@ -361,12 +361,21 @@ func TestSweep(t *testing.T) {
 		}
 	}
 	s.desk.needed = []string{"C"}
-	for _, at := range []string{"list clean", "needed", "delete"} {
+	for _, at := range []string{"list clean", "needed"} {
 		s.files.fail[at], s.desk.fail[at] = ports.ErrTimeout, ports.ErrTimeout
 		s.expect(t, at, false, nil, []string{"DOCUMENT_STORE_TIMEOUT"})
 		delete(s.files.fail, at)
 		delete(s.desk.fail, at)
+		// New documents do not wait longer for that.
+		calls := len(s.files.calls)
+		s.now = s.now.Add(5*time.Minute - time.Nanosecond)
+		if s.expect(t, "soon after "+at, true, nil, nil); len(s.files.calls) != calls {
+			t.Error("tried again at once", at)
+		}
+		s.now, s.nextSweep = checkNow, checkNow
 	}
+	// The first of them came as far as the objects of the other area.
+	s.files.objects["quarantine/A"], s.files.objects["quarantine/F"] = []byte("x"), []byte("x")
 	s.desk.asked = nil
 	s.expect(t, "sweep", true, nil, nil)
 	want := [][]string{{"quarantine", "A"}, {"quarantine", "C"}, {"quarantine", "F"}, {"clean", "A"}}
@@ -381,6 +390,47 @@ func TestSweep(t *testing.T) {
 	s.now = s.now.Add(time.Nanosecond)
 	if s.expect(t, "an hour later", true, nil, nil); len(s.files.calls) == calls {
 		t.Error("never swept again")
+	}
+}
+
+// One object that stays holds up neither the others nor the documents that wait.
+// Three in a row are a store that is away, and the next try begins behind them.
+func TestSweepTrouble(t *testing.T) {
+	for _, area := range []docstore.Area{docstore.Quarantine, docstore.Clean} {
+		s := stationFor()
+		names := []string{"A", "B", "C", "D", "E"}
+		s.files.entries = func(at docstore.Area, after string) (out []docstore.Entry) {
+			for _, name := range names {
+				if _, there := s.files.objects[string(at)+"/"+name]; there && name > after {
+					out = append(out, docstore.Entry{Name: name})
+				}
+			}
+			return out
+		}
+		at := string(area) + "/"
+		for _, name := range names {
+			s.files.objects[at+name] = []byte("x")
+		}
+		s.files.fail["delete "+at+"B"] = docstore.ErrDenied
+		s.expect(t, "one", true, nil, []string{"DOCUMENT_STORE_DENIED"})
+		if !s.has(at + "B") {
+			t.Error("kept more than one", len(s.files.objects))
+		}
+		s.expect(t, "no hurry", true, nil, nil)
+
+		for _, name := range names {
+			s.files.objects[at+name] = []byte("x")
+		}
+		s.files.fail["delete "+at+"A"], s.files.fail["delete "+at+"C"] = docstore.ErrDenied, docstore.ErrDenied
+		s.now = s.now.Add(time.Hour)
+		denied := []string{"DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED"}
+		s.expect(t, "in a row", false, nil, denied)
+		s.expect(t, "meanwhile", true, nil, nil)
+		s.now = s.now.Add(5 * time.Minute)
+		s.expect(t, "behind them", true, nil, nil)
+		if !s.has(at+"A", at+"B", at+"C") {
+			t.Error("held up", len(s.files.objects))
+		}
 	}
 }
 
