@@ -1,4 +1,6 @@
 """T43 package boundaries. The plan job needs no compiler, cloud or runtime keys."""
+import ast
+import io
 import json
 import os
 from pathlib import Path
@@ -134,6 +136,62 @@ class ReleaseTest(unittest.TestCase):
         for marker in release.SYNTHETIC:
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "合成盘口"):
                 release.program(lpmm() + marker)
+
+    def test_the_program_is_read_from_the_finished_image(self):
+        good = lpmm()
+
+        def files(*items):
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w") as archive:
+                for name, kind, data in items:
+                    info = tarfile.TarInfo(name)
+                    info.type, info.size = kind, len(data)
+                    archive.addfile(info, io.BytesIO(data))
+            return raw.getvalue()
+
+        def check(copied, entry=b'["/lpmm","--runtime","/srv/lpmm"]', broken="", slow=""):
+            asked = []
+
+            def docker(cmd, *, capture_output, timeout):
+                asked.append(cmd[1:])
+                self.assertTrue(cmd[0] == "docker" and capture_output and 0 < timeout <= 30)
+                if cmd[1] == slow:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                reply = {"image": entry, "create": b"c0ffee\n", "cp": copied, "rm": b""}[cmd[1]]
+                return subprocess.CompletedProcess(cmd, int(cmd[1] == broken), reply, b"daemon says no")
+
+            with patch.object(release.subprocess, "run", docker):
+                try:
+                    return release.image("local/backend@sha256:1"), asked
+                finally:
+                    # Created and read, never started, and removed whatever was found.
+                    self.assertFalse({"run", "start", "exec"} & {cmd[0] for cmd in asked})
+                    self.assertEqual(["rm", "--force", "c0ffee"] in asked, "cp" in {cmd[0] for cmd in asked})
+
+        plain = files(("lpmm", tarfile.REGTYPE, good))
+        found, asked = check(plain)
+        self.assertEqual(found, release.digest(good))
+        self.assertEqual(asked[1:3], [["create", "--pull=never", "--network=none", "local/backend@sha256:1"], ["cp", "c0ffee:/lpmm", "-"]])
+        for reason, copied, options in (
+            ("构建标签", files(("lpmm", tarfile.REGTYPE, lpmm(build=BUILD + "build\t-tags=simulation\n"))), {}),
+            ("只供测试的包 adapters/simvenue", files(("lpmm", tarfile.REGTYPE, lpmm(release.MODULE + "/internal/adapters/simvenue.New"))), {}),
+            ("普通文件", files(("lpmm", tarfile.SYMTYPE, b"")), {}), ("普通文件", files(("lpmm", tarfile.DIRTYPE, b""), ("lpmm/lpmm", tarfile.REGTYPE, good)), {}),
+            ("入口", plain, {"entry": b'["/other","/lpmm"]'}), ("入口", plain, {"entry": b"null"}),
+            ("docker cp 失败 daemon says no", plain, {"broken": "cp"}), ("docker create 失败", plain, {"broken": "create"}), ("docker image 失败", plain, {"broken": "image"}),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                check(copied, **options)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            check(plain, slow="cp")
+
+    def test_a_node_checks_images_without_newer_modules(self):
+        # The Python of the node is older than the one that builds. Nothing it needs may come from there.
+        code = ast.parse(Path(release.__file__).read_text(encoding="utf-8"), feature_version=(3, 9))
+        needed = {name.name for line in code.body if isinstance(line, ast.Import) for name in line.names} | {line.module for line in code.body if isinstance(line, ast.ImportFrom)}
+        self.assertEqual(needed, {"argparse", "hashlib", "io", "json", "os", "pathlib", "re", "shutil", "subprocess", "tarfile", "tempfile"})
+        with patch.object(sys, "argv", ["release.py", "image", "x"]), patch.object(release, "image", side_effect=ValueError("构建标签")):
+            with self.assertRaisesRegex(SystemExit, "镜像内程序核对失败 构建标签"):
+                release.main()
 
     def test_stand_ins_are_neither_linked_nor_imported(self):
         # The same packages that the layer gate keeps out of everything that ships.

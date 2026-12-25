@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 SITES = ("platform", "ops", "wallet")
@@ -121,6 +120,31 @@ def program(data):
     require(not any(marker in data for marker in SYNTHETIC), "程序包含合成盘口或合成材料")
 
 
+def image(name):
+    """The same checks for the program inside a finished image, which nothing before its build can vouch for.
+
+    The container is created to read the file and is never started. The first
+    argument of the image has to be this file, so nothing else runs instead.
+    """
+    def docker(*args, limit=15):
+        done = subprocess.run(["docker", *args], capture_output=True, timeout=limit)
+        require(done.returncode == 0, f"docker {args[0]} 失败 " + done.stderr.decode(errors="replace").strip()[-300:])
+        return done.stdout
+
+    entry = json.loads(docker("image", "inspect", "--format", "{{json .Config.Entrypoint}}", name))
+    require(entry and entry[0] == "/lpmm", "镜像的入口不是 /lpmm")
+    container = docker("create", "--pull=never", "--network=none", name).decode().strip()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(docker("cp", container + ":/lpmm", "-", limit=30))) as archive:
+            items = archive.getmembers()
+            require([(item.name, item.type) for item in items] == [("lpmm", tarfile.REGTYPE)], "镜像的 /lpmm 不是普通文件")
+            data = archive.extractfile(items[0]).read()
+    finally:
+        docker("rm", "--force", container)
+    program(data)
+    return digest(data)
+
+
 def graph(packages):
     """The packages of "go list -deps" for the released program, also those the linker drops."""
     names = packages.split()
@@ -189,6 +213,7 @@ def snapshot(work):
 
 
 def compile_packages(work, out, arch):
+    import tomllib  # Not in the Python of a node, which only checks images.
     commit = snapshot(work)
     tools = tomllib.loads((work / "mise.toml").read_text())["tools"]
     web, backend = work / "web", work / "backend"
@@ -251,7 +276,15 @@ def main():
     check.add_argument("--digest", required=True)
     single = commands.add_parser("program", help="核对单个 lpmm 程序是否可以发布")
     single.add_argument("file", type=Path)
+    final = commands.add_parser("image", help="核对镜像里的 /lpmm 是否可以发布，只创建容器，不启动")
+    final.add_argument("name")
     args = parser.parse_args()
+    if args.action == "image":
+        try:
+            print(f"镜像内发布程序核对通过 sha256={image(args.name)}")
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            raise SystemExit(f"镜像内程序核对失败 {error}") from None
+        return
     if args.action == "program":
         program(regular(args.file))
         print("发布程序核对通过")

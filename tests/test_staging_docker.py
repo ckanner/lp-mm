@@ -152,7 +152,14 @@ class DockerReleaseTest(unittest.TestCase):
                                               "org.opencontainers.image.revision": self.commit}}}
         refusal = Mock(returncode=1, stderr="lpmm: 常驻配置无效")
         with patch.object(smoke.subprocess, "check_output", return_value=json.dumps([image])), \
-                patch.object(smoke.subprocess, "run", return_value=refusal) as run:
+                patch.object(smoke.release, "image") as program, patch.object(smoke.subprocess, "run", return_value=refusal) as run:
+            # The program of the loaded image is checked before anything of it runs.
+            program.side_effect = ValueError("构建标签")
+            with self.assertRaisesRegex(ValueError, "构建标签"):
+                smoke.check({"backend": "test"}, self.tools["node"], self.commit, "arm64", self.digest)
+            program.assert_called_once_with("sha256:local")
+            run.assert_not_called()
+            program.side_effect = None
             smoke.check({"backend": "test"}, self.tools["node"], self.commit, "arm64", self.digest)
             started = [call.args[0][-1] for call in run.call_args_list if "--action" in call.args[0]]
             self.assertEqual(started, ["worker", "platform", "ops", "wallet"])
