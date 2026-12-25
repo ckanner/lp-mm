@@ -3,10 +3,12 @@ package ports
 import (
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 )
@@ -21,6 +23,20 @@ var transactions = map[string]*regexp.Regexp{
 	"TRC20": regexp.MustCompile(`^[0-9a-f]{64}$`),
 	"SOL":   regexp.MustCompile(`^[1-9A-HJ-NP-Za-km-z]{64,88}$`),
 }
+
+// What the tables hold. An adapter refuses everything else, so that one odd line never
+// keeps those after it waiting. A bank puts spaces and other signs into its numbers.
+var (
+	named     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$`)
+	numbered  = regexp.MustCompile(`^[!-~]([ -~]{0,254}[!-~])?$`)
+	contracts = regexp.MustCompile(`^[A-Za-z0-9]{0,64}$`)
+)
+
+// longest is how many bytes the name of a payer may have.
+const longest = 4000
+
+// coins of the chains themselves.
+var coins = map[string]string{"ERC20": "ETH", "TRC20": "TRX", "SOL": "SOL"}
 
 // TransactionID gives a transaction number its one spelling. ERC20 and TRC20
 // numbers are hexadecimal and providers differ in the letter case, which means
@@ -40,10 +56,22 @@ type TransferID struct {
 	LineIndex                                          uint32
 }
 
-// Valid is where an adapter refuses a number that the chain cannot have issued.
+// Lock is the name that everybody takes first who works on this movement for one
+// entity. Two spellings of the rail of one wire share it, although they are two
+// identities: whoever comes second finds the first one.
+func (id TransferID) Lock() string {
+	if id.Asset == "USD" {
+		id.Network = ""
+	}
+	return "transfer/" + id.Key()
+}
+
+// Valid is where an adapter refuses a number that the chain cannot have issued, and
+// whatever cannot be stored.
 func (id TransferID) Valid() bool {
 	form := transactions[id.Network]
-	return !slices.Contains([]string{id.Env, id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID}, "") &&
+	return !slices.ContainsFunc([]string{id.Env, id.ProviderAccount, id.Asset, id.Network}, func(s string) bool { return !named.MatchString(s) }) &&
+		numbered.MatchString(id.ExternalTxID) && id.LineIndex <= math.MaxInt32 &&
 		(id.Env == Simulated || form == nil || form.MatchString(TransactionID(id.Network, id.ExternalTxID)))
 }
 
@@ -89,21 +117,41 @@ type Transfer struct {
 	PayoutID string
 	// Counterparty is the name on a wire or the sending address on a chain.
 	Counterparty Secret
-	// Destination is the virtual account reference or the deposit address.
+	// Destination is the virtual account reference or the deposit address, as it
+	// was handed out. A chain may name another account that belongs to it, such as
+	// the token account on SOL. Only the adapter can translate that.
 	Destination string
 	// Contract identifies the token on a chain. The caller compares it with
-	// its own whitelist: the asset label alone can be forged.
+	// its own whitelist: the asset label alone can be forged. The coin of the
+	// chain itself has none.
 	Contract string
 	Risk     Risk
-	At       time.Time
+	// Confirmations is what the chain has added on top. It may fall again before
+	// the transfer is final. A wire has none.
+	Confirmations uint32
+	At            time.Time
+}
+
+// moves says whether the asset exists on that network. A deposit may carry the label of
+// another coin of a chain: that is a forged token, and not a line without a meaning.
+func (t Transfer) moves() bool {
+	if t.ID.Asset == "USD" {
+		return t.ID.Network == "USD_ABA" || t.ID.Network == "USD_SWIFT"
+	}
+	coin := coins[t.ID.Network]
+	return coin != "" && (t.Kind == Deposit || t.ID.Asset == "USDT" || t.ID.Asset == coin)
 }
 
 func (t Transfer) Valid() bool {
-	return t.ID.Valid() && Money{t.ID.Asset, t.Amount}.Valid() && t.Amount.Sign() > 0 && Money{t.ID.Asset, t.Deducted}.Valid() &&
+	return t.ID.Valid() && t.moves() && !slices.ContainsFunc([]string{t.PayoutID, t.Destination}, func(s string) bool { return s != "" && !named.MatchString(s) }) &&
+		contracts.MatchString(t.Contract) && len(t.Counterparty.Reveal()) <= longest && utf8.ValidString(t.Counterparty.Reveal()) && Money{t.ID.Asset, t.Amount}.Valid() && t.Amount.Sign() > 0 && Money{t.ID.Asset, t.Deducted}.Valid() &&
 		slices.Contains([]TransferKind{Deposit, Payout, PayoutReturn, ChannelCost}, t.Kind) &&
 		(t.Status == Confirming || t.Status == Booked) &&
-		slices.Contains([]Risk{Unscreened, RiskClear, RiskHigh}, t.Risk) && !t.At.IsZero()
+		slices.Contains([]Risk{Unscreened, RiskClear, RiskHigh}, t.Risk) && !t.At.IsZero() && dated(t.At)
 }
+
+// dated is a time that the tables and JSON can hold. No such year is real.
+func dated(at time.Time) bool { year := at.UTC().Year(); return year > 0 && year < 10000 }
 
 // Balance is one account, asset, network and vault. Posted already contains
 // Frozen and InTransit. Adding them again would count the same funds twice.

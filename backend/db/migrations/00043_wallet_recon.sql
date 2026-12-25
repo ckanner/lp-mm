@@ -21,7 +21,7 @@ CREATE TABLE wallet_recon_runs (
     -- One entry for each item that differs or has no outside figure.
     findings jsonb CHECK (jsonb_typeof(findings) = 'array'),
     failure text CHECK (btrim(failure) <> '' AND length(failure) <= 500),
-    started_by text NOT NULL CHECK (started_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    started_by text NOT NULL CHECK (started_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     finished_at timestamptz,
     PRIMARY KEY (entity_id, business_day, check_code, version),

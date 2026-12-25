@@ -441,6 +441,8 @@ unix_socket_directories = '/srv/lpmm'
 unix_socket_permissions = 0700
 lpmm.runtime = '/srv/lpmm'
 listen_addresses = ''
+# 不加这一行，写入失败时日志会带上整行数据。
+log_error_verbosity = terse
 END
 # 迁移与初始数据只接受本机套接字，完成后才开放监听。
 as pg_ctl -w -D "$DATA" -l /srv/lpmm/server.log start >/dev/null || fail "新库启动失败。查 /srv/lpmm/server.log"

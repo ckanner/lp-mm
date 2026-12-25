@@ -246,7 +246,7 @@ stateDiagram-v2
 
 严格分离三类身份，消除多明细、乱序、回调与对账并发冲突：
 1. **Webhook 投递身份**：`(provider, delivery_event_id)` 存入持久化收件箱 `channel_webhook_events`（防重放并校同号异内容冲突）；
-2. **外部资金明细身份**：`(env, provider_account, asset, network, external_tx_id, line_index)` 唯一确定一笔真实资金转移（兼容同链交易哈希含多笔转账，以及 Webhook 与账单补拉并发发现同一笔钱）；
+2. **外部资金明细身份**：`(environment, provider_account, asset, network, external_tx_id, line_index)` 唯一确定一笔真实资金转移（兼容同链交易哈希含多笔转账，以及 Webhook 与账单补拉并发发现同一笔钱）。通知只触发查询，明细只由我方查询或对账单写入；美元电汇另按 `(environment, provider_account, external_tx_id, line_index)` 唯一，防止同一笔以两种网络各记一次；
 3. **内部入账身份**：`deposit_id` 及对应复式凭证 `journal_id`。
 
 ```mermaid
@@ -426,8 +426,8 @@ type Provider interface {
   - `00037_wallet_ledger.sql`：`CUSTODY` 分类、`business_scope` 业务域列与索引、托管子账 `CHECK (balance <= 0)`、`currency_exposures` 视图升级；
   - `00038_wallet_auth.sql`：`wallet_users`、`wallet_email_tokens`、`wallet_login_credentials`、`wallet_fund_passwords`、`wallet_totp_factors`、`wallet_sessions`、`wallet_security_cooldowns`、`wallet_security_events`；
   - `00039_wallet_kyc.sql`：`kyc_applications`（不可变版本）、`kyc_beneficial_owners`、`kyc_attachments`（含隔离检测状态）、`kyc_review_events`、`wallet_provisioning_steps`；
-  - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）、`channel_facts` 与 `channel_fact_seals`（按主题的最新事实与内容封印）；
-  - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_withdrawals`（四级身份与双轨状态机）、`withdraw_auto_policies`、`withdraw_quota_reservations`；
+  - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）、`channel_facts` 与 `channel_fact_seals`（按主题的最新事实与内容封印）、`channel_accounts`（供应商账号）、`channel_own_receivers`（公司自有位置）、`channel_cases`（两人决定的矛盾与异常案件）；
+  - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_deposit_policies`（各网络的到账认定与最低金额）、`wallet_withdrawals`（四级身份与双轨状态机）、`withdraw_auto_policies`、`withdraw_quota_reservations`；
   - `00038`～`00041` 的完整表清单、错误码 `LP013`～`LP016` 以及与第 4 节状态图的差异见 [OC02 交付记录](../delivery/OC02.md#第二批钱包业务表)，状态名以契约为准；
   - `00042_wallet_convert.sql`：`wallet_convert_policies`、`wallet_convert_quotes`、`wallet_convert_orders`、`risk_events` 扩展 `kind='WALLET'` 与风险腿/任务触发兼容；
   - `00043_wallet_recon.sql`：`wallet_recon_runs`（独立于 `00016` 12 项数组）、通道健康快照与异常挂账追踪视图；同步更新 `infra_restart_test.go` 的 `managedMigrationCount = 43` 与恢复指纹。

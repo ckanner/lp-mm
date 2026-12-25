@@ -858,6 +858,20 @@ def wallet_security():
     detect(store, "wallet_rekey.go", "needed && closed {", "needed && false {", "TestWalletRekey")
     detect(store, "wallet_rekey.go", "if recorded != total {", "if recorded < 0 {", "TestWalletRekey")
     detect(store, "wallet_rekey.go", "behind = behind || u.Due > 0", "behind = false", "TestWalletRekey")
+    detect(store, "channel_cases.go", "c.Final != nil && (!row.Final || row.Unbooked)", "c.Final != nil && !row.Final", "TestDepositCases")
+    detect(store, "kyc_seals.go", "if version >= v.current {", "if false {", "TestWalletRekeyHalfRows")
+    detect(store, "wallet_rekey.go", "min(user.EmailHmacKeyVersion, user.EmailKeyVersion) < target", "user.EmailHmacKeyVersion < target", "TestWalletRekeyHalfRows")
+    detect(store, "wallet_rekey.go", "min(c.NewEmailHmacKeyVersion, c.NewEmailKeyVersion) >= target", "c.NewEmailHmacKeyVersion >= target", "TestWalletRekeyHalfRows")
+    detect(store, "wallet_auth.go", " || !vault.review.usable()", "", "TestWalletRekeyPapers")
+    detect(store, "channel_seals.go", '"counterparty", entity, transfer)', '"counterparty", entity)', "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", 'return kycPlace("channel_cases", column, entity, kind, subject)', 'return kycPlace("channel_cases", column, entity, kind)', "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", 'return kycPlace("channel_cases", column, entity, kind, subject)', 'return kycPlace("channel_cases", column, entity, subject)', "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", 'return kycPlace("channel_cases", column, entity, kind, subject)', 'return kycPlace("channel_cases", entity, kind, subject)', "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", "s.vault.review.again(row.CounterpartyKeyVersion", "s.vault.kyc.again(row.CounterpartyKeyVersion", "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", "missing != nil || !hmac.Equal(caseDigest(", "missing != nil || false && !hmac.Equal(caseDigest(", "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", "	if row.ReplacedCipher != nil {", "	if false {", "TestWalletRekeyChannels")
+    detect(store, "facts.go", "if err == nil && locked != ", "if err == nil && false && locked != ", "TestFinancialFacts")
+    detect(store, "inbox.go", " || refused.ConstraintName == receiverChanged", "", "TestInboxReceive")
 
 
 def wallet_kyc():
@@ -920,7 +934,7 @@ def wallet_kyc():
     detect(engine, "algorithms.go", "return err == nil", "return err == nil || true", "TestSharedSamples")
     detect(store, "kyc_seals.go", "		if done {", "		if done || true {", "TestWalletRekeyPapers")
     detect(store, "kyc_seals.go", "	if err != nil {\n		return nil, nil, false\n	}\n", "	_ = err\n", "TestWalletRekeyPapers")
-    detect(store, "wallet_auth.go", " || !vault.kyc.usable() {", " {", "TestWalletRekeyPapers")
+    detect(store, "wallet_auth.go", " || !vault.kyc.usable()", "", "TestWalletRekeyPapers")
 
 
 def wallet_submit():
@@ -1058,6 +1072,13 @@ def kyc_review():
     # A process that has lost its question leaves nothing of the answer.
     detect(store, "lookups.go", "if err == nil && n != 1 {", "if err == nil && n != 1 && false {", "TestKycLearn")
     detect(store, "lookups.go", "err = withdrawn{walletauth.ErrConflict}", "err = walletauth.ErrConflict", "TestKycLearn")
+    detect(store, "lookups.go", "\t\terr = inbox.ErrTaken\n", "\t\terr = nil\n", "TestInboxNextQuestion")
+    detect(store, "lookups.go", "if id.LineIndex > math.MaxInt32 {", "if id.LineIndex > math.MaxUint32-1 {", "TestInboxQuestions")
+    detect(store, "lookups.go", "text(ports.TransactionID(id.Network, id.ExternalTxID))", "text(id.ExternalTxID)", "TestInboxQuestions")
+    detect(store, "lookups.go", "{Recorded: q.Recorded, CaseIds: cases,", "{Recorded: true, CaseIds: cases,", "TestInboxQuestions")
+    detect(store, "lookups.go", "Triggers: int32(min(len(cases), 1))", "Triggers: 0*int32(min(len(cases), 1))", "TestInboxQuestions")
+    detect(store, "lookups.go", "Missed: end.Missed, Returned: end.Returned,", "Missed: true, Returned: end.Returned,", "TestInboxQuestions")
+    detect(store, "lookups.go", "|| lease <= 0 {", "{", "TestInboxNextQuestion")
     detect(store, "lookups.go", "return n == 1, x.fail(err)", "return n >= 0, x.fail(err)", "TestInboxQuestions")
     detect(store, "lookups.go", "return x.fail(x.guard(ctx, x.entity, name))", "return x.guard(ctx, x.entity, name)", "TestInboxQuestions")
     detect(store, "kyc_channel.go", "int64(d.Version) != job.Version || ", "", "TestKycLearn")
@@ -1254,6 +1275,213 @@ def wallet_channels():
         ("internal/app/inbox", "service.go", ", Unasked: NeedsPerson}", "}", "TestStrangers"),
         ("internal/app/inbox", "lookup.go", "ask.Recorded = standing == Recorded", "ask.Recorded = true", "TestStrangers"),
         ("internal/app/inbox", "lookup.go", "if !noted {", "if !noted && false {", "TestStrangers"),
+        # A movement is asked for by the whole of its identity, in this environment.
+        ("internal/app/inbox", "lookup.go", "q.Kind, q.Transfer = ports.EventTransfer, id", "q.Transfer = id", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", " || e.Kind == ports.EventScreening {", " {", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "named && err == nil && id.Env", "named && (err == nil || true) && id.Env", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "id.Env == l.Environment && ", "", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "id.Valid() && ", "", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "id.Valid() && id.Key() == number", "id.Valid()", "TestMovementsAreAskedInFull"),
+        # What the tables cannot hold is no line, and never keeps those after it waiting.
+        ("internal/ports", "statement.go", "{id.Env, id.ProviderAccount, id.Asset, id.Network}, func", "{id.Env, id.Asset, id.Network}, func", "TestTransferIdentity"),
+        ("internal/ports", "statement.go", "{id.Env, id.ProviderAccount, id.Asset, id.Network}, func", "{id.ProviderAccount}, func", "TestTransferIdentity"),
+        ("internal/ports", "statement.go", "numbered.MatchString(id.ExternalTxID) &&", 'id.ExternalTxID != "" &&', "TestTransferIdentity"),
+        ("internal/ports", "statement.go", "numbered  = regexp.MustCompile(`^[!-~]([ -~]{0,254}[!-~])?$`)", "numbered  = named", "TestTransferIdentity"),
+        ("internal/ports", "statement.go", " && id.LineIndex <= math.MaxInt32", " && id.LineIndex <= math.MaxUint32", "TestTransferIdentity"),
+        ("internal/ports", "statement.go", "t.ID.Valid() && t.moves() &&", "t.ID.Valid() &&", "TestTransferIdentity"),
+        ("internal/ports", "statement.go", "{t.PayoutID, t.Destination}, func", "{t.PayoutID}, func", "TestTransferIdentity"),
+        ("internal/ports", "statement.go", "{t.PayoutID, t.Destination}, func", "{t.Destination}, func", "TestTransferIdentity"),
+        ("internal/ports", "statement.go", "contracts.MatchString(t.Contract) && ", "", "TestTransferIdentity"),
+        ("internal/ports", "statement.go", "len(t.Counterparty.Reveal()) <= longest && ", "", "TestTransferIdentity"),
+        ("internal/ports", "statement.go", " && utf8.ValidString(t.Counterparty.Reveal())", " && (utf8.ValidString(t.Counterparty.Reveal()) || true)", "TestTransferIdentity"),
+        # Only what nobody here has a record of is given up, after the configured number.
+        ("internal/app/deposits", "patience.go", "case q.Recorded:\n", "case false:\n", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "int(q.Misses)+1 >= p.pace.Limit", "int(q.Misses)+1 > p.pace.Limit", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "int(q.Misses)+1 >= p.pace.Limit", "int(q.Attempt) >= p.pace.Limit", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "found == Missing && p.spent(q)", "found == Missing", "TestAnswer"),
+        ("internal/app/deposits", "patience.go", "case found == Missing && last:", "case found == Missing:", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "case found == Pending && last:", "case last:", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "return Mismatch, 0", "return Final, 0", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "if !pace.Valid() {", "if pace.Limit < 0 {", "TestPatienceNeedsALimit"),
+        # Money becomes that of a customer only if nothing is missing and nothing speaks
+        # against it, and what is no money of a customer is written down as such.
+        ("internal/app/deposits", 'decide.go', 'out.receiver = append(out.receiver, notActive)', '_ = notActive', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'payer != "" && d.Holder', 'd.Holder', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'case risk == ports.RiskClear && !d.RisksDiffer:', 'case risk == ports.RiskClear:', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'if d.RisksDiffer {', 'if false {', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'if d.ReportsDiffer {', 'if false {', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'if !final || seen == nil {\n\t\t\tif at', 'if !final {\n\t\t\tif at', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'if !final || seen == nil {\n\t\t\treturn', 'if !final {\n\t\t\treturn', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'now.risk == Passed && (d.Asset', 'now.risk != HighRisk && (d.Asset', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', '|| now.name == Matched)', '|| now.name != Mismatched)', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'Reasons: reasons, Booked', 'Reasons: reasons[:1], Booked', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'if d.Risk == "" && now.risk != "" {', 'if now.risk != "" {', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'slices.DeleteFunc(now.reasons, func(r string) bool { return slices.Contains(d.Reasons, r) })', 'now.reasons', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'return screened || d.Risk != ""', 'return true', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', 'case d.RiskConfirmed || !d.RisksDiffer && (', 'case !d.RisksDiffer && (', 'TestJudge'),
+        ("internal/app/deposits", 'decide.go', '(d.RiskReported || risk == ports.RiskHigh)', '(risk == ports.RiskHigh)', 'TestJudge'),
+        ("internal/app/deposits", 'cases.go', 'if kind == screeningDiffers || kind == badLine {', 'if kind != fakeToken {', 'TestContradiction'),
+        ("internal/app/deposits", 'cases.go', 'if kind == badLine {', 'if kind != fakeToken {', 'TestContradiction'),
+        ("internal/app/deposits", 'rules.go', 'if room <= 0 {', 'if room < 0 {', 'TestRules'),
+        ("internal/app/deposits", 'rules.go', 'if known.Asked || known.Listed && !known.Done {', 'if known.Listed && !known.Done {', 'TestRules'),
+        ("internal/app/deposits", 'rules.go', 'if known.Asked || known.Listed && !known.Done {', 'if known.Asked || known.Listed {', 'TestRules'),
+        ("internal/app/deposits", 'rules.go', ' || !known.Registered {', ' {', 'TestRules'),
+        ("internal/app/deposits", 'rules.go', '!place.Ours && place.Account == ""', 'place.Account == ""', 'TestRules'),
+        ("internal/app/deposits", 'service.go', 'if t.ID.Env != at.Environment || t.ID.ProviderAccount != at.Number {', 'if false {', 'TestLineRefused'),
+        ("internal/app/deposits", 'service.go', 's.run(ctx, false, q.Provider, from,', 's.run(ctx, true, q.Provider, from,', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'found, kind = Foreign, mismatchedAnswer', 'found, kind = Pending, mismatchedAnswer', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'if t.ID.Key() != q.Reference {', 'if false {', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'q.Recorded = q.Recorded || r.ours', '_ = r.ours', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'if coins[network] == "" || contract == "" {', 'if coins[network] == "" || contract == "-" {', 'TestNew'),
+        ("internal/app/deposits", 'service.go', 'r.news = append(r.news, inbox.Incident{Kind: kind, Subject: subject, Source: r.from})', 'r.alarm(context.Background(), inbox.Incident{Kind: kind, Subject: subject, Source: r.from})', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'if known.Other != "" {', 'if false {', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'if !known.Registered {', 'if false {', 'TestLineRefused'),
+        ("internal/app/deposits", 'route.go', 't.Status != ports.Booked || t.Confirmations < rule.Required', 't.Status != ports.Booked', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'if rule.Version == 0 {', 'if false {', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'if divergent = found == inbox.Divergent; divergent {', 'if divergent = found == ""; divergent {', 'TestContradiction'),
+        ("internal/app/deposits", 'route.go', 'case t.Kind == ports.Payout && t.PayoutID == "" || at.Ours:', 'case t.Kind == ports.Payout || at.Ours:', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'native := t.Contract == "" && coins[t.ID.Network] == t.ID.Asset', 'native := t.Contract == "" && coins[t.ID.Network] != ""', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'case coins[t.ID.Network] == t.ID.Asset:', 'case coins[t.ID.Network] != "":', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'if t.ID.Asset != "USDT" || address', 'if address', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'address.Spelling(t.ID.Network, t.Contract) !=', 't.Contract !=', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'case !at.Ours && !native:', 'case !at.Ours:', 'TestLine'),
+        # What is no money of a customer has no amount before it is final.
+        ("internal/app/deposits", 'route.go', 'return at, Pending, final, nil\n}', 'return at, Pending, final || true, nil\n}', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'return at, Pending, final, nil\n\t}', 'return at, Pending, final || true, nil\n\t}', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'case final && at.Ours && at.Receiver == "":', 'case false:', 'TestLine'),
+        ("internal/app/deposits", 'route.go', '!r.ours || known.Asked {', '!r.ours {', 'TestLine'),
+        # The provider takes back what it has called final, or calls money risky in a
+        # report that nobody has adopted.
+        ("internal/app/deposits", 'route.go', 'back := final && seen == nil &&', 'back := false && final && seen == nil &&', 'TestAnswer'),
+        ("internal/app/deposits", 'route.go', 'seen == nil && !divergent && r.from.Channel == inbox.Query', 'seen == nil && r.from.Channel == inbox.Query', 'TestAnswer'),
+        ("internal/app/deposits", 'route.go', '!divergent && r.from.Channel == inbox.Query', '!divergent', 'TestAnswer'),
+        ("internal/app/deposits", 'route.go', 'if err == nil && news && t.Risk == ports.RiskHigh {', 'if err == nil && false && news {', 'TestContradiction'),
+        ("internal/app/deposits", 'route.go', 'if err == nil && news && t.Risk == ports.RiskHigh {', 'if err == nil && news {', 'TestContradiction'),
+        ("internal/app/deposits", 'route.go', 'if err == nil && news && t.Risk == ports.RiskHigh {', 'if err == nil && (news || true) && t.Risk == ports.RiskHigh {', 'TestContradiction'),
+        ("internal/app/deposits", 'route.go', 'if err == nil && at.Ours {', 'if err == nil && at.Ours && false {', 'TestLine'),
+        # Money of another environment never gets in.
+        ("internal/app/deposits", 'service.go', 'if at.Environment != s.env {\n\t\treturn inbox.ErrInvalid\n\t}\n\tif', 'if false {\n\t\treturn inbox.ErrInvalid\n\t}\n\tif', 'TestLineRefused'),
+        ("internal/app/deposits", 'service.go', 'if at.Environment != s.env {\n\t\treturn inbox.ErrInvalid\n\t}\n\treturn', 'if false {\n\t\treturn inbox.ErrInvalid\n\t}\n\treturn', 'TestLineRefused'),
+        ("internal/app/deposits", 'service.go', 'if q.Environment != s.env {', 'if false {', 'TestLineRefused'),
+        ("internal/app/deposits", 'service.go', 'if store == nil || env == "" ||', 'if store == nil ||', 'TestNew'),
+        ("internal/app/deposits", 'execute.go', 'if c.Environment != s.env {', 'if false {', 'TestExecute'),
+        ("internal/app/deposits", 'review.go', 'if at.Environment != s.env {', 'if false {', 'TestReviews'),
+        ("internal/app/deposits", 'register.go', 'if env != s.env || ', 'if ', 'TestRegistry'),
+        # A provider that does not answer says nothing, and somebody hears of it. Another
+        # look that finds nothing goes back to the people.
+        ("internal/app/deposits", 'service.go', 'return errors.Join(failure, err)', 'return err', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'Missed: found != Unreachable && !r.ours}', 'Missed: !r.ours}', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'q, found, err := q, Unreachable, error(nil)', 'q, found, err := q, Missing, error(nil)', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'if opened {\n\t\t\tend.Returned = append(end.Returned, id)', 'if opened {\n\t\t\t_ = append(end.Returned, id)', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', '_, _, err = r.tx.File(ctx, c)', '_ = r.tx.File', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'r.tell(CaseReturned, c.Kind+"/"+c.Subject)', '_ = CaseReturned', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'r.tell(CaseWaiting, c.Kind+"/"+c.Subject)', '_, _ = CaseWaiting, c', 'TestRemind'),
+        ("internal/app/deposits", 'route.go', 'if d.Status == Reversed && seen != nil {', 'if d.Status == Reversed {', 'TestLine'),
+        ("internal/app/deposits", 'route.go', 'return d, d.settled(steps, risk != ports.Unscreened), nil', 'return d, true, nil', 'TestLine'),
+        ("internal/app/deposits", 'cases.go', 'known.Adopted || ', '', 'TestReplacement'),
+        ("internal/app/deposits", 'cases.go', 'case name == "amount" && known.Status != Hold:', 'case name == "amount":', 'TestReplacement'),
+        ("internal/app/deposits", 'cases.go', '[]Status{Observed, Confirming, KYTPending, Hold}', '[]Status{Observed, Confirming, KYTPending, Hold, Available}', 'TestReplacement'),
+        ("internal/app/deposits", 'cases.go', 'default:\n\t\t\treturn out, ErrRefused', 'default:\n\t\t\tcontinue', 'TestReplacement'),
+        ("internal/app/deposits", 'cases.go', 'if !changed {', 'if !changed && false {', 'TestReplacement'),
+        ("internal/app/deposits", 'cases.go', 'case name == "deducted" && known.Deposit == "":', 'case name == "deducted":', 'TestReplacement'),
+        ("internal/app/deposits", 'cases.go', 'out.Deducted, was[name] = &less, known.Deducted.String()', 'out.Deducted = &less', 'TestReplacement'),
+        ("internal/app/deposits", 'cases.go', '"amount": known.Amount.String()', '"amount": out.Amount.String()', 'TestReplacement'),
+        ("internal/app/deposits", 'cases.go', 'return out, c.Transfer != "" && json', 'return out, json', 'TestCaseMovement'),
+        ("internal/app/deposits", 'cases.go', 'if kind == mismatchedAnswer {', 'if false {', 'TestCaseMovement'),
+        ("internal/app/deposits", 'decide.go', 'if !final || seen == nil {\n\t\t\treturn', 'if seen == nil {\n\t\t\treturn', 'TestJudge'),
+        ("internal/app/deposits", 'review.go', 'term <= 0', 'term < 0', 'TestNewReviews'),
+        ("internal/app/deposits", 'review.go', 'if r.Request == d.Request && r.Decision == d {', 'if r.Request == d.Request {', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'if at.Status != CaseOpen {', 'if false {', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', '!slices.Contains(c.choices(), d.Choice) || ', '', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', ' || d.Movement.Env != c.Environment || d.Movement.ProviderAccount != c.Number', '', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'named != (d.Movement != (ports.TransferID{}))', 'false', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'case at.Now.By == by:', 'case false:', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'case !bytes.Equal(at.Digest, digest(at.facts())):', 'case bytes.Equal(at.Digest, nil):', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'fmt.Sprint(r.Basis, r.Reports)', 'fmt.Sprint(r.Basis)', 'TestReviews'),
+        # Nothing would end the deposit if the first report were kept too early.
+        ("internal/app/deposits", 'review.go', '} else if err == nil && !known.Final {', '} else if err == nil && false {', 'TestReviews'),
+        # A decision that keeps failing is taken back by two people.
+        ("internal/app/deposits", 'review.go', 'if at.Attempts == 0 {', 'if at.Attempts < 0 {', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', ' || at.Now.Recall != "" {', ' {', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'case at.Now.RecalledBy == by:', 'case false:', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'case at.Status != CaseApproved || at.Now.Recall != recall:', 'case at.Status != CaseApproved:', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'if r.Recall == request && r.Request == proposal && r.RecalledBy == by && r.RecallReason == reason {', 'if r.Recall == request {', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'case at.Status != CaseProposed || at.Now.Request != proposal:', 'case at.Status != CaseProposed:', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'if r.Approval == request && r.Request == proposal && r.ApprovedBy == by {', 'if r.Approval == request {', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'return append(slices.Clone(r.Before), r.Now)', 'return []Round{r.Now}', 'TestReviews'),
+        # Two people register an account, a place or a policy, and nothing else than what
+        # the first one has proposed.
+        ("internal/app/deposits", 'register.go', 'case to == CaseApproved && known.By == by:', 'case false:', 'TestRegistryDecisions'),
+        ("internal/app/deposits", 'register.go', 'case known.Decision == request:', 'case false:', 'TestRegistryDecisions'),
+        ("internal/app/deposits", 'register.go', 'case known.Status != CaseProposed:', 'case false:', 'TestRegistryDecisions'),
+        ("internal/app/deposits", 'register.go', 'known.DecidedBy == by && known.Reason == reason; {', 'known.DecidedBy == by; {', 'TestRegistryDecisions'),
+        ("internal/app/deposits", 'register.go', 'range opened {', 'range opened[:0] {', 'TestRegistryDecisions'),
+        ("internal/app/deposits", 'register.go', 'if fresh {', 'if true || fresh {', 'TestRegistryDecisions'),
+        ("internal/app/deposits", 'register.go', 'address.Spelling(r.Network, r.Location)', 'address.Spelling("", r.Location)', 'TestRegistry'),
+        ("internal/app/deposits", 'register.go', 'err != nil || !same || known.Kind != kind', 'err != nil || !same && same || known.Kind != kind', 'TestRegistry'),
+        ("internal/app/deposits", 'register.go', ' || known.By != by {', ' {', 'TestRegistry'),
+        ("internal/app/deposits", 'register.go', 'content["ended_receiver_id"] = receiver', '_ = receiver', 'TestRegistry'),
+        ("internal/app/deposits", 'execute.go', 'r.Status == CaseApproved && r.Due', 'r.Status == CaseApproved', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'r.Status == CaseApproved && r.Due', 'r.Due', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'if errors.Is(err, ErrSealed) {', 'if false && errors.Is(err, ErrSealed) {', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'if !bytes.Equal(at.Digest, digest(at.facts())) {', 'if bytes.Equal(at.Digest, nil) {', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'r.tx.Postpone(ctx, id, r.patience.pace.Delay(at.Attempts+1))', 'r.tx.Postpone(ctx, id, 0)', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'if at.Overdue {', 'if false {', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'r.tell(CaseReturned, c.Kind+"/"+c.Subject)', '_ = CaseReturned', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'was, seen = next.Was, at.Final', 'seen = at.Final', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'err := s.run(ctx, true,', 'err := s.run(ctx, false,', 'TestExecute'),
+        ("internal/app/deposits", 'cases.go', 'return about.Lock()', 'return about.Key()', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'r.question(about, known.Listed), 0, id)', 'r.question(about, true), 0, id)', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'r.question(about, known.Listed), 0, id)', 'r.question(about, known.Listed), 0)', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'if next.Amount.Sign() > 0 && record.Deposit != "" {', 'if record.Deposit != "" {', 'TestExecute'),
+        ("internal/app/deposits", 'execute.go', 'if next.Amount.Sign() > 0 && record.Deposit != "" {', 'if next.Amount.Sign() > 0 {', 'TestExecute'),
+        ("internal/app/deposits", 'route.go', 'if id != 0 {', 'if false {', 'TestExecute'),
+        ("internal/app/deposits", 'route.go', 'if err == nil {\n\t\t\terr = r.aside(ctx, t, id)', 'if err == nil {\n\t\t\t_ = r.aside', 'TestContradiction'),
+        ("internal/app/deposits", 'route.go', 'return Settled, r.respelled(ctx, known.Other, t)', '_, err := r.about(ctx, secondSpelling, known.Other, t, nil)\n\t\treturn Settled, err', 'TestSpelledTwice'),
+        ("internal/app/deposits", 'route.go', '_, _, err = r.decide(ctx, listed, false, ports.Unscreened, nil)', '_ = listed', 'TestSpelledTwice'),
+        ("internal/app/deposits", 'route.go', 't.ID.Network = "USD_SWIFT"', 't.ID.Network = "USD_ABA"', 'TestSpelledTwice'),
+        ("internal/app/deposits", 'route.go', 'if t.ID.Network = "USD_ABA"; t.ID.Key() != listed {', 'if t.ID.Key() != listed {', 'TestSpelledTwice'),
+        ("internal/app/deposits", 'route.go', 'if divergent {\n\t\twhy = nil', 'if false && divergent {\n\t\twhy = nil', 'TestFinalByAnother'),
+        ("internal/app/deposits", 'service.go', 'Missed: found != Unreachable && !r.ours}', 'Missed: found != Unreachable}', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'if err := r.tx.Guard(ctx, q.Transfer.Lock()); err != nil {\n\t\treturn err\n', 'if err := error(nil); err != nil {\n\t\treturn err\n', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'err = r.tx.Guard(ctx, c.lock())', '_ = c.lock()', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'if len(end.Returned) < len(q.Cases) {', 'if false {', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'end.Result, end.Wait = "", r.patience.pace.Delay(int(q.Attempt))', 'end.Result, end.Wait = "", 0', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', '\tif !q.Recorded {\n\t\treturn nil\n', '\tif false {\n\t\treturn nil\n', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'if err == nil && !known.Listed {', 'if err == nil && !(known.Listed && false) {', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'r.tell(MovementLost, q.Reference)', '_ = MovementLost', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'errors.Is(err, ErrSealed) || errors.Is(err, inbox.ErrIncomparable):', 'errors.Is(err, inbox.ErrIncomparable):', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'errors.Is(err, ErrSealed) || errors.Is(err, inbox.ErrIncomparable):', 'errors.Is(err, ErrSealed):', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'r.tell(CaseUnreadable, c.Kind+"/"+c.Subject)', '_ = CaseUnreadable', 'TestAnswer'),
+        ("internal/app/deposits", 'service.go', 'r.tell(ProposalWaiting, p.Kind+"/"+p.Request)', '_, _ = ProposalWaiting, p', 'TestRemind'),
+        ("internal/app/deposits", 'execute.go', 'at.Environment != s.env || ', '', 'TestExecute'),
+        ("internal/app/deposits", 'review.go', 'c, err := tx.Case(ctx, id)\n\t\tif err != nil {\n\t\t\treturn false, err\n', 'c, err := tx.Case(ctx, id)\n\t\tif false {\n\t\t\treturn false, err\n', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'if _, err := tx.Case(ctx, id); err != nil {', 'if _, err := tx.Case(ctx, id); false {', 'TestReviews'),
+        ("internal/app/deposits", 'review.go', 'replay, err = do(ctx, tx, at)', 'if _, err = tx.Case(ctx, id); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treplay, err = do(ctx, tx, at)', 'TestReviews'),
+        ("internal/app/deposits", 'register.go', 'if env != s.env || !valid || ', 'if env != s.env || ', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'r.Vault == "BANK" && r.Network', 'r.Network', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'r.Network == "" && r.Asset == "USD"', 'r.Asset == "USD"', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'r.Network == "" && r.Asset == "USD"', 'r.Network == ""', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'slices.Contains([]string{"HOT", "COLD", "GAS"}, r.Vault) && ', '', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', '(r.Asset == "USDT" || r.Asset == coin)', '(r.Asset == "USDT" || coin != "")', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'return kept && named(r.Provider, r.Number, r.Location, r.Pool, r.Reference)', 'return kept && named(r.Provider)', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'return kept && named(r.Provider, r.Number, r.Location, r.Pool, r.Reference)', 'return kept && named(r.Number, r.Location, r.Pool, r.Reference)', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'named(at.Provider, at.Number, reference)', 'true', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'return coins[p.Network] != "" && p.Version', 'return p.Version', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'p.Version > 0 && ', '', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', '(counted || p.Finality == "PROVIDER") && ', '', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'counted == (p.Confirmations > 0) && ', '', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'p.Confirmations <= math.MaxInt32', 'p.Confirmations <= math.MaxUint32', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'p.RecheckHours > 0 && ', '', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', ' && p.RecheckHours <= 365*24', '', 'TestRegistryRefused'),
+        ("internal/app/deposits", 'register.go', 'ports.Money{Asset: "USDT"', 'ports.Money{Asset: "ETH"', 'TestRegistryRefused'),
+        ("internal/ports", 'statement.go', ' && dated(t.At)', '', 'TestTransferIdentity'),
+        ("internal/ports", 'statement.go', 'year > 0 && ', '', 'TestTransferIdentity'),
+        ("internal/ports", 'statement.go', ' && year < 10000', '', 'TestTransferIdentity'),
+        ("internal/ports", 'statement.go', 'at.UTC().Year()', 'at.Year()', 'TestTransferIdentity'),
+        ("internal/adapters/postgres", 'channel_cases.go', 'return 0, false, &inbox.Incomparable{Subject: c.Subject, Source: c.Source}', 'return 0, false, x.fail(&inbox.Incomparable{Subject: c.Subject, Source: c.Source})', 'TestCaseStatements'),
+        ("internal/app/kyc", "submit.go", 'if applicant == "BUSINESS" {', 'if applicant != "" {', "TestLegalName"),
+        ("internal/app/inbox", "event.go", 'return subject("transfer", provider, key), subject("screening", provider, key)', 'return subject("transfer", provider, key), subject("transfer", provider, key)', "TestSubjects"),
         ("internal/app/inbox", "lookup.go", "kind == ports.EventUnreadable || ", 'kind == "" || ', "TestUnconfigured"),
         ("internal/app/inbox", "lookup.go", " || r.Room < 0 {", " {", "TestUnconfigured"),
         ("internal/app/inbox", "lookup.go", "if err := tx.Guard(ctx, lock); err != nil {", "if err := tx.Guard(ctx, lock); err != nil && false {", "TestQuestionFailures"),
@@ -1377,7 +1605,7 @@ def wallet_channels():
         ("internal/app/inbox", "fact.go", "if grown < 0 {", "if false {", "TestMerge"),
         ("internal/app/inbox", "service.go", "e.Digest != sha256.Sum256(e.Raw)", "len(e.Digest) != sha256.Size", "TestInvalidEvents"),
         ("internal/app/inbox", "event.go", 'fmt.Sprintf("%s:%d", d.ApplicationID, d.Version)', "d.ApplicationID", "TestDecisionsPerVersion"),
-        ("internal/domain/address", "wallet.go", "bytes.Equal(raw[21:], second[:4])", "len(second) > 0", "TestWalletTron"),
+        ("internal/domain/address", "wallet.go", "bytes.Equal(raw[21:], sum[:4])", "len(sum) > 0", "TestWalletTron"),
         ("internal/domain/address", "wallet.go", "sha256.Sum256(first[:])", "first", "TestWalletTron"),
         ("internal/domain/address", "wallet.go", "|| raw[0] != 0x41", "", "TestWalletTron"),
         ("internal/domain/address", "wallet.go", "|| zero(raw[1:21])", "", "TestWalletTron"),
@@ -3212,6 +3440,26 @@ def testnet_book():
         ('internal/app/operations', 'system.go', 'if x.Lost > 0 {', 'if false {', 'TestKycHealth'),
         ('internal/adapters/postgres', 'ops_system.go', 'Hidden: look.Hidden, Lost: look.Lost', 'Hidden: look.Lost, Lost: look.Hidden', 'TestOpsKycTroubles'),
         ('internal/app/operations', 'system.go', '\tif detail {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', '\tif true {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', 'TestKycHealth'),
+    ]:
+        detect(package, file, old, new, test)
+
+    # OC08: one movement of money from outside, however it is reported.
+    for package, file, old, new, test in [
+        ("internal/domain/address", "wallet.go", "\t\treturn strings.ToLower(address)", "\t\treturn address", "TestWalletSpelling"),
+        ("internal/domain/address", "wallet.go", "len(raw) == 21 && raw[0] == 0x41", "len(raw) == 21", "TestWalletSpelling"),
+        ("internal/domain/address", "wallet.go", "return encode58(append(raw, sum[:4]...))", "return address + string(sum[:0])", "TestWalletSpelling"),
+        ("internal/ports", "statement.go", "\t\tid.Network = \"\"", "\t\tid.Network += \"\"", "TestTransferLock"),
+        ("internal/ports", "statement.go", "\tif id.Asset == \"USD\" {", "\tif id.Asset != \"\" {", "TestTransferLock"),
+        ("internal/ports/simkit", "treasury.go", "next.ID != line.ID || next.Status", "next.Status", "TestOneMovement"),
+        ("internal/ports/simkit", "treasury.go", "if key.Key() == id.Key() {", "if key == id {", "TestOneMovement"),
+        ("internal/adapters/simcobo", "simulator.go", "c.Address = strings.TrimPrefix(c.Address, alias)", "s.networks[c.Address] = s.networks[strings.TrimPrefix(c.Address, alias)]", "TestContract"),
+        ("internal/ports/porttest", "contract.go", "line.Kind != ports.Deposit || line.Destination == c.account", "true", "TestCustodyDefects"),
+        ("internal/ports/porttest", "contract.go", "s.rule(err == nil && got == line, \"a movement is found", "s.rule(err == nil, \"a movement is found", "TestRailDefects"),
+        ("internal/ports/porttest", "contract.go", "got.Risk, got.Confirmations = line.Risk, line.Confirmations", "got.Risk = line.Risk", "TestCustodyDefects"),
+        ("internal/ports/porttest", "contract.go", "errors.Is(err, ports.ErrUnknown) && got == (ports.Transfer{}), name", "got == (ports.Transfer{}), name", "TestRailDefects"),
+        ("internal/app/inbox", "event.go", "from := address.Spelling(t.ID.Network, t.Counterparty.Reveal())", "from := t.Counterparty.Reveal()", "TestMissingIsNotDifferent"),
+        ("internal/app/inbox", "event.go", "to, token := address.Spelling(t.ID.Network, t.Destination), address", "to, token := t.Destination, address", "TestMissingIsNotDifferent"),
+        ("internal/app/inbox", "event.go", "address.Spelling(t.ID.Network, t.Contract)", "t.Contract", "TestMissingIsNotDifferent"),
     ]:
         detect(package, file, old, new, test)
 

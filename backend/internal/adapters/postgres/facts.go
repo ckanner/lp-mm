@@ -165,15 +165,23 @@ func (f *Facts) lockAccounts(ctx context.Context, journals []Journal) error {
 		return ErrInvalid
 	}
 	var lines []Entry
+	accounts := map[[2]string]bool{}
 	for _, j := range journals {
 		// One lock query covers one entity. Post validates everything else.
 		if _, err := digest(j.Lines); err != nil || j.Entity != journals[0].Entity || !identifier.MatchString(j.Entity) {
 			return ErrInvalid
 		}
 		lines = append(lines, j.Lines...)
+		for _, line := range j.Lines {
+			accounts[[2]string{line.Account, line.Currency}] = true
+		}
 	}
 	keys, _ := json.Marshal(lines)
-	return f.q.LockLedgerAccounts(ctx, db.LockLedgerAccountsParams{EntityID: journals[0].Entity, Lines: keys})
+	locked, err := f.q.LockLedgerAccounts(ctx, db.LockLedgerAccountsParams{EntityID: journals[0].Entity, Lines: keys})
+	if err == nil && locked != int64(len(accounts)) {
+		return ErrNoAccount
+	}
+	return err
 }
 
 // Reverse derives the opposite entries from the immutable original. The caller

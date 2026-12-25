@@ -57,7 +57,6 @@ $$;
 CREATE OR REPLACE FUNCTION check_and_post_journal() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     delta record;
-    kind text := NEW.event_kind;
     touches_wallet boolean;
     only_wallet boolean;
 BEGIN
@@ -86,15 +85,13 @@ BEGIN
             RAISE EXCEPTION 'invalid reversal' USING ERRCODE = 'LP005';
         END IF;
     END IF;
-    -- A wallet event posts only wallet accounts and nothing else ever does. A
-    -- reversal answers for its original, already matched line by line above.
-    IF NEW.reverses_journal_id IS NOT NULL THEN
-        SELECT event_kind INTO STRICT kind FROM journals WHERE entity_id = NEW.entity_id AND id = NEW.reverses_journal_id;
-    END IF;
+    -- A wallet event posts only wallet accounts and nothing else ever does, not
+    -- even a reversal. The wallet takes money back by events of its own, which name
+    -- the deposit or the payment, so that its state and the ledger stay the same.
     SELECT bool_or(a.business_scope = 'WALLET'), bool_and(a.business_scope = 'WALLET') INTO STRICT touches_wallet, only_wallet
     FROM entries e JOIN ledger_accounts a USING (entity_id, account_key, currency)
     WHERE e.entity_id = NEW.entity_id AND e.journal_id = NEW.id;
-    IF touches_wallet <> only_wallet OR touches_wallet <> (left(kind, 7) = 'WALLET_') THEN
+    IF touches_wallet <> only_wallet OR touches_wallet <> (left(NEW.event_kind, 7) = 'WALLET_') THEN
         RAISE EXCEPTION 'wallet and institutional books cannot mix' USING ERRCODE = 'LP012';
     END IF;
     -- Lock by the complete key in a stable order; debits are positive.
@@ -222,10 +219,8 @@ CREATE OR REPLACE VIEW ops_book_heads AS
  LEFT JOIN ops_movements m ON m.entity_id=j.entity_id AND m.journal_id=coalesce(j.reverses_journal_id,j.id)
  LEFT JOIN cash_evidence ce ON ce.entity_id=j.entity_id AND ce.journal_id=coalesce(j.reverses_journal_id,j.id)
  -- Kind and scope are equivalent once posted. Testing the kind avoids
- -- reading the lines of every journal, and only a reversal needs a lookup.
- WHERE left(j.event_kind,7)<>'WALLET_' AND (j.reverses_journal_id IS NULL OR NOT EXISTS(
-   SELECT FROM journals origin WHERE origin.entity_id=j.entity_id AND origin.id=j.reverses_journal_id
-     AND left(origin.event_kind,7)='WALLET_'));
+ -- reading the lines of every journal.
+ WHERE left(j.event_kind,7)<>'WALLET_';
 CREATE OR REPLACE VIEW ops_book_fees AS
  SELECT j.entity_id,j.id,j.created_at,e.currency,e.account_key,
   CASE WHEN e.side='D' THEN e.amount ELSE -e.amount END AS amount,

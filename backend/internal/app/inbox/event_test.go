@@ -45,7 +45,10 @@ type desk struct {
 
 func newDesk() desk {
 	m := inboxmem.New()
-	return desk{m, service(m, book)}
+	s, l := service(m, book), listens(nothing)
+	l.Environment = ports.Simulated
+	s.Service = must(inbox.New(m, s.merger, l))
+	return desk{m, s}
 }
 
 func book(_ context.Context, tx memTx, c inbox.Change) (string, error) {
@@ -351,6 +354,11 @@ func TestMissingIsNotDifferent(t *testing.T) {
 	chain := func(from string) inbox.Evidence {
 		return moved(func(x *ports.Transfer) { x.ID.Network, x.Counterparty = "ERC20", ports.NewSecret(from) })
 	}
+	tron := func(text string) inbox.Evidence {
+		return moved(func(x *ports.Transfer) {
+			x.ID.Network, x.Counterparty, x.Destination, x.Contract = "TRC20", ports.NewSecret(text), text, text
+		})
+	}
 	for name, c := range map[string]struct {
 		poor, rich inbox.Evidence
 		want       inbox.Disposition
@@ -361,6 +369,8 @@ func TestMissingIsNotDifferent(t *testing.T) {
 		"transaction number": {paid(full, func(o *ports.PayoutObservation) { o.ExternalRef = "" }), paid(full, func(*ports.PayoutObservation) {}), inbox.Completed},
 		"bank details":       {inbox.Account("sim", pending), inbox.Account("sim", account), inbox.Applied},
 		"payer spelling":     {wire("Ada Lovelace"), wire("ADA  LOVELACE "), inbox.Unchanged},
+		"TRON payer":         {tron("TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"), tron("41a614f803b6fd780986a42c78ec9c7f77e6ded13c"), inbox.Unchanged},
+		"confirmations":      {moved(func(*ports.Transfer) {}), moved(func(x *ports.Transfer) { x.Confirmations = 9 }), inbox.Unchanged},
 		"account spelling":   {inbox.Account("sim", account), inbox.Account("sim", renamed), inbox.Unchanged},
 		"address checksum":   {chain("0xAbC"), chain("0xabc"), inbox.Unchanged},
 	} {
@@ -612,6 +622,9 @@ func TestSubjects(t *testing.T) {
 		if build("other").Fact.Subject == want || build("").Fact.Subject != "" {
 			t.Error("the provider is missing from", want)
 		}
+	}
+	if transfer, screening := inbox.Subjects("sim", "T1"); transfer != "transfer:sim:T1" || screening != "screening:sim:T1" {
+		t.Error("other names", transfer, screening)
 	}
 }
 

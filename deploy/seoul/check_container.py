@@ -415,6 +415,7 @@ port = 59871
 unix_socket_directories = '/srv/lpmm'
 unix_socket_permissions = 0700
 lpmm.runtime = '/srv/lpmm'
+log_error_verbosity = terse
 ssl = on
 ssl_cert_file = '/srv/lpmm/crt'
 ssl_key_file = '/srv/lpmm/key'

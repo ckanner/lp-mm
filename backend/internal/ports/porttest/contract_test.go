@@ -99,6 +99,30 @@ type double[R any] struct {
 	initiate func(context.Context, R) (observation, error)
 	query    func(context.Context, string) (observation, error)
 	list     func(context.Context, ports.Cursor) (page, error)
+	trace    func(context.Context, ports.TransferID) (ports.Transfer, error)
+}
+
+func (d *double[R]) QueryTransfer(ctx context.Context, id ports.TransferID) (ports.Transfer, error) {
+	return d.trace(ctx, id)
+}
+
+func (d *double[R]) onTrace(change func(*ports.Transfer, error) error) {
+	sound := d.trace
+	d.trace = func(ctx context.Context, id ports.TransferID) (ports.Transfer, error) {
+		line, err := sound(ctx, id)
+		err = change(&line, err)
+		return line, err
+	}
+}
+
+// hasty turns one kind of open question into an empty but certain answer.
+func (d *double[R]) hasty(open error) {
+	d.onTrace(func(_ *ports.Transfer, err error) error {
+		if errors.Is(err, open) {
+			return nil
+		}
+		return err
+	})
 }
 
 func (d *double[R]) QueryPayout(ctx context.Context, id string) (observation, error) {
@@ -148,6 +172,9 @@ func (r *rail) QueryPayout(ctx context.Context, id string) (observation, error) 
 }
 func (r *rail) ListBalancesAndTransfers(ctx context.Context, c ports.Cursor) (page, error) {
 	return r.double.ListBalancesAndTransfers(ctx, c)
+}
+func (r *rail) QueryTransfer(ctx context.Context, id ports.TransferID) (ports.Transfer, error) {
+	return r.double.QueryTransfer(ctx, id)
 }
 func (r *rail) InitiateWirePayout(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
 	return r.initiate(ctx, in)
@@ -409,6 +436,23 @@ func TestRailDefects(t *testing.T) {
 				return fiatrail.VirtualAccount{}, ports.ErrNotFound
 			}
 		}},
+		"canceled search read as absence": {"a canceled search for a movement is unknown", func(r *rail) { r.hasty(context.Canceled) }},
+		"lost search read as absence":     {"a lost search for a movement is unknown", func(r *rail) { r.hasty(ports.ErrTimeout) }},
+		"nothing found read as reversal":  {"a movement that is not found is unknown", func(r *rail) { r.hasty(ports.ErrNotFound) }},
+		"another rail in the answer": {"found by its number as it is listed", func(r *rail) {
+			r.onTrace(func(line *ports.Transfer, err error) error { line.ID.Network = "USD_SWIFT"; return err })
+		}},
+		"another payer in the answer": {"found by its number as it is listed", func(r *rail) {
+			r.onTrace(func(line *ports.Transfer, err error) error { line.Counterparty = ports.NewSecret("ADA L"); return err })
+		}},
+		"later screening in the answer": {"", func(r *rail) {
+			r.onTrace(func(line *ports.Transfer, err error) error {
+				if err == nil {
+					line.Risk = ports.RiskClear
+				}
+				return err
+			})
+		}},
 		"endless statement": {"the statement ends", func(r *rail) {
 			r.list = func(ctx context.Context, _ ports.Cursor) (page, error) {
 				p, err := r.Simulator.ListBalancesAndTransfers(ctx, "")
@@ -474,7 +518,7 @@ func TestRailDefects(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := must(simva.New(simva.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 2, Opening: dec("9000")}))
-			r := &rail{s, double[fiatrail.WirePayoutRequest]{s.InitiateWirePayout, s.QueryPayout, s.ListBalancesAndTransfers}, s.OpenVirtualAccount, s.FindAccount, s.VerifyWebhook}
+			r := &rail{s, double[fiatrail.WirePayoutRequest]{s.InitiateWirePayout, s.QueryPayout, s.ListBalancesAndTransfers, s.QueryTransfer}, s.OpenVirtualAccount, s.FindAccount, s.VerifyWebhook}
 			c.spoil(r)
 			sent, other := payout(), "YYYYUS00"
 			if strings.Contains(name, "domestic") {
@@ -504,6 +548,9 @@ func (v *vault) QueryPayout(ctx context.Context, id string) (observation, error)
 }
 func (v *vault) ListBalancesAndTransfers(ctx context.Context, c ports.Cursor) (page, error) {
 	return v.double.ListBalancesAndTransfers(ctx, c)
+}
+func (v *vault) QueryTransfer(ctx context.Context, id ports.TransferID) (ports.Transfer, error) {
+	return v.double.QueryTransfer(ctx, id)
 }
 func (v *vault) InitiateCryptoPayout(ctx context.Context, in custody.CryptoPayoutRequest) (observation, error) {
 	return v.initiate(ctx, in)
@@ -562,16 +609,34 @@ func TestCustodyDefects(t *testing.T) {
 			})
 		}},
 		"gas dropped": {"the statement shows every channel cost", func(v *vault) { v.drop(ports.ChannelCost) }},
+		"token account instead of the owner": {"names the account as it was handed out", func(v *vault) {
+			v.onList(func(p *page) {
+				for i := range p.Transfers {
+					p.Transfers[i].Destination = simcobo.Alias(p.Transfers[i].Destination)
+				}
+			})
+		}},
+		"no contract in the answer": {"found by its number as it is listed", func(v *vault) {
+			v.onTrace(func(line *ports.Transfer, err error) error { line.Contract = ""; return err })
+		}},
+		"more confirmations in the answer": {"", func(v *vault) {
+			v.onTrace(func(line *ports.Transfer, err error) error {
+				if err == nil {
+					line.Confirmations += 6
+				}
+				return err
+			})
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := must(simcobo.New(simcobo.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 2,
 				Opening: map[string]simcobo.Stock{"SOL": {Token: dec("9000"), Gas: dec("1")}}}))
-			v := &vault{s, double[custody.CryptoPayoutRequest]{s.InitiateCryptoPayout, s.QueryPayout, s.ListBalancesAndTransfers}, s.AllocateDepositAddress}
+			v := &vault{s, double[custody.CryptoPayoutRequest]{s.InitiateCryptoPayout, s.QueryPayout, s.ListBalancesAndTransfers, s.QueryTransfer}, s.AllocateDepositAddress}
 			c.spoil(v)
 			expect(t, porttest.Custody{
 				Webhooks: deliveries(s), Provider: v, Fail: lose(s.FailNext), ValidAddress: simcobo.ValidAddress, Other: another,
 				Script: script(s, "SOL", func(to string) error {
-					_, err := s.Deliver(simcobo.Coin{Address: to, From: another, Amount: dec("5")})
+					_, err := s.Deliver(simcobo.Coin{Address: simcobo.Alias(to), From: another, Amount: dec("5")})
 					return err
 				}),
 				Address: custody.AddressRequest{RequestID: "R1", CustomerRef: "W1", Asset: "USDT", Network: "SOL"},

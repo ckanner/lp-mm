@@ -84,11 +84,13 @@ $$;
 CREATE TABLE channel_transfers (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     transfer_id text NOT NULL CHECK (transfer_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    env text NOT NULL CHECK (env ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    provider_account text NOT NULL CHECK (provider_account ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    provider text NOT NULL,
+    environment text NOT NULL,
+    provider_account text NOT NULL,
     asset text NOT NULL,
     network text NOT NULL,
-    external_tx_id text NOT NULL CHECK (external_tx_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- As the provider wrote it. A bank may put spaces and other signs into it.
+    external_tx_id text NOT NULL CHECK (external_tx_id ~ '^[!-~]([ -~]{0,254}[!-~])?$'),
     line_index integer NOT NULL CHECK (line_index >= 0),
     kind text NOT NULL CHECK (kind IN ('DEPOSIT', 'PAYOUT', 'PAYOUT_RETURN', 'CHANNEL_COST')),
     amount numeric NOT NULL CONSTRAINT channel_transfers_amount_amount CHECK (valid_wallet_amount(asset, amount)),
@@ -103,31 +105,156 @@ CREATE TABLE channel_transfers (
     payout_reference text CHECK (payout_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     counterparty_cipher bytea CHECK (octet_length(counterparty_cipher) BETWEEN 29 AND 4096),
     counterparty_key_version integer CHECK (counterparty_key_version > 0),
-    provider text NOT NULL CHECK (provider ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    -- The event that reported it, or the page of the statement that lists it.
-    delivery_event_id text,
-    statement_reference text CHECK (statement_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- The place of our own that it reached or left, as registered at that time.
+    own_receiver_id text,
+    own_source_id text,
+    -- The approved case that has replaced the amounts or the payer, once.
+    adopted_case_id bigint,
+    -- Our question with the number of the attempt, or the page of the statement
+    -- that lists it. What a message says is no evidence of money.
+    source_channel text NOT NULL CHECK (source_channel IN ('QUERY', 'STATEMENT')),
+    source_reference text NOT NULL CHECK (source_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     occurred_at timestamptz NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, transfer_id),
-    CONSTRAINT channel_transfer_once UNIQUE (env, provider_account, asset, network, external_tx_id, line_index),
+    CONSTRAINT channel_transfer_once UNIQUE (environment, provider_account, asset, network, external_tx_id, line_index),
     UNIQUE (entity_id, transfer_id, kind, asset, network, amount),
-    FOREIGN KEY (provider, delivery_event_id) REFERENCES channel_webhook_events (provider, delivery_event_id),
+    CONSTRAINT channel_transfer_account FOREIGN KEY (entity_id, provider, environment, provider_account)
+        REFERENCES channel_accounts (entity_id, provider, environment, provider_account),
+    FOREIGN KEY (entity_id, own_receiver_id) REFERENCES channel_own_receivers (entity_id, receiver_id),
+    FOREIGN KEY (entity_id, own_source_id) REFERENCES channel_own_receivers (entity_id, receiver_id),
+    FOREIGN KEY (entity_id, adopted_case_id) REFERENCES channel_cases (entity_id, case_id),
     CONSTRAINT channel_transfer_network CHECK (asset || '/' || network IN (
         'USD/USD_ABA', 'USD/USD_SWIFT', 'USDT/ERC20', 'USDT/TRC20', 'USDT/SOL', 'ETH/ERC20', 'TRX/TRC20', 'SOL/SOL')),
     CONSTRAINT channel_transfer_moves CHECK (amount > 0),
     -- One spelling for one transaction. Base58 on SOL depends on letter case. The
     -- simulator numbers its own transactions.
     CONSTRAINT channel_transfer_hash CHECK (network NOT IN ('ERC20', 'TRC20') OR CASE
-        WHEN env = 'SIMULATED' THEN external_tx_id !~ '[A-Z]'
+        WHEN environment = 'SIMULATED' THEN external_tx_id !~ '[A-Z]'
         WHEN network = 'ERC20' THEN external_tx_id ~ '^0x[0-9a-f]{64}$' ELSE external_tx_id ~ '^[0-9a-f]{64}$' END),
     CONSTRAINT channel_transfer_receiver CHECK (num_nonnulls(destination, destination_missing) = CASE kind WHEN 'DEPOSIT' THEN 1 ELSE 0 END),
-    CONSTRAINT channel_transfer_evidence CHECK (num_nonnulls(delivery_event_id, statement_reference) = 1),
+    CONSTRAINT channel_transfer_own CHECK ((own_receiver_id IS NULL OR destination IS NOT NULL) AND (own_source_id IS NULL OR kind = 'PAYOUT' AND payout_reference IS NULL)),
     CONSTRAINT channel_transfer_counterparty CHECK ((counterparty_cipher IS NULL) = (counterparty_key_version IS NULL))
 );
+-- One wire is one row, whichever of the two networks the bank names.
+CREATE UNIQUE INDEX channel_transfer_once_usd ON channel_transfers (environment, provider_account, external_tx_id, line_index) WHERE asset = 'USD';
+
+-- The place that is named has to be the one of this transfer. Everything that may
+-- change later is in the one list below: what was missing is filled in once, and an
+-- approved case replaces the amounts or the payer once, before the money is booked.
+-- +goose StatementBegin
+CREATE FUNCTION channel_transfer_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.adopted_case_id IS NOT NULL OR EXISTS (SELECT FROM channel_own_receivers r WHERE r.entity_id = NEW.entity_id AND r.receiver_id IN (NEW.own_receiver_id, NEW.own_source_id)
+            AND ((r.provider, r.environment, r.provider_account, r.asset) <> (NEW.provider, NEW.environment, NEW.provider_account, NEW.asset)
+                OR r.network <> NEW.network OR r.ended_receiver_id IS NOT NULL
+                OR channel_place(r.network, r.provider, r.location) <> channel_place(r.network, NEW.provider, NEW.destination))) THEN
+            RAISE EXCEPTION 'the transfer was at another place' USING ERRCODE = 'LP014';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF wallet_rotates(to_jsonb(OLD), to_jsonb(NEW)) THEN
+        RETURN NEW;
+    END IF;
+    IF OLD.destination IS NOT NULL AND NEW.destination IS DISTINCT FROM OLD.destination THEN
+        RAISE EXCEPTION 'the receiver was already reported' USING ERRCODE = 'LP013';
+    END IF;
+    IF NEW.adopted_case_id IS NOT DISTINCT FROM OLD.adopted_case_id THEN
+        IF (NEW.amount, NEW.deducted) <> (OLD.amount, OLD.deducted) OR OLD.counterparty_cipher IS NOT NULL AND (NEW.counterparty_cipher, NEW.counterparty_key_version) IS DISTINCT FROM (OLD.counterparty_cipher, OLD.counterparty_key_version) THEN
+            RAISE EXCEPTION 'only an approved case replaces what was reported' USING ERRCODE = 'LP013';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF OLD.adopted_case_id IS NOT NULL OR NOT EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = NEW.entity_id AND c.case_id = NEW.adopted_case_id
+        AND c.transfer_id = NEW.transfer_id AND c.kind = 'TRANSFER_DIVERGENT' AND c.decision = 'ADOPT' AND c.status = 'APPROVED') THEN
+        RAISE EXCEPTION 'nobody has approved this for the transfer' USING ERRCODE = 'LP013';
+    END IF;
+    -- What is booked is corrected by a reversal. On hold only the payer may change.
+    IF EXISTS (SELECT FROM wallet_deposits d WHERE d.entity_id = NEW.entity_id AND d.transfer_id = NEW.transfer_id
+        AND (d.status NOT IN ('OBSERVED', 'CONFIRMING', 'KYT_PENDING', 'COMPLIANCE_HOLD') OR d.journal_id IS NOT NULL AND NEW.amount <> OLD.amount))
+       OR EXISTS (SELECT FROM wallet_payout_bounces b WHERE b.entity_id = NEW.entity_id AND b.transfer_id = NEW.transfer_id)
+       OR EXISTS (SELECT FROM wallet_overpayments o WHERE o.entity_id = NEW.entity_id AND o.transfer_id = NEW.transfer_id) THEN
+        RAISE EXCEPTION 'the money is booked already' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
 CREATE TRIGGER channel_transfers_clock BEFORE INSERT ON channel_transfers
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('recorded_at');
-CREATE TRIGGER channel_transfers_facts BEFORE UPDATE OR DELETE ON channel_transfers
+CREATE TRIGGER channel_transfers_columns BEFORE UPDATE OR DELETE ON channel_transfers
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('counterparty_cipher', 'counterparty_key_version', 'destination', 'destination_missing', 'amount', 'deducted', 'adopted_case_id');
+CREATE TRIGGER channel_transfers_guard BEFORE INSERT OR UPDATE ON channel_transfers
+    FOR EACH ROW EXECUTE FUNCTION channel_transfer_guard();
+
+-- What a case has replaced and the end of that case are one transaction.
+-- +goose StatementBegin
+CREATE FUNCTION channel_transfer_adopted() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = NEW.entity_id AND c.case_id = NEW.adopted_case_id AND c.status = 'CLOSED') THEN
+        RAISE EXCEPTION 'the adopted case is still open' USING ERRCODE = 'LP014';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE CONSTRAINT TRIGGER channel_transfers_adopted AFTER UPDATE ON channel_transfers
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.adopted_case_id IS DISTINCT FROM OLD.adopted_case_id) EXECUTE FUNCTION channel_transfer_adopted();
+
+-- What is on our books is never given up.
+-- +goose StatementBegin
+CREATE FUNCTION channel_lookup_lost() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM channel_transfers t WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.reference) THEN
+        RAISE EXCEPTION 'the movement is on our books' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER channel_lookups_lost BEFORE UPDATE ON channel_lookups
+    FOR EACH ROW WHEN (NEW.result = 'LOST') EXECUTE FUNCTION channel_lookup_lost();
+
+-- Whether any report about the money has called it risky, also one that was not
+-- adopted. Two screenings that differ are always a clear one and a risky one.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_high_risk(org text, transfer text) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS (SELECT FROM channel_transfers t JOIN channel_facts f ON f.entity_id = t.entity_id AND f.subject = 'screening:' || t.provider || ':' || t.transfer_id
+            WHERE t.entity_id = org AND t.transfer_id = transfer AND f.outcome = 'HIGH')
+        OR EXISTS (SELECT FROM channel_cases c LEFT JOIN channel_facts f ON f.entity_id = c.entity_id AND f.subject = 'case-' || c.case_id || '-screening:' || c.provider || ':' || c.transfer_id
+            WHERE c.entity_id = org AND c.transfer_id = transfer AND (c.kind = 'SCREENING_DIVERGENT' OR c.kind IN ('TRANSFER_DIVERGENT', 'SECOND_SPELLING') AND f.outcome = 'HIGH'));
+$$;
+-- +goose StatementEnd
+
+-- When a deposit on a chain is final, what is the least one worth sending, and how
+-- long a credited one is looked at again. Without a policy the network stays shut.
+-- A wire needs none: it is final once it is booked.
+CREATE TABLE wallet_deposit_policies (
+    entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    network text NOT NULL CHECK (network IN ('ERC20', 'TRC20', 'SOL')),
+    version bigint NOT NULL CHECK (version > 0),
+    -- What the provider calls final, or that and so many confirmations.
+    finality text NOT NULL CHECK (finality IN ('PROVIDER', 'PROVIDER_AND_COUNT')),
+    confirmations integer NOT NULL CHECK (confirmations >= 0),
+    minimum numeric NOT NULL CONSTRAINT wallet_deposit_policies_minimum_amount CHECK (valid_wallet_amount('USDT', minimum)),
+    recheck_hours integer NOT NULL CHECK (recheck_hours BETWEEN 1 AND 8760),
+    registration text NOT NULL,
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    approved_by text NOT NULL CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, network, version),
+    CONSTRAINT wallet_deposit_policy_registration UNIQUE (entity_id, registration),
+    FOREIGN KEY (entity_id, registration) REFERENCES channel_registrations (entity_id, request),
+    CONSTRAINT wallet_deposit_policy_count CHECK ((finality = 'PROVIDER_AND_COUNT') = (confirmations > 0))
+);
+CREATE TRIGGER wallet_deposit_policies_clock BEFORE INSERT ON wallet_deposit_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER wallet_deposit_policies_registered BEFORE INSERT ON wallet_deposit_policies
+    FOR EACH ROW EXECUTE FUNCTION channel_registered();
+CREATE TRIGGER wallet_deposit_policies_version BEFORE INSERT ON wallet_deposit_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_append_version('version', 'entity_id', 'network');
+CREATE TRIGGER wallet_deposit_policies_facts BEFORE UPDATE OR DELETE ON wallet_deposit_policies
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
 CREATE TABLE wallet_deposits (
@@ -142,10 +269,15 @@ CREATE TABLE wallet_deposits (
     amount numeric NOT NULL,
     status text NOT NULL DEFAULT 'OBSERVED' CHECK (status IN (
         'OBSERVED', 'CONFIRMING', 'KYT_PENDING', 'COMPLIANCE_HOLD', 'RETURNING', 'AVAILABLE', 'RETURNED', 'REVERSED')),
-    confirmations integer NOT NULL DEFAULT 0 CHECK (confirmations >= 0),
-    required_confirmations integer NOT NULL CHECK (required_confirmations >= 0),
+    -- Written once, when the money is final. Before that a chain may take back
+    -- blocks, so there is no number to rely on.
+    confirmations integer CHECK (confirmations >= 0),
+    required_confirmations integer CHECK (required_confirmations >= 0),
+    policy_version bigint,
     kyt_result text CHECK (kyt_result IN ('PASSED', 'HIGH_RISK')),
     name_result text CHECK (name_result IN ('MATCHED', 'MISMATCHED')),
+    -- Every reason that applied, and any that came later. None is forgotten.
+    hold_reasons text[] NOT NULL DEFAULT '{}' CHECK (hold_reasons <@ ARRAY['UNMATCHED', 'ACCOUNT_NOT_ACTIVE', 'MISMATCHED', 'HIGH_RISK', 'KYT_CONFLICT', 'TRANSFER_CONFLICT']),
     journal_id bigint,
     held numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_deposits_held_amount CHECK (valid_wallet_amount(currency, held)),
     returned numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_deposits_returned_amount CHECK (valid_wallet_amount(currency, returned)),
@@ -160,7 +292,7 @@ CREATE TABLE wallet_deposits (
     recovery_due numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_deposits_recovery_due_amount CHECK (valid_wallet_amount(currency, recovery_due)),
     recovery_reference text CHECK (recovery_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     recovery_at timestamptz,
-    claimed_by text CHECK (claimed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    claimed_by text CHECK (claimed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     claim_reference text CHECK (claim_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     claimed_at timestamptz,
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
@@ -169,13 +301,17 @@ CREATE TABLE wallet_deposits (
     PRIMARY KEY (entity_id, deposit_id),
     CONSTRAINT wallet_deposit_transfer UNIQUE (entity_id, transfer_id),
     UNIQUE (entity_id, deposit_id, currency),
-    -- Same asset, network and amount as the money that arrived.
+    FOREIGN KEY (entity_id, network, policy_version) REFERENCES wallet_deposit_policies (entity_id, network, version),
+    -- Same asset, network and amount as the money that arrived. Only an adopted
+    -- report changes both, one after the other.
     CONSTRAINT wallet_deposit_source FOREIGN KEY (entity_id, transfer_id, transfer_kind, currency, network, amount)
-        REFERENCES channel_transfers (entity_id, transfer_id, kind, asset, network, amount),
+        REFERENCES channel_transfers (entity_id, transfer_id, kind, asset, network, amount) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY (entity_id, wallet_account_id) REFERENCES wallet_accounts (entity_id, wallet_account_id),
     FOREIGN KEY (entity_id, journal_id) REFERENCES journals (entity_id, id),
     FOREIGN KEY (entity_id, reversal_journal_id) REFERENCES journals (entity_id, id),
-    CONSTRAINT wallet_deposit_confirmed CHECK (status IN ('OBSERVED', 'CONFIRMING', 'REVERSED') OR confirmations >= required_confirmations),
+    CONSTRAINT wallet_deposit_confirmed CHECK (CASE WHEN confirmations IS NULL THEN status IN ('OBSERVED', 'CONFIRMING', 'REVERSED') ELSE confirmations >= required_confirmations END),
+    CONSTRAINT wallet_deposit_final CHECK ((confirmations IS NULL) = (required_confirmations IS NULL) AND (policy_version IS NOT NULL) = (confirmations IS NOT NULL AND currency <> 'USD')),
+    CONSTRAINT wallet_deposit_reasons CHECK ((held > 0) = (cardinality(hold_reasons) > 0)),
     CONSTRAINT wallet_deposit_posted CHECK (CASE status WHEN 'REVERSED' THEN held = 0 OR journal_id IS NOT NULL
         ELSE (status IN ('OBSERVED', 'CONFIRMING', 'KYT_PENDING')) = (journal_id IS NULL) END),
     -- What was posted needs its reversal, for all that did not go back before.
@@ -183,9 +319,10 @@ CREATE TABLE wallet_deposits (
         AND reversed = CASE WHEN reversal_journal_id IS NULL THEN 0 ELSE amount - returned END),
     CONSTRAINT wallet_deposit_recovery CHECK (recovery_due IN (0, amount - returned) AND (recovery_due = 0 OR status IN ('AVAILABLE', 'REVERSED'))
         AND num_nonnulls(recovery_reference, recovery_at) = CASE WHEN recovery_due = 0 THEN 0 ELSE 2 END),
-    -- Money that never was on hold became available through its screening.
+    -- Money that never was on hold became available through its screening, and a
+    -- wire also through the name of its sender.
     CONSTRAINT wallet_deposit_cleared CHECK (status <> 'AVAILABLE' OR held > 0 OR
-        coalesce(CASE currency WHEN 'USD' THEN name_result = 'MATCHED' ELSE kyt_result = 'PASSED' END, false)),
+        coalesce(kyt_result = 'PASSED' AND (currency <> 'USD' OR name_result = 'MATCHED'), false)),
     -- Claimed money goes through the hold, never straight to the customer.
     CONSTRAINT wallet_deposit_owner CHECK (status <> 'AVAILABLE' OR (wallet_account_id IS NOT NULL AND (claimed_by IS NULL OR held > 0))),
     CONSTRAINT wallet_deposit_split CHECK (held IN (0, amount) AND held = returned + released + remaining
@@ -202,14 +339,28 @@ CREATE TABLE wallet_deposits (
 -- caller posts without it.
 CREATE UNIQUE INDEX journals_one_wallet_deposit ON journals (entity_id, reference)
     WHERE event_kind IN ('WALLET_DEPOSIT', 'WALLET_DEPOSIT_HOLD');
+-- Nor is there a credit without its deposit.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_deposit_known() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM wallet_deposits d WHERE d.entity_id = NEW.entity_id AND d.deposit_id = NEW.reference AND d.journal_id = NEW.id) THEN
+        RAISE EXCEPTION 'no deposit names this journal' USING ERRCODE = 'LP014';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE CONSTRAINT TRIGGER journals_wallet_deposit AFTER INSERT ON journals
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.event_kind IN ('WALLET_DEPOSIT', 'WALLET_DEPOSIT_HOLD')) EXECUTE FUNCTION wallet_deposit_known();
 CREATE INDEX wallet_deposits_account ON wallet_deposits (entity_id, wallet_account_id, created_at DESC);
 CREATE INDEX wallet_deposits_recovery ON wallet_deposits (entity_id, wallet_account_id) WHERE recovery_due > 0 AND status <> 'REVERSED';
--- The customer whose address or virtual account received the money.
+-- The customer whose address or virtual account received the money. The address
+-- is compared as in the index wallet_address_once.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_transfer_owner(org text, transfer text) RETURNS text LANGUAGE sql STABLE AS $$
     SELECT coalesce(
         (SELECT a.wallet_account_id FROM wallet_crypto_addresses a WHERE a.entity_id = t.entity_id AND a.network = t.network
-            AND CASE a.network WHEN 'ERC20' THEN lower(a.address) = lower(t.destination) ELSE a.address = t.destination END),
+            AND (CASE WHEN a.network = 'ERC20' THEN lower(a.address) ELSE a.address END) = CASE WHEN t.network = 'ERC20' THEN lower(t.destination) ELSE t.destination END),
         (SELECT v.wallet_account_id FROM wallet_virtual_accounts v WHERE v.entity_id = t.entity_id AND v.provider = t.provider
             AND v.currency = t.asset AND v.provider_reference = t.destination))
     FROM channel_transfers t WHERE t.entity_id = org AND t.transfer_id = transfer;
@@ -241,15 +392,31 @@ BEGIN
     IF TG_OP = 'INSERT' OR NEW.wallet_account_id IS DISTINCT FROM OLD.wallet_account_id THEN
         receiver := wallet_transfer_owner(NEW.entity_id, NEW.transfer_id);
         IF receiver <> NEW.wallet_account_id OR (TG_OP = 'INSERT' AND receiver IS DISTINCT FROM NEW.wallet_account_id) THEN
-            RAISE EXCEPTION 'the money arrived for somebody else' USING ERRCODE = 'LP014';
+            -- The caller starts again with the receiver of now.
+            RAISE EXCEPTION 'the money arrived for somebody else' USING ERRCODE = 'LP014', CONSTRAINT = 'wallet_deposit_receiver';
         END IF;
     END IF;
+    IF TG_OP = 'INSERT' AND EXISTS (SELECT FROM channel_transfers t JOIN channel_own_receivers r
+        ON channel_place(r.network, r.provider, r.location) = channel_place(CASE WHEN t.asset <> 'USD' THEN t.network END, t.provider, t.destination)
+        WHERE t.entity_id = NEW.entity_id AND t.transfer_id = NEW.transfer_id) THEN
+        RAISE EXCEPTION 'the money arrived at a place of ours' USING ERRCODE = 'LP014', CONSTRAINT = 'wallet_deposit_receiver';
+    END IF;
+    -- A contradiction can be older than the deposit. It is settled first.
+    IF TG_OP = 'UPDATE' AND NEW.status = 'AVAILABLE' AND OLD.status <> 'AVAILABLE' AND EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = NEW.entity_id
+        AND c.transfer_id = NEW.transfer_id AND c.kind IN ('TRANSFER_DIVERGENT', 'SCREENING_DIVERGENT') AND c.status <> 'CLOSED') THEN
+        RAISE EXCEPTION 'the reports about this money contradict each other' USING ERRCODE = 'LP013';
+    END IF;
+    -- Risky money is released by people, from the hold.
+    IF TG_OP = 'UPDATE' AND NEW.status = 'AVAILABLE' AND OLD.status = 'KYT_PENDING' AND wallet_high_risk(NEW.entity_id, NEW.transfer_id) THEN
+        RAISE EXCEPTION 'a report has called this money risky' USING ERRCODE = 'LP013';
+    END IF;
     IF TG_OP = 'UPDATE' THEN
-        IF NEW.confirmations < OLD.confirmations OR NEW.returned < OLD.returned OR NEW.released < OLD.released
+        IF NOT NEW.hold_reasons @> OLD.hold_reasons OR (OLD.journal_id IS NOT NULL AND NEW.amount <> OLD.amount) OR NEW.returned < OLD.returned OR NEW.released < OLD.released
            OR (OLD.held > 0 AND NEW.held <> OLD.held) THEN
-            RAISE EXCEPTION 'a recorded amount or confirmation cannot be taken back' USING ERRCODE = 'LP013';
+            RAISE EXCEPTION 'a recorded amount or reason cannot be taken back' USING ERRCODE = 'LP013';
         END IF;
-        IF OLD.wallet_account_id IS NULL AND NEW.wallet_account_id IS NOT NULL AND NEW.claimed_by IS NULL THEN
+        -- Until it is booked, the receiver may still become known by itself.
+        IF OLD.wallet_account_id IS NULL AND NEW.wallet_account_id IS NOT NULL AND NEW.claimed_by IS NULL AND (OLD.journal_id IS NOT NULL OR receiver IS NULL) THEN
             RAISE EXCEPTION 'unmatched money needs an approved claim' USING ERRCODE = 'LP013';
         END IF;
     END IF;
@@ -293,13 +460,15 @@ $$;
 CREATE TRIGGER wallet_deposits_clock BEFORE INSERT OR UPDATE ON wallet_deposits
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'claimed_at', 'recovery_at', '+status_at');
 CREATE TRIGGER wallet_deposits_columns BEFORE UPDATE OR DELETE ON wallet_deposits
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('wallet_account_id', 'status', 'confirmations', 'kyt_result', 'name_result', 'journal_id',
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('wallet_account_id', 'amount', 'status', 'confirmations', 'required_confirmations', 'policy_version', 'kyt_result', 'name_result', 'hold_reasons', 'journal_id',
         'held', 'returned', 'released', 'remaining', 'reversal_journal_id', 'reversed', 'recovery_due', 'recovery_reference',
         'recovery_at', 'claimed_by', 'claim_reference', 'claimed_at', 'revision', 'status_at');
 CREATE TRIGGER wallet_deposits_once_wallet_account_id BEFORE UPDATE OF wallet_account_id ON wallet_deposits
     FOR EACH ROW WHEN (OLD.wallet_account_id IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_deposits_once_journal_id BEFORE UPDATE OF journal_id ON wallet_deposits
     FOR EACH ROW WHEN (OLD.journal_id IS NOT NULL) EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER wallet_deposits_once_confirmations BEFORE UPDATE OF confirmations, required_confirmations, policy_version ON wallet_deposits
+    FOR EACH ROW WHEN (OLD.confirmations IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_deposits_once_kyt_result BEFORE UPDATE OF kyt_result ON wallet_deposits
     FOR EACH ROW WHEN (OLD.kyt_result IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_deposits_once_name_result BEFORE UPDATE OF name_result ON wallet_deposits
@@ -342,8 +511,8 @@ CREATE TABLE wallet_hold_actions (
     -- What left the hold: paid to the sender or released, and the fee kept from it.
     settled numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_hold_actions_settled_amount CHECK (valid_wallet_amount(currency, settled)),
     charged_fee numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_hold_actions_charged_fee_amount CHECK (valid_wallet_amount(currency, charged_fee)),
-    requested_by text NOT NULL CHECK (requested_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    approved_by text NOT NULL CHECK (approved_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    approved_by text NOT NULL CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     evidence_reference text NOT NULL CHECK (evidence_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     journal_id bigint,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -370,7 +539,7 @@ CREATE TABLE wallet_deposit_events (
     revision bigint NOT NULL,
     from_status text,
     to_status text NOT NULL,
-    actor text NOT NULL CHECK (actor ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    actor text NOT NULL CHECK (actor ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reason_code text NOT NULL DEFAULT '' CHECK (reason_code ~ '^([A-Z][A-Z0-9_]{0,63})?$'),
     source_reference text CHECK (source_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -389,8 +558,8 @@ CREATE TABLE withdraw_auto_policies (
     global_hour_limit numeric NOT NULL CONSTRAINT withdraw_auto_policies_global_hour_limit_amount CHECK (valid_wallet_amount(currency, global_hour_limit)),
     global_day_limit numeric NOT NULL CONSTRAINT withdraw_auto_policies_global_day_limit_amount CHECK (valid_wallet_amount(currency, global_day_limit)),
     target_cooldown_hours integer NOT NULL CHECK (target_cooldown_hours BETWEEN 0 AND 720),
-    requested_by text NOT NULL CHECK (requested_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    approved_by text NOT NULL CHECK (approved_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    approved_by text NOT NULL CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, currency, version),
     CONSTRAINT withdraw_policy_two_people CHECK (requested_by <> approved_by),
@@ -485,7 +654,7 @@ CREATE TABLE wallet_payouts (
     dispatched_by text CHECK (dispatched_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     dispatched_at timestamptz,
     -- Who settled the last contradiction between the reports, and in which case.
-    resolved_by text CHECK (resolved_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    resolved_by text CHECK (resolved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     resolution_reference text CHECK (resolution_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     -- The later report from a query or a statement that shows it was not paid.
     unpaid_fact_no bigint,
@@ -606,7 +775,7 @@ CREATE TABLE wallet_controls (
     control text NOT NULL CHECK (control IN ('WITHDRAWAL', 'PAYOUT')),
     version bigint NOT NULL DEFAULT 1,
     halted boolean NOT NULL,
-    changed_by text NOT NULL CHECK (changed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    changed_by text NOT NULL CHECK (changed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reason text NOT NULL CHECK (btrim(reason) <> '' AND length(reason) <= 500),
     changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, control)
@@ -617,7 +786,7 @@ CREATE TABLE wallet_control_events (
     control text NOT NULL,
     version bigint NOT NULL,
     halted boolean NOT NULL,
-    changed_by text NOT NULL,
+    changed_by text NOT NULL CHECK (changed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reason text NOT NULL,
     changed_at timestamptz NOT NULL,
     PRIMARY KEY (entity_id, control, version),
@@ -1443,7 +1612,7 @@ $$;
 
 -- +goose Down
 -- The older schema has no place for these facts.
-LOCK TABLE channel_transfers, wallet_deposits, wallet_deposit_events, wallet_hold_actions,
+LOCK TABLE channel_transfers, wallet_deposit_policies, wallet_deposits, wallet_deposit_events, wallet_hold_actions,
     withdraw_auto_policies, wallet_withdrawals, wallet_withdrawal_events, withdraw_quota_reservations,
     wallet_payouts, wallet_payout_facts, wallet_payout_bounces, wallet_overpayments, wallet_controls, wallet_control_events IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
@@ -1452,7 +1621,7 @@ DECLARE
     kept text;
     live boolean;
 BEGIN
-    FOREACH kept IN ARRAY ARRAY['channel_transfers', 'wallet_deposits', 'wallet_deposit_events', 'wallet_hold_actions',
+    FOREACH kept IN ARRAY ARRAY['channel_transfers', 'wallet_deposit_policies', 'wallet_deposits', 'wallet_deposit_events', 'wallet_hold_actions',
         'withdraw_auto_policies', 'wallet_withdrawals', 'wallet_withdrawal_events',
         'withdraw_quota_reservations', 'wallet_payouts', 'wallet_payout_facts', 'wallet_payout_bounces', 'wallet_overpayments',
         'wallet_controls', 'wallet_control_events'] LOOP
@@ -1464,14 +1633,16 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+DROP TRIGGER journals_wallet_deposit ON journals;
+DROP TRIGGER channel_lookups_lost ON channel_lookups;
 DROP INDEX journals_one_wallet_deposit;
 ALTER TABLE wallet_payouts DROP CONSTRAINT wallet_payout_unpaid_fact;
 ALTER TABLE wallet_hold_actions DROP CONSTRAINT wallet_hold_bounce, DROP CONSTRAINT wallet_hold_late_payout;
 DROP FUNCTION wallet_payouts_of(text, text, text, text), wallet_paid(wallet_payouts);
 DROP TABLE wallet_overpayments, wallet_payout_bounces, wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
-    withdraw_auto_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, channel_transfers,
+    withdraw_auto_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, wallet_deposit_policies, channel_transfers,
     wallet_control_events, wallet_controls;
-DROP FUNCTION wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
+DROP FUNCTION channel_transfer_guard(), channel_transfer_adopted(), channel_lookup_lost(), wallet_high_risk(text, text), wallet_deposit_known(), wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
     wallet_hold_action_guard(), wallet_hold_journal(), wallet_deposit_ledger(),
     wallet_withdrawal_guard(), wallet_withdrawal_journal(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text, text, text), wallet_payment_route(text, text, text, text),

@@ -351,7 +351,7 @@ func TestWalletSubmitBusiness(t *testing.T) {
 			t.Fatal("a version does not open", r)
 		}
 	}
-	if len(got) != 11 {
+	if len(got) != 13 {
 		t.Fatal("wrong count", got)
 	}
 }

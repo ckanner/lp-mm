@@ -17,6 +17,7 @@ const (
 	OpPayout    = "payout"
 	OpQuery     = "query"
 	OpStatement = "statement"
+	OpTransfer  = "transfer"
 )
 
 // Pool is one separately reconciled balance. An empty network is a bank pool.
@@ -51,7 +52,7 @@ type cut struct {
 	at       time.Time
 }
 
-// Treasury keeps pools, payouts and an append-only statement.
+// Treasury keeps pools, payouts and a statement whose lines keep their place.
 type Treasury struct {
 	*Hooks
 	account  string
@@ -285,7 +286,7 @@ type Arrival struct {
 	Pool                                 Pool
 	Network, TxID, Destination, Contract string
 	Counterparty                         ports.Secret
-	Line                                 uint32
+	Line, Confirmations                  uint32
 	Amount                               amount.Decimal
 	Risk                                 ports.Risk
 	Confirming                           bool // Wait for Confirm before the funds count.
@@ -298,7 +299,7 @@ func (t *Treasury) Receive(a Arrival) (ports.TransferID, error) {
 		a.TxID = t.NextID("tx")
 	}
 	line := ports.Transfer{ID: t.id(a.Pool, a.Network, a.TxID, a.Line), Kind: ports.Deposit, Status: ports.Booked, Amount: a.Amount,
-		Counterparty: a.Counterparty, Destination: a.Destination, Contract: a.Contract, Risk: a.Risk, At: t.Now()}
+		Counterparty: a.Counterparty, Destination: a.Destination, Contract: a.Contract, Risk: a.Risk, Confirmations: a.Confirmations, At: t.Now()}
 	if t.pools[a.Pool] == nil || !line.Valid() {
 		return ports.TransferID{}, ports.ErrInvalid
 	}
@@ -329,6 +330,76 @@ func (t *Treasury) Confirm(id ports.TransferID, pool Pool) error {
 		delete(t.pending, id)
 		line.Status, line.At = ports.Booked, t.Now()
 		t.book(pool, line)
+		return nil
+	})
+}
+
+// QueryTransfer answers with the current state of one line, whichever way its number
+// is spelled.
+func (t *Treasury) QueryTransfer(ctx context.Context, id ports.TransferID) (ports.Transfer, error) {
+	var seen ports.Transfer
+	err := t.Call(ctx, OpTransfer, func() error {
+		line, _ := t.line(id)
+		if line == nil {
+			return ports.ErrNotFound
+		}
+		seen = *line
+		return nil
+	})
+	if err != nil {
+		return ports.Transfer{}, err
+	}
+	return seen, nil
+}
+
+// line returns a line to change and how to keep the change.
+func (t *Treasury) line(id ports.TransferID) (*ports.Transfer, func()) {
+	for key, line := range t.pending {
+		if key.Key() == id.Key() {
+			return &line, func() { t.pending[key] = line }
+		}
+	}
+	for i := range t.booked {
+		if t.booked[i].ID.Key() == id.Key() {
+			return &t.booked[i], func() {}
+		}
+	}
+	return nil, nil
+}
+
+// Restate changes what the provider says about a movement from now on, as a real one
+// does when it completes, corrects or contradicts itself. The balances stay.
+func (t *Treasury) Restate(id ports.TransferID, change func(*ports.Transfer)) error {
+	return t.Script(func() error { return t.restate(id, change) })
+}
+
+func (t *Treasury) restate(id ports.TransferID, change func(*ports.Transfer)) error {
+	line, keep := t.line(id)
+	if line == nil {
+		return ports.ErrNotFound
+	}
+	next := *line
+	change(&next)
+	if !next.Valid() || next.ID != line.ID || next.Status != line.Status {
+		return ports.ErrInvalid
+	}
+	*line = next
+	keep()
+	return nil
+}
+
+// Screen reports a screening result, also a late one or one that contradicts the
+// first.
+func (t *Treasury) Screen(id ports.TransferID, risk ports.Risk) error {
+	return t.Script(func() error {
+		if risk == ports.Unscreened {
+			return ports.ErrInvalid
+		}
+		if err := t.restate(id, func(line *ports.Transfer) { line.Risk = risk }); err != nil {
+			return err
+		}
+		line, _ := t.line(id)
+		t.Emit(ports.EventScreening, frameTransfer(*line))
 		return nil
 	})
 }

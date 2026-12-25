@@ -45,6 +45,8 @@ const (
 	codeFailed      = "HANDLER_FAILED"
 	// How often one call runs a transaction that the database keeps rolling back.
 	inboxTries = 3
+	// The receiver of a deposit has become known since it was looked up.
+	receiverChanged = "wallet_deposit_receiver"
 )
 
 // NewInbox refuses to work without keys or without a retry policy.
@@ -80,7 +82,7 @@ func retry(ctx context.Context, lookup bool, run func() error) error {
 	for try := 1; ; try++ {
 		err := run()
 		var refused *pgconn.PgError
-		again := errors.As(err, &refused) && (refused.Code == "40001" || refused.Code == "40P01") || lookup && errors.Is(err, ErrCommitUnknown)
+		again := errors.As(err, &refused) && (refused.Code == "40001" || refused.Code == "40P01" || refused.ConstraintName == receiverChanged) || lookup && errors.Is(err, ErrCommitUnknown)
 		if !again || try == inboxTries {
 			return err
 		}

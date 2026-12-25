@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"io"
 	"slices"
@@ -83,6 +84,12 @@ func TestWalletRekey(t *testing.T) {
 	two := func(status, by, request, code, reference string, reason int32, answer []byte, key int32) []any {
 		return []any{"P1", "A1", int64(1), "RESUME", int64(2), "ops-1", "TEST", "case-1", why, reason, status, by, request, code, reference, answer, key}
 	}
+	channels := func(due int64) []any { return []any{use("channel_transfers", due, 0), use("channel_cases", due, 0)} }
+	review := old.vault.review
+	reported := func(id int64, replaced []byte, version int32) []any {
+		return []any{id, "TRANSFER_DIVERGENT", "T1", caseDigest(review.keys[1].digest, "issuer", "TRANSFER_DIVERGENT", "T1", []byte("{}")), int32(1), review.seal(casePlace("evidence", "issuer", "TRANSFER_DIVERGENT", "T1"), []byte("{}")), int32(1), replaced, version}
+	}
+	was := review.seal(casePlace("replaced", "issuer", "TRANSFER_DIVERGENT", "T1"), []byte("5"))
 	papers := []sqlStep{rowOf("NextWalletKycKey", "U1"),
 		rowOf("KycDraftKeys", []any{"A1", int64(2), "BUSINESS", int32(3), kyc.seal(kycDraftPlace("issuer", "U1", "A1", 2, "BUSINESS", 3), []byte("{}")), int32(1)}), countOf("RekeyKycDraft", 1),
 		rowOf("KycApplicationKeys", []any{"A1", int64(1), "BUSINESS", int32(3), digest, int32(1), kyc.seal(kycPlace("kyc_applications", "payload", "issuer", "U1", "A1", 1, "BUSINESS", 3), []byte(`{"digest":"d1"}`)), int32(1)}), countOf("RekeyKycApplication", 1),
@@ -96,13 +103,17 @@ func TestWalletRekey(t *testing.T) {
 		gone("NextWalletKycKey"), gone("NextWalletKycKey")}
 	rest := slices.Concat(opened(1, 10, use("wallet_totp_factors", 1, 0)), []sqlStep{factor, countOf("RekeyWalletFactor", 1), gone("NextWalletFactorKey"), gone("NextWalletFactorKey")}, closed(1, use("wallet_totp_factors", 0, 0)),
 		opened(2, 11, use("wallet_mail_outbox", 1, 0)), []sqlStep{letter, countOf("RekeyWalletMail", 1), gone("NextWalletMailKey"), gone("NextWalletMailKey")}, closed(1, use("wallet_mail_outbox", 0, 0)),
-		opened(8, 12, kycTables(1)...), papers, closed(9, kycTables(0)...))
-	clear := append([]any{use("wallet_users", 0, 0), use("wallet_email_changes", 0, 1), use("wallet_email_tokens", 0, 1), use("wallet_totp_factors", 0, 0), use("wallet_mail_outbox", 0, 0)}, kycTables(0)...)
+		opened(8, 12, kycTables(1)...), papers, closed(9, kycTables(0)...),
+		opened(1, 17, channels(1)[:1]...), []sqlStep{rowOf("NextChannelTransferKey", "T1", review.seal(payerPlace("issuer", "T1"), []byte("{}")), int32(1)), countOf("RekeyChannelTransfer", 1),
+			gone("NextChannelTransferKey"), gone("NextChannelTransferKey")}, closed(1, channels(0)[:1]...),
+		opened(3, 18, channels(2)[1:]...), []sqlStep{rowOf("NextChannelCaseKey", reported(9, nil, 0)...), countOf("RekeyChannelCase", 1), rowOf("NextChannelCaseKey", reported(10, was, 1)...), countOf("RekeyChannelCase", 1),
+			gone("NextChannelCaseKey"), gone("NextChannelCaseKey")}, closed(2, channels(0)[1:]...))
+	clear := append([]any{use("wallet_users", 0, 0), use("wallet_email_changes", 0, 1), use("wallet_email_tokens", 0, 1), use("wallet_totp_factors", 0, 0), use("wallet_mail_outbox", 0, 0)}, append(kycTables(0), channels(0)...)...)
 	last := func(rows ...any) sqlStep { return rowOf("WalletKeyUse", rows...) }
 	steps := slices.Concat(first, rest, []sqlStep{last(clear...), rowOf("OtherWalletKeys")})
 	got, err := rekeyRun(t, steps, nil)
 	want := []Rekeyed{{"wallet_users", 1, 0, 0}, {"wallet_email_changes", 1, 0, 1}, {"wallet_email_tokens", 1, 0, 1}, {"wallet_totp_factors", 1, 0, 0}, {"wallet_mail_outbox", 1, 0, 0},
-		{"kyc_drafts", 1, 0, 0}, {"kyc_applications", 1, 0, 0}, {"kyc_beneficial_owners", 1, 0, 0}, {"kyc_paired_reviews", 4, 0, 0}, {"kyc_review_events", 1, 0, 0}, {"kyc_attachments", 1, 0, 0}}
+		{"kyc_drafts", 1, 0, 0}, {"kyc_applications", 1, 0, 0}, {"kyc_beneficial_owners", 1, 0, 0}, {"kyc_paired_reviews", 4, 0, 0}, {"kyc_review_events", 1, 0, 0}, {"kyc_attachments", 1, 0, 0}, {"channel_transfers", 1, 0, 0}, {"channel_cases", 2, 0, 0}}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatal(got, err)
 	}
@@ -126,15 +137,15 @@ func TestWalletRekey(t *testing.T) {
 		s[2] = rowOf("OpenWalletKeys", int64(0), int64(0))
 		return append(s, closed(0, tables...)...)
 	}
-	if got, err = rekeyRun(t, slices.Concat(idle(none...), idle(use("wallet_totp_factors", 0, 0)), idle(use("wallet_mail_outbox", 0, 0)), idle(kycTables(0)...), []sqlStep{last(clear...), rowOf("OtherWalletKeys", []any{"wallet_beneficiaries", int64(3)}, []any{"wallet_payouts", int64(1)})}), nil); err != ErrRekeyOther ||
-		len(got) != 13 || got[11] != (Rekeyed{"wallet_beneficiaries", 0, 3, 0}) || got[12] != (Rekeyed{"wallet_payouts", 0, 1, 0}) {
+	if got, err = rekeyRun(t, slices.Concat(idle(none...), idle(use("wallet_totp_factors", 0, 0)), idle(use("wallet_mail_outbox", 0, 0)), idle(kycTables(0)...), idle(channels(0)[:1]...), idle(channels(0)[1:]...), []sqlStep{last(clear...), rowOf("OtherWalletKeys", []any{"wallet_beneficiaries", int64(3)}, []any{"wallet_payouts", int64(1)})}), nil); err != ErrRekeyOther ||
+		len(got) != 15 || got[13] != (Rekeyed{"wallet_beneficiaries", 0, 3, 0}) || got[14] != (Rekeyed{"wallet_payouts", 0, 1, 0}) {
 		t.Error("tables nobody replaces", got, err)
 	}
 	// Somebody wrote to the first table after it was closed. That comes before
 	// whatever the tables beyond the groups still need.
 	late := append([]any{use("wallet_users", 2, 3)}, clear[1:]...)
-	if got, err = rekeyRun(t, slices.Concat(idle(none...), idle(use("wallet_totp_factors", 0, 0)), idle(use("wallet_mail_outbox", 0, 0)), idle(kycTables(0)...), []sqlStep{last(late...), rowOf("OtherWalletKeys", []any{"wallet_payouts", int64(1)})}), nil); err != ErrRekeyClosed ||
-		len(got) != 12 || got[0] != (Rekeyed{"wallet_users", 0, 2, 3}) || got[11].Left != 1 {
+	if got, err = rekeyRun(t, slices.Concat(idle(none...), idle(use("wallet_totp_factors", 0, 0)), idle(use("wallet_mail_outbox", 0, 0)), idle(kycTables(0)...), idle(channels(0)[:1]...), idle(channels(0)[1:]...), []sqlStep{last(late...), rowOf("OtherWalletKeys", []any{"wallet_payouts", int64(1)})}), nil); err != ErrRekeyClosed ||
+		len(got) != 14 || got[0] != (Rekeyed{"wallet_users", 0, 2, 3}) || got[13].Left != 1 {
 		t.Error("a late row", got, err)
 	}
 
@@ -148,8 +159,8 @@ func TestWalletRekey(t *testing.T) {
 	}
 	broken := slices.Concat(idle(none...), opened(1, 0, use("wallet_totp_factors", 0, 1)), []sqlStep{rowOf("NextWalletFactorKey", "F1", "U1", []byte("sealed"), int32(1)), gone("NextWalletFactorKey")}, closed(0, use("wallet_totp_factors", 0, 1)),
 		opened(2, 0, use("wallet_mail_outbox", 0, 2)), []sqlStep{rowOf("NextWalletMailKey", "M1", "mail.verifyEmail", make([]byte, 32), int32(1), []byte("sealed"), int32(1)),
-			rowOf("NextWalletMailKey", "M2", "mail.verifyEmail", make([]byte, 32), int32(1), old.vault.seal(old.envelope("M2", "mail.verifyEmail"), []byte("{}")), int32(1)), gone("NextWalletMailKey")}, closed(0, use("wallet_mail_outbox", 0, 2)), idle(kycTables(0)...),
-		[]sqlStep{last(append([]any{clear[0], clear[1], clear[2], use("wallet_totp_factors", 0, 1), use("wallet_mail_outbox", 0, 2)}, kycTables(0)...)...), rowOf("OtherWalletKeys")})
+			rowOf("NextWalletMailKey", "M2", "mail.verifyEmail", make([]byte, 32), int32(1), old.vault.seal(old.envelope("M2", "mail.verifyEmail"), []byte("{}")), int32(1)), gone("NextWalletMailKey")}, closed(0, use("wallet_mail_outbox", 0, 2)), idle(kycTables(0)...), idle(channels(0)[:1]...), idle(channels(0)[1:]...),
+		[]sqlStep{last(append([]any{clear[0], clear[1], clear[2], use("wallet_totp_factors", 0, 1), use("wallet_mail_outbox", 0, 2)}, append(kycTables(0), channels(0)...)...)...), rowOf("OtherWalletKeys")})
 	if got, err = rekeyRun(t, broken, nil); err != nil || got[3] != (Rekeyed{"wallet_totp_factors", 0, 0, 1}) || got[4] != (Rekeyed{"wallet_mail_outbox", 0, 0, 2}) {
 		t.Error(got, err)
 	}
@@ -202,5 +213,108 @@ func TestWalletRekeyPapers(t *testing.T) {
 	}
 	if _, err := NewWalletAuth(New(tx), "issuer", old, walletauth.Standard()); err == nil {
 		t.Error("took a vault that has no keys for documents")
+	}
+	for _, less := range []func(*Vault){func(v *Vault) { v.kyc = nil }, func(v *Vault) { v.review = nil }} {
+		part, _ := NewWalletVault(walletSecret(1))
+		less(part)
+		if _, err := NewWalletAuth(New(tx), "issuer", part, walletauth.Standard()); err != ErrVaultKeys {
+			t.Error("took a vault without all of its keys", err)
+		}
+	}
+}
+
+// A payer or a case that was moved, changed or does not match its digest.
+func TestWalletRekeyChannels(t *testing.T) {
+	vault := newKeyFor(t, New(nil), "issuer", 1).vault
+	old := vault.review
+	evidence := func(subject string) []byte {
+		return old.seal(casePlace("evidence", "issuer", "FAKE_TOKEN", subject), []byte("{}"))
+	}
+	digest := caseDigest(old.keys[1].digest, "issuer", "FAKE_TOKEN", "S1", []byte("{}"))
+	run := func(name string, row []any, move func(*WalletAuth, *Facts) (string, []int64, error), want string) {
+		t.Helper()
+		tx := &scriptTx{fakeTx: &fakeTx{t: t}, script: []sqlStep{rowOf(name, row...)}}
+		tx.steps = append(tx.steps, tx.script[0].step)
+		s := newKeyFor(t, New(tx), "issuer", 2, 1)
+		if err := s.store.repeat(t.Context(), false, func(f *Facts) error {
+			at, moved, err := move(s, f)
+			if at != want || moved != nil {
+				t.Error("moved a row that does not open", name, at, moved)
+			}
+			return err
+		}); err != nil || len(tx.script) != 0 {
+			t.Error(name, err)
+		}
+	}
+	transfer := func(s *WalletAuth, f *Facts) (string, []int64, error) { return s.rekeyTransfer(t.Context(), f, "") }
+	run("NextChannelTransferKey", []any{"T1", old.seal(payerPlace("issuer", "T2"), []byte("{}")), int32(1)}, transfer, "T1")
+	run("NextChannelTransferKey", []any{"T1", vault.kyc.seal(payerPlace("issuer", "T1"), []byte("{}")), int32(1)}, transfer, "T1")
+	for name, row := range map[string][]any{
+		"moved":               {int64(9), "FAKE_TOKEN", "S1", digest, int32(1), evidence("S2"), int32(1), []byte(nil), int32(0)},
+		"of another kind":     {int64(9), "BAD_LINE", "S1", caseDigest(old.keys[1].digest, "issuer", "BAD_LINE", "S1", []byte("{}")), int32(1), evidence("S1"), int32(1), []byte(nil), int32(0)},
+		"key gone":            {int64(9), "FAKE_TOKEN", "S1", digest, int32(7), evidence("S1"), int32(1), []byte(nil), int32(0)},
+		"other digest":        {int64(9), "FAKE_TOKEN", "S1", make([]byte, 32), int32(1), evidence("S1"), int32(1), []byte(nil), int32(0)},
+		"replaced text moved": {int64(9), "FAKE_TOKEN", "S1", digest, int32(1), evidence("S1"), int32(1), evidence("S1"), int32(1)},
+	} {
+		t.Run(name, func(*testing.T) {
+			run("NextChannelCaseKey", row, func(s *WalletAuth, f *Facts) (string, []int64, error) { return s.rekeyCase(t.Context(), f, "8") }, "9")
+		})
+	}
+}
+
+// A row may have one part under the current key and another under the older one. All of
+// it ends under the current one, and what is there already stays as it is.
+func TestWalletRekeyHalfRows(t *testing.T) {
+	both := newKeyFor(t, New(nil), "issuer", 2, 1)
+	review := both.vault.review
+	seal := func(v *Vault, version int32, place, text []byte) []byte {
+		older := *v
+		older.current = version
+		return older.seal(place, text)
+	}
+	body, email := []byte("{}"), []byte("a@example.test")
+	place, was := casePlace("evidence", "issuer", "FAKE_TOKEN", "S1"), casePlace("replaced", "issuer", "FAKE_TOKEN", "S1")
+	letter := both.envelope("M1", "mail.verifyEmail")
+	for _, digest := range []int32{1, 2} {
+		cipher := 3 - digest
+		text, before := seal(review, cipher, place, body), seal(review, digest, was, body)
+		user, mail := seal(both.vault, cipher, both.address("U1"), email), seal(both.vault, cipher, letter, body)
+		source := &inboxRuns{t: t, args: map[string][]any{}, runs: []inboxRun{
+			run(rowOf("NextChannelCaseKey", int64(9), "FAKE_TOKEN", "S1", caseDigest(review.keys[digest].digest, "issuer", "FAKE_TOKEN", "S1", body), digest, text, cipher, before, digest), countOf("RekeyChannelCase", 1)),
+			run(rowOf("NextWalletUserKey", "U1", user, cipher, both.digest(digest, string(email)), digest),
+				rowOf("WalletChangeKeys", []any{"C1", both.digest(digest, string(email)), user, cipher, both.digest(digest, string(email)), digest}), rowOf("WalletTokenKeys"),
+				countOf("RekeyWalletUser", 1), countOf("RekeyWalletChange", 1)),
+			run(rowOf("NextWalletMailKey", "M1", "mail.verifyEmail", both.content(digest, "mail.verifyEmail", body), digest, mail, cipher), countOf("RekeyWalletMail", 1)),
+		}}
+		s := newKeyFor(t, New(source), "issuer", 2, 1)
+		for _, move := range []func(context.Context, *Facts, string) (string, []int64, error){s.rekeyCase, s.rekeyUser, s.rekeyMail} {
+			if err := s.store.repeat(t.Context(), false, func(f *Facts) error {
+				_, moved, err := move(t.Context(), f, "")
+				if len(moved) == 0 || moved[0] != 1 {
+					t.Error("left as it was", moved)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		source.done(true, true, true)
+		for _, c := range []struct {
+			name    string
+			column  int
+			vault   *Vault
+			place   []byte
+			old     []byte
+			version int32
+			want    []byte
+		}{
+			{"RekeyChannelCase", 2, review, place, text, cipher, body}, {"RekeyChannelCase", 3, review, was, before, digest, body},
+			{"RekeyWalletUser", 0, both.vault, both.address("U1"), user, cipher, email}, {"RekeyWalletMail", 2, both.vault, letter, mail, cipher, body},
+		} {
+			now := source.args[c.name][c.column].([]byte)
+			if got, err := c.vault.unseal(2, c.place, now); err != nil || !slices.Equal(got, c.want) || slices.Equal(now, c.old) != (c.version == 2) {
+				t.Error(c.name, c.column, "digest", digest, err)
+			}
+		}
 	}
 }
