@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -7,7 +9,6 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
-	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
 // Sample the remaining depth, not the startup template. A disconnected
@@ -60,20 +61,6 @@ func (w *localWheel) market(ctx context.Context) error {
 	}
 	w.book = b
 	return nil
-}
-
-func wheelWallet(wallets []venue.Balance) ([]postgres.Stock, error) {
-	rows := balances()
-	if len(wallets) != len(rows) {
-		return nil, errIsolation
-	}
-	for i, wallet := range wallets {
-		if wallet.Asset != rows[i].Asset || wallet.Frozen.Sign() != 0 || wallet.Available.Sign() < 0 {
-			return nil, errIsolation
-		}
-		rows[i].Available = wallet.Available
-	}
-	return rows, nil
 }
 
 // A wallet refresh is allowed only outside a reservation/dispatch and after

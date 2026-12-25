@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -373,11 +375,11 @@ func TestVenuePublishingBarrier(t *testing.T) {
 func TestVenueDeskInventory(t *testing.T) {
 	r, s := venueFixture(t)
 	v := r.peer.venue
-	active := func() catalog.Observation { return r.snapshot("issuer").Observations["USDT"] }
+	active := func() catalog.Observation { return r.view("issuer").Observations["USDT"] }
 	product := catalog.Version{Key: catalog.Key{Entity: "issuer", Institution: "client", Pair: symbol}, Revision: 1,
 		Product: catalog.Product{Enabled: true, PrecisionSet: true, Spot: symbol, QuantityScale: 8, PriceScale: 2, AmountScale: 2, Hours: catalog.Calendar{Always: true},
 			Settlement: catalog.Stable{Asset: "USDT", Approved: true, SettlementApproved: true, Source: "observed", HoldingLimit: "300000"}}}
-	original := r.snapshot("issuer")
+	original := r.view("issuer")
 	first := active()
 	if !first.InventoryKnown || first.Inventory != fixed("200000") || first.At != s.receipt.FilledAt || first.Until != first.At.Add(time.Minute) {
 		t.Fatal("initial stock window")
@@ -397,7 +399,7 @@ func TestVenueDeskInventory(t *testing.T) {
 		t.Fatal("denied preflight refreshed stock")
 	}
 	sending := venueAnswer(t, r, "VENUE_DISPATCH", orderTrigger, "SENDING ")
-	blocked := r.snapshot("issuer")
+	blocked := r.view("issuer")
 	unknown := blocked.Observations["USDT"]
 	if unknown.InventoryKnown || unknown.Inventory.Sign() != 0 {
 		t.Fatal("stale USDT exposed during review")
@@ -444,13 +446,13 @@ func TestVenueDeskInventory(t *testing.T) {
 
 func TestVenueFailedStockCommit(t *testing.T) {
 	r, s := venueFixture(t)
-	old := r.snapshot(issuer).Observations["USDT"]
+	old := r.view(issuer).Observations["USDT"]
 	s.fail = "commit"
-	if err := r.publish(t.Context(), time.Now()); err != postgres.ErrCommitUnknown || r.snapshot(issuer).Observations["USDT"] != old {
+	if err := r.publish(t.Context(), time.Now()); err != postgres.ErrCommitUnknown || r.view(issuer).Observations["USDT"] != old {
 		t.Fatal("uncertain observation published")
 	}
 	if _, err := r.acceptMaterial(t.Context(), venueEnvelope(r, "VENUE_DISPATCH", orderTrigger)); err != postgres.ErrCommitUnknown ||
-		r.snapshot(issuer).Observations["USDT"].InventoryKnown || !r.peer.venue.stock.frozen {
+		r.view(issuer).Observations["USDT"].InventoryKnown || !r.peer.venue.stock.frozen {
 		t.Fatal("uncertain reservation restored inventory")
 	}
 }

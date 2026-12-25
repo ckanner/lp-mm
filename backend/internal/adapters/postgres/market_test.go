@@ -116,11 +116,10 @@ func TestSnapshotReadValidation(t *testing.T) {
 // Neither the publisher nor a reader accepts levels without a known source.
 // A binary without the harness values knows no synthetic origin at all.
 func TestMarketOrigin(t *testing.T) {
-	t.Cleanup(func() { market.SyntheticOrigin = "" })
 	b, _, p := marketExample()
 	at := b.At.UnixMicro()
-	for _, linked := range []string{"", "fixture"} {
-		market.SyntheticOrigin = linked
+	for _, linked := range linkable {
+		linkOrigin(t, linked)
 		if strings.Contains(LeasedMarketHeads(), "fixture") != (linked != "") {
 			t.Fatal("lease reads the synthetic origin", linked)
 		}
@@ -152,8 +151,11 @@ func TestMarketOrigin(t *testing.T) {
 }
 
 func TestMarketPeg(t *testing.T) {
-	t.Cleanup(func() { market.SyntheticOrigin = "" })
-	market.SyntheticOrigin = "fixture"
+	linkOrigin(t, "fixture")
+	harness := error(market.ErrInvalid)
+	if market.SyntheticOrigin != "" {
+		harness = nil
+	}
 	b, _, p := marketExample()
 	at := b.At.UnixMicro()
 	good := market.Peg{Bid: decimalValue(t, "0.9988"), Ask: decimalValue(t, "0.9989"), At: b.At.UTC(), Until: b.At.Add(5 * time.Second).UTC(), Version: 3, Sources: "bitstamp,kraken"}
@@ -165,7 +167,7 @@ func TestMarketPeg(t *testing.T) {
 		{"complete", "kraken", func(*market.Peg) {}, nil},
 		{"absent", "kraken", func(x *market.Peg) { *x = market.Peg{} }, nil},
 		{"longer than its images", "kraken", func(x *market.Peg) { x.Until = x.Until.Add(time.Microsecond) }, market.ErrInvalid},
-		{"harness", "fixture", func(x *market.Peg) { x.Until = x.Until.Add(time.Minute) }, nil},
+		{"harness", "fixture", func(x *market.Peg) { x.Until = x.Until.Add(time.Minute) }, harness},
 		{"unnamed", "kraken", func(x *market.Peg) { x.Sources = "" }, market.ErrInvalid},
 		{"no bid", "kraken", func(x *market.Peg) { x.Bid = amount.Decimal{} }, market.ErrInvalid},
 		{"no ask", "kraken", func(x *market.Peg) { x.Ask = amount.Decimal{} }, market.ErrInvalid},

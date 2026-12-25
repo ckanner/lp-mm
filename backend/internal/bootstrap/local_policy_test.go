@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -14,24 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
-	"github.com/jackc/pgx/v5"
 )
-
-func (s *seedTrace) ApprovePolicyChoices(context.Context, postgres.PolicyChoices) (postgres.Result, error) {
-	return postgres.Result{}, s.step("unexpected-policy-choice")
-}
-func (s *seedTrace) CaptureBoardResume(context.Context, string, int64) (board.ResumeCut, error) {
-	return board.ResumeCut{}, s.step("unexpected-policy-cut")
-}
-func (s *seedTrace) ApproveBoardResume(context.Context, board.ResumeProof) (postgres.Result, error) {
-	return postgres.Result{}, s.step("unexpected-policy-proof")
-}
 
 const (
 	firstChoice  = `{"Party":"client","Subject":"client","Pair":"BTC/USDT","Kind":"QUOTE_TEMPLATE","Expected":1,"Proof":"choice-one","Name":"small","Through":"0.02","ExtraBPS":"1","PrivateThrough":"0.06","PrivateExtraBPS":"3"}`

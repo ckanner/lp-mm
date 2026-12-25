@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -167,9 +169,9 @@ func (s *venueStoreTrace) ReadBalances(_ context.Context, op ops.Operator, q boo
 func venueFixture(t *testing.T) (*localSites, *venueStoreTrace) {
 	t.Helper()
 	seed := &seedTrace{t: t}
-	r := testSites(t, seed)
+	r := demoSites(t, seed)
 	r.peer = &materialPeer{venue: newVenuePeer(), run: strings.Repeat("c", 64)}
-	r.inputs = r.localScenario.snapshot(42)
+	r.inputs = r.snapshot(42)
 	at := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
 	i := hedge.Intent{Key: risk.Key{Entity: "issuer", Instrument: "BTC/USDT"}, Trigger: "demo-only"}
 	s := &venueStoreTrace{seedTrace: seed, control: hedge.Control{Entity: "issuer", ID: "initialize", Writer: r.writer, Revision: 1, ChangedAt: at.Add(-time.Second)},
@@ -226,7 +228,7 @@ func TestVenueRoles(t *testing.T) {
 	key, statement, _ := exampleNote(t)
 	run := fmt.Sprintf("%x", sha256.Sum256(append([]byte("lpmm/local/venue/v1\n"), key...)))
 	for _, binding := range []string{run, statement.Run, policyCommitment(key)} {
-		r := testSites(t, &seedTrace{t: t})
+		r := demoSites(t, &seedTrace{t: t})
 		c := &scriptedMaterial{in: bytes.NewReader(key)}
 		r.peer = &materialPeer{Conn: c, run: binding}
 		defer r.peer.release()

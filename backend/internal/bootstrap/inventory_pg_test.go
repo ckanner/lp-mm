@@ -31,14 +31,11 @@ func testPublicSeed(t *testing.T, base string) {
 	checkLocal(t, err)
 	// Only the prices of the book are the harness's own here.
 	harness := func(session int64, at time.Time) market.Snapshot {
-		syntheticBook = testBook
-		defer func() { syntheticBook = "" }()
-		b := localBook(session, 1, at)
+		b := pricedBook(session, 1, at)
 		b.Origin, b.Peg.Until = "kraken", at.Add(market.PegTTL)
 		return b
 	}
-	t.Cleanup(func() { syntheticBook = testBook })
-	syntheticBook = ""
+	withoutBook(t)
 	cfg := persistentExample(t)
 	checkLocal(t, persistentSeed(ctx, cfg, owner))
 	var journals, recipients, inventory, accounts int
@@ -110,7 +107,7 @@ func testUnknownInventory(t *testing.T, base string) {
 		if err != nil {
 			return err
 		}
-		b := localBook(generation, 1, time.Now().UTC().Truncate(time.Microsecond))
+		b := pricedBook(generation, 1, time.Now().UTC().Truncate(time.Microsecond))
 		b.Origin, b.Peg.Until, b.SandboxUntil = "testnet", b.At.Add(market.PegTTL), v.OrderExpiryUS()
 		if err = errors.Join(db.PublishBook(ctx, b), pin(ctx, generation)); err != nil {
 			return err

@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -22,17 +24,9 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	mv "github.com/ckanner/lp-mm/backend/internal/app/movements"
-	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
-
-func (s *seedTrace) VerifyMovement(_ context.Context, v mv.Verification) (postgres.Result, error) {
-	if _, e := v.Seal(); e != nil {
-		return postgres.Result{}, e
-	}
-	return postgres.Result{}, s.step(v.Kind)
-}
 
 func textJSON(t *testing.T, v any) string {
 	t.Helper()
@@ -323,24 +317,6 @@ func TestMaterialStream(t *testing.T) {
 	}
 }
 
-// The fixture deliberately uses different posting keys for the customer and
-// the internal account. A generic suspense account must not work here.
-type materialSeed struct{ *seedTrace }
-
-func (s *materialSeed) ApplyRegistry(ctx context.Context, op ops.Operator, p registry.Prepared) (registry.Result, error) {
-	if p.Action() != "RECIPIENT_MANAGE" {
-		if op.Has("BENEFICIARY_READ") || op.Has("RECIPIENT_MANAGE") {
-			s.t.Fatal("recipient authority leaked into master data")
-		}
-		return s.seedTrace.ApplyRegistry(ctx, op, p)
-	}
-	if !slices.Contains(s.order, "client-client") || !slices.Equal(op.Grants, []string{"REGISTRY_READ", "BENEFICIARY_READ", "RECIPIENT_MANAGE"}) ||
-		op.Actor != enrollment || !op.EntityWide() || p.TargetRef() == "" || p.CommandID() != "local-recipient" {
-		s.t.Fatal("wallet must be registered by the authorized importer after opening")
-	}
-	return registry.Result{}, s.step("wallet")
-}
-
 func TestMaterialSeed(t *testing.T) {
 	key, n, _ := exampleNote(t)
 	x := localExample(t)
@@ -552,7 +528,7 @@ func TestMaterialShutdown(t *testing.T) {
 	// actual startup error with an I/O error or binding any real listener.
 	a2, b2 := net.Pipe()
 	defer func() { _ = b2.Close() }()
-	r := testSites(t, &seedTrace{t: t})
+	r := demoSites(t, &seedTrace{t: t})
 	r.peer = &materialPeer{Conn: a2}
 	defer r.peer.release()
 	ctx, cancel = context.WithTimeout(t.Context(), 2*time.Second)

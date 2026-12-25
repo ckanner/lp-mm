@@ -51,10 +51,18 @@ class ChannelPorts(unittest.TestCase):
     def test_nothing_that_ships_imports_a_simulator(self):
         for package in ("app/inbox", "app/payout", "bootstrap", "bootstrap/localwallet", "cmd/lpmm", "ports", "ports/custody", "adapters/cex", "adapters/httpapi", "adapters/simvenue"):
             for simulator in ["ports/simkit", "ports/porttest", "app/inbox/inboxtest", "app/inbox/inboxmem", *SIMULATORS]:
-                with self.subTest(package=package, simulator=simulator), self.assertRaisesRegex(ValueError, "forbidden dependency"):
-                    check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{simulator}"])
-        for package, edge in (("adapters/simcobo", "ports/simkit"), ("bootstrap", "adapters/simvenue"), ("app/inbox/inboxtest", "app/inbox")):
+                for simulation in (False, True):
+                    with self.subTest(package=package, simulator=simulator), self.assertRaisesRegex(ValueError, "forbidden dependency"):
+                        check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{simulator}"], simulation=simulation)
+        for package, edge in (("adapters/simcobo", "ports/simkit"), ("app/inbox/inboxtest", "app/inbox")):
             check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{edge}"])
+
+    def test_only_the_test_program_reaches_the_simulated_venue(self):
+        venue = [f"{MODULE}/internal/adapters/simvenue"]
+        check_layer(f"{MODULE}/internal/bootstrap", venue, simulation=True)
+        for package in ("bootstrap", "bootstrap/localwallet", "adapters/cex", "app/hedge"):
+            with self.subTest(package=package), self.assertRaisesRegex(ValueError, "forbidden dependency"):
+                check_layer(f"{MODULE}/internal/{package}", venue)
 
     def test_institution_login_stays_apart_from_the_wallet(self):
         for package in ("adapters/password", "app/authn", "domain/identity"):

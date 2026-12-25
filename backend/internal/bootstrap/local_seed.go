@@ -12,11 +12,13 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/books"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	mv "github.com/ckanner/lp-mm/backend/internal/app/movements"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
+	"github.com/ckanner/lp-mm/backend/internal/app/reconboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/capacity"
@@ -26,6 +28,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
 const (
@@ -74,11 +77,9 @@ type demoUser struct {
 	Secret   string `json:"totpSha256Base32"`
 }
 type localScenario struct {
-	// rehearsal is set only by the harness. It alone brings payment proofs.
-	rehearsal  bool
+	simulatedInput
 	sizes      deskSizes
 	opening    []postgres.Stock
-	peer       *materialPeer
 	client     postgres.ClientAccounts
 	auth       *password.Vault
 	protector  *registry.Protector
@@ -357,4 +358,35 @@ func (x *localScenario) seed(ctx context.Context, f localFacts) error {
 	}
 	_, err := f.ChangeExecution(ctx, hedge.Command{Entity: issuer, ID: "initialize", Actor: enrollment, Writer: x.writer, CanResume: true, Reconciled: true, Required: []string{worker}})
 	return err
+}
+
+// Keep report application and cancellation out of the material interface.
+// Only the independently authorized operator may review an imported proof.
+type venueFacts interface {
+	LookupOrder(context.Context, orders.Scope, string) (orders.Receipt, error)
+	LockPosition(context.Context, risk.Key) (risk.Position, error)
+	ReserveHedge(context.Context, postgres.HedgeRequest) (postgres.HedgeResult, error)
+	ExternalReview(context.Context, string, string) (postgres.ExternalSnapshot, error)
+	VerifyExternal(context.Context, string, string, string, string, venue.Evidence, []venue.Fill) (postgres.Result, error)
+	ReadBalances(context.Context, ops.Operator, books.BalanceQuery) (books.BalancePage, error)
+}
+
+// The private reader may supply authenticated material. Only a separately
+// authorized operator can explain the discrepancy through the existing API.
+type localReconFacts interface {
+	TrustReconScope(context.Context, reconboard.SignedScope) (postgres.Result, error)
+	TrustReconCorrection(context.Context, reconboard.Correction) (postgres.Result, error)
+}
+
+// This importer can supply proof but cannot post, allocate, or reverse.
+// Operator actions must go through the normal authenticated operations site.
+type localReversalFacts interface {
+	ReadOperations(context.Context, ops.Operator, ops.Query) (any, error)
+	ReadJournal(context.Context, ops.Operator, string) (books.Journal, error)
+	VerifyMovementCorrection(context.Context, string, string, string, string) (postgres.Result, error)
+}
+
+func localChannel(code string) registry.DictionaryChange {
+	return registry.DictionaryChange{Edit: registry.Edit{OperationID: "local-" + code, Action: "CREATE", ExpectedVersion: "0", Reason: "初始化渠道", Proof: "local-" + code},
+		Kind: "CHANNEL", Code: code, Name: code, ChannelType: "CHAIN"}
 }

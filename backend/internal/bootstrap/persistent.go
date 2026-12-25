@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -60,13 +61,10 @@ func persistentScenario(cfg persistentConfig, extra ...registry.Command) (*local
 // The directory names what stands behind the venue account. Public prices have
 // no account at all.
 func venueName(market string) string {
-	switch {
-	case market == "testnet":
+	if market == "testnet" {
 		return "币安现货测试网"
-	case syntheticMode():
-		return materials().SyntheticVenue
 	}
-	return "公开盘口（无账户）"
+	return cmp.Or(syntheticName(), "公开盘口（无账户）")
 }
 
 func persistentProfiles(simulated bool) []id.Profile {
@@ -112,20 +110,15 @@ func persistentSeed(ctx context.Context, cfg persistentConfig, db postgres.Begin
 // Only the harness adds a recipient and two payment proofs of its own. The
 // testnet opens with the balances its account reported, public prices with none.
 func persistentImport(cfg persistentConfig) (*localScenario, error) {
-	directory := []registry.Command{localChannel("BITCOIN"), localChannel("ETHEREUM")}
-	rehearsal := cfg.Market != "testnet" && syntheticMode()
-	if rehearsal {
-		directory = append(directory, wallet())
-	}
-	x, err := persistentScenario(cfg, directory...)
+	x, err := persistentScenario(cfg, localChannel("BITCOIN"), localChannel("ETHEREUM"))
 	if err != nil {
 		return nil, err
 	}
-	x.rehearsal = rehearsal
 	if cfg.Market == "testnet" {
 		x.opening = cfg.Testnet.opening
+		return x, nil
 	}
-	return x, nil
+	return x, x.prepareRehearsal()
 }
 
 func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error {
@@ -144,13 +137,8 @@ func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error 
 		return err
 	}
 	at := time.UnixMicro(us).UTC()
-	if x.rehearsal {
-		// Statements use the next whole millisecond. Let the DB clock cross
-		// that boundary before import. The DB still rejects any future proof.
-		time.Sleep(time.Millisecond)
-		if err := x.preloadStatements(ctx, f, at); err != nil {
-			return err
-		}
+	if err := x.rehearse(ctx, f, at); err != nil {
+		return err
 	}
 	return observeLocal(ctx, f, x.opening, at, 0)
 }
@@ -386,7 +374,7 @@ func (r persistentService) marketInputs(ctx context.Context) func(string) desk.I
 		if err != nil {
 			return desk.Inputs{}
 		}
-		x := r.localScenario.snapshot(generation)
+		x := r.snapshot(generation)
 		// Never quote on a balance nobody reported. Zero would be a claim too.
 		if x.InventoryUnknown = expires == 0; x.InventoryUnknown {
 			inventory = "0"
@@ -423,7 +411,7 @@ func priced(all map[string]orders.Control, b market.Snapshot) map[string]orders.
 	if b.Peg.At.After(c.At) {
 		c.At = b.Peg.At
 	}
-	if end := b.At.Add(market.BookTTL); b.Origin != market.SyntheticOrigin && end.Before(c.Until) {
+	if end := b.At.Add(market.BookTTL); !market.Synthetic(b.Origin) && end.Before(c.Until) {
 		c.Until = end
 	}
 	return map[string]orders.Control{b.Pair: c}

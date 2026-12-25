@@ -30,12 +30,16 @@ KECCAK = "golang.org/x/crypto/sha3"
 # Every adapter package, by its complete path below adapters/. A new one, also
 # one below a listed package, fails until somebody has decided which it is.
 PRODUCTION = {"cex", "clamd", "fx", "httpapi", "passhash", "password", "postgres", "s3store", "smtp", "statement", "wire"}
-# Older than this gate and wired into the local mode of the trading system.
+# Wired into the local mode of the trading system, which only the test program has.
 LOCAL_VENUE = {"simvenue"}
+# The test program is built with this tag. A release is built without any tag.
+SIMULATION = "simulation"
+TAGGED = re.compile(r"//go:build " + SIMULATION + r"( \|\| integration)?\n")
 # Local counterparties of the wallet channels. No assembly package exists yet, so
 # nothing that ships may import one.
 SIMULATED = {"localdocstore", "simcobo", "simkyc", "simmail", "simva"}
 SIMULATOR = re.compile(r"(adapters/(" + "|".join(sorted(SIMULATED)) + r")|ports/simkit)(/|$)")
+VENUE = re.compile(r"adapters/(" + "|".join(sorted(LOCAL_VENUE)) + r")(/|$)")
 # The login of the institutions is built a second time by deploy/seoul/access, a
 # module of its own that pins only what these packages need.
 ACCESS = {"internal/adapters/password": {"internal/domain/identity"}, "internal/app/authn": {"internal/domain/identity"},
@@ -64,7 +68,8 @@ def check_adapter(source):
             "unregistered adapter " + source + ": list it as production or simulated in go_quality.py")
 
 
-def check_layer(pkg, imports):
+def check_layer(pkg, imports, *, simulation=False):
+    """What a package may import. Only the test program may reach the simulated venue."""
     path = local_path(pkg)
     source = path.removeprefix("internal/")
     local = source.split("/")
@@ -79,7 +84,7 @@ def check_layer(pkg, imports):
             allowed = dest[0] in LAYERS[layer]
             if layer == dest[0] == "adapters":
                 allowed = local[1:2] == dest[1:2]
-            for restricted in (SIMULATOR, TEST_KIT):
+            for restricted in (SIMULATOR, TEST_KIT, *([] if simulation else [VENUE])):
                 allowed = allowed and (not restricted.match(target) or bool(restricted.match(source)))
             allowed = allowed and ("internal/" + target in ACCESS.get(path, {"internal/" + target}))
         elif layer == "domain":
@@ -93,11 +98,14 @@ def check_layer(pkg, imports):
         require(allowed, f"forbidden dependency {path} -> {edge}")
 
 
-def inventory(root):
-    require(go(root, "list", "-m") == MODULE, "wrong module")
-    require(list(root.rglob("go.mod")) == [root / "go.mod"], "unexpected nested module")
+def tagged(path):
+    """Whether a file exists only in the test program."""
+    return bool(TAGGED.match(path.read_text()))
+
+
+def listing(root, tags=""):
     # Go returns a stream of objects. Keep only the source packages in this module.
-    raw = go(root, "list", "-deps", "-json=ImportPath,GoFiles,CgoFiles,Imports,TestGoFiles,XTestGoFiles", "./...")
+    raw = go(root, "list", "-tags=" + tags, "-deps", "-json=ImportPath,GoFiles,CgoFiles,Imports,TestGoFiles,XTestGoFiles", "./...")
     packages, cursor, decoder = [], 0, json.JSONDecoder()
     while cursor < len(raw):
         item, end = decoder.raw_decode(raw, cursor)
@@ -106,6 +114,16 @@ def inventory(root):
         cursor = end
         while cursor < len(raw) and raw[cursor].isspace():
             cursor += 1
+    return packages
+
+
+def inventory(root):
+    """Both programs together, and the packages in which the test program differs."""
+    require(go(root, "list", "-m") == MODULE, "wrong module")
+    require(list(root.rglob("go.mod")) == [root / "go.mod"], "unexpected nested module")
+    packages, other = listing(root), listing(root, SIMULATION)
+    release = {p["ImportPath"]: p for p in packages}
+    differs = sorted(p["ImportPath"] for p in other if p != release.get(p["ImportPath"]))
     sources, tested, generated = {}, set(), set()
     for manifest in (root / "internal/gen.sha256", root / "internal/sqlc.sha256"):
         if not manifest.is_file():
@@ -119,12 +137,12 @@ def inventory(root):
             require(hashlib.sha256((root / name).read_bytes()).hexdigest() == digest,
                     "modified generated source " + name)
             generated.add(name)
-    for p in packages:
+    for p, simulation in [(p, False) for p in packages] + [(p, True) for p in other]:
         pkg = p["ImportPath"]
         files = p.get("GoFiles", []) + p.get("CgoFiles", [])
         if not files:
             continue
-        check_layer(pkg, p.get("Imports", []))
+        check_layer(pkg, p.get("Imports", []), simulation=simulation)
         for file in files:
             name = local_path(pkg) + "/" + file
             if name.startswith("internal/gen/"):
@@ -142,7 +160,7 @@ def inventory(root):
         disk.add(name)
     require(sources and disk == set(sources) | generated,
             "source inventory mismatch " + str(sorted(disk ^ (set(sources) | generated))))
-    return packages, sources, sorted(tested)
+    return packages, sources, sorted(tested), differs
 
 
 def counts(profile, sources):
@@ -172,16 +190,13 @@ def counts(profile, sources):
     return dict(sorted(totals.items()))
 
 
-def run(root, out):
-    packages, sources, tested = inventory(root)
-    (out / "packages.json").write_text(json.dumps(packages, indent=2))
-    (out / "sources.json").write_text(json.dumps(sources, indent=2, sort_keys=True))
-    profile = out / "go.out"
-    events = out / "go-tests.jsonl"
+def suite(root, out, name, tags, packages, covered):
+    """Run the unit tests of one program. Return the lines of its profile."""
+    profile, events = out / f"{name}.out", out / f"{name}-tests.jsonl"
     with events.open("w") as log:
-        rc = subprocess.run(["go", "test", "-count=1", "-shuffle=on", "-covermode=atomic",
-                             "-coverpkg=" + ",".join(tested), "-coverprofile=" + str(profile),
-                             "-json", *tested], stdout=log, cwd=root).returncode
+        rc = subprocess.run(["go", "test", "-tags=" + tags, "-count=1", "-shuffle=on", "-covermode=atomic",
+                             "-coverpkg=" + ",".join(covered), "-coverprofile=" + str(profile),
+                             "-json", *packages], stdout=log, cwd=root).returncode
     passed = set()
     for line in events.read_text().splitlines():
         event = json.loads(line)
@@ -190,7 +205,21 @@ def run(root, out):
         require(event["Action"] != "skip", "skipped unit test " + line)
         if event["Action"] == "pass" and "Test" in event:
             passed.add(event["Package"])
-    require(not rc and passed == set(tested), "unit suite failed or missing package tests")
+    require(not rc and passed == set(packages), f"unit suite failed or missing package tests in {name}")
+    return profile.read_text().splitlines()
+
+
+def run(root, out):
+    packages, sources, tested, differs = inventory(root)
+    (out / "packages.json").write_text(json.dumps(packages, indent=2))
+    (out / "sources.json").write_text(json.dumps(sources, indent=2, sort_keys=True))
+    profile = out / "go.out"
+    # The whole suite tests what is released. The test program follows where it
+    # differs. A statement counts as covered when either of them ran it.
+    lines = suite(root, out, "release", "", tested, tested)
+    if differs:
+        lines += suite(root, out, SIMULATION, SIMULATION, differs, tested)[1:]
+    profile.write_text("\n".join(lines) + "\n")
     by_package = counts(profile.read_text(), sources)
     (out / "statements.json").write_text(json.dumps(by_package, indent=2))
     (out / "functions.txt").write_text(go(root, "tool", "cover", "-func=" + str(profile)) + "\n")
@@ -205,8 +234,8 @@ def main():
     out = ROOT / "artifacts/unit"
     out.mkdir(parents=True, exist_ok=True)
     # A failed run must leave no successful summary from a prior commit.
-    for file in ("go.out", "functions.txt", "go.html", "statements.json", "go-tests.jsonl",
-                 "packages.json", "sources.json"):
+    for file in ("go.out", "release.out", SIMULATION + ".out", "functions.txt", "go.html", "statements.json",
+                 "release-tests.jsonl", SIMULATION + "-tests.jsonl", "packages.json", "sources.json"):
         (out / file).unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as temp:
         try:

@@ -210,8 +210,7 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 			return err
 		}
 		r.inputs = x.snapshot(id)
-		b := localBook(id, 1, time.Now().UTC().Truncate(time.Microsecond))
-		b.Origin = "testnet"
+		b := pricedBook(id, 1, time.Now().UTC().Truncate(time.Microsecond))
 		b.Peg.Until = b.At.Add(market.PegTTL)
 		b.SandboxUntil = v.OrderExpiryUS()
 		if err = db.PublishBook(ctx, b); err != nil {

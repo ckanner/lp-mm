@@ -1,10 +1,11 @@
+//go:build simulation
+
 package bootstrap
 
 import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -14,31 +15,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 )
-
-type handoffSource struct {
-	c               hedge.Control
-	readErr, ackErr error
-	reads           int
-	acks            []string
-}
-
-func (s *handoffSource) ExecutionState(_ context.Context, entity string) (hedge.Control, error) {
-	s.reads++
-	if entity != "issuer" {
-		return hedge.Control{}, errIsolation
-	}
-	return s.c, s.readErr
-}
-func (s *handoffSource) AckHalt(_ context.Context, c hedge.Control, node, writer string) error {
-	if c != s.c || !c.Halted || node != "simulation-1" {
-		return errIsolation
-	}
-	if s.ackErr != nil {
-		return s.ackErr
-	}
-	s.acks = append(s.acks, fmt.Sprintf("%d/%s/%s", c.Revision, c.ID, writer))
-	return nil
-}
 
 type watchedGate struct {
 	localGate
