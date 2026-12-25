@@ -272,6 +272,42 @@ test("开户 · 两个标签页各改一处，后保存的一方看到差异再�
   }
 });
 
+test("开户 · 填写要求换版后不替客户声明，提交等待答复时不能修改", async ({ context, page }) => {
+  const server = await start(context);
+  saved("elsewhere", server);
+  Object.assign(server.kyc.draft?.fields ?? {}, { declaration: "true" });
+  server.kyc.savedFor -= 1;
+  const on = await open(page, "zh-CN", 375);
+  const declaration = on.field("individual", "declaration");
+  await expect(declaration).not.toBeChecked();
+  await declaration.check();
+  await on.press("kyc.submit");
+  await on.see("kyc.renewed");
+  await expect(declaration).not.toBeChecked();
+  expect(server.kyc.submissions).toHaveLength(0);
+  expect(server.kyc.draft?.fields).not.toHaveProperty("declaration");
+  await on.inspect("renewed");
+
+  await declaration.check();
+  let answer = () => {};
+  const held = new Promise<void>((done) => {
+    answer = done;
+  });
+  await page.route("**/wallet/v1/kyc/submissions", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await on.press("kyc.submit");
+  await expect(on.field("individual", "city")).toBeDisabled();
+  await expect(declaration).toBeDisabled();
+  await expect(on.field("individual", "city")).toHaveValue("Sample City");
+  await on.inspect("submitting");
+  answer();
+  await on.see("kyc.locked");
+  expect(server.kyc.submissions).toHaveLength(1);
+  expect(server.kyc.draft?.fields).toHaveProperty("declaration", "true");
+});
+
 test("开户 · 保存与提交断线后按原请求核对，离线时不发送", async ({ context, page }) => {
   const server = await start(context);
   saved("elsewhere", server);

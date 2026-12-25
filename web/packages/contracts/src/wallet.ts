@@ -212,7 +212,7 @@ const messages: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
 };
 export type MessageKey = keyof typeof zhCN;
 
-/** Fills {brand}, {supportEmail} and {countries}; every other placeholder is the caller's. */
+/** Fills {brand}, {supportEmail}, {countries} and {ownership}; every other placeholder is the caller's. */
 export function translate(
   locale: Locale,
   key: MessageKey,
@@ -227,6 +227,7 @@ export function translate(
     brand: brand.name,
     supportEmail: brand.supportEmail,
     countries: restricted,
+    ownership: `${Number(kycFields.ownershipThreshold)}`,
   };
   return (table[key] as string).replace(/\{(\w+)\}/g, (_, name: string) => {
     requireField(Object.hasOwn(known, name));

@@ -1,4 +1,5 @@
 import type { BrowserContext, Request, Route } from "@playwright/test";
+import { checkKyc } from "../../packages/contracts/src/kyc";
 import {
   decodeWallet,
   encodeWallet,
@@ -73,6 +74,8 @@ export class WalletServer {
     stages: [] as Output<"readKyc">["stages"],
     reason: undefined as string | undefined,
     draft: undefined as Output<"readKycDraft"> | undefined,
+    /** The version that the draft was saved for. Reading it tells the one of today. */
+    savedFor: kycFields.version,
     submissions: [] as Input<"submitKyc">[],
     /** What the scanner says of a new document. */
     scan: "CLEAN",
@@ -268,26 +271,34 @@ export class WalletServer {
     readKycDraft: () => this.draft(),
     saveKycDraft: ({ baseRevision, ...content }) => {
       const { draft } = this.kyc;
-      if (baseRevision !== (draft?.revision ?? "0")) throw new Refusal("KYC_STALE");
+      if (content.schemaVersion !== kycFields.version || baseRevision !== (draft?.revision ?? "0"))
+        throw new Refusal("KYC_STALE");
+      this.kyc.savedFor = content.schemaVersion;
       this.kyc.draft = {
         applicationId: "A1",
         attachments: draft?.attachments ?? [],
         ...content,
         revision: String(Number(baseRevision) + 1),
-        schemaVersion: kycFields.version,
         savedAt: at(0),
       };
       return this.kyc.draft;
     },
     submitKyc: (input) => {
-      if (input.revision !== this.draft().revision) throw new Refusal("KYC_STALE");
-      const waiting = this.draft().attachments.filter((row) => row.scanStatus === "QUARANTINED");
-      if (waiting.length)
-        throw new Refusal(
-          "ATTACHMENT_PENDING",
-          undefined,
-          waiting.map((row) => `attachments.${row.slot}`),
-        );
+      const { revision, attachments, schemaVersion, ...form } = this.draft();
+      if (input.revision !== revision || this.kyc.savedFor !== schemaVersion)
+        throw new Refusal("KYC_STALE");
+      const documents = attachments.map(({ slot, ownerId }) =>
+        ownerId ? { slot, ownerId } : { slot },
+      );
+      const named = (status: string) =>
+        attachments
+          .filter((row) => row.scanStatus === status)
+          .map(({ slot, ownerId }) => `${ownerId ? `owners.${ownerId}.` : ""}attachments.${slot}`);
+      const today = new Date().toISOString().slice(0, 10);
+      const wrong = [...checkKyc({ ...form, documents }, today), ...named("REJECTED")];
+      if (wrong.length) throw new Refusal("KYC_INCOMPLETE", undefined, wrong);
+      const waiting = named("QUARANTINED");
+      if (waiting.length) throw new Refusal("ATTACHMENT_PENDING", undefined, waiting);
       this.kyc.submissions.push(input);
       this.decide("PENDING_INTERNAL", [["INTERNAL", "IN_PROGRESS"]]);
       return this.progress();

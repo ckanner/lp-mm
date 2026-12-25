@@ -165,6 +165,20 @@ describe("中英双语文案", () => {
   const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
   const keys = Object.keys(zhCN);
 
+  test("开户文案里的持股比例取自契约，不写死", () => {
+    const share = `${Number(kycFields.ownershipThreshold)}`;
+    const naming = keys.filter((key) =>
+      placeholders(zhCN[key as keyof typeof zhCN]).includes("ownership"),
+    );
+    expect(naming).toHaveLength(5);
+    for (const locale of walletValues.locales) {
+      for (const key of naming)
+        expect(translate(locale, key as keyof typeof zhCN, { max: "20" }), key).toContain(share);
+      for (const key of keys.filter((name) => name.startsWith("kyc.")))
+        expect(tables[locale]?.[key]?.match(/\d+/g) ?? [], key).not.toContain(share);
+    }
+  });
+
   test("键集合与占位符一致，没有空文案，品牌不写死", () => {
     expect(Object.keys(tables)).toEqual([...walletValues.locales]);
     expect(Object.keys(enUS).sort()).toEqual(keys.toSorted());

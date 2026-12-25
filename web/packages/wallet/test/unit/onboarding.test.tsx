@@ -278,7 +278,7 @@ test("别处换了类型或名单时按类型和人列出", async () => {
     `${field("business", "companyName")}Mine IncSample Inc`,
     `第 1 人 · ${field("owner", "idType")}${t("kyc.option.idType.PASSPORT")}${t("kyc.option.idType.NATIONAL_ID")}`,
     `第 2 人${present}${absent}`,
-    `第 2 人${absent}${present}`,
+    `已保存名单的第 2 人${absent}${present}`,
   ]);
   await press(t("kyc.conflict.keep"));
   server.draft = { ...draftOf("elsewhere"), revision: "9" };
@@ -553,6 +553,73 @@ test("保存之后不再提醒，已弹出的退出提示随之收起", async ()
   go("#/account");
   await screen.findByRole("heading", { level: 1, name: t("page.account") });
   expect(screen.queryByText(t("notice.kycUnsaved", { page: t("page.onboarding") }))).toBeNull();
+});
+
+test("填写要求换版后说明为何没有提交，声明须重新勾选", async () => {
+  const draft = draftOf("elsewhere");
+  const { server } = open([{ ...draft, fields: { ...draft.fields, declaration: "true" } }]);
+  server.savedFor = kycFields.version - 1;
+  await form();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  await user.click(screen.getByRole("checkbox"));
+  await press(t("kyc.submit"));
+  expect(await screen.findByText(t("kyc.renewed"))).toBeVisible();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(screen.getByText(t("kyc.wrong.accepted"))).toBeVisible();
+  expect(server.submitted).toHaveLength(0);
+  await user.click(screen.getByRole("checkbox"));
+  await press(t("kyc.submit"));
+  await screen.findByText(t("kyc.locked"));
+  expect(server.submitted).toHaveLength(1);
+});
+
+test("提交等待答复期间不能修改，被拒后照常可改，已填内容仍在", async () => {
+  const { gateway } = open([draftOf("elsewhere")]);
+  await form();
+  const city = () => screen.getByLabelText(field("individual", "city"));
+  fireEvent.change(city(), { target: { value: "Mine" } });
+  await user.click(screen.getByRole("checkbox"));
+  let refuse: (reason: unknown) => void = () => undefined;
+  const call = gateway.call.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+  gateway.call.mockImplementation((name, ...rest) =>
+    name === "submitKyc" ? new Promise((_, reject) => (refuse = reject)) : call(name, ...rest),
+  );
+  const inputs = () =>
+    ["textbox", "combobox", "radio", "checkbox"].flatMap((role) => screen.getAllByRole(role));
+  for (const control of inputs()) expect(control).toBeEnabled();
+  await press(t("kyc.submit"));
+  await waitFor(() => expect(city()).toBeDisabled());
+  for (const control of inputs()) expect(control).toBeDisabled();
+  expect(button(`${t("kyc.paper.replace")} ${t("kyc.slot.passport")}`)).toBeDisabled();
+  // The button that was pressed keeps the focus.
+  expect(button(t("form.sending"))).toHaveFocus();
+  await waitFor(() =>
+    expect(gateway.call.mock.calls.some(([name]) => name === "submitKyc")).toBe(true),
+  );
+  await act(async () => refuse(new WalletFailure("RATE_LIMITED")));
+  expect(city()).toBeEnabled();
+  expect(city()).toHaveValue("Mine");
+  expect(screen.getByRole("checkbox")).toBeChecked();
+});
+
+test("移除负责人后，留下的附件说明属于已移出名单的人，不编号", async () => {
+  const company = draftOf("company");
+  const { ownerId } = company.owners.at(-1) as (typeof company.owners)[0];
+  // Refused by the scanner, so it is named among the flaws.
+  const attachments = company.attachments.map((paper) =>
+    paper.ownerId === ownerId ? { ...paper, scanStatus: "REJECTED" } : paper,
+  );
+  open([{ ...company, attachments }]);
+  await form();
+  const person = t("kyc.owner", { n: String(company.owners.length) });
+  await press(`${t("kyc.owner.remove")} ${person}`);
+  await press(`${t("kyc.owner.confirm")} ${person}`);
+  await press(t("kyc.submit"));
+  const gone = `${t("kyc.owner.gone")} · ${t("kyc.slot.ownerId")}`;
+  const flaws = await screen.findByRole("group", { name: /^请补充或更正以下/ });
+  await user.click(within(flaws).getByRole("button", { name: gone }));
+  expect(button(`${t("kyc.paper.remove")} ${gone}`)).toHaveFocus();
+  expect(document.body.textContent).not.toContain("第 0 人");
 });
 
 test("取消勾选的声明不算数，还有没传成的附件时不提交", async () => {

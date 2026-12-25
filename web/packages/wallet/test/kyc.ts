@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { KycForm } from "@lpmm/contracts/kyc";
+import { checkKyc, type KycForm } from "@lpmm/contracts/kyc";
 import { kycFields } from "@lpmm/contracts/wallet";
 import type { Attachment, Input, Output } from "../src/api";
 import { type Draft, paperName } from "../src/application";
@@ -43,10 +43,15 @@ export function draftOf(name: keyof typeof forms, more: Partial<Draft> = {}): Dr
 }
 export const stale = () => new WalletFailure("KYC_STALE");
 
-/** Answers like the server: one draft, saved as a whole on top of its last revision. */
+/**
+ * Answers like the server: one draft, saved as a whole on top of its last revision.
+ * Whoever reads it is told the version of today, but it is submitted under the one
+ * that it was saved for.
+ */
 export function kycServer(draft?: Draft, progress: Partial<Output<"readKyc">> = {}) {
   const server = {
     draft,
+    savedFor: draft?.schemaVersion ?? kycFields.version,
     progress: {
       applicationId: uuid(900),
       version: 0,
@@ -73,7 +78,19 @@ export function kycServer(draft?: Draft, progress: Partial<Output<"readKyc">> = 
     readKyc: () => server.progress,
     readKycDraft: saved,
     saveKycDraft({ baseRevision, ...content }) {
-      if (baseRevision !== (server.draft?.revision ?? "0")) throw stale();
+      if (content.schemaVersion !== (server.draft?.schemaVersion ?? kycFields.version))
+        throw stale();
+      const { draft } = server;
+      const text = ({ applicantType, fields, owners }: Pick<Draft, keyof typeof content>) =>
+        JSON.stringify([applicantType, Object.entries(fields).sort(), owners]);
+      // The very same change again, after its answer was lost.
+      const again =
+        draft &&
+        BigInt(baseRevision) + 1n === BigInt(draft.revision) &&
+        server.savedFor === content.schemaVersion &&
+        text(draft) === text(content);
+      if (again) return draft;
+      if (baseRevision !== (draft?.revision ?? "0")) throw stale();
       server.draft = {
         applicationId: uuid(900),
         attachments: server.draft?.attachments ?? [],
@@ -81,14 +98,23 @@ export function kycServer(draft?: Draft, progress: Partial<Output<"readKyc">> = 
         revision: String(BigInt(baseRevision) + 1n),
         savedAt: "2026-12-24T03:00:00.000Z",
       };
+      server.savedFor = content.schemaVersion;
       return server.draft;
     },
     submitKyc(input) {
-      const { revision, attachments } = saved();
-      if (input.revision !== revision) throw stale();
-      const waiting = attachments
-        .filter((paper) => paper.scanStatus === "QUARANTINED")
-        .map((paper) => paperName(paper.slot, paper.ownerId));
+      const { revision, attachments, schemaVersion, ...form } = saved();
+      if (input.revision !== revision || server.savedFor !== schemaVersion) throw stale();
+      const documents = attachments.map(({ slot, ownerId }) =>
+        ownerId ? { slot, ownerId } : { slot },
+      );
+      const named = (status: string) =>
+        attachments
+          .filter((paper) => paper.scanStatus === status)
+          .map((paper) => paperName(paper.slot, paper.ownerId));
+      const today = new Date().toISOString().slice(0, 10);
+      const wrong = [...checkKyc({ ...form, documents }, today), ...named("REJECTED")];
+      if (wrong.length) throw new WalletFailure("KYC_INCOMPLETE", undefined, wrong);
+      const waiting = named("QUARANTINED");
       if (waiting.length) throw new WalletFailure("ATTACHMENT_PENDING", undefined, waiting);
       server.submitted.push(input);
       server.progress = { ...server.progress, status: "PENDING_INTERNAL", canResubmit: false };

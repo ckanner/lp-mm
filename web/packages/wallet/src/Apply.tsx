@@ -202,126 +202,134 @@ function Questions({ visit, session, again }: Omit<Props, "draft">) {
       <h2 ref={details} tabIndex={-1}>
         {t("kyc.details")}
       </h2>
-      <fieldset className="kyc-type">
-        <legend>{t("kyc.type")}</legend>
-        <div className="kyc-choices">
-          {walletValues.applicantTypes.map((name: ApplicantType) => (
-            <label key={name} className="kyc-choice">
-              <input
-                type="radio"
-                name="applicantType"
-                checked={type === name}
-                onChange={() => application.choose(name)}
-              />
-              <span>{t(`applicantType.${name}`)}</span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      {type && state.draft && state.draft.applicantType !== type && (
-        <p className="notice">{t("kyc.type.replace")}</p>
-      )}
-      {flaws.length > 0 && (
-        // biome-ignore lint/a11y/useSemanticElements: it groups links, not controls.
-        <div
-          ref={summary}
-          role="group"
-          tabIndex={-1}
-          className="kyc-flaws"
-          aria-labelledby="kyc-flaws"
-        >
-          <h3 id="kyc-flaws">{t("kyc.flaws", { n: String(flaws.length) })}</h3>
-          <ul>
-            {flaws.map((name) => (
-              <li key={name}>
-                <button
-                  type="button"
-                  className="wallet-plain"
-                  onClick={() => {
-                    const all = form.current as HTMLFormElement;
-                    const extra = all.querySelector<HTMLElement>(".kyc-extra button");
-                    (controlAt(all, name) ?? extra)?.focus();
-                  }}
-                >
-                  {labelOf(t, state, name)}
-                </button>
-              </li>
+      <fieldset className="kyc-lock" disabled={state.submitting}>
+        <fieldset className="kyc-type">
+          <legend>{t("kyc.type")}</legend>
+          <div className="kyc-choices">
+            {walletValues.applicantTypes.map((name: ApplicantType) => (
+              <label key={name} className="kyc-choice">
+                <input
+                  type="radio"
+                  name="applicantType"
+                  checked={type === name}
+                  onChange={() => application.choose(name)}
+                />
+                <span>{t(`applicantType.${name}`)}</span>
+              </label>
             ))}
-          </ul>
-        </div>
-      )}
-      <div className="kyc-grid">{ask(false)}</div>
-      {limit !== undefined && limit > 0 && (
-        <section aria-labelledby="kyc-owners">
-          <h2 id="kyc-owners" ref={people} tabIndex={-1}>
-            {t("kyc.owners")}
-          </h2>
-          <p>{t("kyc.owners.hint", { max: String(limit) })}</p>
-          {unlisted && <p className="wallet-wrong">{t("kyc.owners.missing")}</p>}
-          {owners.map(({ ownerId, fields }, i) => (
-            <Person
-              key={ownerId}
-              {...rows}
-              n={i + 1}
-              ownerId={ownerId}
-              fields={fields}
-              removed={() => people.current?.focus()}
-            />
-          ))}
-          <Press
-            type="button"
-            name="owners"
-            className="wallet-plain"
-            blocked={owners.length >= limit}
-            onClick={() => {
-              if (owners.length >= limit) return;
-              const [first] = planKycOwner({}).questions;
-              added.current = questionName(application.addOwner(), `${first?.id}`);
-            }}
+          </div>
+        </fieldset>
+        {type && state.draft && state.draft.applicantType !== type && (
+          <p className="notice">{t("kyc.type.replace")}</p>
+        )}
+        {state.renewed && (
+          <p role="alert" className="notice">
+            {t("kyc.renewed")}
+          </p>
+        )}
+        {flaws.length > 0 && (
+          // biome-ignore lint/a11y/useSemanticElements: it groups links, not controls.
+          <div
+            ref={summary}
+            role="group"
+            tabIndex={-1}
+            className="kyc-flaws"
+            aria-labelledby="kyc-flaws"
           >
-            {t("kyc.owners.add")}
-          </Press>
-          {owners.length >= limit && <p>{t("kyc.owners.full", { max: String(limit) })}</p>}
-        </section>
-      )}
-      {plan && (
-        <>
+            <h3 id="kyc-flaws">{t("kyc.flaws", { n: String(flaws.length) })}</h3>
+            <ul>
+              {flaws.map((name) => (
+                <li key={name}>
+                  <button
+                    type="button"
+                    className="wallet-plain"
+                    onClick={() => {
+                      const all = form.current as HTMLFormElement;
+                      const extra = all.querySelector<HTMLElement>(".kyc-extra button");
+                      (controlAt(all, name) ?? extra)?.focus();
+                    }}
+                  >
+                    {labelOf(t, state, name)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <div className="kyc-grid">{ask(false)}</div>
+        {limit !== undefined && limit > 0 && (
+          <section aria-labelledby="kyc-owners">
+            <h2 id="kyc-owners" ref={people} tabIndex={-1}>
+              {t("kyc.owners")}
+            </h2>
+            <p>{t("kyc.owners.hint", { max: String(limit) })}</p>
+            {unlisted && <p className="wallet-wrong">{t("kyc.owners.missing")}</p>}
+            {owners.map(({ ownerId, fields }, i) => (
+              <Person
+                key={ownerId}
+                {...rows}
+                n={i + 1}
+                ownerId={ownerId}
+                fields={fields}
+                removed={() => people.current?.focus()}
+              />
+            ))}
+            <Press
+              type="button"
+              name="owners"
+              className="wallet-plain"
+              blocked={owners.length >= limit}
+              onClick={() => {
+                if (owners.length >= limit) return;
+                const [first] = planKycOwner({}).questions;
+                added.current = questionName(application.addOwner(), `${first?.id}`);
+              }}
+            >
+              {t("kyc.owners.add")}
+            </Press>
+            {owners.length >= limit && <p>{t("kyc.owners.full", { max: String(limit) })}</p>}
+          </section>
+        )}
+        {plan && (
           <section aria-labelledby="kyc-papers">
             <h2 id="kyc-papers">{t("kyc.papers")}</h2>
             <PapersIntro {...rows} />
             <Papers {...rows} rows={plan.papers} ownerId="" />
             <Extras {...rows} known={known} />
           </section>
-          <section aria-labelledby="kyc-confirm">
-            <h2 id="kyc-confirm">{t("kyc.confirm")}</h2>
+        )}
+      </fieldset>
+      {plan && (
+        <section aria-labelledby="kyc-confirm">
+          <h2 id="kyc-confirm">{t("kyc.confirm")}</h2>
+          <fieldset className="kyc-lock" disabled={state.submitting}>
             {ask(true)}
-            <p role="status">
-              {application.unsaved()
-                ? t("kyc.unsaved")
-                : state.draft &&
-                  t("kyc.savedAt", { time: formatTime(state.draft.savedAt, locale) })}
-            </p>
-            <Problem visit={visit} unknown="kyc.unknown" />
-            {state.scanning && <p role="alert">{t("kyc.scanning")}</p>}
-            {held && uploads.length > 0 && <p role="alert">{t("kyc.uploading")}</p>}
-            {visit.sandbox && <p className="notice">{t("kyc.sandbox")}</p>}
-            <div className="kyc-actions">
-              <Press
-                type="button"
-                className="wallet-plain"
-                blocked={blocked}
-                onClick={() => {
-                  if (!blocked) desk.submit(() => application.save(session));
-                }}
-              >
-                {t("kyc.save")}
-              </Press>
-              <Press type="button" className="wallet-action" blocked={blocked} onClick={send}>
-                {t(busy ? "form.sending" : again ? "kyc.resubmit" : "kyc.submit")}
-              </Press>
-            </div>
-          </section>
-        </>
+          </fieldset>
+          <p role="status">
+            {application.unsaved()
+              ? t("kyc.unsaved")
+              : state.draft && t("kyc.savedAt", { time: formatTime(state.draft.savedAt, locale) })}
+          </p>
+          <Problem visit={visit} unknown="kyc.unknown" />
+          {state.scanning && <p role="alert">{t("kyc.scanning")}</p>}
+          {held && uploads.length > 0 && <p role="alert">{t("kyc.uploading")}</p>}
+          {visit.sandbox && <p className="notice">{t("kyc.sandbox")}</p>}
+          <div className="kyc-actions">
+            <Press
+              type="button"
+              className="wallet-plain"
+              blocked={blocked}
+              onClick={() => {
+                if (!blocked) desk.submit(() => application.save(session));
+              }}
+            >
+              {t("kyc.save")}
+            </Press>
+            <Press type="button" className="wallet-action" blocked={blocked} onClick={send}>
+              {t(busy ? "form.sending" : again ? "kyc.resubmit" : "kyc.submit")}
+            </Press>
+          </div>
+        </section>
       )}
     </form>
   );

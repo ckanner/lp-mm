@@ -41,12 +41,16 @@ export type ApplicationState = Readonly<{
   conflict?: Draft | undefined;
   /** What to correct, by the names of the preview. */
   flaws: readonly string[];
-  /** Grows whenever the flaws were judged anew and there are some. */
+  /** Grows whenever there are flaws to look at anew. */
   attempt: number;
   /** Complete, but the scanner has not judged every document. */
   scanning: boolean;
   /** This page is older than the questions of the server. */
   outdated: boolean;
+  /** The draft was saved for older questions, so its declaration has to be given anew. */
+  renewed: boolean;
+  /** Whatever is typed now would be lost with the answer. */
+  submitting: boolean;
 }>;
 
 const none: Answers = { fields: {}, owners: [] };
@@ -59,6 +63,8 @@ const start: ApplicationState = {
   attempt: 0,
   scanning: false,
   outdated: false,
+  renewed: false,
+  submitting: false,
 };
 
 /** Answers to these are given for one submission. A saved one is not taken over. */
@@ -158,7 +164,7 @@ export function createApplication(gateway: Gateway, check: () => void) {
     return [...new Set([...checkKyc({ ...content, documents }, today()), ...harmful])];
   }
   function flag(flaws: readonly string[]) {
-    publish({ flaws, attempt: state.attempt + (flaws.length ? 1 : 0) });
+    publish({ flaws, attempt: state.attempt + 1 });
   }
   /** Files for places that nobody asks for any more. One on its way is let through. */
   function wanted(type: ApplicantType, answers: Answers) {
@@ -272,6 +278,29 @@ export function createApplication(gateway: Gateway, check: () => void) {
     }
     throw new WalletFailure("KYC_STALE");
   }
+  /**
+   * The draft is unchanged, but was saved for older questions. Only a new save
+   * makes it one of today. The customer has declared something about the older
+   * ones, so nobody but the customer may declare it again.
+   */
+  async function renew({ revision }: Draft, session: Session, turn: AbortController) {
+    const { forms } = state;
+    const type = state.type as ApplicantType;
+    const { fields, owners } = forms[type];
+    const declarations = planKyc(type, fields).questions.filter((row) => isDeclaration(row.type));
+    const kept = Object.entries(fields).filter(
+      ([id]) => !declarations.some((row) => row.id === id),
+    );
+    const answers = { fields: Object.fromEntries(kept), owners };
+    // Before the save, whose outcome may stay open.
+    publish({ renewed: true, epoch: state.epoch + 1, forms: { ...forms, [type]: answers } });
+    const content = contentOf(type, answers, false);
+    await transmit(
+      { baseRevision: revision, schemaVersion: kycFields.version, ...content },
+      session,
+    );
+    if (turn === life) flag(review());
+  }
   const replaceUpload = (attachmentId: string, next?: Upload) =>
     publish({
       uploads: state.uploads.flatMap((row) => {
@@ -326,6 +355,48 @@ export function createApplication(gateway: Gateway, check: () => void) {
       fail([row], issue);
       if (issue.kind === "refused" && issue.code === "UNAUTHENTICATED") check();
     }
+  }
+
+  async function hand(session: Session, turn: AbortController) {
+    if (!(await push(session, true))) return "same" as const;
+    // What came in from elsewhere may lack something, first of all the declaration.
+    const wrong = review();
+    if (wrong.length) {
+      flag(wrong);
+      return "same" as const;
+    }
+    const draft = state.draft as Draft;
+    const { applicationId, revision } = draft;
+    if (submission?.applicationId !== applicationId || submission.revision !== revision)
+      submission = { clientSubmissionId: crypto.randomUUID(), applicationId, revision };
+    try {
+      await gateway.call("submitKyc", submission, session);
+    } catch (error) {
+      const refusal = refusalOf(error);
+      if (turn !== life || !refusal) throw error;
+      const { code, fields } = refusal;
+      const older = code === "KYC_STALE";
+      if (older) await catchUp(session);
+      // It judged the documents. Whether this page can read them again or not,
+      // the refusal stands.
+      else if (fields.length) await Promise.allSettled([read(session)]);
+      if (turn !== life) throw error;
+      // A document that is still being checked is nothing to correct.
+      if (code === "ATTACHMENT_PENDING") {
+        publish({ scanning: true });
+        return "same" as const;
+      }
+      const flaws = older && settled() ? review() : fields;
+      if (flaws.length) flag(flaws);
+      else if (older && settled() && state.draft === draft) await renew(draft, session, turn);
+      // Otherwise the page has to say why nothing happened.
+      const said = !settled() || (older && state.flaws.length);
+      if (said) return "same" as const;
+      throw error;
+    }
+    // Nothing of it is needed here any more. Every tab reads the progress anew.
+    clear();
+    return "changed" as const;
   }
 
   return {
@@ -407,43 +478,13 @@ export function createApplication(gateway: Gateway, check: () => void) {
       return "same" as const;
     },
     async submit(session: Session) {
-      publish({ scanning: false });
       const turn = life;
-      if (!(await push(session, true))) return "same" as const;
-      // What came in from elsewhere may lack something, first of all the declaration.
-      const wrong = review();
-      if (wrong.length) {
-        flag(wrong);
-        return "same" as const;
-      }
-      const { applicationId, revision } = state.draft as Draft;
-      if (submission?.applicationId !== applicationId || submission.revision !== revision)
-        submission = { clientSubmissionId: crypto.randomUUID(), applicationId, revision };
+      publish({ scanning: false, renewed: false, submitting: true });
       try {
-        await gateway.call("submitKyc", submission, session);
-      } catch (error) {
-        const refusal = refusalOf(error);
-        if (turn !== life || !refusal) throw error;
-        const { code, fields } = refusal;
-        const scanning = code === "ATTACHMENT_PENDING";
-        if (code === "KYC_STALE") {
-          await catchUp(session);
-          if (settled()) flag(review());
-        }
-        // It judged the documents. Whether this page can read them again or not,
-        // the refusal stands.
-        else if (fields.length) await Promise.allSettled([read(session)]);
-        // A document that is still being checked is nothing to correct.
-        if (scanning) publish({ scanning });
-        else if (fields.length) flag(fields);
-        // Otherwise the page has to say why nothing happened.
-        const said = scanning || !settled() || (code === "KYC_STALE" && state.flaws.length);
-        if (said) return "same" as const;
-        throw error;
+        return await hand(session, turn);
+      } finally {
+        if (turn === life) publish({ submitting: false });
       }
-      // Nothing of it is needed here any more. Every tab reads the progress anew.
-      clear();
-      return "changed" as const;
     },
     async remove({ attachmentId }: Attachment, session: Session) {
       try {

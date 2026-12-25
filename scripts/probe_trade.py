@@ -1448,17 +1448,17 @@ CASES = [
     ("packages/wallet/src/application.ts", "if (pending) await transmit(pending, session);", "", "packages/wallet/test/unit/application.test.ts", "保存结果未知时先原样重发同一请求"),
     ("packages/wallet/src/application.ts", "round < 5;", "round < 500;", "packages/wallet/test/unit/application.test.ts", "不无限重试"),
     ("packages/wallet/src/application.ts", " || epoch !== state.epoch) return true;", ") return true;", "packages/wallet/test/unit/application.test.ts", "须重新声明才能提交"),
-    ("packages/wallet/src/application.ts", "      const wrong = review();\n      if (wrong.length) {", "      const wrong = review();\n      if (false) {", "packages/wallet/test/unit/application.test.ts", "须重新声明才能提交"),
+    ("packages/wallet/src/application.ts", "    const wrong = review();\n    if (wrong.length) {", "    const wrong = review();\n    if (false) {", "packages/wallet/test/unit/application.test.ts", "须重新声明才能提交"),
     ("packages/wallet/src/application.ts", "const wrong = checkKycDraft({ ...content, documents: [] } satisfies KycForm);", "const wrong: string[] = [];", "packages/wallet/test/unit/application.test.ts", "草稿里过长的项目不送出"),
     ("packages/wallet/src/application.ts", "if (submission?.applicationId !== applicationId || submission.revision !== revision)\n", "", "packages/wallet/test/unit/application.test.ts", "同一版本沿用同一编号"),
     ("packages/wallet/src/application.ts", " || submission.revision !== revision)", ")", "packages/wallet/test/unit/application.test.ts", "改过内容才换编号"),
-    ("packages/wallet/src/application.ts", "if (scanning) publish({ scanning });\n        else if (fields.length)", "if (scanning) publish({ scanning });\n        if (fields.length)", "packages/wallet/test/unit/application.test.ts", "附件仍在检查时服务端不收"),
+    ("packages/wallet/src/application.ts", "        publish({ scanning: true });\n        return \"same\" as const;", "        publish({ scanning: true });", "packages/wallet/test/unit/application.test.ts", "附件仍在检查时服务端不收"),
     ("packages/wallet/src/application.ts", "code === \"ATTACHMENT_PENDING\"", "false", "packages/wallet/test/unit/application.test.ts", "附件仍在检查时服务端不收"),
-    ("packages/wallet/src/application.ts", "if (turn !== life || !refusal) throw error;\n        const { code", "if (!refusal) throw error;\n        const { code", "packages/wallet/test/unit/application.test.ts", "提交途中退出登录"),
+    ("packages/wallet/src/application.ts", "if (turn !== life || !refusal) throw error;\n      const { code", "if (!refusal) throw error;\n      const { code", "packages/wallet/test/unit/application.test.ts", "提交途中退出登录"),
     ("packages/wallet/src/application.ts", "if (turn === life) accept(found);", "accept(found);", "packages/wallet/test/unit/application.test.ts", "提交途中退出登录"),
-    ("packages/wallet/src/application.ts", "if (settled()) flag(review());", "", "packages/wallet/test/unit/application.test.ts", "提交被拒时标出服务端指出的项目"),
-    ("packages/wallet/src/application.ts", "(code === \"KYC_STALE\" && state.flaws.length)", "code === \"KYC_STALE\"", "packages/wallet/test/unit/application.test.ts", "如实说明没有提交"),
-    ("packages/wallet/src/application.ts", "      clear();\n      return \"changed\" as const;", "      return \"changed\" as const;", "packages/wallet/test/unit/application.test.ts", "已保存的声明不会自动勾选"),
+    ("packages/wallet/src/application.ts", "older && settled() ? review() : fields", "fields", "packages/wallet/test/unit/application.test.ts", "提交被拒时标出服务端指出的项目"),
+    ("packages/wallet/src/application.ts", "(older && state.flaws.length)", "older", "packages/wallet/test/unit/application.test.ts", "如实说明没有提交"),
+    ("packages/wallet/src/application.ts", "    clear();\n    return \"changed\" as const;", "    return \"changed\" as const;", "packages/wallet/test/unit/application.test.ts", "已保存的声明不会自动勾选"),
     ("packages/wallet/src/application.ts", "const known = (mediaTypes as readonly string[]).includes(file.type) && file.size > 0;", "const known = file.size > 0;", "packages/wallet/test/unit/application.test.ts", "文件先在本机检查类型"),
     ("packages/wallet/src/application.ts", "known ? file.size > maxBytes &&", "known ? file.size >= maxBytes &&", "packages/wallet/test/unit/application.test.ts", "文件先在本机检查类型"),
     ("packages/wallet/src/application.ts", "if (uid === customer) return;", "", "packages/wallet/test/unit/application.test.ts", "同一客户不受影响"),
@@ -1523,12 +1523,26 @@ CASES = [
     ("packages/wallet/src/desk.ts", "      application.clear();\n", "", "packages/wallet/test/unit/desk.test.ts", "退出先清除输入"),
     ("packages/wallet/src/desk.ts", "page !== left && application.unsaved()", "page !== left", "packages/wallet/test/unit/onboarding.test.tsx", "保存之后不再提醒"),
     ("packages/wallet/src/Papers.tsx", "refused?.code === \"UNAVAILABLE\" && refused.until !== undefined", "refused?.code === \"UNAVAILABLE\"", "packages/wallet/test/unit/onboarding.test.tsx", "服务端故障不说成附件较多"),
+    ("packages/wallet/src/application.ts", "else if (older && settled() && state.draft === draft) await renew(draft, session, turn);", "", "packages/wallet/test/unit/application.test.ts", "旧草稿重新保存一次但不带声明"),
+    ("packages/wallet/src/application.ts", " && state.draft === draft) await renew", ") await renew", "packages/wallet/test/unit/application.test.ts", "如实说明没有提交"),
+    ("packages/wallet/src/application.ts", "!declarations.some((row) => row.id === id)", "true", "packages/wallet/test/unit/application.test.ts", "旧草稿重新保存一次但不带声明"),
+    ("packages/wallet/src/application.ts", "publish({ renewed: true, epoch: state.epoch + 1, forms", "publish({ renewed: true, forms", "packages/wallet/test/unit/onboarding.test.tsx", "填写要求换版后说明为何没有提交"),
+    ("packages/wallet/src/application.ts", "publish({ renewed: true, epoch", "publish({ epoch", "packages/wallet/test/unit/onboarding.test.tsx", "填写要求换版后说明为何没有提交"),
+    ("packages/wallet/src/application.ts", "if (turn === life) flag(review());", "flag(review());", "packages/wallet/test/unit/application.test.ts", "下一位客户的页面不受影响"),
+    ("packages/wallet/src/application.ts", "      if (turn !== life) throw error;\n      // A document", "      // A document", "packages/wallet/test/unit/application.test.ts", "下一位客户的页面不受影响"),
+    ("packages/wallet/src/application.ts", "renewed: false, submitting: true });", "renewed: false });", "packages/wallet/test/unit/onboarding.test.tsx", "提交等待答复期间不能修改"),
+    ("packages/wallet/src/application.ts", "if (turn === life) publish({ submitting: false });", "", "packages/wallet/test/unit/onboarding.test.tsx", "提交等待答复期间不能修改"),
+    ("packages/wallet/src/Apply.tsx", "<fieldset className=\"kyc-lock\" disabled={state.submitting}>\n        <fieldset", "<fieldset className=\"kyc-lock\">\n        <fieldset", "packages/wallet/test/unit/onboarding.test.tsx", "提交等待答复期间不能修改"),
+    ("packages/wallet/src/Apply.tsx", "<fieldset className=\"kyc-lock\" disabled={state.submitting}>\n            {ask(true)}", "<fieldset className=\"kyc-lock\">\n            {ask(true)}", "packages/wallet/test/unit/onboarding.test.tsx", "提交等待答复期间不能修改"),
+    ("packages/wallet/src/labels.ts", "n ? t(\"kyc.owner\", { n: String(n) }) : t(\"kyc.owner.gone\")", "t(\"kyc.owner\", { n: String(n) })", "packages/wallet/test/unit/onboarding.test.tsx", "移除负责人后"),
+    ("packages/wallet/src/labels.ts", "t(\"kyc.owner.saved\", { n: String(there + 1) })", "t(\"kyc.owner\", { n: String(there + 1) })", "packages/wallet/test/unit/onboarding.test.tsx", "别处换了类型或名单时按类型和人列出"),
+    ("packages/contracts/src/wallet.ts", "`${Number(kycFields.ownershipThreshold)}`", "\"30\"", "packages/contracts/test/unit/wallet.test.ts", "持股比例取自契约"),
 ]
 
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1442
+EXPECTED = 1456
 
 
 def plan(part):

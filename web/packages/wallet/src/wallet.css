@@ -252,6 +252,10 @@
   font-size: 16px;
   font-weight: 600;
 }
+/* Holds the answers still while they are being submitted. It has no box of its own. */
+.kyc-form .kyc-lock {
+  display: contents;
+}
 .kyc-form .kyc-person {
   padding: 16px;
   border: 1px solid var(--line);

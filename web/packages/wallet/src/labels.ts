@@ -44,7 +44,8 @@ export function labelOf(
   const label = general[id] ? t(general[id]) : textAt(t, key);
   if (!ownerId) return label;
   const n = forms[type].owners.findIndex((owner) => owner.ownerId === ownerId) + 1;
-  return `${t("kyc.owner", { n: String(n) })} · ${label}`;
+  // A document may outlast its owner, whom this page does not list any more.
+  return `${n ? t("kyc.owner", { n: String(n) }) : t("kyc.owner.gone")} · ${label}`;
 }
 
 const sortedCountries = new Map<Locale, readonly (readonly [string, string])[]>();
@@ -106,7 +107,11 @@ export function differences(
   const people = [...both].flatMap((ownerId) => {
     const at = ({ owners }: Content) => owners.findIndex((owner) => owner.ownerId === ownerId);
     const [here, there] = [at(mine), at(theirs)];
-    const label = t("kyc.owner", { n: String((here < 0 ? there : here) + 1) });
+    // The two lists count differently. A number alone would name somebody else.
+    const label =
+      here < 0
+        ? t("kyc.owner.saved", { n: String(there + 1) })
+        : t("kyc.owner", { n: String(here + 1) });
     const [a, b] = [mine.owners[here], theirs.owners[there]];
     if (a && b) return compare(`owners.${ownerId}.`, `${label} · `, a.fields, b.fields);
     const known = (row: typeof a) => t(row ? "kyc.conflict.present" : "kyc.conflict.absent");

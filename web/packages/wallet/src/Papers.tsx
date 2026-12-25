@@ -4,7 +4,7 @@ import type { Session } from "./api";
 import { type ApplicationState, isHarmful, isWaiting, paperName } from "./application";
 import { Press, Problem, useLeft, type Visit, Wait } from "./Form";
 import { formatTime } from "./format";
-import { hintOf, textAt } from "./labels";
+import { hintOf, labelOf, textAt } from "./labels";
 import { useText } from "./text";
 
 const mega = 1 << 20;
@@ -37,7 +37,7 @@ function Paper({ visit, session, state, blocked, slot, ownerId, must, extra }: P
   const upload = state.uploads.find(place);
   const sending = upload?.state === "sending";
   const name = paperName(slot, ownerId);
-  const label = textAt(t, `kyc.slot.${slot}`);
+  const label = extra ? labelOf(t, state, name) : textAt(t, `kyc.slot.${slot}`);
   const hint = hintOf(t, `kyc.slot.${slot}`, must);
   const issue = upload?.issue;
   const refused = issue?.kind === "refused" ? issue : undefined;

@@ -1,5 +1,6 @@
 import { kycFields } from "@lpmm/contracts/wallet";
 import { afterEach, expect, test, vi } from "vitest";
+import type { Input } from "../../src/api";
 import { createApplication, type Upload } from "../../src/application";
 import { WalletFailure } from "../../src/session";
 import { draftOf, forms, image, kycServer, paperOf } from "../kyc";
@@ -282,6 +283,78 @@ test("附件仍在检查时服务端不收，只说明，不当作要更正的�
   expect(await app.submit(account)).toBe("changed");
 });
 
+/** Saved with its declaration, before the questions changed. */
+function older() {
+  const draft = draftOf("elsewhere");
+  const all = start({ ...draft, fields: { ...draft.fields, declaration: "true" } });
+  all.server.savedFor = kycFields.version - 1;
+  all.app.write("declaration", "true");
+  return all;
+}
+test("填写要求换版后，旧草稿重新保存一次但不带声明，客户重新勾选后才提交", async () => {
+  const { app, server, saves } = older();
+  const { epoch } = app.read();
+  expect(await app.submit(account)).toBe("same");
+  expect(server.submitted).toHaveLength(0);
+  expect(saves()).toHaveLength(1);
+  expect(server.savedFor).toBe(kycFields.version);
+  expect(server.draft?.fields).toEqual(draftOf("elsewhere").fields);
+  expect(app.value("declaration")).toBe("");
+  expect(app.read()).toMatchObject({ renewed: true, flaws: ["declaration"], submitting: false });
+  expect(app.read().epoch).toBeGreaterThan(epoch);
+  // Pressing again declares nothing.
+  expect(await app.submit(account)).toBe("same");
+  expect(server.submitted).toHaveLength(0);
+  app.write("declaration", "true");
+  expect(await app.submit(account)).toBe("changed");
+  expect(server.submitted).toHaveLength(1);
+  expect(server.draft?.fields).toHaveProperty("declaration", "true");
+});
+
+test("换版后的重新保存结果未知时，也不替客户声明", async () => {
+  const { app, server, gateway, saves } = older();
+  const call = gateway.call.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+  gateway.call.mockImplementation(async (name, ...rest) => {
+    const answer = await call(name, ...rest);
+    if (name === "saveKycDraft" && saves().length === 1) throw lost;
+    return answer;
+  });
+  await expect(app.submit(account)).rejects.toBe(lost);
+  expect(app.read()).toMatchObject({ renewed: true, submitting: false });
+  expect(app.review()).toEqual(["declaration"]);
+  app.write("declaration", "true");
+  expect(server.submitted).toHaveLength(0);
+  expect(await app.submit(account)).toBe("changed");
+  // The open save as it was, and then what the customer has declared since.
+  expect(
+    saves().map(([, input]) => "declaration" in (input as Input<"saveKycDraft">).fields),
+  ).toEqual([false, false, true]);
+});
+
+test("提交被拒后的读取与重新保存晚到时，下一位客户的页面不受影响", async () => {
+  for (const [name, code] of [
+    ["readKycDraft", "KYC_STALE"],
+    ["readKycDraft", "KYC_INCOMPLETE"],
+    ["saveKycDraft", "KYC_STALE"],
+  ] as const) {
+    const { app, server, gateway } = older();
+    const call = gateway.call.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+    gateway.call.mockImplementation(async (asked, ...rest) => {
+      if (asked === "submitKyc" && code === "KYC_INCOMPLETE")
+        throw new WalletFailure(code, undefined, ["city"]);
+      const answer = await call(asked, ...rest);
+      if (asked !== name) return answer;
+      app.own("U0002");
+      app.choose("BUSINESS");
+      return answer;
+    });
+    await expect(app.submit(account)).rejects.toMatchObject({ code });
+    expect(server.submitted).toHaveLength(0);
+    expect(app.read()).toMatchObject({ type: "BUSINESS", flaws: [], draft: undefined });
+    expect(app.read()).toMatchObject({ renewed: false, submitting: false });
+  }
+});
+
 test("提交因版本已旧被拒而内容其实相同时，如实说明没有提交", async () => {
   const { app, gateway, server } = start(draftOf("elsewhere"));
   app.write("declaration", "true");
@@ -343,8 +416,12 @@ test("提交途中退出登录，答复与重新读取都不再落到本页", as
     app.clear();
     throw new WalletFailure("KYC_INCOMPLETE", undefined, ["city"]);
   });
+  const reads = () => gateway.call.mock.calls.filter(([name]) => name === "readKycDraft").length;
+  const before = reads();
   await expect(app.submit(account)).rejects.toMatchObject({ code: "KYC_INCOMPLETE" });
   expect(app.read().flaws).toEqual([]);
+  // The session is over, so nothing is asked with it any more.
+  expect(reads()).toBe(before);
 });
 
 test("文件先在本机检查类型、空文件和大小，不合格的不发送", async () => {
