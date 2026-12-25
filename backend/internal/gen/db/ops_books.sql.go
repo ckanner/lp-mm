@@ -380,9 +380,7 @@ WITH RECURSIVE param AS (
 )
 SELECT jsonb_build_object('AtUS',(extract(epoch FROM budget_now())*1000000)::bigint,'Zone',g.policy->>'Zone',
  -- Wallet postings are absent from this list and must not expire its cursor.
- 'Watermark',(SELECT count(*) FROM journals j WHERE j.entity_id=g.entity_id AND left(j.event_kind,7)<>'WALLET_'
-     AND (j.reverses_journal_id IS NULL OR NOT EXISTS(SELECT FROM journals r
-       WHERE r.entity_id=j.entity_id AND r.id=j.reverses_journal_id AND left(r.event_kind,7)='WALLET_')))
+ 'Watermark',(SELECT count(*) FROM journals j WHERE j.entity_id=g.entity_id AND left(j.event_kind,7)<>'WALLET_')
    +(SELECT count(*) FROM settlement_actions a WHERE a.entity_id=g.entity_id)
    +(SELECT count(*) FROM deposit_freezes d WHERE d.entity_id=g.entity_id)
    +(SELECT count(*) FROM ops_movements m WHERE m.entity_id=g.entity_id)

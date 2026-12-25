@@ -379,3 +379,77 @@ func TestFrozenFunds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// What the provider says may arrive late, change or contradict itself. It never
+// becomes another movement, and it moves no balance.
+func TestOneMovement(t *testing.T) {
+	x := newTreasury(t)
+	in := Arrival{Pool: token, Network: "ERC20", TxID: "0xAB", Destination: "0x1", Contract: "0x2", Counterparty: ports.NewSecret("0x3"), Amount: dec(t, "5"), Confirming: true, Confirmations: 3}
+	var id ports.TransferID
+	if err := x.Script(func() (err error) { id, err = x.Receive(in); return err }); err != nil {
+		t.Fatal(err)
+	}
+	find := func() ports.Transfer {
+		t.Helper()
+		other := id
+		other.ExternalTxID = "0xab"
+		line, err := x.QueryTransfer(t.Context(), other)
+		if err != nil || line.ID != id {
+			t.Fatal(line, err)
+		}
+		return line
+	}
+	if line := find(); line.Status != ports.Confirming || line.Confirmations != 3 || line.Risk != ports.Unscreened {
+		t.Fatal(line)
+	}
+	// Fewer than before: the block has been replaced.
+	if err := x.Restate(id, func(l *ports.Transfer) { l.Confirmations = 1 }); err != nil || find().Confirmations != 1 {
+		t.Fatal(err, find())
+	}
+	if err := x.Screen(id, ports.RiskClear); err != nil || find().Risk != ports.RiskClear {
+		t.Fatal(err, find())
+	}
+	if err := x.Confirm(id, token); err != nil {
+		t.Fatal(err)
+	}
+	x.Drain()
+	if err := x.Screen(id, ports.RiskHigh); err != nil || find().Risk != ports.RiskHigh || find().Status != ports.Booked {
+		t.Fatal(err, find())
+	}
+	f, err := x.Open(x.Drain()[0])
+	if err != nil || f.Kind != ports.EventScreening {
+		t.Fatal(f.Kind, err)
+	}
+	if line, err := f.Transfer(); err != nil || line != find() {
+		t.Fatal(line, err)
+	}
+	if err := x.Restate(id, func(l *ports.Transfer) { l.Counterparty = ports.NewSecret("0x4") }); err != nil || find().Counterparty.Reveal() != "0x4" {
+		t.Fatal(err)
+	}
+	before := pool(t, x, token)
+	for name, change := range map[string]func(*ports.Transfer){
+		"number": func(l *ports.Transfer) { l.ID.LineIndex++ }, "status": func(l *ports.Transfer) { l.Status = ports.Confirming }, "amount": func(l *ports.Transfer) { l.Amount = amount.Decimal{} },
+	} {
+		if err := x.Restate(id, change); !errors.Is(err, ports.ErrInvalid) {
+			t.Error(name, err)
+		}
+	}
+	if err := x.Screen(id, ports.Unscreened); !errors.Is(err, ports.ErrInvalid) {
+		t.Error(err)
+	}
+	none := id
+	none.LineIndex = 9
+	if err := errors.Join(x.Restate(none, func(*ports.Transfer) {}), x.Screen(none, ports.RiskHigh)); !errors.Is(err, ports.ErrNotFound) {
+		t.Error(err)
+	}
+	if line, err := x.QueryTransfer(t.Context(), none); !errors.Is(err, ports.ErrNotFound) || line != (ports.Transfer{}) {
+		t.Error(line, err)
+	}
+	x.FailNext(OpTransfer, TimeoutExecuted)
+	if line, err := x.QueryTransfer(t.Context(), id); !errors.Is(err, ports.ErrTimeout) || line != (ports.Transfer{}) {
+		t.Error(line, err)
+	}
+	if pool(t, x, token) != before {
+		t.Error("a statement about a transfer moved money")
+	}
+}

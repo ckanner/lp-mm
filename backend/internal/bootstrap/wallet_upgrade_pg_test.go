@@ -21,6 +21,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/deposits"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/operations"
@@ -58,6 +59,17 @@ const walletTablesSeed = walletUpgradeSeed + `
 
 // Upgrade both books to the customer tables. Every privilege is tried as the
 // role that would use it, not read from the grant list.
+// unnamed posts to customers what no deposit explains. A real journal of that kind may
+// not do without one.
+func unnamed(t *testing.T, owner *pgxpool.Pool, post func() error) {
+	t.Helper()
+	_, err := owner.Exec(t.Context(), "ALTER TABLE journals DISABLE TRIGGER journals_wallet_deposit")
+	checkLocal(t, err)
+	checkLocal(t, post())
+	_, err = owner.Exec(t.Context(), "ALTER TABLE journals ENABLE TRIGGER journals_wallet_deposit")
+	checkLocal(t, err)
+}
+
 func testWalletTablesUpgrade(t *testing.T) {
 	ctx := t.Context()
 	owner, worker := upgradeCluster(t, "00038_wallet_auth.sql", walletTablesSeed)
@@ -113,10 +125,11 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 53 {
+	if len(seen) != 59 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
+	denied("lpmm_app", "INSERT INTO channel_requests(entity_id,request,used_for) VALUES('issuer','r1','channel_cases.propose_request')")
 	// A table and a trigger of its own would let a role write protected history.
 	// Neither step is possible, and the second is refused even without the first.
 	for _, role := range []string{"lpmm_app", "lpmm_receipt"} {
@@ -153,10 +166,12 @@ func testWalletTablesUpgrade(t *testing.T) {
 		return postgres.Journal{Entity: "issuer", Kind: "WALLET_DEPOSIT", Reference: ref, Purpose: "upgrade", Actor: "operator", Lines: []postgres.Entry{
 			{Account: debit, Currency: "USDT", Side: "D", Amount: "10"}, {Account: credit, Currency: "USDT", Side: "C", Amount: "10"}}}
 	}
-	checkLocal(t, postgres.New(worker).WithinFacts(ctx, func(f *postgres.Facts) error {
-		_, err := f.PostAll(ctx, []postgres.Journal{journal("one", "wallet:vault", "wallet:client"), journal("two", "wallet:vault", "wallet:client")})
-		return err
-	}))
+	unnamed(t, owner, func() error {
+		return postgres.New(worker).WithinFacts(ctx, func(f *postgres.Facts) error {
+			_, err := f.PostAll(ctx, []postgres.Journal{journal("one", "wallet:vault", "wallet:client"), journal("two", "wallet:vault", "wallet:client")})
+			return err
+		})
+	})
 	checkLocal(t, worker.QueryRow(ctx, `SELECT (SELECT balance=-100 FROM ledger_accounts WHERE account_key='wallet:client')
 		AND (SELECT count(*)=1 FROM wallet_control_events) AND (SELECT email_verified_at IS NOT NULL FROM wallet_users)`).Scan(&ok))
 	if !ok {
@@ -166,10 +181,13 @@ func testWalletTablesUpgrade(t *testing.T) {
 	testWalletInbox(t, worker)
 	testWalletCustomer(t, owner, worker)
 	testWalletReview(t, owner, worker)
+	testWalletPlaces(t, worker)
+	testWalletDeposits(t, owner, worker)
 	for _, change := range []string{
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
 		"GRANT INSERT ON wallet_key_versions TO lpmm_app",
+		"GRANT INSERT ON channel_requests TO lpmm_app",
 		"GRANT UPDATE(closed_at) ON wallet_key_versions TO lpmm_app",
 		"GRANT SELECT(email_cipher) ON wallet_users TO lpmm_receipt",
 		"GRANT SELECT ON kyc_drafts TO PUBLIC",
@@ -192,6 +210,165 @@ func testWalletTablesUpgrade(t *testing.T) {
 		if ok {
 			t.Error("the service accepted an unsafe schema:", change)
 		}
+	}
+}
+
+// The rights of the service are enough for places of our own, for a report that
+// comes later, and for one that two people have adopted.
+func testWalletPlaces(t *testing.T, worker *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	vault, err := postgres.NewWalletVault(postgres.VaultKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	store, err := postgres.NewReviews(postgres.New(worker), "places", vault)
+	checkLocal(t, err)
+	reviews, err := deposits.NewReviews(store, "SIMULATED", func(context.Context, inbox.Incident) {}, time.Hour)
+	checkLocal(t, err)
+	pool := deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: "pool"}
+	one, err := amount.Parse("1", 6)
+	checkLocal(t, err)
+	_, err = worker.Exec(ctx, "INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope) VALUES('places','wallet:hot','CUSTODY','pool','hot_vault:ERC20','USDT','WALLET')")
+	checkLocal(t, err)
+	_, err = reviews.ProposeAccount(ctx, "place-1", "admin", "case-1", pool)
+	checkLocal(t, err)
+	_, err = reviews.ProposePolicy(ctx, "place-2", "admin", deposits.DepositPolicy{Network: "ERC20", Version: 1, Finality: "PROVIDER", Minimum: one, RecheckHours: 24})
+	checkLocal(t, err)
+	_, err = reviews.Admit(ctx, "place-1", "place-1-ok", "lead")
+	checkLocal(t, err)
+	_, err = reviews.Admit(ctx, "place-2", "place-2-ok", "lead")
+	checkLocal(t, err)
+	_, err = reviews.ProposeReceiver(ctx, "hot", "admin", deposits.Receiver{Account: pool, Network: "ERC20", Location: "0x00000000000000000000000000000000000000Ab", Asset: "USDT", Vault: "HOT", Pool: "wallet:hot", Reference: "case-1"})
+	checkLocal(t, err)
+	_, err = reviews.Admit(ctx, "hot", "hot-ok", "lead")
+	checkLocal(t, err)
+	for _, sql := range []string{
+		`INSERT INTO channel_transfers(entity_id,transfer_id,provider,environment,provider_account,asset,network,external_tx_id,line_index,kind,amount,destination_missing,source_channel,source_reference,occurred_at)
+		 VALUES('places','t1','cobo','SIMULATED','pool','USDT','ERC20','0x'||repeat('ab',32),0,'DEPOSIT',5,'NOT_REPORTED','QUERY','1.1',now())`,
+		"UPDATE channel_transfers SET destination='0x00000000000000000000000000000000000000aC',destination_missing=NULL,counterparty_cipher=decode(repeat('00',40),'hex'),counterparty_key_version=1",
+		`INSERT INTO channel_cases(entity_id,provider,environment,provider_account,kind,subject,transfer_id,source_channel,source_reference,content_hmac,content_hmac_key_version,evidence_cipher,evidence_key_version)
+		 VALUES('places','cobo','SIMULATED','pool','TRANSFER_DIVERGENT','t1','t1','QUERY','2.1',sha256('b'),1,decode(repeat('00',40),'hex'),1)`,
+		"UPDATE channel_cases SET status='PROPOSED',decision='ADOPT',grounds='as reported',decided_digest=sha256('a'),proposed_by='ops-1',propose_request='r1',proposed_at=now()",
+		`UPDATE channel_cases SET status='OPEN',decision=NULL,grounds=NULL,decided_digest=NULL,proposed_by=NULL,propose_request=NULL,proposed_at=NULL,returned_by='ops-2',return_reason='not clear'`,
+		`UPDATE channel_cases SET status='PROPOSED',decision='ADOPT',grounds='as reported',decided_digest=sha256('a'),proposed_by='ops-1',propose_request='r2',proposed_at=now(),returned_by=NULL,return_reason=NULL`,
+		"UPDATE channel_cases SET status='APPROVED',approved_by='ops-2',approve_request='r3',approved_at=now(),due_at=now(),execute_by=now()",
+		`UPDATE channel_transfers SET amount=6,adopted_case_id=(SELECT case_id FROM channel_cases);
+		 UPDATE channel_cases SET status='CLOSED',attempts=1,executed_at=now(),closed_at=now(),replaced_cipher=decode(repeat('00',40),'hex'),replaced_key_version=1`,
+	} {
+		checkLocal(t, pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }))
+	}
+	var ok bool
+	if err := worker.QueryRow(ctx, "SELECT (SELECT amount=6 FROM channel_transfers) AND (SELECT jsonb_array_length(rounds)=1 FROM channel_cases)").Scan(&ok); err != nil || !ok {
+		t.Fatal("the report was not adopted", err)
+	}
+}
+
+// The rights of the service are enough for a deposit from the first report to the
+// credit, for money that nobody claims, and for a case.
+func testWalletDeposits(t *testing.T, owner, worker *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	const receiver, contract = "0x00000000000000000000000000000000000000cd", "0xdac17f958d2ee523a2206206994597c13d831ec7"
+	for _, sql := range []string{
+		`INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope) VALUES
+		 ('places','wallet:w5','CLIENT','w5','wallet_available','USDT','WALLET'),('places','wallet:nobody','CLIENT','unmatched','wallet_compliance_hold','USDT','WALLET')`,
+		`INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_masked,locale,login_revision)
+		 VALUES('places','u5',decode(repeat('00',40),'hex'),1,sha256('mail5'),1,'y***@mail.test','en-US',1);
+		 INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
+		 VALUES('places','u5',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('hash'))`,
+		"SET LOCAL session_replication_role=replica; UPDATE wallet_users SET email_verified_at=now() WHERE uid='u5'",
+		"INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('places','w5','u5','party5')",
+		"UPDATE wallet_accounts SET status='ACTIVE' WHERE wallet_account_id='w5'",
+		"INSERT INTO wallet_crypto_addresses(entity_id,wallet_account_id,network,address,provider,provider_reference) VALUES('places','w5','ERC20','" + receiver + "','cobo','x5')",
+	} {
+		checkLocal(t, pgx.BeginFunc(ctx, owner, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }))
+	}
+	vault, err := postgres.NewWalletVault(postgres.VaultKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	books, err := postgres.NewDeposits(postgres.New(worker), "places", vault)
+	checkLocal(t, err)
+	sealer, err := inbox.NewSealer(inbox.SealKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	service, err := deposits.New(books, "SIMULATED", sealer, func(context.Context, inbox.Incident) {}, inbox.Retry{Limit: 1, First: time.Minute, Max: time.Minute, Lease: time.Minute}, map[string]string{"ERC20": contract})
+	checkLocal(t, err)
+	five, err := amount.Parse("5", 6)
+	checkLocal(t, err)
+	at, x := deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: "pool"}, ports.Transfer{ID: ports.TransferID{Env: "SIMULATED", ProviderAccount: "pool", Asset: "USDT", Network: "ERC20", ExternalTxID: "d1"},
+		Kind: ports.Deposit, Status: ports.Confirming, Amount: five, Destination: receiver, Contract: contract, At: time.Now()}
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	x.Status, x.Counterparty = ports.Booked, ports.NewSecret("0x00000000000000000000000000000000000000ef")
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	x.Risk = ports.RiskClear
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	stranger, fake := x, x
+	stranger.ID.ExternalTxID, stranger.Destination, stranger.Risk = "d2", "0x00000000000000000000000000000000000000ee", ports.Unscreened
+	checkLocal(t, service.Line(ctx, at, "p1", stranger))
+	stranger.Risk = ports.RiskHigh
+	checkLocal(t, service.Line(ctx, at, "p1", stranger))
+	fake.ID.ExternalTxID, fake.Contract = "d3", ""
+	checkLocal(t, service.Line(ctx, at, "p1", fake))
+	checkLocal(t, service.Line(ctx, at, "p1", fake))
+	_, err = books.Unclaimed(ctx, "", 10)
+	checkLocal(t, err)
+	var state string
+	checkLocal(t, worker.QueryRow(ctx, `SELECT (SELECT string_agg(t.external_tx_id||':'||d.status||':'||d.kyt_result||':'||(d.journal_id IS NOT NULL),' ' ORDER BY t.external_tx_id) FROM wallet_deposits d JOIN channel_transfers t USING(entity_id,transfer_id) WHERE entity_id='places')
+		||' '||(SELECT kind||'*'||seen FROM channel_cases WHERE kind='FAKE_TOKEN')`).Scan(&state))
+	if state != "d1:AVAILABLE:PASSED:true d2:COMPLIANCE_HOLD:HIGH_RISK:true FAKE_TOKEN*2" {
+		t.Fatal("the deposits stand at", state)
+	}
+	testWalletDecisions(t, worker, vault, books, service, at, x)
+}
+
+// Two people decide, and the same role carries it out.
+func testWalletDecisions(t *testing.T, worker *pgxpool.Pool, vault *postgres.Vault, books *postgres.Deposits, service *deposits.Service[*postgres.DepositTx], at deposits.Account, x ports.Transfer) {
+	t.Helper()
+	ctx := t.Context()
+	store, err := postgres.NewReviews(postgres.New(worker), "places", vault)
+	checkLocal(t, err)
+	reviews, err := deposits.NewReviews(store, "SIMULATED", func(context.Context, inbox.Incident) {}, time.Hour)
+	checkLocal(t, err)
+	x.ID.ExternalTxID, x.Status = "d4", ports.Confirming
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	six, err := amount.Parse("6", 6)
+	checkLocal(t, err)
+	x.Status, x.Amount = ports.Booked, six
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	var id int64
+	checkLocal(t, worker.QueryRow(ctx, "SELECT case_id FROM channel_cases WHERE kind='TRANSFER_DIVERGENT' AND subject LIKE 'transfer:%'").Scan(&id))
+	for _, request := range []string{"p1", "p2", "p3"} {
+		_, err = reviews.Propose(ctx, id, deposits.Decision{Request: request, By: "ops-1", Choice: "ADOPT", Grounds: "letter"})
+		checkLocal(t, err)
+		if request == "p1" {
+			_, err = reviews.Reject(ctx, id, request, "ops-2", "not yet")
+		} else {
+			_, err = reviews.Approve(ctx, id, request, "a-"+request, "ops-2")
+		}
+		checkLocal(t, err)
+		if request != "p1" {
+			checkLocal(t, books.Within(ctx, false, func(ctx context.Context, tx *postgres.DepositTx) error { return tx.Postpone(ctx, id, 0) }))
+		}
+		if request == "p2" {
+			_, err = reviews.Recall(ctx, id, request, "r-p2", "ops-1", "try again")
+			checkLocal(t, err)
+			_, err = reviews.TakeBack(ctx, id, "r-p2", "ops-2")
+			checkLocal(t, err)
+		}
+	}
+	checkLocal(t, service.Remind(ctx, time.Hour, 10))
+	due, err := books.Due(ctx, 10)
+	if err != nil || len(due) != 1 || due[0] != id {
+		t.Fatal(due, err)
+	}
+	checkLocal(t, service.Execute(ctx, id))
+	_, err = reviews.ProposeEnd(ctx, "ended", "ops-1", "hot", "letter")
+	checkLocal(t, err)
+	_, err = reviews.Admit(ctx, "ended", "ended-ok", "ops-2")
+	checkLocal(t, err)
+	var state string
+	checkLocal(t, worker.QueryRow(ctx, `SELECT (SELECT status||':'||attempts||':'||(replaced_cipher IS NOT NULL) FROM channel_cases WHERE case_id=$1)||' '||
+		(SELECT d.status||':'||d.amount FROM wallet_deposits d JOIN channel_transfers t USING(entity_id,transfer_id) WHERE t.external_tx_id='d4')`, id).Scan(&state))
+	if state != "CLOSED:2:true AVAILABLE:6" {
+		t.Fatal("the decision stands at", state)
 	}
 }
 
@@ -433,7 +610,7 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	if draft, err := papers.ReadDraft(ctx, me); err != nil || draft.Form.Fields["companyName"] != "Second Ltd" {
 		t.Fatal("the draft did not move to the next key", err)
 	}
-	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=17 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
+	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=21 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
 		FROM wallet_key_versions WHERE key_version=3 AND registered_by='owner' AND reference='case-3'`).Scan(&ok))
 	if !ok {
 		t.Fatal("the change of keys left no complete history")
@@ -693,7 +870,7 @@ func testWalletUpgrade(t *testing.T) {
 	checkLocal(t, open(postgres.Account{Entity: "issuer", Key: "wallet:vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main", Currency: "USDT", Scope: postgres.ScopeWallet}))
 	checkLocal(t, open(postgres.Account{Entity: "issuer", Key: "wallet:client", Category: "CLIENT", Owner: "client", Subaccount: "wallet_available", Currency: "USDT", Scope: postgres.ScopeWallet}))
 	checkLocal(t, post("DEPOSIT", "after", "bank", "client", "0.5"))
-	checkLocal(t, post("WALLET_DEPOSIT", "after", "wallet:vault", "wallet:client", "100"))
+	unnamed(t, owner, func() error { return post("WALLET_DEPOSIT", "after", "wallet:vault", "wallet:client", "100") })
 	if err := post("WALLET_WITHDRAW", "after", "wallet:client", "wallet:vault", "100.5"); !errors.Is(err, postgres.ErrOverdraft) {
 		t.Fatal("overdraft accepted by the worker", err)
 	}
@@ -717,8 +894,11 @@ func testWalletUpgrade(t *testing.T) {
 }
 
 // The books of the customers and of the desk before there were conversions. The
-// institutional movement leaves one open lot.
-const convertUpgradeSeed = walletTablesSeed + `
+// institutional movement leaves one open lot. No deposit explains the money of the customer.
+const convertUpgradeSeed = "ALTER TABLE journals DISABLE TRIGGER journals_wallet_deposit;" + walletTablesSeed + `
+	SET CONSTRAINTS ALL IMMEDIATE;
+	ALTER TABLE journals ENABLE TRIGGER journals_wallet_deposit;
+	SET CONSTRAINTS ALL DEFERRED;
 	INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope) VALUES
 	 ('issuer','wallet:client','CLIENT','w1','wallet_available','USD','WALLET'),
 	 ('issuer','wallet:stock','TRADING','issuer','wallet_inventory','USDT','WALLET'),('issuer','wallet:stock','TRADING','issuer','wallet_inventory','USD','WALLET'),

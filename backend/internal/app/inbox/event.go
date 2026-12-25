@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/domain/address"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	"github.com/ckanner/lp-mm/backend/internal/ports/custody"
 	"github.com/ckanner/lp-mm/backend/internal/ports/fiatrail"
@@ -136,14 +136,18 @@ func Screening(provider string, t ports.Transfer) Evidence {
 	return movement("screening", provider, t, stage(t.Risk != ports.Unscreened, t.Risk != ports.Unscreened), string(t.Risk))
 }
 
+// Subjects are the names under which the facts about a movement are kept: whether it
+// has arrived, and what its screening has found.
+func Subjects(provider, key string) (transfer, screening string) {
+	return subject("transfer", provider, key), subject("screening", provider, key)
+}
+
 func movement(kind, provider string, t ports.Transfer, at Stage, outcome string) Evidence {
-	from, to, token := t.Counterparty.Reveal(), t.Destination, t.Contract
-	switch {
-	case t.ID.Asset == "USD":
-		from = ports.PlainName(from) // A name. Chain addresses keep their case.
-	case t.ID.Network == "ERC20": // Here letter case is only a checksum.
-		from, to, token = strings.ToLower(from), strings.ToLower(to), strings.ToLower(token)
+	from := address.Spelling(t.ID.Network, t.Counterparty.Reveal())
+	if t.ID.Asset == "USD" {
+		from = ports.PlainName(from)
 	}
+	to, token := address.Spelling(t.ID.Network, t.Destination), address.Spelling(t.ID.Network, t.Contract)
 	return Evidence{
 		Fact: Fact{Subject: subject(kind, provider, t.ID.Key()), Stage: at, Outcome: outcome, At: t.At},
 		Content: content("kind", string(t.Kind), "asset", t.ID.Asset, "network", t.ID.Network, "amount", t.Amount.String(), "deducted", t.Deducted.String(),
@@ -152,7 +156,7 @@ func movement(kind, provider string, t ports.Transfer, at Stage, outcome string)
 		Detail: map[string]string{"env": t.ID.Env, "provider_account": t.ID.ProviderAccount, "asset": t.ID.Asset, "network": t.ID.Network,
 			"external_tx_id": ports.TransactionID(t.ID.Network, t.ID.ExternalTxID), "line_index": fmt.Sprint(t.ID.LineIndex), "kind": string(t.Kind), "status": string(t.Status),
 			"amount": t.Amount.String(), "deducted": t.Deducted.String(), "payout_id": t.PayoutID,
-			"destination": t.Destination, "contract": t.Contract, "risk": string(t.Risk)},
+			"destination": t.Destination, "contract": t.Contract, "risk": string(t.Risk), "confirmations": fmt.Sprint(t.Confirmations)},
 	}
 }
 

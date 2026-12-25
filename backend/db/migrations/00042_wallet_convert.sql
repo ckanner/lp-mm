@@ -37,7 +37,7 @@ CREATE TABLE wallet_convert_policies (
     quote_ttl_ms integer NOT NULL CHECK (quote_ttl_ms BETWEEN 1000 AND 60000),
     price_max_age_ms integer NOT NULL CHECK (price_max_age_ms BETWEEN 1000 AND 300000),
     enabled boolean NOT NULL,
-    changed_by text NOT NULL CHECK (changed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    changed_by text NOT NULL CHECK (changed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reason text NOT NULL CHECK (btrim(reason) <> '' AND length(reason) <= 500),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, pair, side, version),

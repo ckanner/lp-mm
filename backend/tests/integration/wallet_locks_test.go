@@ -130,5 +130,8 @@ func TestWalletJournalLocks(t *testing.T) {
 	chain, wire = crossed("atomic")
 	wire.Lines[0].Amount = "4"
 	apply(ctx, d.a, postAll(chain, wire)).check(t, postgres.ErrUnbalanced, false)
+	chain, wire = crossed("closed")
+	wire.Lines[0].Account = "wallet:none"
+	apply(ctx, d.a, postAll(chain, wire)).check(t, postgres.ErrNoAccount, false)
 	walletBalance(t, d, "wallet:client", "USDT", "-200")
 }

@@ -8,7 +8,7 @@ client="$bin/psql"
 if [[ ! -x "$client" ]]; then client=$(command -v psql); fi
 dir=$(mktemp -d /tmp/octoauth.XXXXXX)
 trap '"$bin/pg_ctl" -D "$dir/data" -m fast -w stop >/dev/null 2>&1 || true; rm -rf "$dir"' EXIT
-"$bin/initdb" --auth=trust --no-locale -E UTF8 -U fixture -D "$dir/data" >/dev/null
+"$bin/initdb" --set log_error_verbosity=terse --auth=trust --no-locale -E UTF8 -U fixture -D "$dir/data" >/dev/null
 "$bin/pg_ctl" -D "$dir/data" -l "$dir/server.log" -o "-c listen_addresses='' -k $dir -p 58429" -w start >/dev/null
 export PGHOST="$dir" PGPORT=58429 PGUSER=fixture PGDATABASE=postgres PGSSLMODE=disable
 for schema in ../../../backend/db/migrations/{00001_facts,00011_identity}.sql; do

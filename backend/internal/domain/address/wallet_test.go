@@ -71,3 +71,18 @@ func TestWalletDoesNotWidenProfiles(t *testing.T) {
 		t.Fatal("institutional profile changed")
 	}
 }
+
+// The hexadecimal form of the USDT contract on TRON is published too.
+func TestWalletSpelling(t *testing.T) {
+	const contract, raw = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "41a614f803b6fd780986a42c78ec9c7f77e6ded13c"
+	for _, c := range [][3]string{
+		{"TRC20", raw, contract}, {"TRC20", strings.ToUpper(raw), contract}, {"TRC20", "0x" + raw, contract}, {"TRC20", contract, contract},
+		{"TRC20", "42" + raw[2:], "42" + raw[2:]}, {"TRC20", raw[:40], raw[:40]}, {"TRC20", raw[:41] + "g", raw[:41] + "g"},
+		{"ERC20", eth, strings.ToLower(eth)}, {"SOL", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"},
+		{"SOL", raw, raw}, {"USD_ABA", "Ada", "Ada"},
+	} {
+		if got := Spelling(c[0], c[1]); got != c[2] {
+			t.Error(c, got)
+		}
+	}
+}

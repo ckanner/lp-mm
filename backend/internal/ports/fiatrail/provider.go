@@ -34,6 +34,9 @@ type Provider interface {
 	InitiateWirePayout(context.Context, WirePayoutRequest) (PayoutObservation, error)
 	QueryPayout(ctx context.Context, payoutID string) (PayoutObservation, error)
 	ListBalancesAndTransfers(context.Context, Cursor) (StatementPage, error)
+	// QueryTransfer returns one movement as the statement lists it, also while it
+	// is not final. ports.ErrNotFound does not mean that it was taken back.
+	QueryTransfer(context.Context, ports.TransferID) (ports.Transfer, error)
 	VerifyWebhook(ports.SignedPayload) (WebhookEvent, error)
 }
 

@@ -27,6 +27,7 @@ const (
 	OpQuery     = simkit.OpQuery
 	OpPayout    = simkit.OpPayout
 	OpStatement = simkit.OpStatement
+	OpTransfer  = simkit.OpTransfer
 )
 
 type chain struct{ gas, contract string }
@@ -127,6 +128,13 @@ func ValidAddress(network, address string) bool {
 	return chains[network] != (chain{}) && err == nil && len(raw) == 20 && address == forge(network, raw)
 }
 
+// alias marks another account of the same owner, such as the token account on SOL.
+const alias = "account-of:"
+
+// Alias is how a chain may name the receiver of a transfer to this address. No line
+// and no event repeats it: every reader compares with the address that was given out.
+func Alias(address string) string { return alias + address }
+
 func forge(network string, raw []byte) string { return marker + network + hex.EncodeToString(raw) }
 
 func (s *Simulator) InitiateCryptoPayout(ctx context.Context, in custody.CryptoPayoutRequest) (custody.PayoutObservation, error) {
@@ -143,7 +151,7 @@ func (s *Simulator) Freeze(network string, value amount.Decimal) error {
 // one. Set another to imitate a counterfeit token.
 type Coin struct {
 	Address, From, TxID, Contract string
-	Line                          uint32
+	Line, Confirmations           uint32
 	Amount                        amount.Decimal
 	Risk                          ports.Risk
 	Confirming                    bool
@@ -152,12 +160,13 @@ type Coin struct {
 func (s *Simulator) Deliver(c Coin) (ports.TransferID, error) {
 	var out ports.TransferID
 	err := s.Script(func() (err error) {
+		c.Address = strings.TrimPrefix(c.Address, alias)
 		network := s.networks[c.Address]
 		if c.Contract == "" {
 			c.Contract = chains[network].contract
 		}
 		out, err = s.Receive(simkit.Arrival{Pool: token(network), Network: network, TxID: c.TxID, Line: c.Line, Counterparty: ports.NewSecret(c.From),
-			Destination: c.Address, Contract: c.Contract, Amount: c.Amount, Risk: c.Risk, Confirming: c.Confirming})
+			Destination: c.Address, Contract: c.Contract, Amount: c.Amount, Risk: c.Risk, Confirming: c.Confirming, Confirmations: c.Confirmations})
 		return err
 	})
 	return out, err

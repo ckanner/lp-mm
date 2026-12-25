@@ -202,7 +202,13 @@ func TestWalletDeposit(t *testing.T) {
 	} {
 		id = apply(ctx, d.a, post(j)).check(t, nil, false)
 	}
-	apply(ctx, d.a, reverse("issuer", "undo-freeze", id)).check(t, nil, false)
+	// The wallet goes back by events of its own. The general reversal knows neither
+	// the withdrawal nor its state, and would leave both as they were.
+	posted := walletFacts(t, d)
+	apply(ctx, d.a, reverse("issuer", "undo-freeze", id)).check(t, postgres.ErrConflict, false)
+	if walletFacts(t, d) != posted {
+		t.Fatal("a refused reversal left facts behind")
+	}
 	if later := b.institutional(t, "activity"); !reflect.DeepEqual(before, later) {
 		t.Fatalf("wallet activity changed an institutional view:\n%+v\n%+v", before, later)
 	}
@@ -353,8 +359,8 @@ func TestWalletPostingGuards(t *testing.T) {
 		}
 		_, out := d.contend(t, holder, pay(b), rollback)
 		if rollback {
-			id := out.check(t, nil, false)
-			apply(ctx, d.a, reverse("issuer", "refund-"+b, id)).check(t, nil, false)
+			out.check(t, nil, false)
+			apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "refund", "USDT", "60", "wallet:vault", "wallet:client"))).check(t, nil, false)
 			walletBalance(t, d, "wallet:client", "USDT", "-100")
 			continue
 		}
@@ -363,16 +369,13 @@ func TestWalletPostingGuards(t *testing.T) {
 		walletBalance(t, d, "wallet:vault", "USDT", "40")
 		expect(t, d.b, "NOT EXISTS (SELECT FROM journals WHERE reference='b') AND (SELECT count(*)=1 FROM journals WHERE reference='a')")
 	}
-	// A reversal is refused while it would overdraw the customer.
-	apply(ctx, d.a, reverse("issuer", "undo", first)).check(t, postgres.ErrOverdraft, false)
+	// A reversal is refused, also when the customer still has the money.
 	apply(ctx, d.a, post(walletEntry("WALLET_DEPOSIT", "more", "USDT", "60", "wallet:vault", "wallet:client"))).check(t, nil, false)
-	undo := apply(ctx, d.a, reverse("issuer", "undo", first)).check(t, nil, false)
-	if again := apply(ctx, d.b, reverse("issuer", "undo", first)).check(t, nil, true); again != undo {
-		t.Fatal("reversal replayed as another journal")
-	}
-	apply(ctx, d.b, reverse("issuer", "undo-again", first)).check(t, postgres.ErrConflict, false)
-	walletBalance(t, d, "wallet:client", "USDT", "0")
-	walletBalance(t, d, "wallet:vault", "USDT", "0")
+	base = walletFacts(t, d)
+	apply(ctx, d.a, reverse("issuer", "undo", first)).check(t, postgres.ErrConflict, false)
+	unchanged("reversal")
+	walletBalance(t, d, "wallet:client", "USDT", "-100")
+	walletBalance(t, d, "wallet:vault", "USDT", "100")
 }
 
 // The operator console sends account keys. A wallet key is refused before

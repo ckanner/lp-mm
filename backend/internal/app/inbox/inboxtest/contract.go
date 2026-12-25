@@ -392,7 +392,8 @@ func (s suite[T]) firstFacts(ctx context.Context) {
 }
 
 func about(reference string, recorded bool) inbox.Lookup {
-	return inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: reference, Recorded: recorded}
+	return inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: reference, Recorded: recorded,
+		Transfer: ports.TransferID{Env: "sandbox", ProviderAccount: "vault", Asset: "USDT", Network: "TRC20", ExternalTxID: reference}}
 }
 
 // asks triggers one question in a transaction of its own.
@@ -423,7 +424,7 @@ func (s suite[T]) questions(ctx context.Context) {
 	}
 	noted, err := s.asks(ctx, second, 1, nil)
 	s.rule(err == nil && !noted && s.open(ctx, second) == 0, "without room no question is opened", noted, err)
-	for _, change := range []func(*inbox.Lookup){func(q *inbox.Lookup) { q.Provider = "other" }, func(q *inbox.Lookup) { q.Environment = "production" }, func(q *inbox.Lookup) { q.Kind = ports.EventPayout }} {
+	for _, change := range []func(*inbox.Lookup){func(q *inbox.Lookup) { q.Provider = "other" }, func(q *inbox.Lookup) { q.Environment = "production" }, func(q *inbox.Lookup) { q.Kind, q.Transfer = ports.EventPayout, ports.TransferID{} }} {
 		q := second
 		change(&q)
 		noted, err = s.asks(ctx, q, 1, nil)

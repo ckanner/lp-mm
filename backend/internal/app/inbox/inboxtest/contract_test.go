@@ -106,14 +106,14 @@ func (x *tx) Trigger(_ context.Context, q inbox.Lookup, room int) (bool, error) 
 	plain.Recorded, recorded.Recorded = false, true
 	n, open := x.asked[plain]+x.asked[recorded], 0
 	for other := range x.asked {
-		if plain.Reference = other.Reference; other == plain {
+		if plain.Reference, plain.Transfer = other.Reference, other.Transfer; other == plain {
 			open++
 		}
 	}
 	if n == 0 && !q.Recorded && open >= room {
 		return false, nil
 	}
-	plain.Reference = q.Reference
+	plain.Reference, plain.Transfer = q.Reference, q.Transfer
 	if q.Recorded || x.asked[recorded] > 0 {
 		delete(x.asked, plain)
 		plain.Recorded = true

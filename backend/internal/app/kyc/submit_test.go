@@ -247,3 +247,17 @@ func TestReadProgress(t *testing.T) {
 		t.Error("store", err)
 	}
 }
+
+// The name is the one of the documents, without the blanks of a missing part.
+func TestLegalName(t *testing.T) {
+	for _, c := range []struct{ kind, content, want string }{
+		{"INDIVIDUAL", `{"fields":{"firstName":"Ada","lastName":"Example","companyName":"Other Ltd"}}`, "Ada Example"},
+		{"INDIVIDUAL", `{"fields":{"firstName":"Ada","middleName":" M. ","lastName":"Example"}}`, "Ada M. Example"},
+		{"BUSINESS", `{"fields":{"firstName":"Ada","companyName":"Example Trading Ltd","companyNativeName":"X"}}`, "Example Trading Ltd"},
+		{"INDIVIDUAL", `{"digest":"d"}`, ""}, {"BUSINESS", "", ""},
+	} {
+		if got := LegalName(c.kind, []byte(c.content)); got.Reveal() != c.want {
+			t.Errorf("%s %s: %q", c.kind, c.content, got.Reveal())
+		}
+	}
+}

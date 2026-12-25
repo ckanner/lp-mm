@@ -22,6 +22,12 @@ const (
 
 const lookup = "INSERT INTO channel_lookups(entity_id,provider,environment,kind,reference,recorded,triggers,due_at) VALUES('issuer','cobo','sandbox',"
 
+// lookupOf asks about a movement. The rest is the count of messages and the line.
+func lookupOf(kind, reference, line string) string {
+	return "INSERT INTO channel_lookups(entity_id,provider,environment,kind,reference,recorded,triggers,due_at,provider_account,asset,network,external_tx_id,line_index) VALUES('issuer','cobo','sandbox','" +
+		kind + "','" + reference + "',false,1,now(),'pool','USDT','TRC20','tx1'," + line + ")"
+}
+
 func lookupClaim(reference, until string) string {
 	return "UPDATE channel_lookups SET claimed_by='w1',claimed_until=" + until + ",claimed_triggers=triggers,attempts=attempts+1 WHERE ended_at IS NULL AND reference='" + reference + "'"
 }
@@ -68,10 +74,10 @@ func TestWalletChannelTables(t *testing.T) {
 		"UPDATE channel_facts SET stage='OPEN',outcome='PARTIAL',progress=600,unverified=true,source_channel='QUERY',cost_asset='ETH',cost_amount=0,cost_at=now(),cost_stage='OPEN',cost_progress=600,cost_conflicts='{a,b}' WHERE subject='payout:cobo:p1'",
 		"UPDATE channel_facts SET stage='FINAL',outcome='SUCCEEDED',progress=1000,observed_at=now(),source_channel='QUERY',source_reference='e2' WHERE subject='payout:cobo:p2'",
 		"INSERT INTO channel_fact_seals(entity_id,subject,name,seal_hmac,seal_hmac_key_version,recorded_at) VALUES('issuer','payout:cobo:p1','target',#target#,1,'2001-01-01'),('issuer','payout:cobo:p2','target',#target2#,1,'2001-01-01')")
-	d.run(t, lookup+"'PAYOUT','p1',true,0,'2001-01-01')", lookup+"'PAYOUT','p2',true,1,now())", lookup+"'PAYOUT','p3',false,1,now())", lookup+"'DECISION','app1:1',true,1,now())", lookup+"'TRANSFER','t1',false,1,now())",
+	d.run(t, lookup+"'PAYOUT','p1',true,0,'2001-01-01')", lookup+"'PAYOUT','p2',true,1,now())", lookup+"'PAYOUT','p3',false,1,now())", lookup+"'DECISION','app1:1',true,1,now())", lookupOf("TRANSFER", "t1", "0"),
 		lookupClaim("p2", "{600}"), lookupClaim("app1:1", "clock_timestamp()+interval '10 milliseconds'"), "SELECT pg_sleep(0.02)", lookupClaim("app1:1", "{600}"),
 		// A question that has ended leaves room for the next one about the same.
-		lookupClaim("t1", "{600}"), lookupEnd("t1", "FINAL"), lookup+"'TRANSFER','t1',false,1,now())")
+		lookupClaim("t1", "{600}"), lookupEnd("t1", "FINAL"), lookupOf("TRANSFER", "t1", "0"))
 	expect(t, d.b, "(SELECT bool_and(created_at>now()-interval '1 hour' AND (ended_at IS NULL OR ended_at>created_at)) FROM channel_lookups)")
 	expect(t, d.b, "(SELECT bool_and(created_at>now()-interval '1 hour' AND (changed_at>created_at OR stage='NONE')) FROM channel_facts) AND (SELECT bool_and(recorded_at>now()-interval '1 hour') FROM channel_fact_seals)")
 	expect(t, d.b, "(SELECT bool_and(coalesce(suspended_at,released_at)>=received_at) FROM channel_webhook_events WHERE delivery_event_id IN ('e6','e7'))")
@@ -198,9 +204,20 @@ func TestWalletChannelTables(t *testing.T) {
 		{"question kept without an end", "23514 channel_lookup_claim", "UPDATE channel_lookups SET claimed_until=NULL WHERE reference='p2'"},
 		{"messages forgotten", "LP013 taken back", "UPDATE channel_lookups SET triggers=0 WHERE reference='p3'"},
 		{"record forgotten", "LP013 taken back", "UPDATE channel_lookups SET recorded=false WHERE reference='p1'"},
+		{"answers counted twice", "LP013 taken back", "UPDATE channel_lookups SET misses=misses+2 WHERE reference='p3'"},
 		{"question opened again", "LP013 taken back", "UPDATE channel_lookups SET result=NULL,ended_at=NULL WHERE result='FINAL'"},
 		{"question about something else", "LP003", "UPDATE channel_lookups SET reference='p9' WHERE reference='p1'"},
 		{"question erased", "LP003", "DELETE FROM channel_lookups"},
+		{"question about an unnamed transfer", "23514 channel_lookup_movement", lookup + "'TRANSFER','t9',false,1,now())"},
+		{"question about an unnamed reversal", "23514 channel_lookup_movement", lookup + "'REVERSAL','t9',false,1,now())"},
+		{"question about half a transfer", "23514 channel_lookup_movement", lookupOf("TRANSFER", "t9", "NULL")},
+		{"question about a review with a transfer", "23514 channel_lookup_movement", lookupOf("DECISION", "app1:9", "0")},
+		{"question about a line before the first", "23514 channel_lookups_line_index_check", lookupOf("REVERSAL", "t9", "-1")},
+		{"question about another line", "LP003", "UPDATE channel_lookups SET line_index=1 WHERE reference='t1' AND ended_at IS NULL"},
+		{"question about a screening alone", "23514 channel_lookups_kind_check", lookup + "'SCREENING','t9',false,1,now())"},
+		{"record never found", "23514 channel_lookup_patience", lookupEnd("p2", "NOT_FOUND")},
+		{"record given up", "23514 channel_lookup_patience", lookupEnd("p2", "EXHAUSTED")},
+		{"record answered for another", "23514 channel_lookup_patience", lookupEnd("p2", "MISMATCH")},
 		{"seal replaced", "LP003", "UPDATE channel_fact_seals SET seal_hmac=#evil#"},
 		{"seal erased", "LP003", "DELETE FROM channel_fact_seals"},
 		{"seal of another subject", "LP003", "UPDATE channel_fact_seals SET subject='payout:cobo:p0' WHERE subject='payout:cobo:p1'"},

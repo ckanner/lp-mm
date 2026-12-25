@@ -86,7 +86,7 @@ func TestContract(t *testing.T) {
 					Refuse: func(id string) error { return s.Fail(id, "NETWORK_REJECTED") },
 					Return: func(id string) error { _, err := s.Return(id, dec(t, "998"), dec(t, "0")); return err },
 					Deposit: func(to string) error {
-						_, err := s.Deliver(simcobo.Coin{Address: to, From: receivers[network][1], Amount: dec(t, "100")})
+						_, err := s.Deliver(simcobo.Coin{Address: simcobo.Alias(to), From: receivers[network][1], Amount: dec(t, "100")})
 						return err
 					},
 				},

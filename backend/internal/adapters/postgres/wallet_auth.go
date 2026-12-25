@@ -42,7 +42,7 @@ const (
 )
 
 func NewWalletAuth(store *Store, entity string, vault *Vault, rules walletauth.Rules) (*WalletAuth, error) {
-	if !vault.usable() || !vault.kyc.usable() {
+	if !vault.usable() || !vault.kyc.usable() || !vault.review.usable() {
 		return nil, ErrVaultKeys
 	}
 	if store == nil || !identifier.MatchString(entity) || !rules.Valid() {
