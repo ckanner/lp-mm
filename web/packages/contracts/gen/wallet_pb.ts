@@ -1382,7 +1382,9 @@ export type Beneficiary = Message<"octoport.wallet.v1.Beneficiary"> & {
   bankName: string;
 
   /**
-   * Bank accounts show the last four characters only.
+   * Ends with the last characters of the account number or address, as they were
+   * given and in the same case: the page tells by them whether a record is the one
+   * it asked for. Bank accounts show the last four characters only.
    *
    * @generated from field: string display_target = 7;
    */
@@ -1728,6 +1730,8 @@ export type Withdrawal = Message<"octoport.wallet.v1.Withdrawal"> & {
   rail: string;
 
   /**
+   * As in Beneficiary.
+   *
    * @generated from field: string display_target = 5;
    */
   displayTarget: string;

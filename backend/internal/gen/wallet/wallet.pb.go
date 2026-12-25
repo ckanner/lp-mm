@@ -2728,7 +2728,9 @@ type Beneficiary struct {
 	Rail       string `protobuf:"bytes,4,opt,name=rail,proto3" json:"rail,omitempty"`
 	HolderName string `protobuf:"bytes,5,opt,name=holder_name,json=holderName,proto3" json:"holder_name,omitempty"`
 	BankName   string `protobuf:"bytes,6,opt,name=bank_name,json=bankName,proto3" json:"bank_name,omitempty"`
-	// Bank accounts show the last four characters only.
+	// Ends with the last characters of the account number or address, as they were
+	// given and in the same case: the page tells by them whether a record is the one
+	// it asked for. Bank accounts show the last four characters only.
 	DisplayTarget string `protobuf:"bytes,7,opt,name=display_target,json=displayTarget,proto3" json:"display_target,omitempty"`
 	Verified      bool   `protobuf:"varint,8,opt,name=verified,proto3" json:"verified,omitempty"`
 	CreatedAt     string `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
@@ -3416,7 +3418,8 @@ type Withdrawal struct {
 	ClientWithdrawalId string                 `protobuf:"bytes,2,opt,name=client_withdrawal_id,json=clientWithdrawalId,proto3" json:"client_withdrawal_id,omitempty"`
 	Currency           string                 `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
 	Rail               string                 `protobuf:"bytes,4,opt,name=rail,proto3" json:"rail,omitempty"`
-	DisplayTarget      string                 `protobuf:"bytes,5,opt,name=display_target,json=displayTarget,proto3" json:"display_target,omitempty"`
+	// As in Beneficiary.
+	DisplayTarget string `protobuf:"bytes,5,opt,name=display_target,json=displayTarget,proto3" json:"display_target,omitempty"`
 	// The total the customer asked for, frozen from the balance.
 	RequestedAmount string `protobuf:"bytes,6,opt,name=requested_amount,json=requestedAmount,proto3" json:"requested_amount,omitempty"`
 	// The fee consented to at submission.

@@ -339,7 +339,9 @@ message Beneficiary {
   string rail = 4;
   string holder_name = 5;
   string bank_name = 6;
-  // Bank accounts show the last four characters only.
+  // Ends with the last characters of the account number or address, as they were
+  // given and in the same case: the page tells by them whether a record is the one
+  // it asked for. Bank accounts show the last four characters only.
   string display_target = 7;
   bool verified = 8;
   string created_at = 9;
@@ -425,6 +427,7 @@ message Withdrawal {
   string client_withdrawal_id = 2;
   string currency = 3;
   string rail = 4;
+  // As in Beneficiary.
   string display_target = 5;
   // The total the customer asked for, frozen from the balance.
   string requested_amount = 6;

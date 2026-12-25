@@ -572,7 +572,7 @@
   "wire.referenceWarning": "汇款时请原样填写附言，否则可能无法及时入账。",
   "chain.title": "USDT 链上充值",
   "chain.choose": "选择网络",
-  "chain.warning": "该地址只接收 {network} 网络的 USDT。选错网络或转入其他币种，资金可能无法找回。请勿低于最低充值金额转入。",
+  "chain.warning": "该地址只接收{network}网络的 USDT。选错网络或转入其他币种，资金可能无法找回。请勿低于最低充值金额转入。",
   "chain.qr": "{network} 充值地址二维码",
   "chain.address": "充值地址",
   "chain.minimum": "最低充值",
