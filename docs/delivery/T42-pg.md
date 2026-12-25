@@ -2,12 +2,12 @@
 
 ## 当前执行方式
 
-2026-12-24 起，数据库反例由 3 段增到 6 段，Go 反例从单个作业拆成 4 段。2026-12-25 再增到 12 段与 6 段：清单涨到 Go 2,720 项、数据库 1,663 项后，[同一次运行](https://github.com/ckanner/lp-mm/actions/runs/51832381995)里一段 Go 跑满 30 分钟、两段数据库跑满 40 分钟被取消，没有反例存活。反例、测试、检查、单项超时和作业上限都没有减少或放宽。
+2026-12-24 起，数据库反例由 3 段增到 6 段，Go 反例从单个作业拆成 4 段。2026-12-25 再增到 12 段与 6 段：清单涨到 Go 2,720 项、数据库 1,663 项后，[同一次运行](https://github.com/ckanner/lp-mm/actions/runs/51832381995)里一段 Go 跑满 30 分钟、两段数据库跑满 40 分钟被取消。已执行的反例没有存活，其余没有结果。反例、测试、检查、单项超时和作业上限都没有减少或放宽。
 
 | 作业 | 内容 | 项数 | 作业上限 |
 |---|---|---:|---:|
 | `go-checks` | 生成与格式核对、vet、lint、门禁自检、逐包覆盖率、构建与发布程序检查、竞态、进程启动、回环预检、`govulncheck` | 不含反例 | 20 分钟 |
-| `go-first` 至 `go-sixth` | `mutate_go` 2863 项后接 `mutate_routing` 11 项，按登记顺序轮转。只有测试程序才有的代码或用例带 `simulation` 标签运行，其余在发布版中运行 | 每段各 479 | 30 分钟 |
+| `go-first` 至 `go-sixth` | `mutate_go` 2868 项后接 `mutate_routing` 11 项，按登记顺序轮转。先在未改动的代码上跑一遍本段反例所指的用例，有一条不通过就停，不进入反例。只有测试程序才有的代码或用例带 `simulation` 标签运行，其余在发布版中运行 | 每段 479 或 480 | 30 分钟 |
 | `go` | 要求以上全部成功，核对 6 份回执 | 2874 | 5 分钟 |
 | `postgres-suite`、`postgres-repeat`、`postgres-again` | 各跑一遍完整集成套件、信号存储、监控收件、后台场景与拒写检查。套件每遍随机分两组，依次用两个进程执行，分组和顺序各不相同 | 每遍 593 个顶层测试 | 40 分钟 |
 | `postgres-first` 至 `postgres-twelfth` | 代码或查询反例与迁移反例，各自按登记顺序轮转 | 前五段各 93、其余各 92，迁移前七段各 53、其余各 52 | 40 分钟 |
@@ -23,7 +23,7 @@
 
 一次提交的检查总数由 15 项变为 38 项。质量工作流 35 项：`plan`、`go-checks`、`go-first`、`go-second`、`go-third`、`go-fourth`、`go-fifth`、`go-sixth`、`go`、`postgres-suite`、`postgres-repeat`、`postgres-again`、`postgres-first`、`postgres-second`、`postgres-third`、`postgres-fourth`、`postgres-fifth`、`postgres-sixth`、`postgres-seventh`、`postgres-eighth`、`postgres-ninth`、`postgres-tenth`、`postgres-eleventh`、`postgres-twelfth`、`postgres`、`web`、`web-probes-first`、`web-probes-second`、`web-probes-third`、`web-probes-fourth`、`web-probes`、`web-firefox`、`web-webkit`、`connected`、`contracts`。另有 `staging-network`、`staging-release` 和 `pgrestart`。
 
-**前端反例分四段。** `web-probes` 单作业近几次用时 25 至 35 分钟，2026-12-24 一次超过 40 分钟上限被取消。分成两段后，较慢的一段在 2026-12-25 仍用了 39 分钟。现按测试文件分成 `web-probes-first` 至 `web-probes-fourth`，同一测试文件的反例不拆开，时限不变。`web-probes` 汇合四份回执，规则与上文相同。清单 1,924 项，增删须修改 `scripts/probe_trade.py` 的 `EXPECTED`。
+**前端反例分四段。** `web-probes` 单作业近几次用时 25 至 35 分钟，2026-12-24 一次超过 40 分钟上限被取消。分成两段后，较慢的一段在 2026-12-25 仍用了 39 分钟。现按测试文件分成 `web-probes-first` 至 `web-probes-fourth`，同一测试文件的反例不拆开，时限不变。`web-probes` 汇合四份回执，规则与上文相同。清单 1,929 项，增删须修改 `scripts/probe_trade.py` 的 `EXPECTED`。
 
 本机不带参数仍执行全部内容。也可以只跑一段，本机运行不产生回执。
 

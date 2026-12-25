@@ -385,7 +385,7 @@ lpmm --runtime /srv/lpmm --action wallet-review-keys --wallet-file /srv/lpmm/wal
 
 文件权限为 0600，经受控通道送到运营 API 主机，启动时加 `--review-file /srv/lpmm/review-2.json`。文件仍能打开全部开户资料，按密钥保管。
 
-- 预览附件另需 `--preview-dir`，指向发布包的 `page` 目录，镜像里是 `/page`。可选参数：`--preview-pages`（页数上限，默认 20，待业务确认）、`--views-per-hour` 与 `--views-per-day`（每人查看次数，默认 60 与 200，待合规确认）。启用前先完成[部署须知](../docs/delivery/OC07.md#部署须知)里的实测。
+- 预览附件另需 `--preview-dir`，指向发布包的 `page` 目录，镜像里是 `/page`。可选参数：`--preview-pages`（页数上限，默认 20，待业务确认）、`--views-per-hour` 与 `--views-per-day`（每人查看次数，默认 60 与 200，待合规确认）。每小时上限不得超过每天上限，每天上限不得超过 10000，否则拒绝启动。只改每天上限且低于 60 时，须同时改每小时上限。启用前先完成[部署须知](../docs/delivery/OC07.md#部署须知)里的实测。
 - 缺少 `documents`、`--preview-dir`，或转换程序核对失败时，运营端照常启动，日志有一行「附件预览不可用」并写明原因。
 - 不带该参数时运营端照常启动，日志有一行「运营端未配置开户复核密钥」。名单可看，申请内容、通过、拒绝与两人放行不可用。
 - 带了参数但文件无效、权限过宽或误用钱包配置时，拒绝启动。
