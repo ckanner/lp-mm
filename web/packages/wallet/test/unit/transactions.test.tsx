@@ -35,7 +35,10 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 function later<T>() {
   let resolve: (value: T) => void = () => {};
   let reject: (error: unknown) => void = () => {};
@@ -318,6 +321,8 @@ test("会话失效时先核对一次，仍然失效才说明", async () => {
 });
 
 test("详情：充值与兑换读取最新状态，双时区，编号可复制，关闭后回到列表", async () => {
+  // Where the machine itself runs on UTC, both times would read the same.
+  vi.stubEnv("TZ", "Asia/Shanghai");
   const { funds, asked } = await open(everyRow, 50, true);
   await settled(everyRow.length);
   const now = deposits[5] as Row;
@@ -338,9 +343,9 @@ test("详情：充值与兑换读取最新状态，双时区，编号可复制�
     [zh("csv.actualAmount")]: "100.00 USD",
     [zh("withdraw.fee")]: "0.00 USD",
     [zh("csv.rail")]: zh("rail.USD_SWIFT"),
-    [zh("csv.createdLocal")]: formatTime(createdAt, "zh-CN"),
+    [zh("csv.createdLocal")]: formatTime(createdAt, "zh-CN", "Asia/Shanghai"),
     [zh("csv.createdUtc")]: formatTime(createdAt, "zh-CN", "UTC"),
-    [zh("csv.completedLocal")]: formatTime(completedAt, "zh-CN"),
+    [zh("csv.completedLocal")]: formatTime(completedAt, "zh-CN", "Asia/Shanghai"),
     [zh("csv.completedUtc")]: formatTime(completedAt, "zh-CN", "UTC"),
     [zh("csv.transactionId")]: `D5${zh("action.copy")}`,
   });
