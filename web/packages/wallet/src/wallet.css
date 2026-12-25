@@ -147,7 +147,9 @@
   outline: none;
 }
 .wallet-main .panel > p:not(.notice),
-.wallet-main .panel > h2 {
+.wallet-main .panel > h2,
+.wallet-main .panel > section > p:not(.notice),
+.wallet-main .panel > section > h2 {
   margin: 12px 0;
 }
 .wallet-news {
@@ -224,6 +226,13 @@
   margin-right: auto;
   color: var(--text);
 }
+/* The button for the rest of the list takes a line of its own. */
+.wallet-rows + .wallet-plain {
+  display: grid;
+}
+.wallet-rows ~ .wallet-action {
+  margin-top: 16px;
+}
 .wallet-saved {
   display: grid;
   flex: 1 1 240px;
@@ -253,6 +262,10 @@
 }
 .wallet-value {
   user-select: all;
+}
+/* Level with the value, also once a line has appeared below it. */
+.wallet-main .facts > div {
+  align-items: baseline;
 }
 .facts dd .wallet-plain {
   margin-left: 16px;
@@ -404,6 +417,9 @@
 .kyc-stages span {
   margin-right: auto;
   color: var(--text);
+}
+.wallet-main .panel > section + section {
+  margin-top: 24px;
 }
 @media (max-width: 740px) {
   .wallet-nav {
