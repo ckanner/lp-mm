@@ -122,7 +122,8 @@ FROM kyc_beneficial_owners o JOIN kyc_applications a USING (entity_id, applicati
 WHERE o.entity_id = sqlc.arg(entity_id) AND a.uid = sqlc.arg(uid) AND o.details_key_version < sqlc.arg(key_version) ORDER BY o.application_id, o.version, o.owner_id FOR NO KEY UPDATE OF o;
 
 -- name: KycNoteKeys :many
-SELECT e.event_id, e.application_id, e.version, e.actor, e.source, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.note_cipher, e.note_key_version::integer AS note_key_version
+SELECT e.event_id, e.application_id, e.version, e.revision, e.actor, e.source, e.from_status, e.to_status, e.reason_code, e.customer_reason,
+    coalesce(e.request_id, '')::text AS request_id, coalesce(e.reference, '')::text AS reference, e.note_cipher, e.note_key_version::integer AS note_key_version
 FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE e.entity_id = sqlc.arg(entity_id) AND a.uid = sqlc.arg(uid) AND e.note_key_version < sqlc.arg(key_version)::integer ORDER BY e.event_id FOR NO KEY UPDATE OF e;
 

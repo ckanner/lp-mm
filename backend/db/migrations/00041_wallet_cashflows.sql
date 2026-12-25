@@ -514,7 +514,8 @@ CREATE INDEX wallet_payouts_action ON wallet_payouts (entity_id, hold_action_id)
 CREATE INDEX wallet_hold_actions_late ON wallet_hold_actions (entity_id, late_payout_id) WHERE late_payout_id IS NOT NULL;
 ALTER TABLE wallet_hold_actions ADD CONSTRAINT wallet_hold_late_payout
     FOREIGN KEY (entity_id, late_payout_id) REFERENCES wallet_payouts (entity_id, payout_id);
--- Every observation of a payment, from whichever channel. Never overwritten.
+-- Every observation of a payment, from whichever channel. Never overwritten. A
+-- message is none, see channel_lookups.
 CREATE TABLE wallet_payout_facts (
     entity_id text NOT NULL,
     payout_id text NOT NULL,
@@ -527,7 +528,7 @@ CREATE TABLE wallet_payout_facts (
     cost_asset text,
     cost_amount numeric CONSTRAINT wallet_payout_facts_cost_amount_amount CHECK (valid_wallet_amount(cost_asset, cost_amount) OR cost_amount IS NULL),
     external_reference text CHECK (external_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    channel text NOT NULL CHECK (channel IN ('RESPONSE', 'WEBHOOK', 'QUERY', 'STATEMENT')),
+    channel text NOT NULL CHECK (channel IN ('RESPONSE', 'QUERY', 'STATEMENT')),
     source_reference text CHECK (source_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     observed_at timestamptz NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -535,8 +536,6 @@ CREATE TABLE wallet_payout_facts (
     CONSTRAINT wallet_payout_fact_once UNIQUE (entity_id, payout_id, channel, source_reference),
     CONSTRAINT wallet_payout_fact_amount FOREIGN KEY (entity_id, payout_id, currency, requested)
         REFERENCES wallet_payouts (entity_id, payout_id, currency, amount),
-    -- A message has its number. An answer, a query or a statement may have none.
-    CONSTRAINT wallet_payout_fact_source CHECK (channel <> 'WEBHOOK' OR source_reference IS NOT NULL),
     CONSTRAINT wallet_payout_fact_cost CHECK ((cost_asset IS NULL) = (cost_amount IS NULL)),
     CONSTRAINT wallet_payout_fact_split CHECK (settled + failed <= requested AND CASE outcome
         WHEN 'SUCCEEDED' THEN settled = requested WHEN 'FAILED_UNPAID' THEN failed = requested
@@ -1070,28 +1069,12 @@ CREATE CONSTRAINT TRIGGER wallet_payout_bounces_ledger AFTER INSERT OR UPDATE ON
 CREATE CONSTRAINT TRIGGER wallet_hold_actions_bounce AFTER INSERT OR UPDATE ON wallet_hold_actions
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.bounce_id IS NOT NULL) EXECUTE FUNCTION wallet_bounce_ledger();
 
--- An event continues the state its predecessor left. Arguments: the order id.
--- +goose StatementBegin
-CREATE FUNCTION wallet_event_chain() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    last text;
-BEGIN
-    EXECUTE format('SELECT v.to_status FROM %1$s v WHERE v.entity_id = $1.entity_id AND v.%2$I = $1.%2$I AND v.revision = $1.revision - 1',
-        TG_RELID::regclass, TG_ARGV[0]) INTO last USING NEW;
-    IF NEW.from_status IS DISTINCT FROM last THEN
-        RAISE EXCEPTION 'the event does not continue the last state' USING ERRCODE = 'LP013';
-    END IF;
-    RETURN NEW;
-END;
-$$;
--- +goose StatementEnd
-
 CREATE TRIGGER wallet_deposit_events_clock BEFORE INSERT ON wallet_deposit_events
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
 CREATE TRIGGER wallet_deposit_events_version BEFORE INSERT ON wallet_deposit_events
     FOR EACH ROW EXECUTE FUNCTION wallet_append_version('revision', 'entity_id', 'deposit_id');
 CREATE TRIGGER wallet_deposit_events_chain BEFORE INSERT ON wallet_deposit_events
-    FOR EACH ROW EXECUTE FUNCTION wallet_event_chain('deposit_id');
+    FOR EACH ROW EXECUTE FUNCTION wallet_event_chain('', 'deposit_id');
 CREATE TRIGGER wallet_deposit_events_facts BEFORE UPDATE OR DELETE ON wallet_deposit_events
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
@@ -1261,7 +1244,7 @@ CREATE TRIGGER wallet_withdrawal_events_clock BEFORE INSERT ON wallet_withdrawal
 CREATE TRIGGER wallet_withdrawal_events_version BEFORE INSERT ON wallet_withdrawal_events
     FOR EACH ROW EXECUTE FUNCTION wallet_append_version('revision', 'entity_id', 'withdrawal_id');
 CREATE TRIGGER wallet_withdrawal_events_chain BEFORE INSERT ON wallet_withdrawal_events
-    FOR EACH ROW EXECUTE FUNCTION wallet_event_chain('withdrawal_id');
+    FOR EACH ROW EXECUTE FUNCTION wallet_event_chain('', 'withdrawal_id');
 CREATE TRIGGER wallet_withdrawal_events_journal BEFORE INSERT ON wallet_withdrawal_events
     FOR EACH ROW WHEN (NEW.journal_id IS NOT NULL) EXECUTE FUNCTION wallet_withdrawal_event_journal();
 CREATE CONSTRAINT TRIGGER wallet_withdrawal_events_commit_journal AFTER INSERT ON wallet_withdrawal_events
@@ -1489,7 +1472,7 @@ DROP TABLE wallet_overpayments, wallet_payout_bounces, wallet_payout_facts, wall
     withdraw_auto_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, channel_transfers,
     wallet_control_events, wallet_controls;
 DROP FUNCTION wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
-    wallet_hold_action_guard(), wallet_hold_journal(), wallet_deposit_ledger(), wallet_event_chain(),
+    wallet_hold_action_guard(), wallet_hold_journal(), wallet_deposit_ledger(),
     wallet_withdrawal_guard(), wallet_withdrawal_journal(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text, text, text), wallet_payment_route(text, text, text, text),
     wallet_overpaid(text, text, text, text, text), wallet_overpaid_payment(), wallet_overpaid_source(), wallet_overpayment_guard(),

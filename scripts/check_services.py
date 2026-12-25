@@ -136,7 +136,7 @@ def check_wallet_roles(root):
 SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'
  AND relname ~ '^(wallet|kyc|channel|withdraw)_' ORDER BY 1;
 """).decode().split()
-    require(len(tables) == 51, "钱包业务表数量不符")
+    require(len(tables) == 52, "钱包业务表数量不符")
     attempts = [("lpmm_app", f"DELETE FROM {name} WHERE false") for name in tables]
     attempts += [("lpmm_receipt", f"SELECT count(*) FROM {name}") for name in tables]
     attempts += [("lpmm_app", sql) for sql in (
@@ -530,9 +530,9 @@ def check_application(root, target, host, auth, settings, output, sql, secrets):
     call("PUT", "/kyc/draft", {"baseRevision": saved["revision"], "applicantType": form["applicantType"], "schemaVersion": schema, "fields": {}, "owners": []}, 409, "CONFLICT")
     require(call("GET", "/session")["kycStatus"] == "PENDING_INTERNAL", "提交后会话中的开户状态不符")
     # Nobody can review yet, so the owner of the database refuses this version.
-    sql(f"""BEGIN; UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='{ask["applicationId"]}';
- INSERT INTO kyc_review_events(entity_id,application_id,version,actor,source,from_status,to_status,customer_reason)
- SELECT entity_id,application_id,version,'check','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Send the passport again.' FROM kyc_applications; COMMIT;""")
+    sql(f"""BEGIN; UPDATE kyc_applications SET status='REJECTED_INTERNAL',revision=2 WHERE application_id='{ask["applicationId"]}';
+ INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status,reason_code,customer_reason,request_id,reference)
+ SELECT entity_id,application_id,version,2,'check','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','TEST','Send the passport again.','check-1','check' FROM kyc_applications; COMMIT;""")
     refused = call("GET", "/kyc")
     require((refused["status"], refused["rejectionReason"], refused["stages"][0]["status"]) == ("REJECTED_INTERNAL", "Send the passport again.", "REJECTED"), "被拒原因未送达客户")
     require(refused["canResubmit"] is True and first["canResubmit"] is False and refused["bankingOpen"] is False, "能否重提或银行开户是否开放不符")

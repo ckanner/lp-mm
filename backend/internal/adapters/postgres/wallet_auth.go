@@ -171,6 +171,14 @@ func micros(d time.Duration) int64 { return d.Microseconds() }
 // the security log have to stay. Nothing leaves the transaction before that. An
 // error is logged by its code only: its text may quote the customer.
 func (s *WalletAuth) decide(ctx context.Context, what string, do func(*Facts) (walletauth.Refusal, error)) error {
+	first := true
+	return s.conclude(ctx, what, &first, do)
+}
+
+// conclude is decide for a request with a number of its own. Until first says that
+// nothing has been accepted under that number, a failure tells nobody that. The
+// caller keeps the number and asks again.
+func (s *WalletAuth) conclude(ctx context.Context, what string, first *bool, do func(*Facts) (walletauth.Refusal, error)) error {
 	var out walletauth.Refusal
 	err := s.store.repeat(ctx, false, func(f *Facts) (err error) {
 		out, err = do(f)
@@ -182,8 +190,11 @@ func (s *WalletAuth) decide(ctx context.Context, what string, do func(*Facts) (w
 		}
 		return nil
 	}
+	if back, ok := errors.AsType[withdrawn](err); ok {
+		return back.Refusal
+	}
 	answer := walletauth.ErrUnavailable
-	if errors.Is(err, ErrCommitUnknown) {
+	if errors.Is(err, ErrCommitUnknown) || !*first {
 		answer = walletauth.ErrUnknown
 	}
 	slog.ErrorContext(ctx, "钱包认证的数据库操作失败", "operation", what, "code", sqlState(err), "answer", answer.Code)

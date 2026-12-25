@@ -317,7 +317,7 @@ func (d *walletTables) papers(t *testing.T, uid string) []paper {
 		{"kyc_drafts", "application_id='app1'", "payload", `{"fields":{}}`, []string{"issuer", uid, app, "1", "BUSINESS", "3"}},
 		{"kyc_applications", "version=1", "payload", `{"digest":"d1"}`, []string{"issuer", uid, app, "1", "BUSINESS", "3"}},
 		{"kyc_beneficial_owners", "version=1", "details", `{"name":"A"}`, []string{"issuer", uid, app, "1", numbered("o1"), "true", "25.5", "false"}},
-		{"kyc_review_events", "actor='ops-1'", "note", "blurred", []string{"issuer", uid, app, "1", "ops-1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL", "", "Send it again."}},
+		{"kyc_review_events", "actor='ops-1'", "note", "blurred", []string{"issuer", uid, app, "1", "2", "ops-1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL", "BLURRED", "Send it again.", "r1", "case-1"}},
 		{"kyc_attachments", "slot='ownerId'", "dek", strings.Repeat("k", 32), []string{"issuer", uid, numbered("d1"), "ownerId", numbered("o1"), "image/png", "10", hex.EncodeToString(sum[:]), "quarantine/d1"}},
 	}
 	sealed := map[string]string{}
@@ -330,10 +330,10 @@ func (d *walletTables) papers(t *testing.T, uid string) []paper {
 	mac := hmac.New(sha256.New, paperKey(1, "digest"))
 	mac.Write([]byte(ports.Canonical("kyc_applications", "issuer", uid, app, "1", "d1").Reveal()))
 	d.past(t, kycDraft+"'app1','"+uid+"','BUSINESS',"+sealed["kyc_drafts"]+",1,3);"+
-		kycSubmit+"'app1',1,'"+uid+"','BUSINESS','sub1',1,'\\x"+hex.EncodeToString(mac.Sum(nil))+"',1,"+sealed["kyc_applications"]+",1,1,1,3);"+
+		kycSubmit+"'app1',1,'"+uid+"','BUSINESS','sub1',1,'\\x"+hex.EncodeToString(mac.Sum(nil))+"',1,"+sealed["kyc_applications"]+",1,1,1,3);UPDATE kyc_applications SET status='REJECTED_INTERNAL',revision=2;"+
 		kycOwner+"'app1',1,@o1@,"+sealed["kyc_beneficial_owners"]+",1,true,25.5,false);"+
-		strings.Replace(kycReview, "customer_reason)", "customer_reason,note_cipher,note_key_version)", 1)+"'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Send it again.',"+sealed["kyc_review_events"]+",1),"+
-		"('issuer','app1',1,'ops-2','OPERATOR','PENDING_INTERNAL','PENDING_INTERNAL','',NULL,NULL);"+
+		strings.Replace(kycReview, "reference)", "reference,note_cipher,note_key_version)", 1)+"'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Send it again.',2,'BLURRED','r1','case-1',"+sealed["kyc_review_events"]+",1)"+
+		kycFirst("app1", 1, uid)+";"+
 		kycAttachment+"@d1@,'"+uid+"','ownerId',@o1@,'image/png',10,#d1#,'quarantine/d1',"+sealed["kyc_attachments"]+",1)")
 	return all
 }

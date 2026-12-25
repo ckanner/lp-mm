@@ -33,6 +33,8 @@ type Store[T inbox.Facts] struct {
 	Post      func(context.Context, T, string) error
 	Effects   func(context.Context) ([]string, error)
 	Conflicts func(context.Context, inbox.Key) (int, error)
+	// Questions counts the committed reasons for an open question, or none.
+	Questions func(context.Context, inbox.Lookup) (int, error)
 	// Retry is the policy the store was opened with, in hours rather than seconds.
 	// Later lets that much time pass for it.
 	Retry inbox.Retry
@@ -84,9 +86,13 @@ func (s suite[T]) known(ctx context.Context, subject string) (out inbox.Fact) {
 	return out
 }
 
-// apply records the fact and one effect named after the subject.
+// apply records a fact and one effect named after the subject, as if the provider
+// had been asked meanwhile. That is more than a message may do, and shows that
+// everything written commits together.
 func (s suite[T]) apply(ctx context.Context, tx T, e inbox.Event) (inbox.Result, error) {
-	return s.merger.Apply(ctx, tx, inbox.Source{Channel: inbox.Webhook, Reference: e.Key.EventID}, e.Evidence)
+	out, err := s.merger.Apply(ctx, tx, inbox.Source{Channel: inbox.Query, Reference: e.Key.EventID}, e.Evidence)
+	out.Disposition = inbox.Triggered
+	return out, err
 }
 
 func (h Store[T]) Run(ctx context.Context, r Reporter) {
@@ -105,6 +111,8 @@ func (h Store[T]) Run(ctx context.Context, r Reporter) {
 	s.fences(ctx)
 	s.simultaneous(ctx)
 	s.firstFacts(ctx)
+	s.questions(ctx)
+	s.guards(ctx)
 }
 
 // refusals sends text that a database cannot hold.
@@ -139,10 +147,10 @@ func (s suite[T]) replay(ctx context.Context) {
 	})
 	s.rule(seen.Key == e.Key && seen.Digest == e.Digest && string(seen.Raw) == string(e.Raw) && seen.Kind == e.Kind && seen.OccurredAt.Equal(e.OccurredAt) &&
 		maps.Equal(seen.Detail, e.Detail) && seen.Counterparty == e.Counterparty && maps.Equal(seen.Content, e.Content) && seen.Fact.Equal(e.Fact), "an event comes back complete", seen.Key)
-	want := inbox.Result{Disposition: inbox.Applied, Reference: "ref-replay", Unverified: true}
+	want := inbox.Result{Disposition: inbox.Triggered, Reference: "ref-replay", Unverified: true}
 	s.rule(err == nil && first.State == inbox.Processed && !first.Replay && first.Attempts == 1 && first.Result == want, "an event is processed", first.Result, err)
 	fact := s.known(ctx, e.Fact.Subject)
-	fact.Source, fact.CostAt, fact.Registered = inbox.Source{Channel: inbox.Webhook, Reference: "replay"}, at, true
+	fact.Source, fact.CostAt, fact.Registered = inbox.Source{Channel: inbox.Query, Reference: "replay"}, at, true
 	fact.CostStage, fact.CostProgress, fact.CostConflicts = inbox.Open, e.Fact.Cost.Value, []string{"b", "a"}
 	s.keeps(ctx, fact)
 	fact.Subject = "payout:sim:complete"
@@ -381,4 +389,101 @@ func (s suite[T]) firstFacts(ctx context.Context) {
 	wait.Wait()
 	s.rule(errors.Join(failures[:]...) == nil, "both observations are merged", failures)
 	s.rule(second.Stage == inbox.Final && s.effects(ctx, e.Fact.Subject) == 1, "the second reader of a new subject waits for the first", second.Stage)
+}
+
+func about(reference string, recorded bool) inbox.Lookup {
+	return inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: reference, Recorded: recorded}
+}
+
+// asks triggers one question in a transaction of its own.
+func (s suite[T]) asks(ctx context.Context, q inbox.Lookup, room int, then error) (noted bool, err error) {
+	err = s.Within(ctx, func(ctx context.Context, tx T) (err error) {
+		noted, err = tx.Trigger(ctx, q, room)
+		return errors.Join(err, then)
+	})
+	return noted, err
+}
+
+func (s suite[T]) open(ctx context.Context, q inbox.Lookup) int {
+	n, err := s.Questions(ctx, q)
+	s.rule(err == nil, "questions are readable", err)
+	return n
+}
+
+// questions counts every reason to ask once, and leaves room for what matters.
+func (s suite[T]) questions(ctx context.Context) {
+	s.Helper()
+	broken := errors.New("handler failed")
+	first, second, third := about("q1", false), about("q2", false), about("q3", false)
+	_, err := s.asks(ctx, first, 2, broken)
+	s.rule(errors.Is(err, broken) && s.open(ctx, first) == 0, "a failed attempt asks nothing", err)
+	for i := range 3 {
+		noted, err := s.asks(ctx, first, 1, nil)
+		s.rule(err == nil && noted && s.open(ctx, first) == i+1, "every reason counts, also when there is no more room", noted, s.open(ctx, first), err)
+	}
+	noted, err := s.asks(ctx, second, 1, nil)
+	s.rule(err == nil && !noted && s.open(ctx, second) == 0, "without room no question is opened", noted, err)
+	for _, change := range []func(*inbox.Lookup){func(q *inbox.Lookup) { q.Provider = "other" }, func(q *inbox.Lookup) { q.Environment = "production" }, func(q *inbox.Lookup) { q.Kind = ports.EventPayout }} {
+		q := second
+		change(&q)
+		noted, err = s.asks(ctx, q, 1, nil)
+		s.rule(err == nil && noted && s.open(ctx, q) == 1 && s.open(ctx, second) == 0, "each provider, environment and kind has its own room", noted, err)
+	}
+	second.Recorded = true
+	noted, err = s.asks(ctx, second, 0, nil)
+	s.rule(err == nil && noted && s.open(ctx, second) == 1, "there is always room for a record", noted, err)
+	// A record that turns up later frees the room of its question.
+	first.Recorded = true
+	noted, err = s.asks(ctx, first, 0, nil)
+	s.rule(err == nil && noted && s.open(ctx, first) == 4, "every reason counts, also when there is no more room", noted, s.open(ctx, first), err)
+	first.Recorded = false
+	_, again := s.asks(ctx, first, 0, nil)
+	noted, err = s.asks(ctx, third, 1, nil)
+	s.rule(errors.Join(again, err) == nil && noted && s.open(ctx, third) == 1, "a recorded question takes no room", noted, again, err)
+
+	many, failures := about("q4", true), make([]error, 8)
+	var wait sync.WaitGroup
+	for i := range failures {
+		wait.Go(func() { _, failures[i] = s.asks(ctx, many, 0, nil) })
+	}
+	wait.Wait()
+	s.rule(errors.Join(failures...) == nil && s.open(ctx, many) == len(failures), "simultaneous reasons all count", s.open(ctx, many), errors.Join(failures...))
+}
+
+// guards opens two transactions with the same name and lets the first one write
+// only after the second one had time to read.
+func (s suite[T]) guards(ctx context.Context) {
+	s.Helper()
+	e := sample("guarded")
+	held, looked := make(chan struct{}), make(chan struct{})
+	opened, seen := sync.OnceFunc(func() { close(held) }), sync.OnceFunc(func() { close(looked) })
+	var failures [2]error
+	var wait sync.WaitGroup
+	wait.Go(func() {
+		defer opened()
+		failures[0] = s.Within(ctx, func(ctx context.Context, tx T) error {
+			err := tx.Guard(ctx, "guarded")
+			opened()
+			select {
+			case <-looked:
+			case <-time.After(s.Grace):
+			}
+			_, wrong := s.merger.Apply(ctx, tx, inbox.Source{Channel: inbox.Query}, e.Evidence)
+			return errors.Join(err, wrong)
+		})
+	})
+	<-held
+	var second inbox.Fact
+	wait.Go(func() {
+		defer seen()
+		failures[1] = s.Within(ctx, func(ctx context.Context, tx T) error {
+			err := tx.Guard(ctx, "guarded")
+			var wrong error
+			second, wrong = tx.Fact(ctx, e.Fact.Subject)
+			seen()
+			return errors.Join(err, wrong)
+		})
+	})
+	wait.Wait()
+	s.rule(errors.Join(failures[:]...) == nil && second.Stage == inbox.Final, "one name lets one transaction in at a time", second.Stage, failures)
 }
