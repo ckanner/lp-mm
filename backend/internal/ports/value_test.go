@@ -265,3 +265,31 @@ func TestTransferIdentity(t *testing.T) {
 		}
 	}
 }
+
+// Two spellings of the rail of one wire wait for each other. Everything else that
+// differs is another movement.
+func TestTransferLock(t *testing.T) {
+	wire := TransferID{"SANDBOX", "bank", "USD", "USD_ABA", "W1", 0}
+	swift, chain := wire, TransferID{"SANDBOX", "vault", "USDT", "TRC20", "W1", 0}
+	swift.Network = "USD_SWIFT"
+	if wire.Key() == swift.Key() || wire.Lock() != swift.Lock() {
+		t.Error("the rail divides the lock or not the identity")
+	}
+	seen := map[string]bool{wire.Lock(): true}
+	for _, change := range []func(*TransferID){
+		func(*TransferID) {}, func(x *TransferID) { x.Network = "ERC20" }, func(x *TransferID) { x.Asset = "TRX" }, func(x *TransferID) { x.ExternalTxID = "W2" },
+		func(x *TransferID) { x.LineIndex = 1 }, func(x *TransferID) { x.Env = "PRODUCTION" }, func(x *TransferID) { x.ProviderAccount = "other" },
+	} {
+		x := chain
+		change(&x)
+		if seen[x.Lock()] {
+			t.Error("shared", x)
+		}
+		seen[x.Lock()] = true
+	}
+	upper := chain
+	upper.ExternalTxID = "w1"
+	if upper.Lock() != chain.Lock() {
+		t.Error("two spellings of one number")
+	}
+}

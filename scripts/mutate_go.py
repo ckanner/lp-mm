@@ -1266,7 +1266,7 @@ def wallet_channels():
         ("internal/app/inbox", "fact.go", "if grown < 0 {", "if false {", "TestMerge"),
         ("internal/app/inbox", "service.go", "e.Digest != sha256.Sum256(e.Raw)", "len(e.Digest) != sha256.Size", "TestInvalidEvents"),
         ("internal/app/inbox", "event.go", 'fmt.Sprintf("%s:%d", d.ApplicationID, d.Version)', "d.ApplicationID", "TestDecisionsPerVersion"),
-        ("internal/domain/address", "wallet.go", "bytes.Equal(raw[21:], second[:4])", "len(second) > 0", "TestWalletTron"),
+        ("internal/domain/address", "wallet.go", "bytes.Equal(raw[21:], sum[:4])", "len(sum) > 0", "TestWalletTron"),
         ("internal/domain/address", "wallet.go", "sha256.Sum256(first[:])", "first", "TestWalletTron"),
         ("internal/domain/address", "wallet.go", "|| raw[0] != 0x41", "", "TestWalletTron"),
         ("internal/domain/address", "wallet.go", "|| zero(raw[1:21])", "", "TestWalletTron"),
@@ -2727,6 +2727,26 @@ def testnet_book():
         ('internal/netguard', 'netguard.go', 'strings.Contains(goroutine, "/lp-mm/backend/")', 'strings.Contains(goroutine, "goroutine")', 'TestReport'),
         ('internal/netguard', 'netguard.go', 'strings.HasSuffix(found[1], ".TestMain")', 'strings.HasSuffix(found[1], ".TestOther")', 'TestReport'),
         ('internal/netguard', 'netguard.go', 'slices.Compact(tests)', 'tests', 'TestReport'),
+    ]:
+        detect(package, file, old, new, test)
+
+    # OC08: one movement of money from outside, however it is reported.
+    for package, file, old, new, test in [
+        ("internal/domain/address", "wallet.go", "\t\treturn strings.ToLower(address)", "\t\treturn address", "TestWalletSpelling"),
+        ("internal/domain/address", "wallet.go", "len(raw) == 21 && raw[0] == 0x41", "len(raw) == 21", "TestWalletSpelling"),
+        ("internal/domain/address", "wallet.go", "return encode58(append(raw, sum[:4]...))", "return address + string(sum[:0])", "TestWalletSpelling"),
+        ("internal/ports", "statement.go", "\t\tid.Network = \"\"", "\t\tid.Network += \"\"", "TestTransferLock"),
+        ("internal/ports", "statement.go", "\tif id.Asset == \"USD\" {", "\tif id.Asset != \"\" {", "TestTransferLock"),
+        ("internal/ports/simkit", "treasury.go", "next.ID != line.ID || next.Status", "next.Status", "TestOneMovement"),
+        ("internal/ports/simkit", "treasury.go", "if key.Key() == id.Key() {", "if key == id {", "TestOneMovement"),
+        ("internal/adapters/simcobo", "simulator.go", "c.Address = strings.TrimPrefix(c.Address, alias)", "s.networks[c.Address] = s.networks[strings.TrimPrefix(c.Address, alias)]", "TestContract"),
+        ("internal/ports/porttest", "contract.go", "line.Kind != ports.Deposit || line.Destination == c.account", "true", "TestCustodyDefects"),
+        ("internal/ports/porttest", "contract.go", "s.rule(err == nil && got == line, \"a movement is found", "s.rule(err == nil, \"a movement is found", "TestRailDefects"),
+        ("internal/ports/porttest", "contract.go", "got.Risk, got.Confirmations = line.Risk, line.Confirmations", "got.Risk = line.Risk", "TestCustodyDefects"),
+        ("internal/ports/porttest", "contract.go", "errors.Is(err, ports.ErrUnknown) && got == (ports.Transfer{}), name", "got == (ports.Transfer{}), name", "TestRailDefects"),
+        ("internal/app/inbox", "event.go", "from := address.Spelling(t.ID.Network, t.Counterparty.Reveal())", "from := t.Counterparty.Reveal()", "TestMissingIsNotDifferent"),
+        ("internal/app/inbox", "event.go", "to, token := address.Spelling(t.ID.Network, t.Destination), address", "to, token := t.Destination, address", "TestMissingIsNotDifferent"),
+        ("internal/app/inbox", "event.go", "address.Spelling(t.ID.Network, t.Contract)", "t.Contract", "TestMissingIsNotDifferent"),
     ]:
         detect(package, file, old, new, test)
 

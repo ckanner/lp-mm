@@ -40,6 +40,16 @@ type TransferID struct {
 	LineIndex                                          uint32
 }
 
+// Lock is the name that everybody takes first who works on this movement for one
+// entity. Two spellings of the rail of one wire share it, although they are two
+// identities: whoever comes second finds the first one.
+func (id TransferID) Lock() string {
+	if id.Asset == "USD" {
+		id.Network = ""
+	}
+	return "transfer/" + id.Key()
+}
+
 // Valid is where an adapter refuses a number that the chain cannot have issued.
 func (id TransferID) Valid() bool {
 	form := transactions[id.Network]
@@ -89,13 +99,19 @@ type Transfer struct {
 	PayoutID string
 	// Counterparty is the name on a wire or the sending address on a chain.
 	Counterparty Secret
-	// Destination is the virtual account reference or the deposit address.
+	// Destination is the virtual account reference or the deposit address, as it
+	// was handed out. A chain may name another account that belongs to it, such as
+	// the token account on SOL. Only the adapter can translate that.
 	Destination string
 	// Contract identifies the token on a chain. The caller compares it with
-	// its own whitelist: the asset label alone can be forged.
+	// its own whitelist: the asset label alone can be forged. The coin of the
+	// chain itself has none.
 	Contract string
 	Risk     Risk
-	At       time.Time
+	// Confirmations is what the chain has added on top. It may fall again before
+	// the transfer is final. A wire has none.
+	Confirmations uint32
+	At            time.Time
 }
 
 func (t Transfer) Valid() bool {

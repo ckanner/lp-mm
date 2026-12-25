@@ -33,6 +33,7 @@ const (
 	Address = "address"
 	Payout  = "payout"
 	Query   = "query"
+	Trace   = "transfer"
 	Send    = "send"
 )
 
@@ -58,7 +59,7 @@ type Script struct {
 	Part      func(payoutID string, value amount.Decimal) error // Pay this much, at a cost above zero.
 	Refuse    func(payoutID string) error                       // End the open part with proof that it stays unpaid.
 	Return    func(payoutID string) error                       // Send a completed payout back.
-	Deposit   func(to string) error                             // Credit the opened account or deposit address.
+	Deposit   func(to string) error                             // Credit the opened account or deposit address, under another name for it if the chain has one.
 }
 
 type suite struct {
@@ -150,6 +151,7 @@ type channel struct {
 	altered map[string]func(context.Context) (ports.PayoutObservation, error)
 	query   func(ctx context.Context, id string) (ports.PayoutObservation, error)
 	list    func(context.Context, ports.Cursor) (ports.StatementPage, error)
+	trace   func(context.Context, ports.TransferID) (ports.Transfer, error)
 	// newest reads the newest webhook.
 	newest func() (ports.EventKind, ports.PayoutObservation, ports.Transfer, error)
 }
@@ -298,9 +300,26 @@ func (s suite) payouts(ctx context.Context, c channel) {
 	s.rule(kinds[ports.Deposit] == 1, "the statement shows the deposit", kinds)
 	for _, line := range announced {
 		s.rule(slices.ContainsFunc(lines, func(listed ports.Transfer) bool {
-			listed.Risk = line.Risk // Screening has an event of its own.
+			listed.Risk, listed.Confirmations = line.Risk, line.Confirmations // Both go on without the announcement.
 			return listed == line
 		}), "a movement is announced as it is listed", line)
+	}
+	for _, line := range lines {
+		s.rule(line.Kind != ports.Deposit || line.Destination == c.account, "a deposit names the account as it was handed out", line)
+		got, err := c.trace(ctx, line.ID)
+		got.Risk, got.Confirmations = line.Risk, line.Confirmations
+		s.rule(err == nil && got == line, "a movement is found by its number as it is listed", got, line, err)
+	}
+	lost := func(ctx context.Context, id ports.TransferID, name string) {
+		got, err := c.trace(ctx, id)
+		s.rule(errors.Is(err, ports.ErrUnknown) && got == (ports.Transfer{}), name, got, err)
+	}
+	for _, line := range lines[:min(len(lines), 1)] {
+		lost(canceled(ctx), line.ID, "a canceled search for a movement is unknown")
+		c.fail(Trace, true)
+		lost(ctx, line.ID, "a lost search for a movement is unknown")
+		line.ID.LineIndex += 1 << 20
+		lost(ctx, line.ID, "a movement that is not found is unknown")
 	}
 	for asset, opening := range posted(start) {
 		want, _ := opening.Add(moved[asset])
@@ -477,7 +496,7 @@ func (h Rail) Run(ctx context.Context, r Reporter) {
 			return send(func(in *fiatrail.WirePayoutRequest) { in.PayoutID = id })(ctx)
 		},
 		malformed: send(func(in *fiatrail.WirePayoutRequest) { in.AccountNumber = ports.Secret{} }), altered: altered,
-		query: h.Provider.QueryPayout, list: h.Provider.ListBalancesAndTransfers,
+		query: h.Provider.QueryPayout, list: h.Provider.ListBalancesAndTransfers, trace: h.Provider.QueryTransfer,
 		newest: func() (ports.EventKind, ports.PayoutObservation, ports.Transfer, error) {
 			e, err := h.Provider.VerifyWebhook(h.Event())
 			return e.Kind, e.Payout, e.Transfer, err
@@ -541,7 +560,7 @@ func (h Custody) Run(ctx context.Context, r Reporter) {
 			"amount":  send(func(in *custody.CryptoPayoutRequest) { in.Amount = double(in.Amount) }),
 			"address": send(func(in *custody.CryptoPayoutRequest) { in.Address = h.Other }),
 		},
-		query: h.Provider.QueryPayout, list: h.Provider.ListBalancesAndTransfers,
+		query: h.Provider.QueryPayout, list: h.Provider.ListBalancesAndTransfers, trace: h.Provider.QueryTransfer,
 		newest: func() (ports.EventKind, ports.PayoutObservation, ports.Transfer, error) {
 			e, err := h.Provider.VerifyWebhook(h.Event())
 			return e.Kind, e.Payout, e.Transfer, err
