@@ -138,7 +138,7 @@ func (o OpsConsole) handleConsole(route opsRoute) app.HandlerFunc {
 			return
 		}
 		data, err := o.Run(ctx, req, o.Rules, ticket, input)
-		if err != nil {
+		if err = timely(ctx, err); err != nil {
 			opsProblem(c, req, err)
 			return
 		}

@@ -185,9 +185,35 @@ CASES = [
     ('packages/operations/src/queries.ts', 'Math.min(delay.current * 2, maxBackoffMs)', 'delay.current * 2', 'apps/ops/test/unit/riskPolling.test.tsx', '风险轮询在失败和倒退后有界退避'),
     ('packages/operations/src/queries.ts', 'if (autoRefresh && !denied.current) {', 'if (autoRefresh) {', 'apps/ops/test/unit/riskPolling.test.tsx', '风险页隐藏即暂停'),
     ('packages/operations/src/queries.ts', 'if (document.hidden) cancel();', 'if (document.hidden) return;', 'apps/ops/test/unit/riskPolling.test.tsx', '风险页隐藏即暂停'),
-    ('apps/platform/src/live/dealerApi.ts', 'const ack = verify(await access.request("/trader/halt", { body }), commandId);', 'await access.request("/trader/halt", { body });\n    const ack = verify(await access.request("/trader/halt", { body }), commandId);', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
-    ('apps/platform/src/live/DealerHost.tsx', 'feed.halt(crypto.randomUUID(), signal)', 'feed.halt("wrong-command", signal)', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    ('apps/platform/src/live/dealerApi.ts', 'const reply = await access.request("/trader/halt", { body });', 'await access.request("/trader/halt", { body });\n    const reply = await access.request("/trader/halt", { body });', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    ('apps/platform/src/live/DealerHost.tsx', 'feed.halt(id ?? crypto.randomUUID(), signal)', 'feed.halt("wrong-command", signal)', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
     ('apps/platform/src/live/DealerHost.tsx', 'if (!document.hidden) read();', '', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    # 急停结果未知后的重发与重新急停
+    ('packages/session/src/pending.ts', 'if (read() && scope !== "controls")', 'if (read())', 'packages/session/test/unit/pending.test.ts', '控制指令与运营操作'),
+    ('packages/session/src/pending.ts', 'if (read() && scope !== "controls")', 'if (read() && false)', 'packages/session/test/unit/pending.test.ts', '只存原操作号'),
+    ('TraderDesk.tsx', 'onClick={() => stop(control.commandId)}', 'onClick={() => stop()}', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('TraderDesk.tsx', 'onClick={() => stop()}', 'onClick={() => stop(control.commandId)}', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('TraderDesk.tsx', 'phase === "UNKNOWN" && control.commandId && !busy', 'control.commandId && !busy', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('apps/platform/src/live/DealerHost.tsx', 'id ?? crypto.randomUUID()', 'crypto.randomUUID()', 'apps/platform/test/unit/dealerHost.test.tsx', '停发答复丢失后以原编号重发'),
+    ('apps/platform/src/live/DealerHost.tsx', 'refresh("halt", id)', 'refresh("inspect", id)', 'apps/platform/test/unit/dealerHost.test.tsx', '停发答复丢失后以原编号重发'),
+    # 急停未受理（429）
+    ('apps/platform/src/live/dealerApi.ts', 'if (reply.status === 429) {', 'if (false) {', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/dealerApi.ts', 'if (earlier) record.reserve(earlier, "halt");\n      else record.release(commandId);', 'record.release(commandId);', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (urgent) decline(issue instanceof Declined);', '', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (urgent) decline(issue instanceof Declined);', 'if (urgent) decline(true);', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (fresh.commandId || urgent) decline(false);', 'decline(false);', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (fresh.commandId || urgent) decline(false);', '', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('TraderDesk.tsx', '{declined && !busy && (', '{false && !busy && (', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/transactions.ts', 'reply.status === 429 && issue.code === "RATE_LIMITED"', 'false', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('TraderDesk.tsx', '{phase === "UNKNOWN" && control.commandId\n                ? "本次未受理', '{false\n                ? "本次未受理', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/transactions.ts', 'const said = declined ? "本次未受理" : ', 'const said = ', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/Emergency.tsx', '${original ? "以原编号重发" : "查原停发指令"}', '以原编号重发', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/Emergency.tsx', 'if (reason && result.pointer.operationId === id)', 'if (reason && id)', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/Emergency.tsx', 'role={outcome.kind === "saved" ? "status" : "alert"}', 'role="status"', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/transactions.ts', 'if (earlier) {', 'if (false) {', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
+    ('apps/ops/src/live/transactions.ts', 'record.reserve(earlier.operationId, earlier.page);', '', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
+    ('apps/ops/src/live/Emergency.tsx', 'unknown && permitted && original && (', 'unknown && permitted && (', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
+    ('apps/ops/src/live/Emergency.tsx', 'request(original.reason, original.id)', 'request(original.reason, crypto.randomUUID())', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
     # BG09 本金、抵付、历史来源与多笔保证金
     ('packages/contracts/src/operations.ts', '(row.withdrawal === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
     ('packages/contracts/src/operations.ts', '(row.offset === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
@@ -210,7 +236,7 @@ CASES = [
     ('apps/ops/src/live/transactions.ts', 'issue.code === "REPORT_TOO_LARGE"', 'false', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
     ('apps/ops/src/live/transactions.ts', 'issue.operationId === pointer.operationId', 'true', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
     ('apps/ops/src/live/transactions.ts', 'command.row.detail &&', 'true &&', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
-    ('apps/ops/src/live/transactions.ts', 'reply.status === 422 &&\n          issue.code === "REPORT_TOO_LARGE"', 'issue.code === "REPORT_TOO_LARGE"', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
+    ('apps/ops/src/live/transactions.ts', 'reply.status === 422 &&\n              issue.code === "REPORT_TOO_LARGE"', 'issue.code === "REPORT_TOO_LARGE"', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
     ("apps/ops/src/live/ruleTargets.ts", "!venue || row.venue === venue", "true", "apps/ops/test/unit/ruleTargets.test.tsx", "结构化体检定位"),
     ("apps/ops/src/live/ruleTargets.ts", "!venue || row.venue === venue", "row.venue === venue", "apps/ops/test/unit/ruleTargets.test.tsx", "结构化体检定位"),
     ("packages/contracts/src/approvedValues.ts", "row.always === (row.sessions.length === 0)", "(!row.always || !row.sessions.length)", "apps/ops/test/unit/approvedValues.test.tsx", "营业和暂停"),
@@ -1322,8 +1348,20 @@ CASES = [
     ('packages/wallet/src/gateway.ts', 'if (problemStatus(code) !== response.status)', 'if (false)', 'packages/wallet/test/unit/gateway.test.ts', '不合契约时不当作登录结果'),
     ('packages/wallet/src/gateway.ts', '...(session ? { "X-CSRF-Token": session.csrf } : {}),', '', 'packages/wallet/test/unit/gateway.test.ts', '只走同源钱包接口'),
     ('packages/wallet/src/WalletApp.tsx', 'onClick={store.check}', 'onClick={unknown ? store.signOut : store.check}', 'packages/wallet/test/unit/walletApp.test.tsx', '退出未确认时只提供核对'),
-    ('packages/wallet/src/WalletApp.tsx', 'hidden={state.kind === "checking"}', 'hidden={false}', 'packages/wallet/test/unit/walletApp.test.tsx', '重新核对期间遮住正文'),
+    ('packages/wallet/src/WalletApp.tsx', 'hidden={checking && !guest}', 'hidden={false}', 'packages/wallet/test/unit/walletApp.test.tsx', '重新核对期间遮住正文'),
     ('packages/wallet/src/text.tsx', 'saved ?? chosen ?? known(account) ?? browser', 'known(account) ?? saved ?? chosen ?? browser', 'packages/wallet/test/unit/walletApp.test.tsx', '中英切换立即生效'),
+    ('packages/wallet/src/WalletApp.tsx', 'hidden={checking && !guest}', 'hidden={checking}', 'packages/wallet/test/unit/walletApp.test.tsx', '未登录时重新核对，正在填写的内容'),
+    ('packages/wallet/src/WalletApp.tsx', 'guest ? "wallet-checking" : undefined', 'undefined', 'packages/wallet/test/unit/walletApp.test.tsx', '未登录时重新核对，正在填写的内容'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (document.activeElement === document.body) heading', 'heading', 'packages/wallet/test/unit/walletApp.test.tsx', '未登录时重新核对，正在填写的内容'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });', '', 'packages/wallet/test/unit/pages.test.tsx', '结果未知只提供核对'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });', '', 'packages/wallet/test/unit/walletApp.test.tsx', '重试后焦点不丢失'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (state.kind !== "ready" && state.kind !== "guest") return;', '', 'packages/wallet/test/unit/walletApp.test.tsx', '核对有结论之前不改写地址'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (state.kind !== "ready" && state.kind !== "guest") return;', 'if (asking) return;', 'packages/wallet/test/unit/walletApp.test.tsx', '核对有结论之前不改写地址'),
+    ('packages/wallet/src/WalletApp.tsx', '[state.kind, page, hash]', '[page, hash]', 'packages/wallet/test/unit/walletApp.test.tsx', '核对有结论之前不改写地址'),
+    ('packages/wallet/src/session.ts', '        ...stay(state),\n      };', '      };', 'packages/wallet/test/unit/walletApp.test.tsx', '未登录时核对失败'),
+    ('packages/wallet/src/session.ts', 'state.kind === "guest" || (state.kind !== "ready" && state.guest === true)', 'state.kind === "guest"', 'packages/wallet/test/unit/session.test.ts', '未登录时重新核对不遮住页面'),
+    ('packages/wallet/src/session.ts', 'state.kind !== "ready" && state.guest === true', 'state.kind === "checking" && state.guest === true', 'packages/wallet/test/unit/session.test.ts', '失败保留服务端代码'),
+    ('packages/wallet/src/session.ts', 'if (pending?.during === "check") cancel();', '', 'packages/wallet/test/unit/session.test.ts', '未登录时重新核对不遮住页面'),
     # OC17: letters, one write at a time, the clock of the server, and secrets in memory.
     ("packages/wallet/src/links.ts", "window.history.replaceState(null, \"\", `${pathname}${search}${path}`);", "", "packages/wallet/test/unit/links.test.ts", "令牌同一步从地址栏抹去"),
     ("packages/wallet/src/links.ts", "token && isToken(token)", "token", "packages/wallet/test/unit/links.test.ts", "不合契约的令牌不采用"),
@@ -1518,7 +1556,7 @@ CASES = [
     ("packages/wallet/src/WalletApp.tsx", "(unsaved && !warned ? warn(true) : desk.signOut())", "desk.signOut()", "packages/wallet/test/unit/onboarding.test.tsx", "刷新、关闭和退出都先提醒"),
     ("packages/wallet/src/WalletApp.tsx", "if (!unsaved) return warn(false);", "if (!unsaved) return;", "packages/wallet/test/unit/onboarding.test.tsx", "已弹出的退出提示随之收起"),
     ("packages/wallet/src/WalletApp.tsx", "    if (!settled) return;\n    application.own(uid);", "    application.own(uid);", "packages/wallet/test/unit/onboarding.test.tsx", "切到后台再回来"),
-    ("packages/wallet/src/WalletApp.tsx", "  }, [page, hash]);", "  }, [page]);", "packages/wallet/test/unit/walletApp.test.tsx", "受限会话各自落点说明原因"),
+    ("packages/wallet/src/WalletApp.tsx", "  }, [state.kind, page, hash]);", "  }, [state.kind, page]);", "packages/wallet/test/unit/walletApp.test.tsx", "受限会话各自落点说明原因"),
     ("packages/wallet/src/desk.ts", "      application.clear();\n", "", "packages/wallet/test/unit/desk.test.ts", "退出先清除输入"),
     ("packages/wallet/src/desk.ts", "page !== left && application.unsaved()", "page !== left", "packages/wallet/test/unit/onboarding.test.tsx", "保存之后不再提醒"),
     ("packages/wallet/src/Papers.tsx", "refused.until !== undefined && !upload?.faults", "refused.until !== undefined", "packages/wallet/test/unit/onboarding.test.tsx", "服务端故障不说成附件较多"),
@@ -1971,7 +2009,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1885
+EXPECTED = 1921
 
 
 def plan(part):

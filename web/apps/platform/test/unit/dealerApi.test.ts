@@ -154,7 +154,8 @@ test("历史停发已确认但有更新的恢复指令，以全局事实为准�
 });
 test("历史原号与最新状态分开核验，初读异常仍可停发，控制读失败绝不显示已停", async () => {
   const client = access("dealer"),
-    feed = control(client);
+    feed = control(client),
+    record = pending(client.profile, "controls");
   const ack = halt("K");
   client.request
     .mockResolvedValueOnce(unavailable)
@@ -163,13 +164,22 @@ test("历史原号与最新状态分开核验，初读异常仍可停发，控�
   await expect(feed.read(signal)).rejects.toThrow();
   await expect(feed.halt("K", signal)).rejects.toThrow();
   expect(feed.unknown().commandId).toBe("K");
-  await expect(feed.halt("different", signal)).rejects.toThrow("先核查原操作");
+  // Pressed anew without an answer, then the original once more.
+  client.request.mockResolvedValueOnce(unavailable);
+  await expect(feed.halt("different", signal)).rejects.toThrow();
+  expect(feed.unknown().commandId).toBe("different");
+  expect(record.read()?.operationId).toBe("different");
+  client.request.mockResolvedValueOnce(unavailable);
+  await expect(feed.halt("K", signal)).rejects.toThrow();
+  expect(record.read()?.operationId).toBe("K");
   client.request.mockResolvedValueOnce(reply(ack)).mockResolvedValueOnce(reply(running));
   await expect(feed.read(signal)).rejects.toThrow("范围或版本");
   expect(feed.unknown().phase).toBe("UNKNOWN");
   client.request.mockResolvedValueOnce(reply(ack)).mockResolvedValueOnce(reply(ack));
   expect(await feed.read(signal)).toEqual(ack);
-  expect(client.request.mock.calls.filter(([, input]) => input?.body)).toHaveLength(1);
+  expect(client.request.mock.calls.flatMap(([, input]) => input?.body ?? [])).toEqual(
+    ["K", "different", "K"].map((commandId) => JSON.stringify({ commandId })),
+  );
 });
 test("指令记录损坏不发新命令；读取已取消时不释放原始指令号", async () => {
   const client = access("dealer"),

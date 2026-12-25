@@ -76,9 +76,13 @@ test("未登录与会话失效分开说明，失败保留服务端代码", async
   await settle();
   expect(store.read()).toEqual({ kind: "guest", ended: false });
   await store.check();
-  expect(store.read()).toEqual({ kind: "failed", during: "check", code: "RATE_LIMITED" });
-  await store.check();
-  expect(store.read()).toEqual({ kind: "failed", during: "check", code: "UNAVAILABLE" });
+  // The page of a guest stays, whatever becomes of the check, and of the next one.
+  const kept = { kind: "failed", during: "check", guest: true };
+  expect(store.read()).toEqual({ ...kept, code: "RATE_LIMITED" });
+  const again = store.check();
+  expect(store.read()).toEqual({ kind: "checking", guest: true });
+  await again;
+  expect(store.read()).toEqual({ ...kept, code: "UNAVAILABLE" });
   await store.check();
   await store.check();
   expect(read.mock.calls[4]?.[1]).toBe(account);
@@ -473,4 +477,35 @@ test("在途的写请求已经结束会话时，不再发送退出", async () =>
   await leaving;
   expect(gateway.signOut).not.toHaveBeenCalled();
   expect(store.read()).toEqual({ kind: "guest", ended: false });
+});
+
+test("未登录时重新核对不遮住页面，期间提交以提交为准，之后再核对", async () => {
+  const replies: ((session: Session | null) => void)[] = [];
+  const signals: AbortSignal[] = [];
+  const read = vi.fn<Gateway["read"]>().mockImplementation((signal) => {
+    signals.push(signal);
+    return new Promise((resolve) => replies.push(resolve));
+  });
+  const { store } = open({ read });
+  replies[0]?.(null);
+  await settle();
+  const peer = new Channel();
+  peer.postMessage();
+  expect(store.read()).toEqual({ kind: "checking", guest: true });
+  // Told twice, it is still a guest.
+  peer.postMessage();
+  expect(store.read()).toEqual({ kind: "checking", guest: true });
+  expect(signals[1]?.aborted).toBe(true);
+  const done = store.write(async () => "same");
+  expect(signals[2]?.aborted).toBe(true);
+  replies[2]?.(account);
+  await done;
+  expect(store.read()).toEqual({ kind: "checking", guest: true });
+  expect(read).toHaveBeenCalledTimes(4);
+  replies[3]?.(account);
+  await settle();
+  expect(store.read()).toEqual({ kind: "ready", session: account });
+  // A customer is covered as before.
+  peer.postMessage();
+  expect(store.read()).toEqual({ kind: "checking", locale: account.locale });
 });
