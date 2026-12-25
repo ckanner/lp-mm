@@ -76,7 +76,7 @@ function Shell({
   const connected = useSyncExternalStore(followNetwork, online);
   const link = useSyncExternalStore(desk.links.subscribe, desk.links.read);
   const { busy, work, notice } = useSyncExternalStore(desk.subscribe, desk.read);
-  const { application } = desk;
+  const { application, recipient } = desk;
   const unsaved = useSyncExternalStore(application.subscribe, application.unsaved);
   const [warned, warn] = useState(false);
   const main = useRef<HTMLElement>(null);
@@ -100,8 +100,11 @@ function Shell({
   const uid = session?.uid;
   useLayoutEffect(() => {
     // A covered page belongs to the same customer until the check says otherwise.
-    if (settled) application.own(uid);
-  }, [application, settled, uid]);
+    if (!settled) return;
+    application.own(uid);
+    recipient.own(uid);
+  }, [application, recipient, settled, uid]);
+  useEffect(() => recipient.listen(), [recipient]);
   useEffect(() => {
     if (!unsaved) return warn(false);
     const ask = (event: BeforeUnloadEvent) => event.preventDefault();

@@ -1,17 +1,29 @@
 import type { MessageKey } from "@lpmm/contracts/wallet";
 import { isCode, isEmail, isSecret } from "./api";
 
-export type Field<N extends string = string> = Readonly<{
+type Basis<N extends string> = Readonly<{
   name: N;
   label: MessageKey;
   hint?: MessageKey;
-  /** A fresh secret is new to the account. A repeat must equal another field. */
-  kind: "email" | "secret" | "fresh" | "repeat" | "code";
   auto: "username" | "email" | "current-password" | "new-password" | "one-time-code" | "off";
-  of?: string;
   /** Left out of the form when false. Its value is then empty. */
   when?: boolean;
+  /** Typed anew for every request, whatever the answer. */
+  once?: boolean;
 }>;
+type Kind = Readonly<
+  // A fresh secret is new to the account. A repeat must equal another field.
+  | { kind: "email" | "secret" | "fresh" | "repeat" | "code"; of?: string }
+  // Not a secret. The contract says what fits.
+  | {
+      kind: "text";
+      clean: (typed: string) => string;
+      fits: (text: string) => boolean;
+      wrong: MessageKey;
+    }
+  | { kind: "choice"; options: readonly (readonly [string, MessageKey])[] }
+>;
+export type Field<N extends string = string> = Basis<N> & Kind;
 
 export const email = {
   name: "email",
@@ -33,6 +45,15 @@ export const code = {
   hint: "form.codeHint",
   kind: "code",
   auto: "one-time-code",
+  once: true,
+} as const satisfies Field;
+/** Moves funds, or says where to. The browser must not save it. */
+export const fundProof = {
+  name: "fund",
+  label: "page.fundPassword",
+  kind: "secret",
+  auto: "off",
+  once: true,
 } as const satisfies Field;
 
 const pair = <F extends string, R extends string>(
@@ -76,6 +97,7 @@ export const otpOf = (code: string) => (code ? { otp: code } : {});
 /** What the server receives. Passwords go out exactly as typed. */
 export function clean(field: Field, typed: string): string {
   if (field.kind === "email") return typed.trim();
+  if (field.kind === "text") return field.clean(typed);
   return field.kind === "code" ? typed.replace(/\s/g, "") : typed;
 }
 
@@ -93,6 +115,10 @@ export function flaw(
       return text.toLowerCase() === known?.toLowerCase() ? "form.sameEmail" : undefined;
     case "code":
       return isCode(text) ? undefined : "form.codeInvalid";
+    case "text":
+      return field.fits(text) ? undefined : field.wrong;
+    case "choice":
+      return undefined;
     case "repeat":
       return text === value(`${field.of}`) ? undefined : "form.repeatDiffers";
     default:

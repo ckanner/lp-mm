@@ -2,4 +2,4 @@
 7e2262c8be9bfb74ea312501bd8a61a870abf8db5e256fa63bffe759791223b7  internal/gen/trading/trading.pb.go
 594b3d7de249790c2324c2a56f58dd8a1eb5f2693810c3527eb58962c80dda54  internal/gen/wallet/wallet.pb.go
 6050f8d205c5a3384eb9badc2543f6087670232fe399fe95e0c96fe88856031a  internal/gen/walletroutes/wallet.go
-b3ef1596c768d87d052365f0e2c4201ec69d4ddb496cedd36aa02fcf91ee4a53  internal/gen/walletspec/spec.go
+abc28efe1e2608edd12313a48fdb66731640b55ab1e4ca3dfe7f1e9a470a5088  internal/gen/walletspec/spec.go

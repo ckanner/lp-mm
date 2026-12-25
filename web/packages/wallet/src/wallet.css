@@ -224,6 +224,43 @@
   margin-right: auto;
   color: var(--text);
 }
+.wallet-saved {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wallet-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.wallet-total strong {
+  font-size: 24px;
+}
+.wallet-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+}
+.wallet-cards section {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.wallet-value {
+  user-select: all;
+}
+.facts dd .wallet-plain {
+  margin-left: 16px;
+}
+.facts dd small {
+  display: block;
+  color: var(--text);
+}
 .wallet-form > .wallet-action,
 .wallet-form > .wallet-field,
 .wallet-steps > .wallet-form,

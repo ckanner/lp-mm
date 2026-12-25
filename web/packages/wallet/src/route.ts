@@ -27,6 +27,7 @@ const paths = {
   changeEmail: letterPages.CHANGE_EMAIL,
   fundPassword: "/fund-password",
   authenticator: "/authenticator",
+  recipients: letterPages.VERIFY_BENEFICIARY,
 } as const;
 export type Page = keyof typeof paths;
 export const pages = Object.keys(paths) as readonly Page[];
@@ -43,6 +44,7 @@ export function pageAt(path: string): Page | undefined {
 
 const settings = ["changePassword", "changeEmail"] as const;
 const secured = [...settings, "fundPassword", "authenticator", "recovery"] as const;
+const funds = ["assets", "deposit", "withdraw", "convert", "transactions"] as const;
 
 function standing(session: Session | undefined): Open {
   if (!session) return ["signIn", "register", "forgotPassword", "resetPassword"];
@@ -50,28 +52,31 @@ function standing(session: Session | undefined): Open {
   if (session.kycStatus === "SUSPENDED") return ["suspended"];
   if (!session.emailVerified) return ["verifyEmail", "account", ...settings];
   if (session.kycStatus !== "ACTIVE") return ["onboarding", "account", ...secured];
-  return ["assets", "deposit", "withdraw", "convert", "transactions", "account", ...secured];
+  return [...funds, "account", ...secured, "recipients"];
 }
 
 /**
  * The pages this visitor may open. The first one is where they land. A letter
  * puts its own page first. Only a full session can use one, except for the
- * password reset, which needs none.
+ * password reset, which needs none. A payout method needs an open account too.
  */
 export function allowed(session: Session | undefined, letter?: Page): Open {
   const open = standing(session);
-  const usable = session?.scope === "FULL" && session.kycStatus !== "SUSPENDED";
+  const usable =
+    letter === "recipients"
+      ? open.includes(letter)
+      : session?.scope === "FULL" && session.kycStatus !== "SUSPENDED";
   return letter && (usable || letter === "resetPassword") ? [letter, ...open] : open;
 }
 
-const hidden: readonly Page[] = ["resetPassword", ...secured];
+const inner: readonly (Page | "missing")[] = [...secured, "recipients"];
 
 /** The pages of the menu, and the entry that a page belongs to. */
 export function menu(session: Session | undefined): readonly Page[] {
-  return standing(session).filter((page) => !hidden.includes(page));
+  return standing(session).filter((page) => page !== "resetPassword" && !inner.includes(page));
 }
 export function entryOf(page: Page | "missing"): Page | "missing" {
-  return secured.some((name) => name === page) ? "account" : page;
+  return inner.includes(page) ? "account" : page;
 }
 
 /** The server decides again on every request. This only picks what to show. */

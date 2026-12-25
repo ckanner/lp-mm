@@ -53,6 +53,7 @@ test("设置页不进菜单，归在个人中心名下；重置密码只从邮�
   expect(menu({ ...account, scope: "RECOVERY" })).toEqual([]);
   expect(menu(account)).toHaveLength(6);
   expect(entryOf("fundPassword")).toBe("account");
+  expect(entryOf("recipients")).toBe("account");
   expect(entryOf("assets")).toBe("assets");
   expect(entryOf("missing")).toBe("missing");
   const unverified = allowed({ ...account, emailVerified: false });
@@ -74,6 +75,10 @@ test("邮件链接的页面成为落点，但不放宽暂停与恢复会话，�
     expect(resolve("", session, "resetPassword")).toBe("resetPassword");
   }
   expect(resolve("", undefined, "resetPassword")).toBe("resetPassword");
+  expect(resolve("", account, "recipients")).toBe("recipients");
+  // An account that is not open yet has nowhere to use it.
+  const early = { ...account, kycStatus: "PENDING_INTERNAL" };
+  expect(resolve(hrefOf("recipients"), early, "recipients")).toBe("onboarding");
 });
 
 test("完成的表单不留在历史里，页面随即得知", () => {

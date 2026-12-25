@@ -240,6 +240,7 @@ test("迟到的成功不把客户从别的页面拉走，在当前页面说明",
       finish("notice.fundPassword", "account");
       return "same";
     });
+  desk.enter("fundPassword", "one, again");
   await succeed(false);
   expect(window.location.hash).toBe("#/account");
   window.history.replaceState(null, "", "/app#/change-email");
@@ -248,6 +249,23 @@ test("迟到的成功不把客户从别的页面拉走，在当前页面说明",
   // The renewed session makes the same page a new view.
   desk.enter("changeEmail", "two, renewed");
   expect(desk.read().notice).toMatchObject({ text: "notice.fundPassword", on: "changeEmail" });
+});
+
+test("成功后仍在同一页的，说明就留在这一页，地址不变", async () => {
+  const { desk } = open();
+  window.history.replaceState(null, "", "/app#/recipients");
+  desk.enter("recipients", "two");
+  const seen = vi.fn();
+  window.addEventListener("hashchange", seen);
+  await desk.submit(async (_, finish) => {
+    finish("notice.recipientAdded", "recipients");
+    return "same";
+  });
+  window.removeEventListener("hashchange", seen);
+  expect(desk.read().notice).toMatchObject({ on: "recipients" });
+  expect(seen).not.toHaveBeenCalled();
+  desk.enter("account", "three");
+  expect(desk.read().notice).toBeUndefined();
 });
 
 test("换了邮箱后，上一个邮箱的拒绝与动态码要求作废，网络限流与未知结果保留", async () => {
@@ -310,4 +328,11 @@ test("退出先清除输入", () => {
   expect(desk.application.read().type).toBeUndefined();
   expect(desk.application.value("ssn")).toBe("");
   expect(store.signOut).toHaveBeenCalledOnce();
+});
+
+test("退出登录当场清除正在添加的收款方式，不等服务端答复", () => {
+  const { desk } = open();
+  desk.recipient.open();
+  desk.signOut();
+  expect(desk.recipient.read().open).toBe(false);
 });
