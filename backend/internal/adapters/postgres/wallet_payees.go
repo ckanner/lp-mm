@@ -423,3 +423,32 @@ func (s *WalletAuth) DeletePayee(ctx context.Context, from walletauth.Origin, wh
 		return walletauth.ErrMissing, nil
 	})
 }
+
+func (s *WalletAuth) rekeyPayee(ctx context.Context, f *Facts, after string) (string, []int64, error) {
+	row, err := f.q.NextWalletPayeeKey(ctx, db.NextWalletPayeeKeyParams{EntityID: s.entity, After: after, KeyVersion: s.vault.current})
+	if err != nil {
+		return after, nil, err
+	}
+	raw, sealed, ok := s.vault.again(row.TargetKeyVersion, payeePlace(s.entity, row.WalletAccountID, row.BeneficiaryID, row.Rail, row.DisplayTarget), row.TargetCipher)
+	c, broken := payees.ReadContent(raw)
+	// Only digests that belong to this very text are made again.
+	if !ok || broken != nil || !s.matches(row.TargetHmacKeyVersion, row.TargetHmac, func(key []byte) []byte { return payeeWhere(key, s.entity, row.WalletAccountID, c) }) {
+		return row.BeneficiaryID, nil, nil
+	}
+	var intent []byte
+	key := s.vault.keys[s.vault.current].digest
+	if row.IntentHmac != nil {
+		if !s.matches(row.IntentHmacKeyVersion, row.IntentHmac, func(key []byte) []byte { return payeeIntent(key, s.entity, row.WalletAccountID, c) }) {
+			return row.BeneficiaryID, nil, nil
+		}
+		intent = payeeIntent(key, s.entity, row.WalletAccountID, c)
+	}
+	return row.BeneficiaryID, []int64{1}, f.q.RekeyWalletPayee(ctx, db.RekeyWalletPayeeParams{EntityID: s.entity, BeneficiaryID: row.BeneficiaryID, KeyVersion: s.vault.current,
+		TargetCipher: sealed, TargetHmac: payeeWhere(key, s.entity, row.WalletAccountID, c), IntentHmac: intent})
+}
+
+// matches tells whether a digest is what this key makes of it.
+func (s *WalletAuth) matches(version int32, digest []byte, of func(key []byte) []byte) bool {
+	key, err := s.vault.key(version)
+	return err == nil && hmac.Equal(of(key.digest), digest)
+}
