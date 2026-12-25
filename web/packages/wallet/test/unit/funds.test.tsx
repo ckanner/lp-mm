@@ -635,6 +635,16 @@ test("编号已有记录却查不到：保留内容，给出客服邮箱，可�
   expect(await see("notice.recipientEarlier")).toBeVisible();
   expect(screen.queryByRole("button", { name: zh("recipients.lookup") })).toBeNull();
   expect(asked("addBeneficiary")).toHaveLength(1);
+  // The list to check stands next to what was typed, and cannot be changed from here.
+  const list = within(screen.getByRole("region", { name: zh("recipients.saved") }));
+  expect(await list.findByText(/\*{4}tDeC/)).toBeVisible();
+  expect(list.queryByRole("button")).toBeNull();
+  expect(await step("recipients.confirm")).toBeVisible();
+  expect(screen.getByText(address)).toBeVisible();
+  await prove();
+  // The letter was good for the request before.
+  await alarm("problem.TOKEN_INVALID");
+  expect(screen.queryByRole("region", { name: zh("recipients.saved") })).toBeNull();
 });
 
 test("收款方式：没有查到列表时照实说明，不说成还没有保存", async () => {

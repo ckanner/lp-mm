@@ -1579,7 +1579,12 @@ CASES = [
     ("packages/wallet/src/recipient.ts", "      if (turn === life) clear();\n      if (saved", "      clear();\n      if (saved", "packages/wallet/test/unit/recipient.test.ts", "提交途中换了客户"),
     ("packages/wallet/src/recipient.ts", "          throw new Error(\"lookup\");\n        }", "          throw error;\n        }", "packages/wallet/test/unit/recipient.test.ts", "冲突而又查不到原来那条"),
     ("packages/wallet/src/recipient.ts", "throw refusalOf(error)?.code === \"NOT_FOUND\" ? new Error(\"lookup\") : error;", "throw error;", "packages/wallet/test/unit/recipient.test.ts", "冲突而又查不到原来那条"),
-    ("packages/wallet/src/recipient.ts", "      if (turn === life) publish({ stuck: false });", "      publish({ stuck: false });", "packages/wallet/test/unit/recipient.test.ts", "再查的答复晚到时"),
+    ("packages/wallet/src/recipient.ts", "      if (turn === life) publish({ stuck: false, compare: true });", "      publish({ stuck: false, compare: true });", "packages/wallet/test/unit/recipient.test.ts", "再查的答复晚到时"),
+    ("packages/wallet/src/recipient.ts", "      if (turn === life) publish({ stuck: false, compare: true });", "      if (turn === life) publish({ stuck: false });", "packages/wallet/test/unit/funds.test.tsx", "编号已有记录却查不到"),
+    ("packages/wallet/src/recipient.ts", "if (!code) unclear.push(wanted);", "unclear.push(wanted);", "packages/wallet/test/unit/recipient.test.ts", "明确被拒的不算提交过"),
+    ("packages/wallet/src/recipient.ts", "if (!code) unclear.push(wanted);", "if (code) unclear.length = 0;\n        else unclear.push(wanted);", "packages/wallet/test/unit/recipient.test.ts", "明确被拒的不算提交过"),
+    ("packages/wallet/src/recipient.ts", "            compare: saved !== undefined,\n", "", "packages/wallet/test/unit/recipient.test.ts", "明确被拒的不算提交过"),
+    ("packages/wallet/src/recipient.ts", "      publish({ compare: false });\n", "", "packages/wallet/test/unit/recipient.test.ts", "明确被拒的不算提交过"),
     ("packages/wallet/src/recipient.ts", "state.wanted && data.uid === customer && isToken(data.token)", "state.wanted && isToken(data.token)", "packages/wallet/test/unit/recipient.test.ts", "另一位客户、没有在等待的页面"),
     ("packages/wallet/src/recipient.ts", "state.wanted && data.uid === customer && isToken(data.token)", "state.wanted && data.uid === customer", "packages/wallet/test/unit/recipient.test.ts", "另一位客户、没有在等待的页面"),
     ("packages/wallet/src/recipient.ts", "state.wanted && data.uid === customer && isToken(data.token)", "data.uid === customer && isToken(data.token)", "packages/wallet/test/unit/recipient.test.ts", "另一位客户、没有在等待的页面"),
@@ -1616,7 +1621,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1530
+EXPECTED = 1535
 
 
 def plan(part):

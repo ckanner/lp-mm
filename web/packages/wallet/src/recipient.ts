@@ -19,6 +19,8 @@ export type Adding = Readonly<{
   asking: boolean;
   /** The server has a record under the number, but does not find it. */
   stuck: boolean;
+  /** A request before has a result. The list tells which one it was. */
+  compare: boolean;
   wanted?: Wanted | undefined;
   token?: string | undefined;
 }>;
@@ -140,6 +142,7 @@ const start: Adding = {
   open: false,
   asking: false,
   stuck: false,
+  compare: false,
   wanted: undefined,
   token: undefined,
 };
@@ -156,8 +159,8 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
   // Kept until something is found under it. No refusal proves that an earlier request
   // was not accepted, so none of them allows a new number.
   let number: string | undefined;
-  // What has been sent under it so far.
-  let tried: readonly Wanted[] = [];
+  // What was sent under it without a clear answer. A refused request saved nothing.
+  let tried: Wanted[] = [];
   let offer: Readonly<{ id: string; timer: ReturnType<typeof setTimeout> }> | undefined;
   let peers: BroadcastChannel | undefined;
   const listeners = new Set<() => void>();
@@ -250,14 +253,16 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
       const request = { ...wanted.request, clientBeneficiaryId, fundPassword, otp };
       const token = `${state.token}`;
       const sent = JSON.stringify(wanted.request);
-      const others = tried.filter((one) => JSON.stringify(one.request) !== sent);
-      tried = [...tried, wanted];
+      const unclear = tried;
+      const others = unclear.filter((one) => JSON.stringify(one.request) !== sent);
+      publish({ compare: false });
       let saved: Output<"addBeneficiary"> | undefined;
       let code: string | undefined;
       try {
         saved = await gateway.call("addBeneficiary", { ...request, mailToken: token }, session);
       } catch (error) {
         code = refusalOf(error)?.code;
+        if (!code) unclear.push(wanted);
         if (!code || code === "CONFLICT")
           saved = await gateway
             .call("lookupBeneficiary", { clientBeneficiaryId }, session)
@@ -275,6 +280,7 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
           publish({
             wanted,
             stuck: false,
+            compare: saved !== undefined,
             ...(code === "TOKEN_INVALID" ? { token: undefined } : {}),
           });
         if (!saved) {
@@ -300,7 +306,7 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
         throw refusalOf(error)?.code === "NOT_FOUND" ? new Error("lookup") : error;
       }
       free(clientBeneficiaryId);
-      if (turn === life) publish({ stuck: false });
+      if (turn === life) publish({ stuck: false, compare: true });
       return "earlier";
     },
   };

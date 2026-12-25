@@ -150,6 +150,7 @@ test("新标签页把令牌经内存交回等待中的原页面，自己不再�
     open: false,
     asking: false,
     stuck: false,
+    compare: false,
     wanted: undefined,
     token: undefined,
   });
@@ -374,6 +375,34 @@ test.each([
     const numbers = inputs().map((input) => input.clientBeneficiaryId);
     expect(numbers[1]).toBe(numbers[0]);
     expect(numbers[2]).not.toBe(numbers[0]);
+  }
+});
+
+test("明确被拒的不算提交过；同一内容此前结果未知的仍要算", async () => {
+  const typo = bankOf({ "USD_ABA.accountNumber": "210045678" });
+  const next = bankOf();
+  for (const [unknown, outcome] of [
+    [false, "found"],
+    [true, "earlier"],
+  ] as const) {
+    const { recipient, funds, confirmed, lose } = start();
+    await confirmed(typo);
+    if (unknown) {
+      lose(false);
+      await expect(recipient.add(typo, secrets, account)).rejects.toBe(lost);
+    }
+    const refused = recipient.add(typo, { ...secrets, otp: "000000" }, account);
+    await expect(refused).rejects.toMatchObject({ code: "OTP_INVALID" });
+    recipient.edit();
+    await confirmed(next);
+    lose(true);
+    expect(await recipient.add(next, secrets, account)).toBe(outcome);
+    expect(recipient.read().compare).toBe(unknown);
+    expect(funds.saved).toHaveLength(1);
+    // The list is read afresh after every answer.
+    const again = recipient.add(next, secrets, account);
+    expect(recipient.read().compare).toBe(false);
+    await again.catch(() => undefined);
   }
 });
 

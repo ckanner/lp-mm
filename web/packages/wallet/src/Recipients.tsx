@@ -47,8 +47,8 @@ function Row({
 }: {
   visit: Visit;
   item: Saved;
-  /** The list may have changed. */
-  reread: () => void;
+  /** The list may have changed. Without it, the list is only there to be read. */
+  reread?: (() => void) | undefined;
 }) {
   const { locale, t } = useText();
   const { desk, busy, session } = visit;
@@ -71,52 +71,62 @@ function Row({
         </small>
         {sure && <p role="status">{t("recipients.deleteHint")}</p>}
       </div>
-      <div className="kyc-actions">
-        <Press
-          type="button"
-          className="wallet-plain"
-          blocked={busy}
-          aria-label={`${t(sure ? "recipients.delete" : "action.delete")} ${label}`}
-          onClick={() => {
-            if (busy) return;
-            if (!sure) return ask(true);
-            desk.submit(async (_, finish) => {
-              try {
-                await desk.call("deleteBeneficiary", { beneficiaryId }, session);
-              } catch (error) {
-                const refusal = refusalOf(error);
-                if (!refusal) reread();
-                // Gone already, which is what was asked for.
-                if (refusal?.code !== "NOT_FOUND") throw error;
-              }
-              finish("notice.recipientDeleted", "recipients");
-              reread();
-              return "same";
-            });
-          }}
-        >
-          {t(sure ? "recipients.delete" : "action.delete")}
-        </Press>
-        {sure && (
-          <button
+      {reread && (
+        <div className="kyc-actions">
+          <Press
             type="button"
             className="wallet-plain"
-            onClick={(event) => {
-              // This button goes away.
-              event.currentTarget.parentElement?.querySelector("button")?.focus();
-              ask(false);
+            blocked={busy}
+            aria-label={`${t(sure ? "recipients.delete" : "action.delete")} ${label}`}
+            onClick={() => {
+              if (busy) return;
+              if (!sure) return ask(true);
+              desk.submit(async (_, finish) => {
+                try {
+                  await desk.call("deleteBeneficiary", { beneficiaryId }, session);
+                } catch (error) {
+                  const refusal = refusalOf(error);
+                  if (!refusal) reread();
+                  // Gone already, which is what was asked for.
+                  if (refusal?.code !== "NOT_FOUND") throw error;
+                }
+                finish("notice.recipientDeleted", "recipients");
+                reread();
+                return "same";
+              });
             }}
           >
-            {t("action.cancel")}
-          </button>
-        )}
-      </div>
+            {t(sure ? "recipients.delete" : "action.delete")}
+          </Press>
+          {sure && (
+            <button
+              type="button"
+              className="wallet-plain"
+              onClick={(event) => {
+                // This button goes away.
+                event.currentTarget.parentElement?.querySelector("button")?.focus();
+                ask(false);
+              }}
+            >
+              {t("action.cancel")}
+            </button>
+          )}
+        </div>
+      )}
     </li>
   );
 }
 
 /** One page of the list, and below it the next one. */
-function Rows({ visit, cursor, reread }: { visit: Visit; cursor?: string; reread: () => void }) {
+function Rows({
+  visit,
+  cursor,
+  reread,
+}: {
+  visit: Visit;
+  cursor?: string;
+  reread?: (() => void) | undefined;
+}) {
   return (
     <Load visit={visit} name="readBeneficiaries" cursor={cursor}>
       {(page) =>
@@ -147,7 +157,7 @@ function Listed({
   items: readonly Saved[];
   next: string;
   further: boolean;
-  reread: () => void;
+  reread?: (() => void) | undefined;
 }) {
   const { t } = useText();
   const [more, show] = useState(false);
@@ -336,6 +346,12 @@ export function Recipients({ visit, session }: Own) {
   const { wanted } = adding;
   return (
     <>
+      {adding.compare && (
+        <section aria-labelledby="recipients-saved">
+          <h2 id="recipients-saved">{t("recipients.saved")}</h2>
+          <Rows visit={visit} />
+        </section>
+      )}
       <h2 ref={heading} tabIndex={-1}>
         {t(titles[step])}
       </h2>
