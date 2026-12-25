@@ -546,10 +546,29 @@ func TestWalletConsolePairs(t *testing.T) {
 	d.two.decides(t, yes, "OPERATION_MISMATCH")
 	expect(t, d.b, "(SELECT status='ACTIVE' FROM wallet_accounts) AND (SELECT count(*)=2 FROM kyc_paired_reviews) AND (SELECT count(*)=1 FROM kyc_review_events WHERE to_status='ACTIVE' AND from_status='SUSPENDED' AND paired_review IS NOT NULL)")
 
+	// Both of them can be read now, one look at a time. While somebody waits for the
+	// second person, nobody reads what the first one has written.
+	notes := func(who *staff) (texts, places []string) {
+		t.Helper()
+		look := who.reads(t, ops.FieldView{OperationID: opNumbered(), ApplicationID: d.app, Version: "1", Section: "NOTES", Reference: "CASE-7"}, "")
+		for _, x := range look.Disclosure.Fields {
+			texts, places = append(texts, x.Value), append(places, x.Field)
+		}
+		return texts, places
+	}
+	texts, places := notes(d.two)
+	if want := []string{"Synthetic remark.", "Synthetic remark.", "Synthetic remark.", "Second remark.", "Synthetic remark.", "Second remark."}; !slices.Equal(texts, want) || !strings.HasPrefix(places[1], "EVENT:") || places[4] != "REVIEW:"+ask.OperationID+":REASON" || places[5] != "REVIEW:"+ask.OperationID+":DECISION" {
+		t.Error(texts, places)
+	}
+	expect(t, d.b, "NOT EXISTS (SELECT FROM ops_receipts WHERE receipt::text LIKE '%remark%') AND (SELECT count(*)=1 FROM kyc_field_views WHERE section='NOTES')")
+
 	// Nobody has answered in a week.
 	d.one.decides(t, d.one.decision(t, kyc.Suspend, d.app), "")
 	ask = d.one.decision(t, kyc.Resume, d.app)
 	d.one.decides(t, ask, "")
+	if now, where := notes(d.two); len(now) != len(texts)+1 || strings.Contains(strings.Join(where, " "), ask.OperationID) { // The note of the suspension.
+		t.Error(now, where)
+	}
 	d.past(t, "UPDATE kyc_paired_reviews SET created_at=created_at-interval '8 days' WHERE status='PENDING'")
 	if at = d.two.opens(t, d.app); at.Reviews[0].State != "EXPIRED" && at.Reviews[len(at.Reviews)-1].State != "EXPIRED" {
 		t.Errorf("%+v", at.Reviews)

@@ -92,6 +92,50 @@ func TestOpsFieldView(t *testing.T) {
 	deskFail(t, nil, look, "FORBIDDEN")
 }
 
+// What the staff has written is opened like a section, whatever the form is.
+func TestOpsNotesView(t *testing.T) {
+	desk := reviewDeskFor(t)
+	s := reviewerOf("operator", id.WalletCompliance)
+	c := ops.FieldView{OperationID: "L1", ApplicationID: "A1", Version: "2", Section: "NOTES", Reference: "case-1"}
+	var got ops.FieldLook
+	look := func(f *Facts) (err error) {
+		got, err = f.viewFields(t.Context(), s, desk, c)
+		return err
+	}
+	vault := authFor(t, nil).kyc
+	note := db.WalletNotesRow{EventID: 5, ApplicationID: "A1", Version: 2, Revision: 3, Actor: "ops-1", Source: "OPERATOR", FromStatus: "ACTIVE", ToStatus: "SUSPENDED", ReasonCode: "CHECKED", RequestID: "R1", Reference: "case-0", NoteKeyVersion: 1}
+	note.NoteCipher = vault.seal(kycNotePlace("issuer", "U1", db.KycNoteKeysRow(note)), []byte("Called the customer."))
+	pair := db.WalletReasonsRow{ReviewID: "R2", ApplicationID: "A1", Version: 2, Kind: "RESUME", Revision: 3, ProposedBy: "ops-1", ReasonCode: "CHECKED", Reference: "case-2", ReasonKeyVersion: 1, Status: "REJECTED", DecidedBy: "ops-2", DecisionRequest: "R3", DecisionCode: "LOOKED", DecisionReference: "case-3", DecisionKeyVersion: 1}
+	pair.ReasonCipher = vault.seal(kycReasonPlace("issuer", "U1", db.KycPairKeysRow(pair)), []byte("All is well."))
+	pair.DecisionCipher = vault.seal(kycDecisionPlace("issuer", "U1", db.KycPairKeysRow(pair)), []byte("It is not."))
+	late := pair
+	late.ReviewID, late.DecisionCipher, late.DecisionKeyVersion = "R4", nil, 0
+	late.ReasonCipher = vault.seal(kycReasonPlace("issuer", "U1", db.KycPairKeysRow(late)), []byte("Nobody came."))
+	row := individual(t, "ACTIVE")
+	row.SchemaVersion = 99 // The form is unknown, and still somebody has written this.
+	open := []sqlStep{opClaim(), rowOf("WalletApplication", rowValues(row)...), listOf[db.WalletOwnersRow]("WalletOwners")}
+	rest := []sqlStep{countOf("HoldViewer", 1), rowOf("AddFieldView", orderUS), rowOf("WalletViews", int64(2), int64(3)), opSave()}
+	path := slices.Concat(open, []sqlStep{listOf("WalletNotes", note), listOf("WalletReasons", pair, late)}, rest)
+	eachBreaks(t, path, look)
+	runSQL(t, path, look, nil)
+	if want := []ops.PlainField{{Field: "EVENT:3", Value: "Called the customer."}, {Field: "REVIEW:R2:REASON", Value: "All is well."}, {Field: "REVIEW:R2:DECISION", Value: "It is not."}, {Field: "REVIEW:R4:REASON", Value: "Nobody came."}}; !reflect.DeepEqual(got.Disclosure.Fields, want) || got.Receipt.Audit.NewValue != "NOTES" {
+		t.Errorf("%s", asJSON(got))
+	}
+	if bytes.Contains(asJSON(got.Receipt), []byte("customer")) {
+		t.Error("a receipt with a note")
+	}
+	// Moved to another event, the text does not open. The others are not shown alone.
+	moved := note
+	moved.Revision = 4
+	deskFail(t, append(slices.Clone(open), listOf("WalletNotes", moved, note), listOf("WalletReasons", pair)), look, kyc.Unopened)
+	deskFail(t, append(slices.Clone(open), listOf[db.WalletNotesRow]("WalletNotes"), listOf[db.WalletReasonsRow]("WalletReasons")), look, "NOT_FOUND")
+	c.OwnerID = "O1"
+	deskFail(t, open, look, kyc.Unopened) // An owner has no notes, only a form.
+	c.OwnerID = ""
+	desk = reviewDesk{Reviewing: desk.Reviewing}
+	deskFail(t, open, look, kyc.Unopened)
+}
+
 func TestOpsPaperView(t *testing.T) {
 	desk := reviewDeskFor(t)
 	s := reviewerOf("operator", id.WalletCompliance)

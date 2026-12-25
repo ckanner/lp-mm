@@ -1,6 +1,6 @@
 -- What the operator console shows of the wallet customers. No statement here
--- selects an address, a note or a reason in its sealed form: this process shows
--- only that there is one.
+-- selects an address. Of a note or a reason a page shows only that there is one.
+-- Whoever wants to read it asks for that, and leaves a record.
 
 -- name: WalletCustomers :many
 -- A customer once, with the last version of the application that opens his
@@ -125,6 +125,21 @@ FROM kyc_applications a WHERE a.entity_id = sqlc.arg(entity) AND a.application_i
 -- the record of whoever opens it is there.
 SELECT a.uid, a.attachment_id, a.slot, coalesce(a.owner_id, '')::text AS owner_id, a.media_type, a.size_bytes, a.content_sha256, a.object_key, a.dek_cipher, a.dek_key_version
 FROM kyc_attachments a WHERE a.entity_id = sqlc.arg(entity) AND a.uid = sqlc.arg(uid) AND a.attachment_id = sqlc.arg(attachment_id) AND a.scan_status = 'CLEAN' AND a.purged_at IS NULL FOR SHARE;
+
+-- name: WalletNotes :many
+-- What the staff has written down about one version, still sealed. The columns are
+-- those that belong to the seal.
+SELECT event_id, application_id, version, revision, actor, source, from_status, to_status, reason_code, customer_reason,
+    coalesce(request_id, '')::text AS request_id, coalesce(reference, '')::text AS reference, note_cipher, coalesce(note_key_version, 0)::integer AS note_key_version
+FROM kyc_review_events WHERE entity_id = sqlc.arg(entity) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND note_cipher IS NOT NULL ORDER BY revision;
+
+-- name: WalletReasons :many
+-- The same for the reviews by two people. One that still waits is not among them,
+-- because the second person comes to an own view.
+SELECT review_id, application_id, version, kind, revision, proposed_by, reason_code, reference, reason_cipher, reason_key_version, status, coalesce(decided_by, '')::text AS decided_by,
+    coalesce(decision_request, '')::text AS decision_request, coalesce(decision_code, '')::text AS decision_code, coalesce(decision_reference, '')::text AS decision_reference,
+    decision_cipher, coalesce(decision_key_version, 0)::integer AS decision_key_version
+FROM kyc_paired_reviews WHERE entity_id = sqlc.arg(entity) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND status <> 'PENDING' ORDER BY created_at, review_id;
 
 -- name: HoldViewer :exec
 -- One look of a person after the other, or two would count the same.

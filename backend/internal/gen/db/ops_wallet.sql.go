@@ -331,8 +331,8 @@ type WalletCustomersRow struct {
 }
 
 // What the operator console shows of the wallet customers. No statement here
-// selects an address, a note or a reason in its sealed form: this process shows
-// only that there is one.
+// selects an address. Of a note or a reason a page shows only that there is one.
+// Whoever wants to read it asks for that, and leaves a record.
 // A customer once, with the last version of the application that opens his
 // account. A renewal does not change where he stands.
 func (q *Queries) WalletCustomers(ctx context.Context, arg WalletCustomersParams) ([]WalletCustomersRow, error) {
@@ -367,6 +367,72 @@ func (q *Queries) WalletCustomers(ctx context.Context, arg WalletCustomersParams
 			&i.PayloadCipher,
 			&i.PayloadKeyVersion,
 			&i.Balance,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walletNotes = `-- name: WalletNotes :many
+SELECT event_id, application_id, version, revision, actor, source, from_status, to_status, reason_code, customer_reason,
+    coalesce(request_id, '')::text AS request_id, coalesce(reference, '')::text AS reference, note_cipher, coalesce(note_key_version, 0)::integer AS note_key_version
+FROM kyc_review_events WHERE entity_id = $1 AND application_id = $2 AND version = $3 AND note_cipher IS NOT NULL ORDER BY revision
+`
+
+type WalletNotesParams struct {
+	Entity        string
+	ApplicationID string
+	Version       int64
+}
+
+type WalletNotesRow struct {
+	EventID        int64
+	ApplicationID  string
+	Version        int64
+	Revision       int64
+	Actor          string
+	Source         string
+	FromStatus     string
+	ToStatus       string
+	ReasonCode     string
+	CustomerReason string
+	RequestID      string
+	Reference      string
+	NoteCipher     []byte
+	NoteKeyVersion int32
+}
+
+// What the staff has written down about one version, still sealed. The columns are
+// those that belong to the seal.
+func (q *Queries) WalletNotes(ctx context.Context, arg WalletNotesParams) ([]WalletNotesRow, error) {
+	rows, err := q.db.Query(ctx, walletNotes, arg.Entity, arg.ApplicationID, arg.Version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalletNotesRow
+	for rows.Next() {
+		var i WalletNotesRow
+		if err := rows.Scan(
+			&i.EventID,
+			&i.ApplicationID,
+			&i.Version,
+			&i.Revision,
+			&i.Actor,
+			&i.Source,
+			&i.FromStatus,
+			&i.ToStatus,
+			&i.ReasonCode,
+			&i.CustomerReason,
+			&i.RequestID,
+			&i.Reference,
+			&i.NoteCipher,
+			&i.NoteKeyVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -515,6 +581,79 @@ func (q *Queries) WalletPapers(ctx context.Context, arg WalletPapersParams) ([]W
 			&i.UploadedUs,
 			&i.ScannedUs,
 			&i.PurgedUs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walletReasons = `-- name: WalletReasons :many
+SELECT review_id, application_id, version, kind, revision, proposed_by, reason_code, reference, reason_cipher, reason_key_version, status, coalesce(decided_by, '')::text AS decided_by,
+    coalesce(decision_request, '')::text AS decision_request, coalesce(decision_code, '')::text AS decision_code, coalesce(decision_reference, '')::text AS decision_reference,
+    decision_cipher, coalesce(decision_key_version, 0)::integer AS decision_key_version
+FROM kyc_paired_reviews WHERE entity_id = $1 AND application_id = $2 AND version = $3 AND status <> 'PENDING' ORDER BY created_at, review_id
+`
+
+type WalletReasonsParams struct {
+	Entity        string
+	ApplicationID string
+	Version       int64
+}
+
+type WalletReasonsRow struct {
+	ReviewID           string
+	ApplicationID      string
+	Version            int64
+	Kind               string
+	Revision           int64
+	ProposedBy         string
+	ReasonCode         string
+	Reference          string
+	ReasonCipher       []byte
+	ReasonKeyVersion   int32
+	Status             string
+	DecidedBy          string
+	DecisionRequest    string
+	DecisionCode       string
+	DecisionReference  string
+	DecisionCipher     []byte
+	DecisionKeyVersion int32
+}
+
+// The same for the reviews by two people. One that still waits is not among them,
+// because the second person comes to an own view.
+func (q *Queries) WalletReasons(ctx context.Context, arg WalletReasonsParams) ([]WalletReasonsRow, error) {
+	rows, err := q.db.Query(ctx, walletReasons, arg.Entity, arg.ApplicationID, arg.Version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalletReasonsRow
+	for rows.Next() {
+		var i WalletReasonsRow
+		if err := rows.Scan(
+			&i.ReviewID,
+			&i.ApplicationID,
+			&i.Version,
+			&i.Kind,
+			&i.Revision,
+			&i.ProposedBy,
+			&i.ReasonCode,
+			&i.Reference,
+			&i.ReasonCipher,
+			&i.ReasonKeyVersion,
+			&i.Status,
+			&i.DecidedBy,
+			&i.DecisionRequest,
+			&i.DecisionCode,
+			&i.DecisionReference,
+			&i.DecisionCipher,
+			&i.DecisionKeyVersion,
 		); err != nil {
 			return nil, err
 		}

@@ -45,24 +45,17 @@ func (f *Facts) viewFields(ctx context.Context, s ops.Operator, d reviewDesk, c 
 		if err != nil {
 			return ops.Audit{}, err
 		}
-		if at.content != ops.ContentShown {
-			return ops.Audit{}, opError(kyc.Unopened)
+		out = &ops.FieldDisclosure{Section: c.Section, OwnerID: c.OwnerID}
+		if c.Section == kyc.SectionNotes && c.OwnerID == "" {
+			out.Fields, err = f.walletNotes(ctx, s.Entity, d, at)
+		} else {
+			out.Fields, err = at.section(c.OwnerID, c.Section)
 		}
-		fields := at.fields
-		if c.OwnerID != "" {
-			fields = nil
-			if i := slices.IndexFunc(at.owners, func(o ops.WalletOwner) bool { return o.OwnerID == c.OwnerID }); i >= 0 {
-				fields = at.owners[i].Fields
-			}
+		if err == nil && len(out.Fields) == 0 { // No such section, or no such owner.
+			err = opMissing()
 		}
-		out = &ops.FieldDisclosure{Section: c.Section, OwnerID: c.OwnerID, Fields: []ops.PlainField{}}
-		for _, x := range fields {
-			if x.Section == c.Section {
-				out.Fields = append(out.Fields, ops.PlainField{Field: x.Field, Value: at.plain[c.OwnerID][x.Field]})
-			}
-		}
-		if len(out.Fields) == 0 { // No such section, or no such owner.
-			return ops.Audit{}, opMissing()
+		if err != nil {
+			return ops.Audit{}, err
 		}
 		if err = f.limited(ctx, s, d, func() error {
 			viewed, err := f.q.AddFieldView(ctx, db.AddFieldViewParams{Entity: s.Entity, ApplicationID: c.ApplicationID, Version: c.At(), OwnerID: c.OwnerID, Section: c.Section, Viewer: s.Actor, Purpose: viewPurpose(at.Status), RequestID: c.OperationID, Reference: c.Reference})
@@ -77,6 +70,60 @@ func (f *Facts) viewFields(ctx context.Context, s ops.Operator, d reviewDesk, c 
 		return ops.FieldLook{}, err
 	}
 	return ops.FieldLook{Receipt: receipt, Disclosure: out}, nil
+}
+
+func (at dossier) section(owner, section string) ([]ops.PlainField, error) {
+	if at.content != ops.ContentShown {
+		return nil, opError(kyc.Unopened)
+	}
+	fields := at.fields
+	if owner != "" {
+		fields = nil
+		if i := slices.IndexFunc(at.owners, func(o ops.WalletOwner) bool { return o.OwnerID == owner }); i >= 0 {
+			fields = at.owners[i].Fields
+		}
+	}
+	var out []ops.PlainField
+	for _, x := range fields {
+		if x.Section == section {
+			out = append(out, ops.PlainField{Field: x.Field, Value: at.plain[owner][x.Field]})
+		}
+	}
+	return out, nil
+}
+
+// walletNotes opens what the staff has written about this version, by the event or
+// the review that it belongs to. One that does not open is not left out quietly.
+func (f *Facts) walletNotes(ctx context.Context, entity string, d reviewDesk, at dossier) (out []ops.PlainField, err error) {
+	if d.keys == nil {
+		return nil, opError(kyc.Unopened)
+	}
+	add := func(name string, version int32, place, sealed []byte) {
+		if sealed == nil {
+			return
+		}
+		text, e := d.keys.unseal(version, place, sealed)
+		if e != nil {
+			err = opError(kyc.Unopened)
+		}
+		out = append(out, ops.PlainField{Field: name, Value: string(text)})
+	}
+	notes, e := f.q.WalletNotes(ctx, db.WalletNotesParams{Entity: entity, ApplicationID: at.id, Version: at.Version})
+	if e != nil {
+		return nil, e
+	}
+	for _, n := range notes {
+		add("EVENT:"+opNumber(n.Revision), n.NoteKeyVersion, kycNotePlace(entity, at.Uid, db.KycNoteKeysRow(n)), n.NoteCipher)
+	}
+	reasons, e := f.q.WalletReasons(ctx, db.WalletReasonsParams{Entity: entity, ApplicationID: at.id, Version: at.Version})
+	if e != nil {
+		return nil, e
+	}
+	for _, r := range reasons {
+		add("REVIEW:"+r.ReviewID+":REASON", r.ReasonKeyVersion, kycReasonPlace(entity, at.Uid, db.KycPairKeysRow(r)), r.ReasonCipher)
+		add("REVIEW:"+r.ReviewID+":DECISION", r.DecisionKeyVersion, kycDecisionPlace(entity, at.Uid, db.KycPairKeysRow(r)), r.DecisionCipher)
+	}
+	return out, err
 }
 
 // viewPaper hands out the key of a document, for one page of it. Nobody has seen

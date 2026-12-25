@@ -82,7 +82,7 @@ func TestBrokenReviewGuides(t *testing.T) {
 		"an item twice": {`{"id":"x","text":"X"}`, `{"id":"x","text":"X"},{"id":"x","text":"Z"}`}, "too many": {`[{"id":"x","text":"X"}]`, string(long)},
 		"an answer of a later form missing": {`["a","e"]`, `["a"]`}, "an answer of the firm missing": {`{"id":"TWO","fields":["c"]}`, ""}, "an answer of an owner missing": {`{"id":"THREE","fields":["d"]}`, ""},
 		"an answer twice": {`["a","e"]`, `["a","e","a"]`}, "one that nobody hides": {`["a","e"]`, `["a","e","b"]`}, "a section twice": {`{"id":"ONE","fields":["a","e"]}`, `{"id":"ONE","fields":["a"]},{"id":"ONE","fields":["e"]}`},
-		"an odd section": {`"ONE"`, `"one"`}, "an empty section": {`{"id":"TWO",`, `{"id":"NONE","fields":[]},{"id":"TWO",`}, "owners of a person": {`["a","e"]}]`, `["a","e"]}],"ownerSections":[]`},
+		"an odd section": {`"ONE"`, `"one"`}, "a section of the staff": {`"ONE"`, `"NOTES"`}, "an empty section": {`{"id":"TWO",`, `{"id":"NONE","fields":[]},{"id":"TWO",`}, "owners of a person": {`["a","e"]}]`, `["a","e"]}],"ownerSections":[]`},
 	} {
 		bad := strings.Replace(good, change[0], change[1], 1)
 		if bad == good {

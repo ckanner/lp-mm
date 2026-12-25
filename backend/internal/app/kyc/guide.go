@@ -65,6 +65,10 @@ func ReadGuide(text string, forms Archive) (Guide, error) {
 	return in, nil
 }
 
+// SectionNotes stands for what the staff has written about a version. No section of
+// a form has this name.
+const SectionNotes = "NOTES"
+
 // covers says whether every masked answer is in one section, and nothing else is.
 func covers(sections []Section, fields []entry) bool {
 	masked, once := map[string]bool{}, map[string]bool{}
@@ -74,7 +78,7 @@ func covers(sections []Section, fields []entry) bool {
 		}
 	}
 	for _, s := range sections {
-		if !sectionID.MatchString(s.ID) || once[s.ID] || len(s.Fields) == 0 {
+		if !sectionID.MatchString(s.ID) || s.ID == SectionNotes || once[s.ID] || len(s.Fields) == 0 {
 			return false
 		}
 		once[s.ID] = true

@@ -3348,7 +3348,7 @@
             "type": "string"
           },
           "section": {
-            "description": "详情里该字段的 section",
+            "description": "详情里该字段的 section。NOTES 为内部备注与已有结果的两人单理由，此时 ownerId 留空",
             "pattern": "^[A-Z]{1,40}$",
             "type": "string"
           },
@@ -4881,6 +4881,7 @@
         "additionalProperties": false,
         "properties": {
           "field": {
+            "description": "字段编号。备注为 EVENT:<事件 revision>，两人单为 REVIEW:<pairId>:REASON 或 REVIEW:<pairId>:DECISION",
             "type": "string"
           },
           "value": {

@@ -459,6 +459,8 @@ def field_type(model, name, go):
         spec.update(pattern="^[1-9][0-9]*$", description="初审清单的版本。confirmed 为 false 时页面须标「待合规确认」")
     if model == "WalletField" and name == "section":
         spec.update(pattern="^[A-Z]{0,40}$", description="查看完整资料时按这一组打开。未打码的字段为空")
+    if model == "PlainField" and name == "field":
+        spec.update(description="字段编号。备注为 EVENT:<事件 revision>，两人单为 REVIEW:<pairId>:REASON 或 REVIEW:<pairId>:DECISION")
     if model == "WalletRecovery" and name == "version":
         spec.update(pattern="^([1-9][0-9]*)?$", description="enrolled 所属的开户申请版本。没有可比对的证件时为空")
     if model == "WalletRecovery" and name == "blocked":
@@ -542,7 +544,7 @@ def field_type(model, name, go):
                 "recoveryId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "恢复申请编号。与 applicationId、version 二选一，另一组留空"},
                 "ownerId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "受益所有人编号，只用于企业申请的个人栏目"},
                 "attachmentId": {"pattern": ID},
-                "section": {"pattern": "^[A-Z]{1,40}$", "description": "详情里该字段的 section"},
+                "section": {"pattern": "^[A-Z]{1,40}$", "description": "详情里该字段的 section。NOTES 为内部备注与已有结果的两人单理由，此时 ownerId 留空"},
                 "page": {"pattern": "^([1-9][0-9]{0,2}|1000)$", "description": "从 1 起的页码"},
                 "reference": {"pattern": ID, "description": "工单或案件编号，不填自由文本"},
             }.get(name, {}))
