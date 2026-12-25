@@ -111,3 +111,73 @@ test("只有申请详情与资料原文允许 512 KiB，名单、恢复申请和
     await expect(send(area, route, {}, reviewer)).rejects.toThrow("响应过大");
   }
 });
+
+test("图像画好后有 60 秒传完，画好之前、被拒时与其他接口仍是 10 秒", async () => {
+  const limits: { ms: number; end: AbortController }[] = [];
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const end = new AbortController();
+    limits.push({ ms, end });
+    return end.signal;
+  });
+  const late = new DOMException("late", "TimeoutError");
+  const mock = vi.spyOn(globalThis, "fetch");
+  // A reply whose content stops half way, until its request is given up.
+  const slow = (type: string, status = 200) =>
+    mock.mockImplementationOnce(async (_, options) => {
+      const content = new ReadableStream<Uint8Array>({
+        start(out) {
+          out.enqueue(status === 200 && type === "image/png" ? png() : new Uint8Array([123]));
+          options?.signal?.addEventListener("abort", () => out.error(options.signal?.reason));
+        },
+      });
+      return new Response(content, { status, headers: { "Content-Type": type } });
+    });
+  const settled = async (reply: Promise<unknown>) => {
+    let done = false;
+    const mark = () => {
+      done = true;
+    };
+    reply.then(mark, mark);
+    await new Promise((go) => setTimeout(go));
+    return done;
+  };
+  slow("image/png");
+  let reply = send("ops", path, { body }, reviewer);
+  await vi.waitFor(() => expect(limits.map((row) => row.ms)).toEqual([10000, 60000]));
+  limits[0]?.end.abort(late);
+  expect(await settled(reply)).toBe(false);
+  limits[1]?.end.abort(late);
+  await expect(reply).rejects.toBe(late);
+  // Whoever leaves does not wait for that long either.
+  slow("image/png");
+  const leaving = new AbortController();
+  reply = send("ops", path, { body, signal: leaving.signal }, reviewer);
+  await vi.waitFor(() => expect(limits).toHaveLength(4));
+  leaving.abort(late);
+  await expect(reply).rejects.toBe(late);
+  for (const [route, type, status] of [
+    [path, "application/json", 200],
+    [path, "image/png", 409],
+    ["/wallet/field-views", "application/json", 200],
+  ] as const) {
+    limits.length = 0;
+    slow(type, status);
+    reply = send("ops", route, { body }, reviewer);
+    expect(await settled(reply)).toBe(false);
+    expect(limits.map((row) => row.ms)).toEqual([10000]);
+    limits[0]?.end.abort(late);
+    await expect(reply).rejects.toBe(late);
+  }
+  // Nothing has been drawn yet.
+  limits.length = 0;
+  mock.mockImplementationOnce(
+    (_, options) =>
+      new Promise((_, refuse) => {
+        options?.signal?.addEventListener("abort", () => refuse(options.signal?.reason));
+      }),
+  );
+  reply = send("ops", path, { body }, reviewer);
+  expect(await settled(reply)).toBe(false);
+  limits[0]?.end.abort(late);
+  await expect(reply).rejects.toBe(late);
+});

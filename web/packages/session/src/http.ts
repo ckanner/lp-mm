@@ -45,8 +45,16 @@ export async function send(
   }
   const prefix = area === "platform" ? "/v1" : "/ops/v1";
   const query = input.query?.size ? `?${input.query}` : "";
-  const timeout = AbortSignal.timeout(10000);
-  const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+  const late = new AbortController();
+  const within = (ms: number) => {
+    const timeout = AbortSignal.timeout(ms);
+    timeout.addEventListener("abort", () => {
+      if (timeout === own) late.abort(timeout.reason);
+    });
+    return timeout;
+  };
+  let own = within(10000);
+  const signal = input.signal ? AbortSignal.any([input.signal, late.signal]) : late.signal;
   signal.throwIfAborted();
   const response = await fetch(`${prefix}${path}${query}`, {
     method: write ? "POST" : "GET",
@@ -61,8 +69,11 @@ export async function send(
   });
   if (response.status === 401 || response.status === 403) throw new SignInRequired();
   if (response.status === 204) return { status: 204, body: "" };
-  if (views && response.status === 200 && response.headers.get("content-type") === "image/png")
+  if (views && response.status === 200 && response.headers.get("content-type") === "image/png") {
+    // It is drawn. Over a slow line the largest one takes most of a minute.
+    own = within(60000);
     return picture(response);
+  }
   const forExport = area === "ops" && path === "/balances/export" && write && !query;
   const limit = response.status === 200 ? room(area, path, forExport) : 65536;
   const { type, body } = await bounded(response, limit);

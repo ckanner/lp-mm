@@ -116,7 +116,7 @@ function Paper({
               className="ops-secondary"
               aria-label={value ? `隐藏${name}` : `${open ? "重试打开" : "打开"}${name}`}
               aria-disabled={!!busy}
-              onClick={() => (value ? close() : open ? retry() : show(wanted))}
+              onClick={() => (value ? close() : open ? retry(open) : show(wanted))}
             >
               {value ? "隐藏" : open ? "用原编号重试" : `打开第 ${wanted} 页`}
             </button>

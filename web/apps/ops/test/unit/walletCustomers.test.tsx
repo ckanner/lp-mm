@@ -209,7 +209,7 @@ test("筛选只留在本次登录的内存里，换人登录从空白筛选开�
   await waitFor(() => expect(sessionStorage.length + localStorage.length).toBe(0));
 });
 
-test("只有名单授权的运营人员从菜单进入钱包客户，页面标题与说明一致", async () => {
+test("合规人员从菜单进入钱包客户，页面标题与说明一致", async () => {
   const client = serve(reviewer(), { [list]: () => reply(sample.customers) });
   render(<Operations access={client} />);
   expect(await screen.findByText("J*** R***")).toBeVisible();

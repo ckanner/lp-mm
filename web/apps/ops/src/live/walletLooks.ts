@@ -191,7 +191,7 @@ export function useLook<I, T>(access: Access, send: Send<I, T>, seen?: (value: T
   return {
     ...state,
     look: (input: I) => run({ input, operationId: crypto.randomUUID() }),
-    retry: () => (state.open ? run(state.open) : undefined),
+    retry: run,
     close() {
       stop();
       show({});

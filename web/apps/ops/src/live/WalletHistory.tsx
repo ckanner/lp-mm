@@ -75,7 +75,7 @@ export function WalletHistory({
               value
                 ? close()
                 : open
-                  ? retry()
+                  ? retry(open)
                   : look({
                       applicationId: row.applicationId,
                       version: row.version,

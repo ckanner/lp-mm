@@ -525,9 +525,9 @@ CASES = [
     ('apps/platform/src/live/dealerApi.ts', 'phaseOf(state, state.required) === "UNKNOWN"', 'false', 'apps/platform/test/unit/dealerApi.test.ts', '同版本停发确认'),
     ('packages/session/src/identity.ts', 'Date.parse(fresh.expiresAt) < Date.parse(user.expiresAt)', 'false', 'packages/session/test/unit/identity.test.ts', '仅服务端闲置截止后移时允许继续使用'),
     ('packages/trading/src/Dealer.tsx', 'if (blocked && (stage.kind === "ready" || stage.kind === "loading"))', 'if (blocked && stage.kind === "ready")', 'packages/trading/test/unit/fresh.test.tsx', '跨停发边界丢弃在途核价'),
-# BG01 七组导航、上下文与原号写锁
-    ('apps/ops/src/live/navigation.ts', 'if (access.profile.role !== "operator" && access.profile.role !== "ops-reader")', 'if (false)', 'apps/ops/test/unit/business.test.tsx', '七组结构'),
-    ('apps/ops/src/live/navigation.ts', 'if (next) visit(next, target);', 'visit(next ?? routes[0],target);', 'apps/ops/test/unit/business.test.tsx', '七组结构'),
+# BG01 八组导航、上下文与原号写锁
+    ('apps/ops/src/live/navigation.ts', 'if (access.profile.role !== "operator" && access.profile.role !== "ops-reader")', 'if (false)', 'apps/ops/test/unit/business.test.tsx', '八组结构'),
+    ('apps/ops/src/live/navigation.ts', 'if (next) visit(next, target);', 'visit(next ?? routes[0],target);', 'apps/ops/test/unit/business.test.tsx', '八组结构'),
     ('apps/ops/src/live/business.ts', 'snapshot.entity === entity', 'true', 'apps/ops/test/unit/business.test.tsx', '同一法人使用单一业务时区'),
     ('apps/ops/src/live/business.ts', 'snapshot.asOf >= previous.asOf', 'true', 'apps/ops/test/unit/business.test.tsx', '同一法人使用单一业务时区'),
     ('apps/ops/src/live/business.ts', 'BigInt(snapshot.revision) >= BigInt(previous.revision)', 'true', 'apps/ops/test/unit/business.test.tsx', '同一法人使用单一业务时区'),
