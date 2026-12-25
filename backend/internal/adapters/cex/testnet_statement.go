@@ -21,6 +21,11 @@ const (
 	statementPages = 5
 	// Pages that only hold earlier business. They are read once per process.
 	statementEarlier = 20
+	// The opening was dated by our clock and an order by theirs. A reading of
+	// the account is refused beyond this offset and duration, the opening
+	// balance included. So what lies further back is earlier by either clock.
+	// The bound is the same in every process, whatever is measured today.
+	statementMargin = signedWindow + clockElapsed
 )
 
 // ErrTestnetHistory says that this batch has outgrown the bounded reader. It
@@ -71,13 +76,12 @@ type testnetStatement struct {
 // before the opening of the books is counted, everything else is stated,
 // whoever caused it. Only one caller may use it at a time.
 func (s *SpotTestnet) Statement(ctx context.Context, opened time.Time) (recon.Sheet, error) {
-	offset, elapsed, err := s.state.clock(ctx)
+	offset, err := s.state.clock(ctx)
 	if err != nil {
 		return recon.Sheet{}, err
 	}
-	// The opening was dated by our clock and an order by theirs. What could lie
-	// on either side of it is stated, never passed over.
-	since := opened.Add(-offset.Abs() - elapsed)
+	// What could lie on either side of the opening is stated, never passed over.
+	since := opened.Add(-statementMargin)
 	r := testnetStatement{state: s.state, offset: offset, since: since, seen: map[recon.Key]bool{}}
 	r.sheet.Source = recon.Source{Venue: "alpha", Account: "demo"}
 	r.sheet.Origin = &recon.Origin{SinceUS: since.UnixMicro(), ClockUS: offset.Microseconds()}

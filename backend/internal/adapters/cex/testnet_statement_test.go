@@ -148,7 +148,7 @@ func TestTestnetStatement(t *testing.T) {
 		t.Fatalf("%v %+v", err, sheet)
 	}
 	o := sheet.Origin
-	if o.SinceUS != statementOpened*1000 || o.ClockUS != 0 || o.Orders != (recon.Earlier{Count: 1, LastID: "40", LastUS: (statementOpened - 7200000) * 1000}) ||
+	if o.SinceUS != (statementOpened-6000)*1000 || o.ClockUS != 0 || o.Orders != (recon.Earlier{Count: 1, LastID: "40", LastUS: (statementOpened - 7200000) * 1000}) ||
 		o.Fills != (recon.Earlier{Count: 1, LastID: "7", LastUS: (statementOpened - 7200000) * 1000}) {
 		t.Fatalf("%+v", o)
 	}
@@ -254,8 +254,8 @@ func TestTestnetStatementDifferences(t *testing.T) {
 
 // Two clocks date the opening. What neither can place before it is stated.
 func TestTestnetStatementOpening(t *testing.T) {
-	for _, server := range []time.Duration{0, -19 * time.Millisecond, 2 * time.Second} {
-		margin := server.Abs().Milliseconds()
+	const margin = 6000 // the largest offset of the clocks that is accepted, and the longest question about it
+	for _, server := range []time.Duration{0, -19 * time.Millisecond, 5 * time.Second} {
 		for before, compared := range map[int64]bool{margin + 1: false, margin: true, 0: true} {
 			x := newStatement(t)
 			x.server = server
@@ -276,14 +276,32 @@ func TestTestnetStatementOpening(t *testing.T) {
 			}
 		}
 	}
-	// The time that the question about the clock took is as uncertain.
+	// The offset moves between two readings. The line does not, neither for
+	// this process nor for the next one, which counts the past from the start.
 	x := newStatement(t)
-	step := 0
-	x.c.state.now = func() time.Time { step++; return x.at.Add(time.Duration(min(step, 4)) * 10 * time.Millisecond) }
-	x.replace["/time"] = `{"serverTime":` + strconv.FormatInt(x.at.Add(25*time.Millisecond).UnixMilli(), 10) + "}"
-	x.server = 40 * time.Millisecond
-	if sheet, err := x.read(); err != nil || sheet.Origin.SinceUS != (statementOpened-30)*1000 || sheet.Origin.ClockUS != 0 {
-		t.Fatal(err, sheet.Origin)
+	x.server = 2 * time.Second
+	x.orders[0]["time"], x.orders[0]["updateTime"], x.trades[0]["time"] = int64(statementOpened-3000), int64(statementOpened-3000), int64(statementOpened-3000)
+	first, err := x.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.server = 0
+	again, e1 := x.read()
+	x.c.state.opened = testnetOpened{} // a new process
+	restarted, e2 := x.read()
+	for _, s := range []recon.Sheet{again, restarted} {
+		if e1 != nil || e2 != nil || !slices.Equal(s.Rows, first.Rows) || s.Origin.SinceUS != first.Origin.SinceUS || s.Origin.Orders != first.Origin.Orders || s.Origin.Orders.Count != 0 {
+			t.Fatal("another opening", e1, e2, first.Origin, s.Origin)
+		}
+	}
+	// A longer question about the clock is none that the margin was made for.
+	for ms, want := range map[int]error{1000: nil, 1001: venue.ErrUnavailable} {
+		x, step := newStatement(t), 0
+		x.c.state.now = func() time.Time { step++; return x.at.Add(time.Duration(min(step-1, 3)*ms/3) * time.Millisecond) }
+		x.replace["/time"] = `{"serverTime":` + strconv.FormatInt(x.at.UnixMilli(), 10) + "}"
+		if _, err := x.c.state.clock(t.Context()); err != want {
+			t.Fatal(ms, err)
+		}
 	}
 }
 
