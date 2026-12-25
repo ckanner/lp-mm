@@ -22,7 +22,7 @@
 
 一次提交的检查总数由 15 项变为 28 项。质量工作流 25 项：`plan`、`go-checks`、`go-first`、`go-second`、`go-third`、`go-fourth`、`go`、`postgres-suite`、`postgres-repeat`、`postgres-again`、`postgres-first`、`postgres-second`、`postgres-third`、`postgres-fourth`、`postgres-fifth`、`postgres-sixth`、`postgres`、`web`、`web-probes-first`、`web-probes-second`、`web-probes`、`web-firefox`、`web-webkit`、`connected`、`contracts`。另有 `staging-network`、`staging-release` 和 `pgrestart`。
 
-**前端反例也分两段。** `web-probes` 单作业近几次用时 25 至 35 分钟，2026-12-24 一次超过 40 分钟上限被取消。现按测试文件分成 `web-probes-first` 与 `web-probes-second`，同一测试文件的反例不拆开，时限不变。`web-probes` 汇合两份回执，规则与上文相同。清单 1,357 项，增删须修改 `scripts/probe_trade.py` 的 `EXPECTED`。
+**前端反例也分两段。** `web-probes` 单作业近几次用时 25 至 35 分钟，2026-12-24 一次超过 40 分钟上限被取消。现按测试文件分成 `web-probes-first` 与 `web-probes-second`，同一测试文件的反例不拆开，时限不变。`web-probes` 汇合两份回执，规则与上文相同。清单 1,909 项，增删须修改 `scripts/probe_trade.py` 的 `EXPECTED`。
 
 本机不带参数仍执行全部内容。也可以只跑一段，本机运行不产生回执。
 

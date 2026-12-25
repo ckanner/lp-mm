@@ -206,7 +206,8 @@ CASES = [
     ('TraderDesk.tsx', '{declined && !busy && (', '{false && !busy && (', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
     ('apps/ops/src/live/transactions.ts', 'reply.status === 429 && issue.code === "RATE_LIMITED"', 'false', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
     ('TraderDesk.tsx', '{phase === "UNKNOWN" && control.commandId\n                ? "本次未受理', '{false\n                ? "本次未受理', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
-    ('apps/ops/src/live/transactions.ts', 'const said = declined ? "本次未受理，请立即以原编号重发或联系他人急停。" : ', 'const said = ', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/transactions.ts', 'const said = declined ? "本次未受理" : ', 'const said = ', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/Emergency.tsx', '${original ? "以原编号重发" : "查原停发指令"}', '以原编号重发', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
     ('apps/ops/src/live/Emergency.tsx', 'if (reason && result.pointer.operationId === id)', 'if (reason && id)', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
     ('apps/ops/src/live/Emergency.tsx', 'role={outcome.kind === "saved" ? "status" : "alert"}', 'role="status"', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
     ('apps/ops/src/live/transactions.ts', 'if (earlier) {', 'if (false) {', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
@@ -1996,7 +1997,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1908
+EXPECTED = 1909
 
 
 def plan(part):

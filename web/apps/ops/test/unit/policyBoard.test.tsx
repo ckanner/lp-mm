@@ -1,5 +1,5 @@
 import { pending } from "@lpmm/session/pending";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import catalogue from "../../../../test/fixtures/operations.json";
@@ -314,11 +314,19 @@ test("停发未受理时明确提示，没有先前的编号就可立即重试�
   await press("重新急停");
   await act(async () => click("以原编号重发"));
   expect(screen.getByText(/停发结果未知/)).toHaveTextContent(
-    `原申请 ${first} 本次未受理，请立即以原编号重发或联系他人急停。先前的指令仍待核实。`,
+    `原申请 ${first} 本次未受理，先前的指令仍待核实。请立即以原编号重发或联系他人急停。`,
   );
   expect(pointer()).toBe(first);
   expect(sent()[2].operationId).not.toBe(first);
   expect(sent()[3]).toEqual(sent()[1]);
+  // After a reload the original cannot be sent again, so nobody is told to do that.
+  cleanup();
+  render(<Emergency access={access}>控制页</Emergency>);
+  expect(screen.getByText(/停发结果未知/)).not.toHaveTextContent("请立即");
+  await press("重新急停");
+  expect(screen.getByText(/停发结果未知/)).toHaveTextContent(
+    `原申请 ${first} 本次未受理，先前的指令仍待核实。请立即查原停发指令或联系他人急停。`,
+  );
 });
 
 test("停发结果未知时可以原编号原原因重发，也可以新编号重新急停，被拒绝的重发不当作原指令失败", async () => {

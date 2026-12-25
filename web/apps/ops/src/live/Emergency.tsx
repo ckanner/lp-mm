@@ -73,6 +73,8 @@ function Station({ access, children }: Props) {
                     停发结果未知，发出后 60 秒内仍可能生效，发送端状态待确认。原申请{" "}
                     {outcome.pointer.operationId}
                     {outcome.note && `　${outcome.note}`}
+                    {outcome.declined &&
+                      `请立即${original ? "以原编号重发" : "查原停发指令"}或联系他人急停。`}
                   </p>
                 ) : outcome ? (
                   <p role={outcome.kind === "saved" ? "status" : "alert"}>
