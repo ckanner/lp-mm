@@ -86,7 +86,7 @@ mise run dev:otp operator
 (cd web && mise exec -- pnpm run build:ops)
 ```
 
-按目标系统构建 `backend/bin/lpmm`，迁移随二进制分发。数据库机可用上面的 `db:migrate` 和 `db:seed` 完成初装。仅使用二进制时，在新建的 0700 私有目录初始化专用 PostgreSQL 19.0，数据子目录名为 `data`，初始用户 `lpmm_test`，库 `postgres`，UTF8、C locale。设置 `lpmm.runtime` 和 `unix_socket_directories` 为该目录真实绝对路径，`unix_socket_permissions=0700`，`port=59871`，`listen_addresses=''`。本机仅允许该私有套接字上的受控维护。启动主库后执行下列命令。
+按目标系统构建 `backend/bin/lpmm`，迁移随二进制分发。复制前执行 `python3 -B deploy/release.py program backend/bin/lpmm`，确认它是不含模拟场所的发布版。带 `simulation` 标签的测试程序会被拒绝，不得部署。数据库机可用上面的 `db:migrate` 和 `db:seed` 完成初装。仅使用二进制时，在新建的 0700 私有目录初始化专用 PostgreSQL 19.0，数据子目录名为 `data`，初始用户 `lpmm_test`，库 `postgres`，UTF8、C locale。设置 `lpmm.runtime` 和 `unix_socket_directories` 为该目录真实绝对路径，`unix_socket_permissions=0700`，`port=59871`，`listen_addresses=''`。本机仅允许该私有套接字上的受控维护。启动主库后执行下列命令。
 
 ```sh
 lpmm --runtime /srv/lpmm --action migrate
