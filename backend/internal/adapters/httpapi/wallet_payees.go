@@ -111,10 +111,28 @@ func (w Wallet) filter(query string, in proto.Message) error {
 	return nil
 }
 
+// named reads the one part of a path like a body, so that no other spelling of a number
+// gets any further.
+func (w Wallet) named(name string, c *app.RequestContext, in proto.Message) error {
+	body, _ := json.Marshal(map[string]string{name: c.Param(name)}) // Texts only.
+	if w.Decode(body, in) != nil {
+		return auth.ErrInvalid
+	}
+	return nil
+}
+
 func (w Wallet) findPayee(ctx context.Context, c *app.RequestContext, _ auth.Origin, _ authn.Ticket, who auth.Session) (proto.Message, error) {
-	return saved(w.Payees.Lookup(ctx, who, c.Param("clientBeneficiaryId")))
+	var in wallet.ClientBeneficiaryLookup
+	if err := w.named("clientBeneficiaryId", c, &in); err != nil {
+		return nil, err
+	}
+	return saved(w.Payees.Lookup(ctx, who, in.ClientBeneficiaryId))
 }
 
 func (w Wallet) deletePayee(ctx context.Context, c *app.RequestContext, from auth.Origin, _ authn.Ticket, who auth.Session) (proto.Message, error) {
-	return nil, w.Payees.Delete(ctx, from, who, c.Param("beneficiaryId"))
+	var in wallet.BeneficiaryLookup
+	if err := w.named("beneficiaryId", c, &in); err != nil {
+		return nil, err
+	}
+	return nil, w.Payees.Delete(ctx, from, who, in.BeneficiaryId)
 }

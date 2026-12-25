@@ -136,6 +136,7 @@ func TestWalletChannelTables(t *testing.T) {
 		{"deleted target restored", "LP013", "UPDATE wallet_beneficiaries SET deleted_at=NULL WHERE beneficiary_id='b0'"},
 		{"deleted target verified", "LP013", "UPDATE wallet_beneficiaries SET deleted_at=now() WHERE beneficiary_id='b2'; UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='reviewer' WHERE beneficiary_id='b2'"},
 		{"target rail of another currency", "23514 wallet_beneficiary_rail", beneficiary + "'b9','w1','c9',#i9#,'USDT','USD_ABA',~t9~,1,#t9#,'****6789')"},
+		{"target number with a slash", "23514 wallet_beneficiaries_client_beneficiary_id_check", beneficiary + "'b9','w1','c/9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****6789')"},
 		{"target text on two lines", "23514 wallet_beneficiaries_display_target_check", beneficiary + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****'||chr(10)||'6789')"},
 		{"target account number in clear", "23514 wallet_beneficiary_masked", beneficiary + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'123456789')"},
 		{"event number with other content", "23505 channel_webhook_events_pkey", webhookEvent + "'e1','issuer','TRANSFER',#e1-other#,~e1~,1,'" + transferDetail + "')"},

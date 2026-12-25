@@ -18,6 +18,9 @@ type Quote = Output<"quoteConversion">;
 type Conversion = Output<"submitConversion">;
 type Handlers = { [N in CallName]?: (input: Input<N>) => Output<N> };
 
+/** What a record shows of an account number, as the server does. */
+export const tailOf = (number: string) => number.slice(number.length < 8 ? -2 : -4);
+
 export const code = "123456";
 export const fundPassword = "fund battery staple";
 export const address = "TJRyWwFs9wTFGZg3JbrVriFbNfCug5tDeC";
@@ -155,7 +158,7 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
         rail,
         holderName,
         bankName,
-        displayTarget: `****${number.slice(-4)}`,
+        displayTarget: `****${tailOf(number)}`,
         verified: false,
         createdAt: "2026-12-24T02:00:00.000Z",
       };
@@ -325,7 +328,7 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
         withdrawalId: `W${++count}`,
         clientWithdrawalId,
         ...agreed,
-        displayTarget: saved?.displayTarget ?? `****${keys?.number.slice(-4)}`,
+        displayTarget: saved?.displayTarget ?? `****${tailOf(keys?.number ?? "")}`,
         settledAmount: zero,
         chargedFeeAmount: zero,
         refundedAmount: zero,

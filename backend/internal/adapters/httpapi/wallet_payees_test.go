@@ -3,6 +3,8 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,6 +118,28 @@ func TestWalletPayees(t *testing.T) {
 		c.expect("page "+query, c.call(payeesRoute+query, nil), 400, "INVALID_REQUEST")
 	}
 	c.expect("query of another route", c.call(findPayeeRoute+"?limit=5", nil), 400, "INVALID_REQUEST")
+	// A number in the path is judged by the contract, like one in a body.
+	number := regexp.MustCompile(`^{"[A-Za-z]+":"[A-Za-z0-9][A-Za-z0-9-]{0,63}"}$`)
+	c.Decode = func(body []byte, in proto.Message) error {
+		if err := protojson.Unmarshal(body, in); err != nil || number.Match(body) {
+			return err
+		}
+		return errors.New("no number")
+	}
+	for _, route := range []string{findPayeeRoute, deletePayeeRoute} {
+		if got := c.call(route, nil); got.status/100 != 2 || k.asked != "item-1" {
+			t.Error("a good number", got)
+		}
+	}
+	k.calls = nil
+	for name, number := range map[string]string{"a dot": "a.b", "a blank": "a%20b", "nothing in it": "%00", "no text": "%ff", "a sign first": "-a", "too long": strings.Repeat("a", 65)} {
+		for _, route := range []string{findPayeeRoute, deletePayeeRoute} {
+			c.expect(name, c.call(route[:strings.LastIndex(route, "/")+1]+number, nil), 400, "INVALID_REQUEST")
+		}
+	}
+	if len(k.calls) != 0 {
+		t.Error("asked about what is no number", k.calls)
+	}
 	k.scope = "RECOVERY"
 	for route, body := range payeeBody {
 		c.expect("recovery session "+route, c.call(route, body), 403, "FORBIDDEN")

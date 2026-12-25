@@ -205,7 +205,7 @@
   "mail.resetPassword.body": "Open this link within {minutes} minutes to reset your password: {link}. If this was not you, ignore this email and contact {supportEmail}.",
   "mail.verifyBeneficiary.subject": "Confirm a new payout method on {brand}",
   "mail.verifyBeneficiary.body": "Your account asked to add a payout method.\nName (typed by whoever asked):\n{label}\n{target}\nCheck the account holder and number, or the wallet address. If they are right, open this link within {minutes} minutes to continue: {link}. If anything differs or this was not you, do not open the link. Change your password now and contact {supportEmail}.",
-  "mail.target.bank": "Payout method: {rail}\nAccount holder (typed by whoever asked): {holder}\nBank (typed by whoever asked): {bank}\nLast four characters of the account number: {last4}",
+  "mail.target.bank": "Payout method: {rail}\nAccount holder (typed by whoever asked): {holder}\nBank (typed by whoever asked): {bank}\nAccount number ends in: {tail}",
   "mail.target.chain": "Payout method: {rail}\nWallet address: {address}",
   "mail.recovery.subject": "{brand} account security recovery",
   "mail.recovery.body": "Open this link within {minutes} minutes to continue your account recovery: {link}. If this was not you, contact {supportEmail} at once.",

@@ -74,7 +74,7 @@ func (l *Letters) link(to ports.Secret, locale string, kind Kind, life time.Dura
 // nothing of a bank.
 type Recipient struct {
 	ports.Redacted
-	Label, Rail, Holder, Bank, Last4, Address string
+	Label, Rail, Holder, Bank, Tail, Address string
 }
 
 // Confirm writes to the customer who is about to save a payout target.
@@ -83,6 +83,6 @@ func (l *Letters) Confirm(to ports.Secret, locale string, life time.Duration, r 
 	if r.Address != "" {
 		part = "mail.target.chain"
 	}
-	target := strings.NewReplacer("{rail}", l.Text(locale, "rail."+r.Rail), "{holder}", r.Holder, "{bank}", r.Bank, "{last4}", r.Last4, "{address}", r.Address).Replace(l.Text(locale, part))
+	target := strings.NewReplacer("{rail}", l.Text(locale, "rail."+r.Rail), "{holder}", r.Holder, "{bank}", r.Bank, "{tail}", r.Tail, "{address}", r.Address).Replace(l.Text(locale, part))
 	return l.link(to, locale, SaveRecipient, life, "{label}", r.Label, "{target}", target)
 }

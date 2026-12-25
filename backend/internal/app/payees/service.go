@@ -104,7 +104,7 @@ func (s Service) Mail(ctx context.Context, from walletauth.Origin, who walletaut
 	}
 	about := walletauth.Recipient{Label: label, Rail: t.Rail, Address: t.Number}
 	if t.bank() {
-		about = walletauth.Recipient{Label: label, Rail: t.Rail, Holder: t.Holder, Bank: t.Bank, Last4: t.last4()}
+		about = walletauth.Recipient{Label: label, Rail: t.Rail, Holder: t.Holder, Bank: t.Bank, Tail: t.tail()}
 	}
 	return s.Store.MailPayee(ctx, from, who, e, s.Letters.Confirm(who.Email, who.Locale, s.Life, about))
 }
@@ -163,7 +163,7 @@ var errNoCompare = errors.New("payout targets need their rules")
 
 // Ready reports a service that was not put together completely.
 func (s Service) Ready() error {
-	if s.Store == nil || s.Funds == nil || s.Compare == nil || s.Gate == nil || !s.Checks.Valid() || s.Page < 1 || s.Life <= 0 {
+	if s.Store == nil || s.Funds == nil || s.Compare == nil || s.Gate == nil || s.Checks.Country == nil || s.Checks.Stray() != "" || s.Page < 1 || s.Life <= 0 {
 		return errNoCompare
 	}
 	return nil

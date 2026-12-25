@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -146,8 +147,11 @@ func readWallet(path, origin string) (*walletSetup, error) {
 	if out.vault, err = postgres.NewWalletVault(current, others...); err != nil {
 		return nil, errConfig
 	}
-	if err = errors.Join(out.documents(in), out.channels(in)); err != nil || !out.payouts.Valid() {
+	if err = errors.Join(out.documents(in), out.channels(in)); err != nil {
 		return nil, errConfig
+	}
+	if network := out.payouts.Stray(); network != "" {
+		return nil, fmt.Errorf("%w：tokenContracts.%s 不是该网络的合约地址，ERC20 须为 EIP-55 大小写", errConfig, network)
 	}
 	if in.SMTP == nil {
 		return out, nil

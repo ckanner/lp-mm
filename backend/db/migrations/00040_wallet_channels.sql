@@ -301,7 +301,7 @@ CREATE TABLE wallet_beneficiaries (
     wallet_account_id text NOT NULL,
     saved boolean NOT NULL,
     -- Absent when a withdrawal has written the target.
-    client_beneficiary_id text CHECK (client_beneficiary_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    client_beneficiary_id text CHECK (client_beneficiary_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'),
     -- Keyed digest of the label and the whole target, to tell a repeat from a conflict.
     intent_hmac bytea CHECK (octet_length(intent_hmac) = 32),
     intent_hmac_key_version integer CHECK (intent_hmac_key_version > 0),
@@ -313,7 +313,7 @@ CREATE TABLE wallet_beneficiaries (
     -- Keyed digest of rail and normalized destination.
     target_hmac bytea NOT NULL CHECK (octet_length(target_hmac) = 32),
     target_hmac_key_version integer NOT NULL CHECK (target_hmac_key_version > 0),
-    -- Bank accounts show their last four characters only.
+    -- Of a bank account no more than the end of its number.
     display_target text NOT NULL CHECK (length(display_target) BETWEEN 1 AND 64 AND display_target !~ '[[:cntrl:]]'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     verified_at timestamptz,
