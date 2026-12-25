@@ -212,7 +212,7 @@ const messages: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
 };
 export type MessageKey = keyof typeof zhCN;
 
-/** Fills {brand}, {supportEmail} and {countries}; every other placeholder is the caller's. */
+/** Fills {brand}, {supportEmail}, {countries} and {ownership}; every other placeholder is the caller's. */
 export function translate(
   locale: Locale,
   key: MessageKey,
@@ -227,11 +227,21 @@ export function translate(
     brand: brand.name,
     supportEmail: brand.supportEmail,
     countries: restricted,
+    ownership: `${Number(kycFields.ownershipThreshold)}`,
   };
   return (table[key] as string).replace(/\{(\w+)\}/g, (_, name: string) => {
     requireField(Object.hasOwn(known, name));
     return known[name] as string;
   });
+}
+
+export const isMessage = (key: string): key is MessageKey => Object.hasOwn(zhCN, key);
+
+export const countryCodes: readonly string[] = countries.codes;
+/** The shared copy names some countries itself. The browser knows the others. */
+export function countryNames(locale: Locale): (code: string) => string {
+  const others = new Intl.DisplayNames(locale, { type: "region" });
+  return (code) => messages[locale][`country.${code}`] ?? `${others.of(code)}`;
 }
 
 // JSON.parse keeps the last duplicate silently and forgets how a number was

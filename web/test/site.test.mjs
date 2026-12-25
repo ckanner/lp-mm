@@ -529,3 +529,35 @@ for (const [app, feature] of [
     assert.equal(release.files["index.html"], summary.assets["index.html"].sha256);
   });
 }
+
+test("运行环境默认是测试环境，只有明确写明生产才改，写错即拒绝启动", async (t) => {
+  const page = async (name, extra) => {
+    const { listen, host } = await start(t, name, {
+      LPMM_SITE_API: "https://127.0.0.1:1",
+      ...extra,
+    });
+    const reply = await send(listen, host, "/app");
+    assert.equal(reply.status, 200);
+    assert.equal(Number(reply.headers["content-length"]), Buffer.byteLength(reply.body));
+    return reply.body;
+  };
+  const built = readFileSync(join(sites, "wallet", "index.html"), "utf8");
+  assert.match(built, /<meta name="lpmm-environment" content="sandbox" \/>/);
+  assert.equal(await page("wallet", {}), built);
+  assert.equal(await page("wallet", { LPMM_SITE_ENVIRONMENT: "sandbox" }), built);
+  assert.equal(
+    await page("wallet", { LPMM_SITE_ENVIRONMENT: "production" }),
+    built.replace('content="sandbox"', 'content="production"'),
+  );
+  // The other sites have no such word to change.
+  assert.doesNotMatch(
+    await page("ops", { LPMM_SITE_ENVIRONMENT: "production" }),
+    /lpmm-environment/,
+  );
+  for (const value of ["", "prod", "Production", "production ", "test"])
+    assert.throws(
+      () => configuration(["wallet"], { ...env, LPMM_SITE_ENVIRONMENT: value }),
+      /运行环境只能是/,
+      value,
+    );
+});

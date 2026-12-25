@@ -35,6 +35,9 @@ export function gatewayOf(session: Session | null, answers: Answers = {}) {
     read: vi.fn<Gateway["read"]>(async () => session),
     signOut: vi.fn<Gateway["signOut"]>(async () => {}),
     call: call as typeof call & Gateway["call"],
+    upload: vi.fn<Gateway["upload"]>(async () => {
+      throw new Error("unexpected upload");
+    }),
   };
 }
 

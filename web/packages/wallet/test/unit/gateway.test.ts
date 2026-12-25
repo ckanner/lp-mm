@@ -1,6 +1,8 @@
+import { problemStatus } from "@lpmm/contracts/wallet";
 import { expect, test, vi } from "vitest";
 import { gateway, send } from "../../src/gateway";
 import { WalletFailure } from "../../src/session";
+import { draftOf, paperOf } from "../kyc";
 import { account, token } from "../sample";
 
 const never = new AbortController().signal;
@@ -162,4 +164,131 @@ test("时间取自最近一次答复的 Date，之后只算经过的时长，本
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("附件以文件本身为正文，编号进路径，位置与所属人进查询参数，只发一次", async () => {
+  const mock = vi.spyOn(globalThis, "fetch");
+  const attachmentId = "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f";
+  const ownerId = "7d2e9c41-5b3a-4f6d-8c7e-1f2a3b4c5d6e";
+  const paper = paperOf(1, "passport", { attachmentId });
+  const file = new File(["sample"], "private name.png", { type: "image/png" });
+  mock.mockImplementation(async () => answer(200, paper));
+  expect(await gateway.upload({ attachmentId, slot: "passport" }, file, account, never)).toEqual(
+    paper,
+  );
+  await gateway.upload({ attachmentId, slot: "ownerId", ownerId }, file, account, never);
+  const path = `/wallet/v1/kyc/attachments/${attachmentId}`;
+  expect(mock.mock.calls.map(([url]) => url)).toEqual([
+    `${path}?slot=passport`,
+    `${path}?slot=ownerId&ownerId=${ownerId}`,
+  ]);
+  const [, options] = mock.mock.calls[0] ?? [];
+  expect(options).toMatchObject({
+    method: "PUT",
+    headers: { "Content-Type": "image/png", "X-CSRF-Token": account.csrf },
+  });
+  expect(options?.body).toBe(file);
+  mock.mockClear();
+  await expect(
+    gateway.upload({ attachmentId: "../session", slot: "passport" }, file, account, never),
+  ).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  expect(mock).not.toHaveBeenCalled();
+});
+
+test("上传等满站点的时限，其余请求十秒；页面取消即中止上传", async () => {
+  const limits = vi.spyOn(AbortSignal, "timeout");
+  const attachmentId = "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f";
+  const mock = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => answer(200, paperOf(1, "passport", { attachmentId })));
+  const controller = new AbortController();
+  const file = new File(["sample"], "a.png", { type: "image/png" });
+  await gateway.upload({ attachmentId, slot: "passport" }, file, account, controller.signal);
+  controller.abort();
+  expect(mock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  mock.mockImplementation(async () => new Response(null, { status: 204 }));
+  await gateway.call("deleteAttachment", { attachmentId }, account);
+  expect(limits.mock.calls).toEqual([[35000], [10000]]);
+  expect(mock.mock.lastCall).toMatchObject([
+    `/wallet/v1/kyc/attachments/${attachmentId}`,
+    { method: "DELETE" },
+  ]);
+  expect(mock.mock.lastCall?.[1]).not.toHaveProperty("body");
+});
+
+test("开户草稿的答复按自身上限接收，拒绝带上需更正的项目名", async () => {
+  const draft = draftOf("company");
+  const long = "样".repeat(4000);
+  const fields = { ...draft.fields, businessDescription: long, fundsSource: long };
+  const more = { ...fields, accountPurpose: long, customerProfile: long, regulatoryAction: "true" };
+  const big = { ...draft, fields: { ...more, operatingStreet: "1", website: "none" } };
+  const owners = Array.from({ length: 6 }, (_, i) => ({
+    ownerId: paperOf(i, "").attachmentId,
+    fields: { name: "Kim", controlDescription: long },
+  }));
+  const reply = { ...big, owners };
+  expect(new TextEncoder().encode(JSON.stringify(reply)).length).toBeGreaterThan(65536);
+  const mock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(200, reply));
+  expect(await gateway.call("readKycDraft", {}, account)).toEqual(reply);
+  const refusal = { ...problem("KYC_INCOMPLETE"), fields: ["city", "attachments.passport"] };
+  mock.mockResolvedValueOnce(answer(problemStatus("KYC_INCOMPLETE"), refusal));
+  await expect(gateway.call("readKycDraft", {}, account)).rejects.toMatchObject({
+    code: "KYC_INCOMPLETE",
+    fields: ["city", "attachments.passport"],
+  });
+});
+
+test("上传名额已满时按 Retry-After 给出可重试时刻，站点没有正文也认得出确定没有收下", async () => {
+  const mock = vi.spyOn(globalThis, "fetch");
+  const file = new File(["sample"], "a.png", { type: "image/png" });
+  const purpose = { attachmentId: "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f", slot: "passport" };
+  const busy = (body: string | null, wait: string | null, type?: string) =>
+    new Response(body, {
+      status: 503,
+      headers: {
+        ...(type ? { "Content-Type": type } : {}),
+        ...(wait ? { "Retry-After": wait } : {}),
+      },
+    });
+  const refused = JSON.stringify(problem("UNAVAILABLE"));
+  for (const reply of [busy(null, "10"), busy(refused, "10", "application/json")]) {
+    mock.mockResolvedValueOnce(reply);
+    const error = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+    expect(error).toMatchObject({ code: "UNAVAILABLE" });
+    const left = Date.parse(error.retryAt) - gateway.now();
+    expect(left).toBeGreaterThan(9000);
+    expect(left).toBeLessThanOrEqual(10000);
+  }
+  // Without the header, or with nonsense in it, nothing is certain.
+  for (const reply of [busy(null, null), busy(null, "soon"), busy(null, "0")]) {
+    mock.mockResolvedValueOnce(reply);
+    const error = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(WalletFailure);
+  }
+  // Nor is any other status, and a fault that the service itself names has no time.
+  for (const status of [413, 502, 500]) {
+    mock.mockResolvedValueOnce(new Response(null, { status, headers: { "Retry-After": "10" } }));
+    const error = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+    expect(error).not.toBeInstanceOf(WalletFailure);
+  }
+  mock.mockResolvedValueOnce(busy(refused, null, "application/json"));
+  const fault = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+  expect(fault).toMatchObject({ code: "UNAVAILABLE", retryAt: undefined });
+  // Another request is never refused that way.
+  mock.mockResolvedValueOnce(busy(null, "10"));
+  const other = await gateway.call("readKyc", {}, account).catch((reason) => reason);
+  expect(other).not.toBeInstanceOf(WalletFailure);
+  // Only a refusal for the moment has such a time.
+  const missing = answer(404, problem("NOT_FOUND"));
+  missing.headers.set("Retry-After", "10");
+  mock.mockResolvedValueOnce(missing);
+  const gone = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+  expect(gone).toMatchObject({ code: "NOT_FOUND", retryAt: undefined });
+  const closed = problem("UPLOADS_CLOSED");
+  mock.mockResolvedValueOnce(answer(422, closed));
+  await expect(gateway.upload(purpose, file, account, never)).rejects.toMatchObject({
+    code: "UPLOADS_CLOSED",
+    retryAt: undefined,
+  });
 });

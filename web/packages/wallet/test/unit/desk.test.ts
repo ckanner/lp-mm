@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { createDesk, issueOf } from "../../src/desk";
+import { createDesk } from "../../src/desk";
+import { issueOf } from "../../src/issue";
 import { type Outcome, type SessionStore, WalletFailure } from "../../src/session";
 import { account, gatewayOf, linksOf, token } from "../sample";
 
@@ -301,7 +302,12 @@ test("要求动态码时记下，链接被本会话拒绝时保留令牌", async
 test("退出先清除输入", () => {
   const { desk, store } = open();
   desk.type("one", "password", "secret");
+  desk.application.choose("INDIVIDUAL");
+  desk.application.write("ssn", "secret");
   desk.signOut();
   expect(desk.draft("one", "password")).toBe("");
+  // Before the answer, and however the session ends.
+  expect(desk.application.read().type).toBeUndefined();
+  expect(desk.application.value("ssn")).toBe("");
   expect(store.signOut).toHaveBeenCalledOnce();
 });

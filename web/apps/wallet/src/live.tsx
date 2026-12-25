@@ -7,4 +7,7 @@ import { WalletApp } from "@lpmm/wallet/WalletApp";
 // query. The fragment holds the page.
 const links = createLinks();
 window.history.replaceState(null, "", `/app${window.location.hash}`);
-mount(<WalletApp gateway={gateway} links={links} />);
+// Anything but the one word keeps the warning not to use real papers.
+const environment = document.querySelector<HTMLMetaElement>('meta[name="lpmm-environment"]');
+const sandbox = environment?.content !== "production";
+mount(<WalletApp gateway={gateway} links={links} sandbox={sandbox} />);
