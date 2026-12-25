@@ -216,6 +216,25 @@ func (a asker) tell(ctx context.Context, e inbox.Event) (inbox.Record, error) {
 // noted is what one more message leaves behind before anybody has asked.
 const noted = "NOT EXISTS (SELECT FROM channel_facts) AND NOT EXISTS (SELECT FROM journals)"
 
+// asked compares the questions as "reference:triggers", in the order of their
+// bytes, whatever the collation of the database is. If they differ it tells the
+// numbers and states of the events, and nothing that a message says.
+func (c *inboxCase) asked(t *testing.T, want ...string) {
+	t.Helper()
+	list := func(sql string) []string {
+		rows, err := c.b.Query(t.Context(), sql)
+		requireOK(t, err)
+		out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		requireOK(t, err)
+		slices.Sort(out)
+		return out
+	}
+	if got := list("SELECT reference||':'||triggers FROM channel_lookups"); !slices.Equal(got, want) {
+		t.Fatalf("questions %q, not %q; events %q", got, want, list(`SELECT format('%s state=%s attempts=%s failures=%s leased=%s error=%s result=%s',
+ delivery_event_id,state,attempts,failures,lease_until IS NOT NULL,last_error,disposition) FROM channel_webhook_events`))
+	}
+}
+
 func unheard(context.Context, inbox.Incident) {}
 
 var quick = inbox.Retry{Limit: 3, First: time.Millisecond, Max: 5 * time.Millisecond, Lease: 400 * time.Millisecond}
@@ -438,9 +457,12 @@ func TestWalletInboxSameNumber(t *testing.T) {
 				t.Error(r.State, r.Replay, r.Result.Reference, err)
 			}
 		})
-		blocked := "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%channel_webhook_events%'"
-		for until, n := time.Now().Add(5*time.Second), 0; n == 0 && time.Now().Before(until) && !t.Failed(); time.Sleep(5 * time.Millisecond) {
+		blocked, n := "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%channel_webhook_events%'", 0
+		for until := time.Now().Add(5 * time.Second); n == 0 && time.Now().Before(until) && !t.Failed(); time.Sleep(5 * time.Millisecond) {
 			requireOK(t, c.b.QueryRow(ctx, blocked).Scan(&n))
+		}
+		if n == 0 {
+			t.Error("the second process did not wait")
 		}
 		soon, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
@@ -567,7 +589,8 @@ func TestWalletInboxCrash(t *testing.T) {
 			if requireOK(t, err); !r.Replay || r.Result != (inbox.Result{Disposition: inbox.Triggered, Reference: "P1"}) {
 				t.Fatal(r.Replay, r.Result)
 			}
-			expect(t, c.b, "(SELECT count(*)=1 AND bool_and(triggers=1 AND reference='P1' AND kind='PAYOUT' AND recorded AND ended_at IS NULL) FROM channel_lookups)")
+			c.asked(t, "P1:1")
+			expect(t, c.b, "(SELECT bool_and(kind='PAYOUT' AND recorded AND ended_at IS NULL) FROM channel_lookups)")
 			for _, first := range []bool{!want.answered, false} {
 				expected := inbox.Result{Disposition: inbox.Unchanged}
 				if first {
@@ -603,32 +626,76 @@ func TestWalletInboxCrash(t *testing.T) {
 	})
 }
 
+// committing is a pool that lets the test act at each commit. It knows the session of
+// the transaction that has begun last.
+type committing struct {
+	*pgxpool.Pool
+	pid    uint32
+	commit func(store func() error) error
+}
+
+type committingTx struct {
+	pgx.Tx
+	pool *committing
+}
+
+func (w *committing) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+	tx, err := w.Pool.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	w.pid = tx.Conn().PgConn().PID()
+	return committingTx{tx, w}, nil
+}
+
+func (x committingTx) Commit(ctx context.Context) error {
+	return x.pool.commit(func() error { return x.Tx.Commit(ctx) })
+}
+
+// watch opens a store on such a pool. Until the test says otherwise it only commits.
+func (c *inboxCase) watch(t *testing.T) (*committing, *postgres.Inbox) {
+	t.Helper()
+	w := &committing{Pool: inboxPool(t, c.cfg.RuntimeParams["search_path"]), commit: func(store func() error) error { return store() }}
+	store, err := postgres.NewInbox(postgres.New(w), "issuer", c.keys.vault(t, 1), quick)
+	requireOK(t, err)
+	return w, store
+}
+
+// sever ends the session of the open transaction and no other. PostgreSQL only
+// sends a signal, so this waits until the session is gone.
+func (c *inboxCase) sever(t *testing.T, w *committing) {
+	t.Helper()
+	expect(t, c.a, "pg_terminate_backend($1)", w.pid)
+	for until, n := time.Now().Add(10*time.Second), 1; n > 0; time.Sleep(time.Millisecond) {
+		if requireOK(t, c.a.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE pid=$1", w.pid).Scan(&n)); time.Now().After(until) {
+			t.Fatal("the session does not end")
+		}
+	}
+}
+
 // The connection breaks while a message is being heard. The attempt counts, its
 // question is gone, and the next one succeeds.
 func TestWalletInboxConnectionLost(t *testing.T) {
 	c := openInbox(t)
 	ctx := t.Context()
 	broken := false
-	store := c.inbox(t, quick, c.keys.vault(t, 1))
+	pool, store := c.watch(t)
 	s := c.service(t, store, c.keys.sealer(t, 1), settle, unheard)
 	var err error
 	s.Service, err = inbox.New(store, s.merger, listens(func(ctx context.Context, x inboxTx, _ inbox.Event) error {
 		_, err := x.Trigger(ctx, inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventPayout, Reference: "lost", Recorded: true}, 0)
 		if !broken {
 			broken = true
-			var n int
-			requireOK(t, c.a.QueryRow(ctx, "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND state='idle in transaction'").Scan(&n))
-			if n != 1 {
-				t.Error("connections ended", n)
-			}
+			c.sever(t, pool)
 		}
 		return err
 	}))
 	requireOK(t, err)
 	e := payment("e1", "P1", "1000", inbox.Final)
-	if r, err := s.Accept(ctx, e); err == nil && r.State == inbox.Processed {
-		t.Log("the lost commit was looked up at once")
+	if r, err := s.Accept(ctx, e); err == nil || r.State != inbox.Received || !broken {
+		t.Fatal("nothing was lost", r.State, err)
 	}
+	c.asked(t)
 	for until := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		backlog, err := store.Backlog(ctx)
 		if requireOK(t, err); backlog.Waiting == 0 {
@@ -641,15 +708,111 @@ func TestWalletInboxConnectionLost(t *testing.T) {
 			t.Fatal("not finished", err)
 		}
 	}
-	if !broken {
-		t.Fatal("nothing was lost")
-	}
-	expect(t, c.b, "(SELECT array_agg(reference||triggers ORDER BY reference)=ARRAY['P11','lost1'] FROM channel_lookups) AND "+noted)
+	c.asked(t, "P1:1", "lost:1")
+	expect(t, c.b, "(SELECT state='PROCESSED' AND attempts=2 FROM channel_webhook_events) AND "+noted)
 	_, err = s.learn(ctx, e)
 	requireOK(t, err)
 	effects, err := c.booked(ctx)
 	if requireOK(t, err); !slices.Equal(effects, []string{"payout:sim:P1"}) {
 		t.Fatal(effects)
+	}
+}
+
+// Accept commits three times: the event, the attempt and the question. Each commit
+// is lost once on its way to the database, and once only its answer is lost. The
+// lease may be over by then, and another process takes the event. However it ends,
+// one message is one trigger, and only a message with a number of its own is
+// another one.
+func TestWalletInboxLostCommit(t *testing.T) {
+	const (
+		before  = "never stored"
+		after   = "answer lost"
+		overdue = "stored, then the lease is over"
+		both    = "never stored, then the lease is over"
+	)
+	const event, attempt, question = 1, 2, 3
+	for _, k := range []struct {
+		commit int
+		how    string
+		// How often the event was tried, and how often its message was heard.
+		attempts, heard int
+		failed, replay  bool
+	}{
+		{event, before, 1, 1, false, false}, {event, after, 1, 1, false, false},
+		{attempt, before, 1, 1, true, true}, {attempt, after, 2, 1, true, true}, {attempt, overdue, 2, 1, false, true},
+		{question, before, 1, 2, false, false}, {question, after, 1, 1, false, true}, {question, both, 2, 2, false, true},
+	} {
+		t.Run(fmt.Sprint(k.commit, " ", k.how), func(t *testing.T) {
+			c := openInbox(t)
+			ctx := t.Context()
+			heard, commits := 0, 0
+			process := func(store *postgres.Inbox) asker {
+				s := c.service(t, store, c.keys.sealer(t, 1), settle, unheard)
+				var err error
+				s.Service, err = inbox.New(store, s.merger, listens(func(context.Context, inboxTx, inbox.Event) error { heard++; return nil }))
+				requireOK(t, err)
+				return s
+			}
+			pool, store := c.watch(t)
+			s, other := process(store), process(c.inbox(t, quick, c.keys.vault(t, 1)))
+			takeover := func() {
+				c.run(t, "UPDATE channel_webhook_events SET due_at=now(),lease_until=now()")
+				if n, err := other.Resume(ctx, 10); n != 1 || err != nil {
+					t.Fatal("not taken over", n, err)
+				}
+			}
+			pool.commit = func(store func() error) error {
+				if commits++; commits != k.commit {
+					return store()
+				}
+				lost := k.how == before || k.how == both
+				if lost {
+					c.sever(t, pool)
+				}
+				err := store()
+				if lost != (err != nil) {
+					t.Fatal("the commit", err)
+				}
+				if k.how == overdue || k.how == both {
+					takeover()
+				}
+				if k.how == after {
+					return errors.New("the answer to a stored commit is lost")
+				}
+				return err
+			}
+			e := payment("e1", "P1", "1000", inbox.Final)
+			r, err := s.Accept(ctx, e)
+			if k.failed != (err != nil) || k.failed && !errors.Is(err, postgres.ErrCommitUnknown) || commits < k.commit {
+				t.Fatal(r.State, commits, err)
+			}
+			if k.failed {
+				c.asked(t)
+				takeover()
+			}
+			for range 2 { // The provider has heard nothing and repeats it.
+				if !k.failed && (r.State != inbox.Processed || r.Replay != k.replay || r.Result != (inbox.Result{Disposition: inbox.Triggered, Reference: "P1"})) {
+					t.Fatal(r.State, r.Replay, r.Result)
+				}
+				c.asked(t, "P1:1")
+				r, err = s.Accept(ctx, e)
+				requireOK(t, err)
+				k.failed, k.replay = false, true
+			}
+			if heard != k.heard {
+				t.Error("heard", heard)
+			}
+			expect(t, c.b, "(SELECT state='PROCESSED' AND attempts=$1 AND lease_until IS NULL FROM channel_webhook_events) AND "+noted, k.attempts)
+			due := "SELECT due_at FROM channel_lookups"
+			var first, second time.Time
+			requireOK(t, c.b.QueryRow(ctx, due).Scan(&first))
+			_, err = s.Accept(ctx, payment("e2", "P1", "1000", inbox.Final))
+			requireOK(t, err)
+			c.asked(t, "P1:2") // The same question, and no sooner or later than before.
+			if requireOK(t, c.b.QueryRow(ctx, due).Scan(&second)); !first.Equal(second) {
+				t.Error("due", first, second)
+			}
+		})
 	}
 }
 
