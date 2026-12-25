@@ -314,7 +314,7 @@ test("停发未受理时明确提示，没有先前的编号就可立即重试�
   await press("重新急停");
   await act(async () => click("以原编号重发"));
   expect(screen.getByText(/停发结果未知/)).toHaveTextContent(
-    `原申请 ${first} 本次未受理，请立即重试或联系他人急停。先前的指令仍待核实。`,
+    `原申请 ${first} 本次未受理，请立即以原编号重发或联系他人急停。先前的指令仍待核实。`,
   );
   expect(pointer()).toBe(first);
   expect(sent()[2].operationId).not.toBe(first);

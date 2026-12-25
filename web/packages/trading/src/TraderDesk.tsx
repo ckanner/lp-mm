@@ -111,7 +111,11 @@ export function TraderConsole({
         </div>
         {declined && !busy && (
           <div className="control-alert" role="alert">
-            <span>本次未受理，请立即重试或联系他人急停。</span>
+            <span>
+              {phase === "UNKNOWN" && control.commandId
+                ? "本次未受理，请立即以原编号重发或联系他人急停。"
+                : "本次未受理，请立即重试或联系他人急停。"}
+            </span>
           </div>
         )}
         {retry && (

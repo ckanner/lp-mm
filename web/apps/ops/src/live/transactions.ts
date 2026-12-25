@@ -711,7 +711,7 @@ export function transactions(
         // This halt was refused. The one before it, maybe of the same number, is still open.
         if (earlier) {
           record.reserve(earlier.operationId, earlier.page);
-          const said = declined ? message : "本次未执行，";
+          const said = declined ? "本次未受理，请立即以原编号重发或联系他人急停。" : "本次未执行，";
           return { kind: "unknown", pointer: earlier, note: `${said}先前的指令仍待核实。` };
         }
         result = { kind: "rejected", pointer, message };

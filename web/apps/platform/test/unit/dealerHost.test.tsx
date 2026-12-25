@@ -234,7 +234,7 @@ test("停发未受理时明确提示，没有先前的编号就可立即重试�
     return answer(commandId);
   });
   const stored = () => pending(client.profile, "controls").read()?.operationId;
-  const declined = () => screen.queryByText("本次未受理，请立即重试或联系他人急停。");
+  const declined = (how = "重试") => screen.queryByText(`本次未受理，请立即${how}或联系他人急停。`);
   const poll = () => act(async () => vi.advanceTimersByTimeAsync(5000));
   await act(async () => {
     render(<PlatformDesk access={client} />);
@@ -256,7 +256,8 @@ test("停发未受理时明确提示，没有先前的编号就可立即重试�
   answer = () => limited;
   for (const name of ["重新急停", "以原编号重发"]) {
     await act(async () => button(name).click());
-    expect(declined()).toBeVisible();
+    // Only the number that may have been stored is worth another try.
+    expect(declined("以原编号重发")).toBeVisible();
     expect(screen.getByText(/结果未知，发出后 60 秒内/)).toHaveTextContent(sent[1] ?? "?");
     expect(stored()).toBe(sent[1]);
   }
@@ -264,7 +265,7 @@ test("停发未受理时明确提示，没有先前的编号就可立即重试�
   state = () => reply(halt(sent[1] ?? ""));
   await poll();
   expect(button("已停发")).toBeDisabled();
-  expect(declined()).toBeNull();
+  expect(screen.queryByText(/本次未受理/)).toBeNull();
   // It does not come back with trading.
   state = () => reply({ ...running, revision: "10" });
   await poll();
