@@ -43,11 +43,6 @@ func (c RecoveryDecision) Intent(entity string) WalletIntent {
 	return WalletIntent{c.OperationID, recoveryPrefix + c.Consent, c.Consent, hex.EncodeToString(sum[:])}
 }
 
-// Compliance says whether this action of the records belongs to the compliance staff.
-func Compliance(action string) bool {
-	return strings.HasPrefix(action, ReviewPrefix) || strings.HasPrefix(action, recoveryPrefix)
-}
-
 // RecoveryStatus is where a request stands. Two of them end without the staff.
 var RecoveryStatus = []string{"PENDING_REVIEW", "APPROVED", "REJECTED", "EXPIRED", "SUPERSEDED"}
 

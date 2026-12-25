@@ -101,7 +101,7 @@ python3 -B deploy/seoul/check_nomad.py
 - [ ] 11. 原主库证书与私钥改名留存，把 W1 的 `pg/crt`、`pg/key` 装到 `/srv/lpmm/postgres.crt`、`/srv/lpmm/postgres.key`，客户端证书签发者（W1 的 `DB_CA/ca`）装到 `/srv/lpmm/clients.crt`，属主 lpmm，权限 0600。
 - [ ] 12. 按[worker 受控出网](#worker-受控出网)第 5、6 步换上只监听节点私网地址的公网入口配置，启动出网服务并核对。公网入口此时仍停着。N1 要经它查询测试网。
 - [ ] 13. 执行 N1 建新库，打印的迁移数须等于第 1 条记下的文件数。撤回上限由迁移写入（连续 5 次、2 分钟，待业务确认），法人建账时自动得到一行，不在初始数据里，核对表 `hedge_stall_limits` 有 `issuer` 一行。再执行 N2 分发密钥并启动。
-- [ ] 14. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
+- [ ] 14. 执行 W5，确认停发开关没有开启。
 - [ ] 15. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
 - [ ] 16. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。不应出现钱包组。`images.vars` 中的 backend 须是第 2 条核对过的同一引用。核对后按计划索引发布。
 - [ ] 17. 按[worker 受控出网](#worker-受控出网)第 7 步更新采集。逐组确认：worker 的标准输出有 `LPMM_WORKER_READY`，platform-api 日志的「特性开关」两项为 true，平台 `/v1/session` 未登录为 401，ops-api 与两个站点正常。启动登录与采集服务，用新账号登录并询价一次。此时 `allowOrders` 仍为 `false`，应返回 `NO_QUOTE`，盘口照常更新。健康检查不能代替。
@@ -676,31 +676,25 @@ timeout -k 5 15 docker network inspect octoport-wallet --format '{{.Internal}} {
   fail "网络已建但读不到配置。查 docker.service，恢复后人工核对"
 ```
 
-**W5 初始化停发开关**（lpmm，主库运行时执行，须设 `WHO`）
+**W5 核对停发开关**（lpmm，主库运行时执行，只读）
 
-`WITHDRAWAL` 管新建提现，`PAYOUT` 管领取付款发送权。**缺行即停用**，两行都不写时提现与付款均不能进行。首次部署是否写入须先裁定，这里只给出方法：两行都以停用状态写入，留下操作人与原因，效果与缺行相同，但有记录可查。
+`WITHDRAWAL` 管新建提现，`PAYOUT` 管领取付款发送权。**缺行即停用**，首次部署不写入任何行，提现与付款均不能进行。
+
+开关只能经运营端发布：开启须一人提议、另一人批准，停用由一人立即生效。库内核对每次变更都有对应的提议，直接写 `wallet_controls` 会被拒绝，所以这里只核对，不写入。
 
 ```sh
 set -eu
 fail() { echo "停止：$1" >&2; exit 1; }
-WHO="${WHO:?操作人标识}"
 sql() {
   PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s' timeout -k 5 15 \
-    psql -X -qAt -v ON_ERROR_STOP=1 -v who="$WHO" -h /srv/lpmm -p 59871 -U lpmm_test -d postgres
+    psql -X -qAt -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres
 }
 found=$(echo "SELECT to_regclass('public.wallet_controls') IS NOT NULL" | sql) || fail "读不到主库，或 15 秒内没有应答。先查 octo-pg.service"
 if [ "$found" != t ]; then fail "没有 wallet_controls 表，当前版本不含停发开关。跳过 W5，缺行即停用"; fi
-rows=$(echo "SELECT count(*) FROM wallet_controls WHERE entity_id = 'issuer'" | sql) || fail "读不到 wallet_controls。核对库版本"
-if [ "$rows" != 0 ]; then fail "已有 $rows 行，不重复写入。先查询现状，需要改动时另行批准后用 UPDATE"; fi
-sql <<'SQL' || fail "写入没有确认，结果未知。先查询 wallet_controls 现有的行，不要直接重跑"
-INSERT INTO wallet_controls (entity_id, control, halted, changed_by, reason)
-VALUES ('issuer', 'WITHDRAWAL', true, :'who', '首次部署，保持停用'),
-       ('issuer', 'PAYOUT', true, :'who', '首次部署，保持停用');
-SELECT control, version, halted FROM wallet_controls WHERE entity_id = 'issuer' ORDER BY control;
-SQL
+open=$(echo "SELECT string_agg(control || ' ' || version, ', ' ORDER BY control) FROM wallet_controls WHERE NOT halted" | sql) || fail "读不到 wallet_controls。核对库版本"
+if [ -n "$open" ]; then fail "开关已开启：$open。首次部署不应开启。核对批准记录，未经批准则在运营端停用"; fi
+echo "停发开关没有开启，提现与付款均不能进行"
 ```
-
-以后开放或再次停用须另行批准，用 `UPDATE` 改 `halted`、`changed_by`、`reason`，并把 `version` 加 1，变更历史由数据库自动保存。
 
 **W6 生成钱包配置**（root，W2 之后，须设 `SUPPORT`，即信中写给客户的客服邮箱）
 

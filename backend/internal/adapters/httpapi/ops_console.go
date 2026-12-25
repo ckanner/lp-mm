@@ -92,6 +92,11 @@ var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/wallet/recoveries", "wallet-recoveries", "status kind search from until limit cursor", "", "WalletRecoveryPage"},
 	{"GET", "/ops/v1/wallet/recoveries/:id", "wallet-recovery", "", "", "WalletRecovery"},
 	{"POST", "/ops/v1/wallet/recoveries/:id/decisions", "", "", "RecoveryDecision", "Receipt"},
+	{"GET", "/ops/v1/wallet/policies", "wallet-policies", "", "", "WalletPolicyPage"},
+	{"GET", "/ops/v1/wallet/policy-proposals", "wallet-proposals", "status kind key limit cursor", "", "WalletProposalPage"},
+	{"POST", "/ops/v1/wallet/policy-proposals", "", "", "PolicyProposal", "Receipt"},
+	{"POST", "/ops/v1/wallet/policy-proposals/:id/decisions", "", "", "PolicyDecision", "Receipt"},
+	{"POST", "/ops/v1/wallet/policy-stops", "", "", "PolicyStop", "Receipt"},
 	{"POST", "/ops/v1/customer-users", "", "", "UserChange", "Receipt"},
 	{"POST", "/ops/v1/configuration/changes", "", "", "Change", "Receipt"},
 	{"POST", "/ops/v1/cash-events", "", "", "CashEvent", "Receipt"},
@@ -173,7 +178,7 @@ func opsProblem(c *app.RequestContext, r id.Request, err error) {
 		status = 403
 	case "VERSION_CONFLICT", "OPERATION_MISMATCH", "DUPLICATE_CASH_EVENT", "ALREADY_REVERSED", "ALREADY_RESUMED", "EXECUTION_MISMATCH",
 		kyc.Stale, kyc.RequestOpen, kyc.BankOpen, kyc.Disputed, kyc.Lost, kyc.Awaited, kyc.Conflict, kyc.NotOpen, kyc.Lapsed,
-		ops.RecoveryUnchecked, ops.RecoveryUnmatched, ops.RecoveryUnseen:
+		ops.RecoveryUnchecked, ops.RecoveryUnmatched, ops.RecoveryUnseen, ops.PolicyDecided, ops.PolicyLate:
 		status = 409
 	}
 	body, _ := json.Marshal(struct {
@@ -288,7 +293,7 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 			q.Actor = v
 		case "action":
 			q.Action = v
-		case "resourceId":
+		case "resourceId", "key":
 			q.ResourceID = v
 		case "from":
 			q.From = v
@@ -404,6 +409,14 @@ func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) 
 		x, e := decodeOps[ops.RecoveryDecision](raw)
 		x.RecoveryID = ref
 		return x, e
+	case "PolicyProposal":
+		return decodeOps[ops.PolicyProposal](raw)
+	case "PolicyDecision":
+		x, e := decodeOps[ops.PolicyDecision](raw)
+		x.ProposalID = ref
+		return x, e
+	case "PolicyStop":
+		return decodeOps[ops.PolicyStop](raw)
 	}
 	return nil, id.ErrInvalid
 }

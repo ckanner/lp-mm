@@ -54,6 +54,8 @@ func TestWalletChannelTables(t *testing.T) {
 		beneficiary+"'b0','w1','c0',#i0#,'USDT','SOL',~t0~,1,#t0#,'"+solAddress+"')",
 		"UPDATE wallet_beneficiaries SET verified_at='2001-01-01',verified_by='reviewer' WHERE beneficiary_id IN ('b0','b1')",
 		"UPDATE wallet_beneficiaries SET deleted_at='2001-01-01' WHERE beneficiary_id='b0'",
+		// A payment to a deleted target may be waiting, so it can still be revoked.
+		"UPDATE wallet_beneficiaries SET revoked_at='2001-01-01',revoked_by='compliance',revoke_reference='case-1' WHERE beneficiary_id='b0'",
 		// The same target again, without the earlier verification.
 		beneficiary+"'b3','w1','c3',#i3#,'USDT','SOL',~t0~,1,#t0#,'"+solAddress+"')",
 		// What was typed for one withdrawal leaves the place free, however often.
@@ -90,6 +92,7 @@ func TestWalletChannelTables(t *testing.T) {
 		d.run(t, webhookEvent+"'e-"+disposition+"','issuer','PAYOUT',#e#,~e~,1,'{}')", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='"+disposition+"',unverified=false,processed_at=now() WHERE delivery_event_id='e-"+disposition+"'")
 	}
 	expect(t, d.b, "(SELECT bool_and(verified_at>=created_at) AND NOT bool_or(deleted_at<verified_at) FROM wallet_beneficiaries WHERE verified_at IS NOT NULL) AND (SELECT verified_at IS NULL FROM wallet_beneficiaries WHERE beneficiary_id='b3')")
+	expect(t, d.b, "(SELECT revoked_at>=deleted_at AND verified_by='reviewer' FROM wallet_beneficiaries WHERE beneficiary_id='b0')")
 	expect(t, d.b, "(SELECT processed_at>=received_at FROM channel_webhook_events WHERE delivery_event_id='e2') AND (SELECT status_at>created_at FROM wallet_virtual_accounts WHERE virtual_account_id='va0')")
 
 	// What a message would write if it could.
@@ -122,8 +125,8 @@ func TestWalletChannelTables(t *testing.T) {
 		{"target added twice", "23505 wallet_beneficiary_target", beneficiary + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t1~,1,#t1#,'****6789')"},
 		{"target request repeated", "23505 wallet_beneficiary_request", beneficiary + "'b9','w1','c1',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****6789')"},
 		{"target saved twice by withdrawals", "23505 wallet_beneficiary_target", unnumbered + "'b9','w1',true,'USD','USD_ABA',~t1~,1,#t1#,'****6789')"},
-		{"target with a number and no digest", "23514 wallet_beneficiary_intent", "INSERT INTO wallet_beneficiaries SELECT (jsonb_populate_record(b,'{\"beneficiary_id\":\"b9\",\"client_beneficiary_id\":\"c9\",\"deleted_at\":null}')).* FROM wallet_beneficiaries b WHERE beneficiary_id='b6'"},
-		{"target with a digest and no number", "23514 wallet_beneficiary_intent", "INSERT INTO wallet_beneficiaries SELECT (jsonb_populate_record(b,'{\"beneficiary_id\":\"b9\",\"client_beneficiary_id\":null,\"deleted_at\":null,\"verified_at\":null,\"verified_by\":null}')).* FROM wallet_beneficiaries b WHERE beneficiary_id='b0'"},
+		{"target with a number and no digest", "23514 wallet_beneficiary_intent", "INSERT INTO wallet_beneficiaries SELECT (jsonb_populate_record(b,'{\"beneficiary_id\":\"b9\",\"client_beneficiary_id\":\"c9\",\"deleted_at\":null,\"revoked_at\":null,\"revoked_by\":null,\"revoke_reference\":null}')).* FROM wallet_beneficiaries b WHERE beneficiary_id='b6'"},
+		{"target with a digest and no number", "23514 wallet_beneficiary_intent", "INSERT INTO wallet_beneficiaries SELECT (jsonb_populate_record(b,'{\"beneficiary_id\":\"b9\",\"client_beneficiary_id\":null,\"deleted_at\":null,\"revoked_at\":null,\"revoked_by\":null,\"revoke_reference\":null,\"verified_at\":null,\"verified_by\":null}')).* FROM wallet_beneficiaries b WHERE beneficiary_id='b0'"},
 		{"numbered target that is not saved", "23514 wallet_beneficiary_saved", strings.Replace(beneficiary, "true", "false", 1) + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****6789')"},
 		{"target of one withdrawal deleted", "23514 wallet_beneficiary_saved", "UPDATE wallet_beneficiaries SET deleted_at=now() WHERE beneficiary_id='b4'"},
 		{"target of one withdrawal saved afterwards", "LP003", "UPDATE wallet_beneficiaries SET saved=true WHERE beneficiary_id='b4'"},
@@ -135,6 +138,14 @@ func TestWalletChannelTables(t *testing.T) {
 		{"target verified by nobody", "23514 wallet_beneficiary_reviewer", "UPDATE wallet_beneficiaries SET verified_at=now() WHERE beneficiary_id='b2'"},
 		{"deleted target restored", "LP013", "UPDATE wallet_beneficiaries SET deleted_at=NULL WHERE beneficiary_id='b0'"},
 		{"deleted target verified", "LP013", "UPDATE wallet_beneficiaries SET deleted_at=now() WHERE beneficiary_id='b2'; UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='reviewer' WHERE beneficiary_id='b2'"},
+		{"target revoked twice", "LP013 was already decided", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='other',revoke_reference='case-2' WHERE beneficiary_id='b0'"},
+		{"revocation taken back", "LP013 was already decided", "UPDATE wallet_beneficiaries SET revoked_at=NULL,revoked_by=NULL,revoke_reference=NULL WHERE beneficiary_id='b0'"},
+		{"revoked target verified", "LP013 was already decided", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='compliance',revoke_reference='case-2' WHERE beneficiary_id='b2'; UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='reviewer' WHERE beneficiary_id='b2'"},
+		{"deleted target revoked and restored", "LP013 was already decided", "UPDATE wallet_beneficiaries SET deleted_at=NULL,revoked_at=now(),revoked_by='compliance',revoke_reference='case-2' WHERE beneficiary_id='b6'"},
+		{"deleted target revoked and verified", "LP013 was already decided", "UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='compliance',revoked_at=now(),revoked_by='compliance',revoke_reference='case-2' WHERE beneficiary_id='b6'"},
+		{"target revoked by nobody", "23514 wallet_beneficiary_revoker", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoke_reference='case-2' WHERE beneficiary_id='b2'"},
+		{"target revoked without a case", "23514 wallet_beneficiary_revoker", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='compliance' WHERE beneficiary_id='b2'"},
+		{"target added as revoked", "LP013 was already decided", strings.Replace(beneficiary, "display_target)", "display_target,revoked_at,revoked_by,revoke_reference)", 1) + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****6789',now(),'compliance','case-2')"},
 		{"target rail of another currency", "23514 wallet_beneficiary_rail", beneficiary + "'b9','w1','c9',#i9#,'USDT','USD_ABA',~t9~,1,#t9#,'****6789')"},
 		{"target number with a slash", "23514 wallet_beneficiaries_client_beneficiary_id_check", beneficiary + "'b9','w1','c/9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****6789')"},
 		{"target text on two lines", "23514 wallet_beneficiaries_display_target_check", beneficiary + "'b9','w1','c9',#i9#,'USD','USD_ABA',~t9~,1,#t9#,'****'||chr(10)||'6789')"},

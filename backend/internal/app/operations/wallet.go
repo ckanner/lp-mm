@@ -84,7 +84,7 @@ type WalletIntent struct{ operation, action, reason, fingerprint string }
 
 func (i WalletIntent) CommandID() string   { return i.operation }
 func (i WalletIntent) Action() string      { return i.action }
-func (i WalletIntent) ReadGrant() string   { return id.WalletCompliance }
+func (i WalletIntent) ReadGrant() string   { return WalletGrant(i.action) }
 func (i WalletIntent) Reason() string      { return i.reason }
 func (i WalletIntent) Fingerprint() string { return i.fingerprint }
 

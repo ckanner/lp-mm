@@ -602,6 +602,7 @@ func withdrawalRefusals(quota string) []refusal {
 		{"switch starts late", "LP013 was already decided", "INSERT INTO wallet_controls(entity_id,control,version,halted,proposal_id,requested_by,reason) VALUES('other','WITHDRAWAL',2,false,'requests-1','admin','start')"},
 		{"request while stopped", "LP013 withdrawals are stopped", halted("stop-1", "WITHDRAWAL") + ";" + walletRequest("x9", "client-x9")},
 		{"request allowed by a temporary table", "LP013 withdrawals are stopped", halted("stop-1", "WITHDRAWAL") + ";CREATE TEMP TABLE wallet_controls ON COMMIT DROP AS SELECT 'issuer'::text AS entity_id,'WITHDRAWAL'::text AS control,false AS halted;" + walletRequest("x9", "client-x9")},
+		{"request to a revoked target", "LP013 not open for withdrawals", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='compliance',revoke_reference='case-1' WHERE beneficiary_id='b1';" + walletRequest("x9", "client-x9")},
 		{"request without a switch", "LP013 withdrawals are stopped", "SET LOCAL session_replication_role=replica;DELETE FROM wallet_controls WHERE control='WITHDRAWAL';SET LOCAL session_replication_role=origin;" + walletRequest("x9", "client-x9")},
 		{"switch history invented", "LP003 write its history", "INSERT INTO wallet_control_events(entity_id,control,version,halted,proposal_id,requested_by,reason,changed_at) VALUES('issuer','PAYOUT',3,true,'payouts-1','other','fake',now())"},
 		{"switch history rewritten", "LP003", "UPDATE wallet_control_events SET halted=false"},

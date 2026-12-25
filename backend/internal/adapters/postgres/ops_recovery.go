@@ -124,7 +124,7 @@ func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id st
 		return kyc.SamePerson, nil
 	}
 	if at.ReviewedBy != "" {
-		if there, err := f.reviews(ctx, s.Entity, at.ReviewedBy); err != nil || !there {
+		if there, err := f.stillMay(ctx, s.Entity, at.ReviewedBy, identity.WalletCompliance); err != nil || !there {
 			return kyc.Lapsed, err
 		}
 	}
@@ -145,9 +145,9 @@ func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id st
 	return ops.RecoveryUnseen, nil
 }
 
-// reviews says whether somebody still works here and decides about customers. An
-// agreement does not outlast that.
-func (f *Facts) reviews(ctx context.Context, entity, principal string) (bool, error) {
+// stillMay says whether somebody still works here and has this right, which only an
+// operator can have. What one person asks another to agree to does not outlast that.
+func (f *Facts) stillMay(ctx context.Context, entity, principal, grant string) (bool, error) {
 	row, err := f.q.HoldReviewer(ctx, db.HoldReviewerParams{EntityID: entity, Principal: principal})
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && !row.Enabled {
 		return false, nil
@@ -156,7 +156,7 @@ func (f *Facts) reviews(ctx context.Context, entity, principal string) (bool, er
 		return false, err
 	}
 	p, err := decodeGrants(row.Profile, entity, principal)
-	return slices.Contains(p.Grants, identity.WalletCompliance), err // Which only an operator can have.
+	return slices.Contains(p.Grants, grant), err
 }
 
 // decideRecovery records the decision, its receipt and what becomes of the account together.

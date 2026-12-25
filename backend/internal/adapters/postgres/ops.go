@@ -180,9 +180,7 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	case "SETTLEMENT_ALLOCATE":
 		read = "SETTLEMENT_READ"
 	}
-	if ops.Compliance(row.Action) {
-		read = actionGrant(row.Action)
-	}
+	read = cmp.Or(ops.WalletGrant(row.Action), read)
 	if row.Action == "USER_ADMIN" && !s.Manages(row.Party) || !s.Has(read) || !s.CanWrite(actionGrant(row.Action)) || !s.Within(row.Party, row.AccountKey) || !s.Within(row.SubjectID, "") || row.GlobalAccess && !s.AllParties || (read == "RECON_READ" || read == "EXTERNAL_READ") && !s.AllAccounts || read == "SETTLEMENT_READ" && row.AuthRevision != s.Revision {
 		return ops.Receipt{}, opForbidden()
 	}

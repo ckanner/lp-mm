@@ -41,7 +41,7 @@ func (s *Store) ReviewWallet(keys *ReviewKeys, forms kyc.Archive) {
 func (s *Store) ApproveUnviewed() { s.reviews.unviewed = true }
 
 func opWalletResource(name string) bool {
-	return name == "wallet-customers" || name == "wallet-application" || name == "wallet-recoveries" || name == "wallet-recovery"
+	return name == "wallet-customers" || name == "wallet-application" || name == "wallet-recoveries" || name == "wallet-recovery" || name == "wallet-policies" || name == "wallet-proposals"
 }
 
 func (f *Facts) readWallet(ctx context.Context, s ops.Operator, d reviewDesk, q ops.Query) (any, error) {
@@ -50,6 +50,10 @@ func (f *Facts) readWallet(ctx context.Context, s ops.Operator, d reviewDesk, q 
 		return f.walletCustomers(ctx, s, d, q)
 	case "wallet-recoveries":
 		return f.walletRecoveries(ctx, s, q)
+	case "wallet-policies":
+		return f.walletPolicies(ctx, s)
+	case "wallet-proposals":
+		return f.walletProposals(ctx, s, q)
 	}
 	if !s.ReviewsCustomers() {
 		return nil, opForbidden()

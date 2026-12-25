@@ -128,6 +128,10 @@ func (r Request) Access() (id.Access, error) {
 		a = id.Access{Action: id.UserAdmin, Account: c.Party, Resource: c.Principal}
 	case WalletDecision, RecoveryDecision:
 		a.Resource = id.WalletCompliance
+	case PolicyProposal, PolicyDecision:
+		a.Resource = id.WalletPolicies
+	case PolicyStop:
+		a.Resource = id.WalletStops
 	case Change:
 		// Policy resource identifiers occupy a distinct namespace from role
 		// grants. The adapter then requires the exact current catalogue key.
