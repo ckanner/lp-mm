@@ -18,7 +18,9 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/gen/walletspec"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
+	"github.com/ckanner/lp-mm/backend/internal/ports/docstore"
 	"github.com/ckanner/lp-mm/backend/internal/ports/mail"
+	"github.com/ckanner/lp-mm/backend/internal/ports/scan"
 )
 
 // The memory of the wallet API holds one Argon2id hash beside its attachments.
@@ -49,14 +51,30 @@ type walletFile struct {
 		SenderName    string `json:"senderName"`
 		AuthorityFile string `json:"authorityFile"`
 	} `json:"smtp"`
+	// Each process has an identity of its own at the store. That of the wallet only
+	// writes to quarantine.
+	Documents *struct {
+		Endpoint      string `json:"endpoint"`
+		Region        string `json:"region"`
+		AccessKey     string `json:"accessKey"`
+		SecretKey     string `json:"secretKey"`
+		AuthorityFile string `json:"authorityFile"`
+	} `json:"documents"`
+	Scanner *struct {
+		Address       string `json:"address"`
+		AuthorityFile string `json:"authorityFile"`
+	} `json:"scanner"`
 }
 
 // walletSetup is what the file provides. Letters and sender are missing together.
+// Nothing replaces a missing document store or scanner.
 type walletSetup struct {
 	ports.Redacted
 	vault   *postgres.Vault
 	letters *walletauth.Letters
 	sender  mail.Sender
+	files   docstore.Keeper
+	scanner scan.Scanner
 }
 
 // readWallet refuses a file that is incomplete. Without any file the wallet
@@ -89,24 +107,38 @@ func readWallet(path, origin string) (*walletSetup, error) {
 	if out.vault, err = postgres.NewWalletVault(current, others...); err != nil {
 		return nil, errConfig
 	}
+	if err = out.documents(in); err != nil {
+		return nil, errConfig
+	}
 	if in.SMTP == nil {
 		return out, nil
 	}
 	cfg := smtp.Config{Host: in.SMTP.Host, Port: in.SMTP.Port, Security: in.SMTP.Security, Username: in.SMTP.Username, Password: ports.NewSecret(in.SMTP.Password),
 		Sender: in.SMTP.Sender, Name: in.SMTP.SenderName, ConnectTimeout: 5 * time.Second, Now: time.Now}
-	if file := in.SMTP.AuthorityFile; file != "" {
-		if !filepath.IsAbs(file) {
-			return nil, errConfig
-		}
-		if cfg.Authorities, err = os.ReadFile(file); err != nil || len(cfg.Authorities) == 0 {
-			return nil, errConfig
-		}
+	if cfg.Authorities, err = authorities(in.SMTP.AuthorityFile); err != nil {
+		return nil, err
 	}
 	if out.sender, err = smtp.New(cfg); err != nil {
 		return nil, errConfig
 	}
 	out.letters = sharedLetters(origin, in.SupportEmail)
 	if !out.letters.Valid() {
+		return nil, errConfig
+	}
+	return out, nil
+}
+
+// authorities are the certificates that a server is judged by. Without a file
+// they are those of the system.
+func authorities(path string) ([]byte, error) {
+	if path == "" {
+		return nil, nil
+	}
+	if !filepath.IsAbs(path) {
+		return nil, errConfig
+	}
+	out, err := os.ReadFile(path)
+	if err != nil || len(out) == 0 {
 		return nil, errConfig
 	}
 	return out, nil
@@ -133,7 +165,11 @@ func walletBrand() string {
 func walletApplications(in *walletSetup, db localCluster) (kyc.Service, error) {
 	store, missing := postgres.NewWalletAuth(postgres.New(db.trading), issuer, in.vault, walletauth.Standard())
 	matrix, unknown := kyc.Parse(walletspec.KycFields, walletspec.Countries)
-	return kyc.Service{Store: store, Matrix: matrix}, errors.Join(missing, unknown)
+	if in.files == nil {
+		slog.Warn("钱包未配置附件存储，上传接口不可用")
+	}
+	// No provider of bank accounts is part of this program yet, so Banking stays off.
+	return kyc.Service{Entity: issuer, Store: store, Matrix: matrix, Files: in.files, Report: documentTrouble, Now: time.Now}, errors.Join(missing, unknown)
 }
 
 // walletAccounts assembles the use cases and, with a mail server, the courier.

@@ -21,7 +21,8 @@ PrivateTmp=yes
 PrivateDevices=yes
 InaccessiblePaths=/srv/lpmm/data /srv/lpmm/backup /srv/lpmm/keys.json /srv/lpmm/users.json /srv/lpmm/postgres.key
 IPAddressDeny=any
-IPAddressAllow=172.28.23.10
+# The collector, and the wallet API whose health is asked.
+IPAddressAllow=172.28.23.10 172.28.24.21
 UMask=0077
 [Install]
 WantedBy=multi-user.target

@@ -172,6 +172,10 @@ message KycDraft {
   repeated KycAttachment attachments = 7;
   string saved_at = 8;
 }
+// Reuse client_submission_id only when the answer to that very request was lost: it
+// brings the first answer again, whatever became of the version since. After a
+// refusal every new attempt needs a new one, also when only a document was replaced
+// and the revision is still the same. KycProgress says what is true now.
 message KycSubmitRequest {
   string client_submission_id = 1;
   string application_id = 2;
@@ -193,8 +197,19 @@ message KycProgress {
   // Text approved for the customer. Provider diagnostics stay internal.
   optional string rejection_reason = 6;
   optional string submitted_at = 7;
+  // After a refusal: the customer may correct the draft and submit it again. False if
+  // somebody has to release the application first, and in every other state.
+  bool can_resubmit = 8;
+  // Whether this installation can open bank accounts at all. While it cannot, an
+  // application rests at APPROVED_KYC_VENDOR.
+  bool banking_open = 9;
 }
-// The body of the upload is the raw file. It is not part of any JSON message.
+// The body of the upload is the raw file. It is not part of any JSON message, so slot
+// and ownerId are query parameters, each at most once and never empty. ownerId only
+// goes with a document of one owner. UPLOADS_CLOSED: no document is taken here, and a
+// retry does not help. UNAVAILABLE: send the same document again after Retry-After,
+// which is only there when all places are taken. Without it the store has failed, so
+// wait a little longer each time.
 message UploadRequest {
   string attachment_id = 1;
   string slot = 2;
@@ -203,7 +218,8 @@ message UploadRequest {
 message AttachmentLookup {
   string attachment_id = 1;
 }
-// The identity document of an account recovery. Its slot is always recoveryIdentity.
+// The identity document of an account recovery. Its slot, again a query parameter, is
+// always recoveryIdentity.
 message RecoveryUploadRequest {
   string attachment_id = 1;
   string slot = 2;

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/ports"
+	"github.com/ckanner/lp-mm/backend/internal/ports/docstore"
 )
 
 // Codes of the shared problem table.
@@ -79,12 +80,32 @@ type Record struct {
 type Store interface {
 	Draft(ctx context.Context, uid string) (Record, error)
 	SaveDraft(context.Context, Customer, Record) (Record, error)
+	// AdmitPaper finds the same document under the same number, or refuses what
+	// AddPaper would refuse. It changes nothing.
+	AdmitPaper(context.Context, Customer, Paper, Terms) (Paper, bool, error)
+	// AddPaper asks all of that again and replaces the document that had this
+	// purpose. If the document has arrived meanwhile, that one is the answer.
+	AddPaper(context.Context, Customer, Paper, Terms, Sealed) (Paper, error)
+	DropPaper(ctx context.Context, who Customer, id string) error
+	// Submit writes, in one transaction, what the judge makes of the draft, or
+	// answers with the refusal of the judge. A request that was accepted before is
+	// not judged again: its answer is the version that it made.
+	Submit(ctx context.Context, who Customer, in Request, judge func(Record) (Version, error)) (Standing, error)
+	Standing(ctx context.Context, uid string) (Standing, error)
 }
 
 // Service answers the customer about the own application.
 type Service struct {
+	Entity string // The legal entity that every document is sealed for.
 	Store  Store
 	Matrix *Matrix
+	// Files is missing where no document store is configured. Then no document is
+	// accepted, and everything else works.
+	Files docstore.Writer
+	// Banking says that this process has a provider of bank accounts.
+	Banking bool
+	Report  func(code string) // Receives codes only.
+	Now     func() time.Time
 }
 
 // The answer repeats the content beside a list of documents, and is bounded too.
@@ -123,10 +144,14 @@ type answers struct {
 
 // sealable writes equal forms in the same way.
 func sealable(f Form) []byte {
+	return written(answers{f.Fields, f.Owners})
+}
+
+func written(v any) []byte {
 	var out bytes.Buffer
 	text := json.NewEncoder(&out)
 	text.SetEscapeHTML(false)
-	_ = text.Encode(answers{f.Fields, f.Owners}) // Strings always fit.
+	_ = text.Encode(v) // Strings always fit.
 	return out.Bytes()
 }
 

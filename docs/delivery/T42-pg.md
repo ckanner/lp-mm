@@ -7,11 +7,11 @@
 | 作业 | 内容 | 项数 | 作业上限 |
 |---|---|---:|---:|
 | `go-checks` | 生成与格式核对、vet、lint、门禁自检、逐包覆盖率、构建、竞态、进程启动、回环预检、`govulncheck` | 不含反例 | 20 分钟 |
-| `go-first` 至 `go-fourth` | `mutate_go` 1988 项后接 `mutate_routing` 11 项，按登记顺序轮转 | 前三段各 500、第四段 499 | 30 分钟 |
-| `go` | 要求以上全部成功，核对 4 份回执 | 1999 | 5 分钟 |
-| `postgres-suite`、`postgres-repeat`、`postgres-again` | 各跑一遍完整集成套件、信号存储、监控收件、后台场景与拒写检查。套件每遍随机分两组，依次用两个进程执行，分组和顺序各不相同 | 每遍 530 个顶层测试 | 40 分钟 |
-| `postgres-first` 至 `postgres-sixth` | 代码或查询反例与迁移反例，各自按登记顺序轮转 | 前五段各 146、第六段 145，迁移前两段各 75、后四段各 74 | 40 分钟 |
-| `postgres` | 要求以上全部成功，核对 9 份回执 | 875 + 446 | 5 分钟 |
+| `go-first` 至 `go-fourth` | `mutate_go` 2100 项后接 `mutate_routing` 11 项，按登记顺序轮转 | 前三段各 528、第四段 527 | 30 分钟 |
+| `go` | 要求以上全部成功，核对 4 份回执 | 2111 | 5 分钟 |
+| `postgres-suite`、`postgres-repeat`、`postgres-again` | 各跑一遍完整集成套件、信号存储、监控收件、后台场景与拒写检查。套件每遍随机分两组，依次用两个进程执行，分组和顺序各不相同 | 每遍 536 个顶层测试 | 40 分钟 |
+| `postgres-first` 至 `postgres-sixth` | 代码或查询反例与迁移反例，各自按登记顺序轮转 | 前五段各 149、第六段 148，迁移前五段各 75、第六段 74 | 40 分钟 |
+| `postgres` | 要求以上全部成功，核对 9 份回执 | 893 + 449 | 5 分钟 |
 
 - **完整套件仍跑三遍，单独成段。** 此前它与反例共用三个作业，每段因此多用 8 至 11 分钟。核对合并提交 `3011869` 的三份归档，每份都是相同的 438 个顶层测试。三遍的随机顺序不同，依赖先后次序的问题较难漏过，所以保留遍数，只与反例分开。每遍现已分成两组，发现机会因此变小，见[分组的代价](#完整套件分两组执行)。
 - **聚合作业能确认套件真的跑过。** 三个套件段各自在全部检查结束后，从源码的构建标签列出应有的测试名，与日志中的通过项逐一相等才写回执。汇合时从检出的源码重新计算。
@@ -22,7 +22,7 @@
 
 一次提交的检查总数由 15 项变为 28 项。质量工作流 25 项：`plan`、`go-checks`、`go-first`、`go-second`、`go-third`、`go-fourth`、`go`、`postgres-suite`、`postgres-repeat`、`postgres-again`、`postgres-first`、`postgres-second`、`postgres-third`、`postgres-fourth`、`postgres-fifth`、`postgres-sixth`、`postgres`、`web`、`web-probes-first`、`web-probes-second`、`web-probes`、`web-firefox`、`web-webkit`、`connected`、`contracts`。另有 `staging-network`、`staging-release` 和 `pgrestart`。
 
-**前端反例也分两段。** `web-probes` 单作业近几次用时 25 至 35 分钟，2026-12-24 一次超过 40 分钟上限被取消。现按测试文件分成 `web-probes-first` 与 `web-probes-second`，同一测试文件的反例不拆开，时限不变。`web-probes` 汇合两份回执，规则与上文相同。清单 1,352 项，增删须修改 `scripts/probe_trade.py` 的 `EXPECTED`。
+**前端反例也分两段。** `web-probes` 单作业近几次用时 25 至 35 分钟，2026-12-24 一次超过 40 分钟上限被取消。现按测试文件分成 `web-probes-first` 与 `web-probes-second`，同一测试文件的反例不拆开，时限不变。`web-probes` 汇合两份回执，规则与上文相同。清单 1,357 项，增删须修改 `scripts/probe_trade.py` 的 `EXPECTED`。
 
 本机不带参数仍执行全部内容。也可以只跑一段，本机运行不产生回执。
 

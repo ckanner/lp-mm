@@ -20,6 +20,7 @@ import {
   MailRequestSchema,
   NothingSchema,
   problemStatus,
+  queries,
   TransactionPageSchema,
   TransactionSchema,
   translate,
@@ -175,6 +176,12 @@ describe("中英双语文案", () => {
         }
       }
     }
+  });
+
+  test("附件的用途与受益人写在查询参数里，路径参数不重复", () => {
+    expect(queries["PUT /wallet/v1/kyc/attachments/:attachmentId"]).toEqual(["slot", "ownerId"]);
+    expect(queries["PUT /wallet/v1/recovery/attachments/:attachmentId"]).toEqual(["slot"]);
+    expect(problemStatus("UPLOADS_CLOSED")).not.toBe(problemStatus("UNAVAILABLE"));
   });
 
   test("每个枚举值、KYC 字段和附件槽都有文案", () => {

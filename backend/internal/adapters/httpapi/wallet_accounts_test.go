@@ -46,6 +46,11 @@ type clerk struct {
 	draft  kyc.Draft
 	typed  kyc.Change
 	filler kyc.Customer
+	sent   kyc.Upload
+	unfit  error // Of an upload without its body.
+	paper  kyc.Paper
+	order  kyc.Request
+	far    kyc.Progress
 }
 
 func newClerk() *clerk { return &clerk{live: authn.Issue(), next: authn.Issue(), scope: "FULL"} }
@@ -272,10 +277,11 @@ func TestWalletScopes(t *testing.T) {
 	if !slices.Equal(openRoutes, []string{"POST /wallet/v1/registration", "POST /wallet/v1/session/login", "POST /wallet/v1/password/forgot", "POST /wallet/v1/password/reset"}) {
 		t.Error("another route needs no session", openRoutes)
 	}
-	// Other tasks bring these. The upload of a recovery waits for the file store.
+	// Other tasks bring these. An upload never comes this far: wallet_papers.go
+	// answers it before its body is read.
 	var later []string
 	for route := range routes.BodyLimits {
-		if _, path, _ := strings.Cut(route, " "); slices.ContainsFunc([]string{"kyc", "assets", "deposits", "beneficiaries", "withdrawals", "convert", "transactions", "recovery/attachments"}, func(part string) bool {
+		if _, path, _ := strings.Cut(route, " "); slices.ContainsFunc([]string{"kyc", "assets", "deposits", "beneficiaries", "withdrawals", "convert", "transactions"}, func(part string) bool {
 			return strings.HasPrefix(path, "/wallet/v1/"+part)
 		}) {
 			later = append(later, route)
@@ -290,7 +296,8 @@ func TestWalletScopes(t *testing.T) {
 			t.Error("without a session", route, got)
 		}
 		c.clerk.scope = "FULL"
-		if got := c.call(route, nil); ready[route] == nil && !slices.Contains(later, route) || ready[route] == nil && got.body != "UNAVAILABLE" {
+		upload := slices.Contains(routes.UploadRoutes, route)
+		if got := c.call(route, nil); upload && (got.status != 200 || ready[route] != nil) || !upload && ready[route] == nil && (!slices.Contains(later, route) || got.body != "UNAVAILABLE") {
 			t.Error("pending", route, got)
 		}
 		// Only the session itself may be read before a page knows its token.

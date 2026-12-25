@@ -226,7 +226,7 @@ func (r Runtime) prepare(ctx context.Context, store postgres.Beginner, deps runt
 			return cfg, err
 		}
 	}
-	if !r.admin() && r.Action != "worker" {
+	if !r.admin() && r.Action != "worker" && r.Action != walletDocuments {
 		key := filepath.Join(r.Root, "key")
 		if !privateFile(key) {
 			return cfg, errConfig

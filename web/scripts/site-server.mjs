@@ -120,10 +120,37 @@ function routesOf(limits) {
   });
 }
 
-// Only attachments are this large. They arrive before anybody has signed in and
-// the memory of the deployment is measured with a few of them at a time.
+// Only attachments are this large. The API refuses a stranger on the headers, but
+// until then nobody has signed in, and the memory of the deployment is measured
+// with a few of them at a time. One source leaves room for the others.
 const attachment = 1 << 20;
 const slots = 4;
+const share = 2;
+
+// One address, or the network of an IPv6 customer, who owns 2^64 of them.
+export function sourceOf(client) {
+  if (isIP(client) !== 6) return client;
+  // One spelling only, with a single gap at most.
+  const { hostname } = new URL(`http://[${client.split("%")[0]}]`);
+  const [before, after] = `${hostname.slice(1, -1)}::`
+    .split("::")
+    .map((part) => part.split(":").filter(Boolean));
+  const gap = Array(8 - before.length - after.length).fill("0");
+  return [...before, ...gap, ...after].slice(0, 4).join(":");
+}
+
+function hold(config, client) {
+  const source = sourceOf(client);
+  const mine = config.uploads.get(source) ?? 0;
+  const all = [...config.uploads.values()].reduce((sum, n) => sum + n, 0);
+  if (all >= slots || mine >= share) return undefined;
+  config.uploads.set(source, mine + 1);
+  return () => {
+    const left = config.uploads.get(source) - 1;
+    if (left) config.uploads.set(source, left);
+    else config.uploads.delete(source);
+  };
+}
 
 // The largest body the site forwards for this request, or undefined for 404.
 function limitOf(config, req) {
@@ -169,7 +196,7 @@ const allowed = [
   "x-csrf-token",
   "x-account-id",
 ];
-function upstream(config, req, large, client) {
+function upstream(config, req, release, client) {
   // Browser-supplied address headers never enter the allowlist.
   const headers = {
     host: config.site.host,
@@ -191,19 +218,21 @@ function upstream(config, req, large, client) {
         method: req.method,
         path: req.url,
         headers,
-        signal: AbortSignal.timeout(10000),
+        // The API ends an attachment by itself two seconds earlier.
+        signal: AbortSignal.timeout(release ? 30000 : 10000),
       },
       resolve,
     );
     out.on("error", reject);
-    if (large) {
+    if (release) {
+      // The API judges a stranger by the headers, so they do not wait for the body.
+      out.flushHeaders();
       // The slot belongs to the upstream request, which closes exactly once: with
       // its reply, an error, the deadline or the loss of the browser.
       const lost = () => out.destroy(new Error("browser disconnected"));
-      config.uploads += 1;
       req.socket.once("close", lost);
       out.once("close", () => {
-        config.uploads -= 1;
+        release();
         req.socket.off("close", lost);
       });
     }
@@ -227,9 +256,9 @@ async function proxy(config, req, res) {
     return end(res, 403);
   if (h["transfer-encoding"] || Number(h["content-length"] ?? 0) > limit) return end(res, 413);
   const large = limit > attachment;
-  if (large && config.uploads >= slots) {
-    // Refused unread, so the connection cannot serve another request. No
-    // admitted attachment lasts longer than the deadline above.
+  const release = large ? hold(config, client) : undefined;
+  if (large && !release) {
+    // Refused unread, so the connection cannot serve another request.
     res.setHeader("retry-after", "10");
     res.setHeader("connection", "close");
     return end(res, 503);
@@ -239,7 +268,7 @@ async function proxy(config, req, res) {
     if (large && !req.complete) res.setHeader("connection", "close");
   };
   try {
-    const response = await upstream(config, req, large, client);
+    const response = await upstream(config, req, release, client);
     settle();
     if (response.statusCode >= 300 && response.statusCode < 400) {
       response.destroy();
@@ -273,10 +302,12 @@ export function launch(args, env, base) {
     base ? join(base, settings.app) : import.meta.dirname,
     settings.app,
   );
-  const config = { ...settings, routes, uploads: 0 };
+  const config = { ...settings, routes, uploads: new Map() };
   const { key, cert, site } = config;
+  // An attachment may take as long as its deadline. The headers never do.
+  const requestTimeout = routes ? 35000 : 15000;
   const server = createServer(
-    { key, cert, minVersion: "TLSv1.3", requestTimeout: 15000 },
+    { key, cert, minVersion: "TLSv1.3", headersTimeout: 15000, requestTimeout },
     (req, res) => {
       res.setHeader("cache-control", "no-store");
       res.setHeader("x-content-type-options", "nosniff");

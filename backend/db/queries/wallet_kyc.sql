@@ -20,3 +20,38 @@ RETURNING updated_at;
 -- The current documents of an application. The one of a recovery is none of them.
 SELECT attachment_id, slot, coalesce(owner_id, '')::text AS owner_id, media_type, size_bytes, content_sha256, scan_status, created_at FROM kyc_attachments
 WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND detached_at IS NULL AND slot <> 'recoveryIdentity' ORDER BY slot, owner_id;
+
+-- name: KycSubmission :one
+-- What an earlier request with this number has submitted.
+SELECT application_id, version, applicant_type, draft_revision, submitted_at FROM kyc_applications
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND client_submission_id = sqlc.arg(client_submission_id);
+
+-- name: KycStanding :one
+SELECT application_id, version, applicant_type, status, submitted_at FROM kyc_applications
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) ORDER BY version DESC LIMIT 1;
+
+-- name: KycReviews :many
+-- Only what the customer may read. The note and who decided stay inside.
+SELECT to_status, customer_reason, created_at FROM kyc_review_events
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) ORDER BY event_id;
+
+-- name: AddKycApplication :one
+INSERT INTO kyc_applications (entity_id, application_id, version, uid, applicant_type, schema_version, client_submission_id, content_hmac, content_hmac_key_version,
+    draft_revision, payload_cipher, payload_key_version, owner_count, attachment_count)
+VALUES (sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.arg(uid), sqlc.arg(applicant_type), sqlc.arg(schema_version), sqlc.arg(client_submission_id),
+    sqlc.arg(content_hmac), sqlc.arg(key_version), sqlc.arg(draft_revision), sqlc.arg(payload_cipher), sqlc.arg(key_version), sqlc.arg(owner_count), sqlc.arg(attachment_count))
+RETURNING submitted_at;
+
+-- name: AddKycOwner :exec
+INSERT INTO kyc_beneficial_owners (entity_id, application_id, version, owner_id, details_cipher, details_key_version, principal, ownership_percent, controls)
+VALUES (sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.arg(owner_id), sqlc.arg(details_cipher), sqlc.arg(key_version), sqlc.arg(principal),
+    nullif(sqlc.arg(percent)::text, '')::numeric, sqlc.arg(controls));
+
+-- name: BindKycPapers :exec
+INSERT INTO kyc_application_attachments (entity_id, application_id, version, uid, attachment_id)
+SELECT sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.arg(uid), unnest(sqlc.arg(attachments)::text[]);
+
+-- name: AddKycSubmitted :exec
+-- The first event of a version. All later ones belong to the review.
+INSERT INTO kyc_review_events (entity_id, application_id, version, actor, source, from_status, to_status)
+VALUES (sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.arg(uid), 'CUSTOMER', 'UNSUBMITTED', 'PENDING_INTERNAL');

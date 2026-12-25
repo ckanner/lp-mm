@@ -20,6 +20,7 @@ import threading
 import time
 from urllib.parse import urlencode
 
+import document_stubs as stubs
 import film
 import local_demo as local
 from local_demo import LocalError, require, environment, request, run
@@ -352,50 +353,207 @@ def check_wallet_bodies(root, port, host):
     other = f"platform.localhost:{PORTS['platform'][0]}"
     for target, method, path, size, status in (
             (other, "PUT", upload, full, 403), (host, "POST", "/wallet/v1/unknown", full, 404),
-            (host, "POST", login, full, 413), (host, "PUT", upload, full + 1, 413)):
+            (host, "POST", login, full, 413), (host, "PUT", upload, full + 1, 413), (host, "PUT", upload, full, 503)):
         partial_body(root, port, target, method, path, size, some, status=status, after=0, within=2)
-    # Five seconds for a request, ten more for an admitted attachment.
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        waiting = [pool.submit(partial_body, root, port, host, method, path, size, sent, status=408, after=after, within=within)
-                   for method, path, size, sent, after, within in (
-                       ("POST", login, 100, 0, 4.5, 7), ("POST", login, 20000, some, 4.5, 7), ("PUT", upload, full, some, 9.5, 13))]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        waiting = [pool.submit(partial_body, root, port, host, "POST", login, size, sent, status=408, after=4.5, within=7)
+                   for size, sent in ((100, 0), (20000, some))]
         for stalled in waiting:
             stalled.result()
     answer(root, port, host, login, status=503, code="UNAVAILABLE", payload={"value": "a" * (60 << 10)})
 
 
-def check_wallet_slots(root, port, host):
-    # Four stalled attachments fill the process. Leaving them must free it, and
-    # through the site also the API behind it, long before their deadline.
+def check_wallet_slots(root, port, host, auth):
+    # One customer sends slowly. A second attachment is refused at once, a stranger
+    # before the body, and leaving frees the slot long before its deadline.
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     tls.load_verify_locations(cafile=root / "ca")
-    path = "/wallet/v1/recovery/attachments/item-1"
+    path = "/wallet/v1/recovery/attachments/00000000-0000-4000-8000-0000000000ff?slot=recoveryIdentity"
 
-    def attach(size, sent):
+    def attach(size, sent, who=auth):
         raw = socket.create_connection(("127.0.0.1", port), timeout=4)
         peer = tls.wrap_socket(raw, server_hostname="127.0.0.1")
-        peer.sendall((f"PUT {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\n"
-                      f"Content-Length: {size}\r\n\r\n").encode() + b"a" * sent)
+        peer.sendall((f"PUT {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: https://{host}\r\nContent-Type: image/png\r\n"
+                      + "".join(f"{name}: {value}\r\n" for name, value in who.items())
+                      + f"Content-Length: {size}\r\n\r\n").encode())
+        with contextlib.suppress(OSError):  # An early answer ends the writing.
+            peer.sendall(b"a" * sent)
         return peer
 
     def answered(peer):
         with contextlib.closing(peer):
             reply = peer.recv(1 << 16).lower()
-        require(reply.startswith(b"http/1.1 503 "), "附件应答状态不符")
-        return b"\r\nretry-after: 10\r\n" in reply
+        return int(reply.split(b" ")[1]), b"\r\nretry-after: 10\r\n" in reply
 
+    # Whoever sends everything without a look at the answer still gets that answer.
+    for _ in range(20):
+        require(answered(attach(5 << 20, 5 << 20, {})) == (401, False), "提前的应答没有送达")
     for _ in range(2):
-        with ExitStack() as stack:
-            for _ in range(4):
-                held = attach(5 << 20, 9000)
-                stack.callback(held.close)
+        with contextlib.closing(attach(5 << 20, 9000)):
             time.sleep(0.5)
-            require(answered(attach(5 << 20, 0 if port == WALLET_PORTS[0] else 9000)), "第五个附件未立即拒绝")
-            answer(root, port, host, "/wallet/v1/session/login", status=503, code="UNAVAILABLE", payload={})
+            require(answered(attach(5 << 20, 9000)) == (503, True), "同一客户的第二个附件未立即拒绝")
+            require(answered(attach(5 << 20, 9000, {})) == (401, False), "未登录的附件未在读正文前拒绝")
+            answer(root, port, host, "/wallet/v1/session", status=200, headers=auth)
         until = time.monotonic() + 3
-        while answered(attach(2, 2)):
-            require(time.monotonic() < until, "断开的附件没有归还名额")
+        # Two bytes are no picture, whatever they are called.
+        while (got := answered(attach(2, 2))) != (422, False):
+            require(got == (503, True) and time.monotonic() < until, "断开的附件没有归还名额")
             time.sleep(0.05)
+
+
+def check_documents(root, target, host, auth, bucket, scanner, settings, output, sql):
+    """Documents wait in quarantine until the scanner has judged them."""
+    good, bad = (b"%PDF-1.7 " + word for word in (b"good sample", stubs.HARMFUL))
+    names = {word: f"00000000-0000-4000-8000-0000000000{word}" for word in ("a0", "a1", "a2", "a3")}
+
+    def send(word, slot, body, status=200, method="PUT", media="application/pdf"):
+        conn = {**auth, "Content-Type": media}
+        query = "" if method == "DELETE" else f"?slot={slot}"
+        got, _, reply = raw_request(root, target, host, method, f"/wallet/v1/kyc/attachments/{names[word]}{query}", body, conn)
+        require(got == status, f"附件 {slot} HTTP {got} {problem(reply)}，预期 {status}")
+        return json.loads(reply) if got == 200 else problem(reply)
+
+    def states():
+        rows = sql("SELECT string_agg(scan_status, ',' ORDER BY attachment_id) FROM kyc_attachments WHERE detached_at IS NULL;")
+        return rows.decode()
+
+    def settled(want, areas):
+        until = time.monotonic() + 15
+        while (got := (states(), [name.split("/")[0] for name in bucket.names()])) != (want, areas):
+            require(time.monotonic() < until, f"附件检测结果不符 {got}")
+            time.sleep(0.1)
+
+    fields = json.loads((svc.PROJECT / "contracts/kyc-fields.json").read_text())
+    draft = {"baseRevision": "0", "applicantType": "INDIVIDUAL", "schemaVersion": fields["version"], "fields": {}, "owners": []}
+    got, _, reply = request(root, target, host, "/wallet/v1/kyc/draft", draft, auth, "PUT")
+    require(got == 200, f"草稿 HTTP {got} {problem(reply)}")
+    require(send("a1", "passport", b"<html>", 422) == "ATTACHMENT_INVALID", "伪造的文件未拒绝")
+    require(send("a1", "governance", good, 400) == "INVALID_REQUEST", "草稿没有的附件未拒绝")
+    require(not bucket.names(), "被拒绝的附件已写入存储")
+    first = send("a1", "passport", good)
+    require(first["scanStatus"] == "QUARANTINED" and first["size"] == len(good) and send("a1", "passport", good) == first, "重发的附件答复不同")
+    require(send("a1", "passport", good + b"!", 409) == "CONFLICT", "同号异内容未拒绝")
+    send("a2", "wealthProof", bad)
+    send("a3", "chinaIdFront", good)
+    send("a3", "", None, 204, "DELETE")
+    require(len(bucket.names()) == 3 and all(name.startswith("quarantine/") for name in bucket.names()), "附件没有停在隔离区")
+    require(not any(b"sample" in body or b"PDF" in body for body, _ in bucket.objects.values()), "存储里有明文附件")
+    # Without a scanner nothing is let through. What the customer took back goes.
+    alone = {k: v for k, v in settings.items() if k != "scanner"}
+    with documents_process(root, alone, output):
+        settled("QUARANTINED,QUARANTINED", ["quarantine", "quarantine"])
+        time.sleep(1)
+        settled("QUARANTINED,QUARANTINED", ["quarantine", "quarantine"])
+    require("未配置病毒扫描器" in output.read_text() and not scanner.seen, "没有扫描器时未提示")
+    # The first in line has lost its object. It holds up none of the others.
+    before = set(bucket.names())
+    send("a0", "selfieWithNote", good)
+    lost, = set(bucket.names()) - before
+    with bucket.guard:
+        del bucket.objects[lost]
+    with documents_process(root, settings, output):
+        settled("QUARANTINED,CLEAN,REJECTED", ["clean", "quarantine"])
+    require("DOCUMENT_STORE_DENIED" in output.read_text(), "缺失的对象没有告警")
+    require(sorted(scanner.seen) == sorted((good, bad)), "扫描器收到的内容不符")
+    send("a0", "", None, 204, "DELETE")
+
+
+def check_application(root, target, host, auth, settings, output, sql, secrets):
+    """The draft becomes a version once every document has passed, and a refused
+    one is followed by the next. The same request always has the same answer."""
+    form = json.loads((svc.PROJECT / "contracts/examples/kyc.json").read_text())["forms"]["america"]
+    typed = [form["fields"][name] for name in ("passportNumber", "ssn", "phone", "email", "street", "profile", "wealthSource", "birthDate")]
+    secrets += typed
+
+    def call(method, path, payload=None, status=200, code=None):
+        got, _, reply = request(root, target, host, "/wallet/v1" + path, payload, auth, method)
+        require(got == status and (code is None or problem(reply) == code), f"{method} {path} HTTP {got} {problem(reply)}，预期 {status} {code or ''}")
+        return json.loads(reply)
+
+    def attach(number, slot):
+        path = f"/wallet/v1/kyc/attachments/00000000-0000-4000-8000-0000000000{number}?slot={slot}"
+        got, _, reply = raw_request(root, target, host, "PUT", path, b"%PDF-1.7 sample " + number.encode(), {**auth, "Content-Type": "application/pdf"})
+        require(got == 200, f"附件 {slot} HTTP {got} {problem(reply)}")
+
+    def checked():
+        with documents_process(root, settings, output):
+            until = time.monotonic() + 15
+            while sql("SELECT count(*) FROM kyc_attachments WHERE scan_status='QUARANTINED' AND deleted_at IS NULL;") != b"0":
+                require(time.monotonic() < until, "附件未在时限内检测完")
+                time.sleep(0.1)
+
+    empty = call("GET", "/kyc")
+    require(empty == {"applicationId": "", "version": 0, "applicantType": "", "status": "UNSUBMITTED", "stages": [],
+                      "canResubmit": False, "bankingOpen": False}, "未提交时的进度不符")
+    draft = call("GET", "/kyc/draft")
+    schema = json.loads((svc.PROJECT / "contracts/kyc-fields.json").read_text())["version"]
+    saved = call("PUT", "/kyc/draft", {"baseRevision": draft["revision"], "applicantType": form["applicantType"], "schemaVersion": schema,
+                                       "fields": form["fields"], "owners": []})
+    ask = {"clientSubmissionId": "submit-1", "applicationId": saved["applicationId"], "revision": saved["revision"]}
+    call("POST", "/kyc/submissions", {**ask, "revision": draft["revision"]}, 409, "KYC_STALE")
+    # The proof of wealth was found harmful before. Two more were never sent.
+    lacking = call("POST", "/kyc/submissions", ask, 422, "KYC_INCOMPLETE")["fields"]
+    require(lacking == ["attachments.addressProof", "attachments.selfieWithNote", "attachments.wealthProof"], f"缺少的附件不符 {lacking}")
+    for number, slot in (("b1", "wealthProof"), ("b2", "addressProof"), ("b3", "selfieWithNote")):
+        attach(number, slot)
+    waiting = call("POST", "/kyc/submissions", ask, 409, "ATTACHMENT_PENDING")["fields"]
+    require(waiting == ["attachments.addressProof", "attachments.selfieWithNote", "attachments.wealthProof"], f"待检测的附件不符 {waiting}")
+    checked()
+    first = call("POST", "/kyc/submissions", ask)
+    require((first["version"], first["status"], [s["status"] for s in first["stages"]]) == (1, "PENDING_INTERNAL", ["IN_PROGRESS", *["WAITING"] * 3]), "提交结果不符")
+    require(call("POST", "/kyc/submissions", ask) == first == call("GET", "/kyc"), "重发的提交答复不同")
+    call("POST", "/kyc/submissions", {**ask, "clientSubmissionId": "submit-2"}, 409, "CONFLICT")
+    call("PUT", "/kyc/draft", {"baseRevision": saved["revision"], "applicantType": form["applicantType"], "schemaVersion": schema, "fields": {}, "owners": []}, 409, "CONFLICT")
+    require(call("GET", "/session")["kycStatus"] == "PENDING_INTERNAL", "提交后会话中的开户状态不符")
+    # Nobody can review yet, so the owner of the database refuses this version.
+    sql(f"""BEGIN; UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='{ask["applicationId"]}';
+ INSERT INTO kyc_review_events(entity_id,application_id,version,actor,source,from_status,to_status,customer_reason)
+ SELECT entity_id,application_id,version,'check','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Send the passport again.' FROM kyc_applications; COMMIT;""")
+    refused = call("GET", "/kyc")
+    require((refused["status"], refused["rejectionReason"], refused["stages"][0]["status"]) == ("REJECTED_INTERNAL", "Send the passport again.", "REJECTED"), "被拒原因未送达客户")
+    require(refused["canResubmit"] is True and first["canResubmit"] is False and refused["bankingOpen"] is False, "能否重提或银行开户是否开放不符")
+    attach("b4", "passport")
+    checked()
+    second = call("POST", "/kyc/submissions", {**ask, "clientSubmissionId": "submit-3"})
+    require((second["version"], second["status"]) == (2, "PENDING_INTERNAL") and "rejectionReason" not in second, "重提没有产生新版本")
+    require(call("POST", "/kyc/submissions", ask) == first and call("GET", "/kyc") == second, "重提改变了首次提交的答复")
+    require(sql("""SELECT string_agg(version || right(attachment_id, 2), ',' ORDER BY version, attachment_id) FROM kyc_application_attachments;""") == b"1a1,1b1,1b2,1b3,2b1,2b2,2b3,2b4",
+            "两个版本的附件不符")
+    kept = sql("""SELECT concat((SELECT jsonb_agg(d) FROM kyc_drafts d), (SELECT jsonb_agg(a) FROM kyc_applications a),
+ (SELECT jsonb_agg(t) FROM kyc_attachments t), (SELECT jsonb_agg(e) FROM kyc_review_events e));""").decode()
+    require(ask["applicationId"] in kept and not any(value in kept for value in typed), "库中有明文开户资料")
+
+
+@contextlib.contextmanager
+def documents_process(root, settings, output):
+    path = root / "documents.json"
+    path.write_text(json.dumps(settings))
+    path.chmod(0o600)
+    with output.open("ab") as log, subprocess.Popen(
+            [*svc.go_command(root, "wallet-documents"), "--wallet-file", path], cwd=root, env=environment(root),
+            start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
+        try:
+            yield
+            require(proc.poll() is None, "附件检测进程提前退出")
+        finally:
+            proc.terminate()
+            try:
+                code = proc.wait(timeout=18)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                raise LocalError("附件检测进程未在时限内关闭") from None
+            path.unlink()
+        require(code == 0, "附件检测进程未正常退出")
+
+
+def raw_request(root, port, host, method, path, body, headers):
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    tls.load_verify_locations(cafile=root / "ca")
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    with contextlib.closing(http.client.HTTPSConnection("127.0.0.1", port, timeout=10, context=tls)) as conn:
+        conn.request(method, path, body, {"Host": host, "Origin": f"https://{host}", "Sec-Fetch-Site": "same-origin", **headers})
+        got = conn.getresponse()
+        return got.status, got.headers, got.read(1 << 20)
 
 
 def check_announced(root):
@@ -425,8 +583,6 @@ def check_surfaces(root, order, after, customer, ops):
         oversize(root, port, host, "/wallet/v1/session/login", (64 << 10) + 1)
         answer(root, api, host, "/wallet/v1/session/login", status=413, payload={"value": "a" * (64 << 10)})
         check_wallet_bodies(root, api, host)
-        for target in (port, api):
-            check_wallet_slots(root, target, host)
         answer(root, port, host, "/wallet/healthz", status=404)
     # Now with the keys of the customers and a mail server, through the site.
     with svc.database(root), svc.service(root, "web-wallet", ports=WALLET_PORTS):
@@ -458,7 +614,7 @@ def check_surfaces(root, order, after, customer, ops):
                    payload={"pair": "BTC/USDT", "side": "BUY", "quantity": "0.05"})
             require(query(root, customer, "platform", port, "/v1/orders/by-client-id/demo-only") == order,
                     "关闭机构信用后原单查证失败")
-    print("三面隔离、钱包正文时限与附件并发上限、开关输出与非法值拒启、机构端关闭与机构信用关闭通过", flush=True)
+    print("三面隔离、钱包正文时限、开关输出与非法值拒启、机构端关闭与机构信用关闭通过", flush=True)
 
 
 class MailServer(threading.Thread):
@@ -596,11 +752,21 @@ def check_wallet_accounts(root, target):
     books = """SELECT md5(coalesce(string_agg(a::text, '|' ORDER BY a::text), '')) FROM ledger_accounts a;
  SELECT count(*) FROM journals; SELECT count(*) FROM entries;"""
     before = sql(books)
-    with MailServer(root) as server:
-        settings.write_text(json.dumps({
+    # Each process has its own identity at the store, as in the sample policies.
+    keys = {name: base64.urlsafe_b64encode(os.urandom(18)).decode() for name in ("wallet", "documents")}
+    secrets += keys.values()
+    grants = {"wallet": (keys["wallet"], stubs.WALLET), "documents": (keys["documents"], stubs.CHECKER)}
+    with MailServer(root) as server, stubs.Bucket(root, grants) as bucket, stubs.Scanner(root) as scanner:
+        def store(name):
+            return {"endpoint": f"https://127.0.0.1:{bucket.port}", "region": stubs.REGION, "accessKey": name, "secretKey": keys[name], "authorityFile": str(root / "ca")}
+
+        customers = {
             "currentKey": 1, "keys": [{"version": 1, "secret": base64.b64encode(os.urandom(32)).decode()}], "supportEmail": "help@example.test",
             "smtp": {"host": "127.0.0.1", "port": server.port, "security": "tls", "username": "check", "password": mail_password,
-                     "sender": "no-reply@example.test", "senderName": "Check", "authorityFile": str(root / "ca")}}))
+                     "sender": "no-reply@example.test", "senderName": "Check", "authorityFile": str(root / "ca")}}
+        checker = {**{k: customers[k] for k in ("currentKey", "keys")}, "documents": store("documents"),
+                   "scanner": {"address": f"127.0.0.1:{scanner.port}", "authorityFile": str(root / "ca")}}
+        settings.write_text(json.dumps({**customers, "documents": store("wallet")}))
         settings.chmod(0o600)
         with wallet_process(root, settings, output):
             form = {"email": email, "password": password, "locale": "en-US"}
@@ -657,6 +823,10 @@ def check_wallet_accounts(root, target):
             secrets += [seed["secret"]]
             auth, session = enter(auth, "/totp/confirm", {"enrollmentId": seed["enrollmentId"], "otp": before_now})
             require(session["totpEnabled"], "动态码未绑定")
+            check_documents(root, target, host, auth, bucket, scanner, checker, output, sql)
+            check_application(root, target, host, auth, checker, output, sql, secrets)
+            for place in WALLET_PORTS:
+                check_wallet_slots(root, place, host, auth)
             change = {"loginPassword": password, "currentFundPassword": fund, "newFundPassword": stranger}
             call("/fund-password", change, status=403, code="OTP_REQUIRED", auth=auth, method="PUT")
             call("/fund-password", {**change, "otp": before_now}, status=403, code="OTP_INVALID", auth=auth, method="PUT")
@@ -675,7 +845,7 @@ def check_wallet_accounts(root, target):
             enter(payload={"email": email, "password": later, "otp": after_now})
 
             # Without the authenticator there is only the recovery. It waits for two
-            # people, so nothing has changed yet. The file store comes with OC05.
+            # people, so nothing has changed yet.
             rescue, session = enter(payload={"email": email, "password": later, "recovery": True})
             require(session["scope"] == "RECOVERY", "恢复会话范围不符")
             call("/email/verification", {}, status=403, code="FORBIDDEN", auth=rescue)
@@ -687,21 +857,25 @@ def check_wallet_accounts(root, target):
             secrets.append(token)
             lost = {"kind": "LOST_TOTP", "loginPassword": later, "mailToken": token, "attachmentId": "00000000-0000-4000-8000-000000000001"}
             call("/recovery", lost, status=422, code="ATTACHMENT_INVALID", auth=rescue)
-            sql("""INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version)
- SELECT entity_id,'00000000-0000-4000-8000-000000000001',uid,'recoveryIdentity','image/png',1,sha256('check'),'check',decode(repeat('00',60),'hex'),1 FROM wallet_users;""")
+            proof = b"\x89PNG\r\n\x1a\n synthetic proof"
+            for path, status in (("kyc", 403), ("recovery", 200)):
+                got, _, reply = raw_request(root, target, host, "PUT", f"/wallet/v1/{path}/attachments/{lost['attachmentId']}?slot=recoveryIdentity",
+                                            proof, {**rescue, "Content-Type": "image/png"})
+                require(got == status, f"恢复会话上传 {path} 附件 HTTP {got} {problem(reply)}，预期 {status}")
             call("/recovery", lost, auth=rescue)
             require(call("/recovery", auth=rescue)[1]["status"] == "PENDING_REVIEW", "恢复申请未进入复核")
             call("/recovery", lost, status=409, code="CONFLICT", auth=rescue)
             require(sql("SELECT status FROM wallet_totp_factors;") == b"ACTIVE", "复核前动态码已停用")
             unsent(0)
+        require(not bucket.refused, f"存储拒绝了请求 {bucket.refused[:3]}")
     require(server.seen == 5, "发出的邮件数量不符")
     require(sql(books) == before, "认证操作改变了资金账本")
     require(sql(f"SELECT count(*) FROM wallet_mail_outbox o, wallet_email_tokens t WHERE position(convert_to('{first[1]}','UTF8') in o.payload_cipher)>0") == b"0",
             "发件箱含明文令牌")
     said = output.read_text()
-    require(not any(secret in said for secret in [*secrets, first[1], *(b.split(";")[0].split("=")[1] for b in browsers)]), "钱包日志含客户信息")
+    require(not any(secret in said for secret in [*secrets, first[1], "sample", "synthetic", *(b.split(";")[0].split("=")[1] for b in browsers)]), "钱包日志含客户信息")
     settings.unlink()
-    print("钱包注册、同一封邮件重发、验证、登录、续期、退出、资金密码、动态码、找回密码、恢复申请与账本不变通过", flush=True)
+    print("钱包注册、同一封邮件重发、验证、登录、续期、退出、资金密码、动态码、附件隔离与检测、开户提交与重提、附件名额、找回密码、恢复申请与账本不变通过", flush=True)
 
 
 def check_split(root, order, after):
