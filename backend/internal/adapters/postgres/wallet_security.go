@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
@@ -452,7 +453,7 @@ func (s *WalletAuth) Propose(ctx context.Context, from walletauth.Origin, c wall
 			return granted, err
 		}
 		if err = f.q.AddWalletEmailChange(ctx, db.AddWalletEmailChangeParams{EntityID: s.entity, Uid: c.UID, ChangeID: in.ID, KeyVersion: s.vault.current,
-			NewEmailCipher: s.vault.seal(s.address(c.UID), []byte(in.Email.Reveal())), Digests: next.email.all, Versions: next.email.keys, LifeUs: micros(s.rules.Link)}); err != nil {
+			NewEmailCipher: s.vault.seal(s.address(c.UID), []byte(in.Email.Reveal())), Digests: next.email.all, Versions: next.email.keys, NewEmailMasked: authn.MaskEmail(in.Email.Reveal()), LifeUs: micros(s.rules.Link)}); err != nil {
 			return granted, err
 		}
 		if c.Verified {

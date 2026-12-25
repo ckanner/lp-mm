@@ -26,7 +26,7 @@ func TestWalletReviewRules(t *testing.T) {
 	}
 	moved := func(app, source, from, to string) string { return kycMove(app, 1, source, from, to) }
 	final := strings.Replace(moved("app4", "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET revision", "SET refusal_final=true,revision", 1)
-	released := strings.Replace(moved("app4", "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET ", "SET released_by='ops-1',release_reference='case-1',released_at='2001-01-01',", 1)
+	released := strings.Replace(moved("app4", "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET revision", "SET released_by='ops-1',release_reference='case-1',released_at='2001-01-01',revision", 1)
 	d.run(t, kycPath("app2", 1, "APPROVED_INTERNAL")...)
 	d.run(t, moved("app2", "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR"))
 	d.run(t, kycPath("app3", 1, "ACTIVE")...)
@@ -75,11 +75,11 @@ func TestWalletReviewRules(t *testing.T) {
 		{"open account set up again", "LP013 cannot move", moved("app3", "OPERATOR", "ACTIVE", "PROVISIONING_REVIEW")},
 
 		{"final without a refusal", "23514 kyc_final_refusal", strings.Replace(kycRefuse("app1", 1), "SET ", "SET refusal_final=true,", 1)},
-		{"final afterwards", "LP013 was already decided", strings.Replace(moved("app4", "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET ", "SET refusal_final=false,", 1)},
+		{"final afterwards", "LP013 was already decided", strings.Replace(moved("app4", "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET revision", "SET refusal_final=false,revision", 1)},
 		{"release without a name", "23514 kyc_release", strings.Replace(released, "released_by='ops-1',", "", 1)},
 		{"release without a case", "23514 kyc_release", strings.Replace(released, "release_reference='case-1',", "", 1)},
 		{"release of what is not final", "23514 kyc_release", strings.Replace(kycRefuse("app1", 1), "SET ", "SET released_by='ops-1',release_reference='case-1',released_at=now(),", 1)},
-		{"released twice", "LP013 was already decided", released + ";" + released},
+		{"released twice", "LP013 was already decided", released + ";UPDATE kyc_applications SET released_by='ops-3',release_reference='case-3',released_at=now(),revision=revision+1 WHERE application_id='app4'"},
 		{"release by another person", "LP016 needs its event", strings.Replace(released, "released_by='ops-1'", "released_by='ops-2'", 1)},
 		{"release for another case", "LP016 needs its event", strings.Replace(released, "release_reference='case-1'", "release_reference='case-2'", 1)},
 		{"release that only the event tells of", "LP016 needs its event", moved("app4", "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR")},
@@ -210,4 +210,77 @@ func TestWalletReviewProof(t *testing.T) {
 	d.run(t, kycAnswer("app1", 1, "QUERY", "APPROVED"), decided("app1", approved, false),
 		kycAnswer("app2", 1, "QUERY", "REJECTED"), decided("app2", rejected, false),
 		kycAnswer("app3", 1, "QUERY", "REJECTED_FINAL"), decided("app3", rejected, true))
+}
+
+// Two people lift a suspension or release a final refusal, whatever the program
+// does. app3 is suspended and app4 has a final refusal.
+func TestWalletPairedReviews(t *testing.T) {
+	d := openTables(t, "00039_wallet_kyc")
+	for i := 3; i <= 4; i++ {
+		d.run(t, kycApplies(fmt.Sprintf("app%d", i), fmt.Sprintf("u%d", i))...)
+	}
+	d.run(t, kycPath("app3", 1, "ACTIVE")...)
+	d.run(t, kycMove("app3", 1, "OPERATOR", "ACTIVE", "SUSPENDED"))
+	d.run(t, kycPath("app4", 1, "PENDING_KYC_VENDOR")...)
+	d.run(t, strings.Replace(kycMove("app4", 1, "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET revision", "SET refusal_final=true,revision", 1))
+	resume := kycMove("app3", 1, "OPERATOR", "SUSPENDED", "ACTIVE")
+	release := strings.Replace(kycMove("app4", 1, "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET revision", "SET released_by='ops-1',release_reference='case-1',released_at=now(),revision", 1)
+	pair, agree := kycPair("app3", 1, "RESUME"), kycAgree("app3", 1, "RESUME")
+	without := func(whole, part string) string {
+		if !strings.Contains(whole, part) {
+			t.Fatal("no such part", part)
+		}
+		return strings.Replace(whole, part, "", 1)
+	}
+	swap := func(whole, part, other string) string {
+		without(whole, part)
+		return strings.Replace(whole, part, other, 1)
+	}
+	alone := func(whole, name string) string {
+		return strings.NewReplacer("reference,paired_review)", "reference)", ",'"+name+":'||application_id||':'||version||':'||revision-1", "").Replace(whole)
+	}
+	refuse := swap(agree, "status='APPROVED'", "status='REJECTED'")
+	expire := "UPDATE kyc_paired_reviews SET status='REJECTED',decided_by='system:expiry',decided_at=now()"
+	d.refuse(t, []refusal{
+		{"resumed by one alone", "23514 kyc_review_paired", without(without(alone(resume, "RESUME"), pair+";"), agree+";")},
+		{"released by one alone", "23514 kyc_review_paired", without(without(alone(release, "RELEASE"), kycPair("app4", 1, "RELEASE")+";"), kycAgree("app4", 1, "RELEASE")+";")},
+		{"resumed after the first one", "LP013 two people have not agreed", without(resume, agree+";")},
+		{"released after the first one", "LP013 two people have not agreed", without(release, kycAgree("app4", 1, "RELEASE")+";")},
+		{"resumed although one refuses", "LP013 two people have not agreed", swap(resume, "status='APPROVED'", "status='REJECTED'")},
+		{"resumed by one person twice", "23514 kyc_pair_two_people", swap(resume, "'ops-2'", "'ops-1'")},
+		{"resumed by a third one", "LP013 two people have not agreed", swap(resume, "decided_by='ops-1'", "decided_by='ops-3'")},
+		{"resumed by another request", "LP013 two people have not agreed", swap(resume, "decision_request=application_id", "decision_request='x'||application_id")},
+		{"resumed for another word", "LP013 two people have not agreed", swap(resume, "decision_code='TEST'", "decision_code='OTHER'")},
+		{"resumed for another case", "LP013 two people have not agreed", swap(resume, "decision_reference='case-1'", "decision_reference='case-2'")},
+		{"suspended with an agreement", "LP013 two people have not agreed", resume + ";" + swap(swap(kycMove("app3", 1, "OPERATOR", "ACTIVE", "SUSPENDED"), "reference)", "reference,paired_review)"), "'case-1'", "'case-1','RESUME:app3:1:9'")},
+		{"agreed and not carried out", "LP016 an agreement needs its event", pair + ";" + agree},
+		{"agreement about nothing", "LP013 nothing to agree on", resume + ";" + swap(pair, "'RESUME:'", "'again:'")},
+		{"agreement about something else", "LP013 nothing to agree on", kycPair("app3", 1, "RELEASE")},
+		{"agreement about what was released", "LP013 nothing to agree on", release + ";" + swap(kycPair("app4", 1, "RELEASE"), "'RELEASE:'", "'again:'")},
+		{"agreement about what one saw before", "LP013 nothing to agree on", swap(pair, "'RESUME',revision", "'RESUME',revision-1")},
+		{"two at a time", "23505 kyc_pair_pending", pair + ";" + swap(pair, "'RESUME:'", "'again:'")},
+		{"opened as agreed", "LP013 cannot start", swap(swap(pair, "kind,revision", "status,kind,revision"), "version,'RESUME'", "version,'APPROVED','RESUME'")},
+		{"opened by the system", "23514 kyc_paired_reviews_proposed_by_check", swap(pair, "'ops-2'", "'system:x'")},
+		{"opened in another spelling", "23514 kyc_paired_reviews_proposed_by_check", swap(pair, "'ops-2'", "'Ops-2'")},
+		{"decided in another spelling", "23514 kyc_paired_reviews_decided_by_check", pair + ";" + swap(refuse, "'ops-1'", "'Ops-1'")},
+		{"opened with an empty reason", "23514 kyc_paired_reviews_reason_cipher_check", swap(pair, "~why~", "decode(repeat('00',28),'hex')")},
+		{"decided without a reason", "23514 kyc_pair_decision", pair + ";" + swap(refuse, "decision_cipher=~yes~,decision_key_version=1,", "")},
+		{"decided by nobody", "23514 kyc_pair_decision", pair + ";" + swap(refuse, "decided_by='ops-1',", "")},
+		{"decided and still open", "23514 kyc_pair_decision", pair + ";" + swap(refuse, "status='REJECTED',", "")},
+		{"agreed by the system", "23514 kyc_pair_decision", pair + ";" + swap(expire, "REJECTED", "APPROVED")},
+		{"ended by the system too early", "23514 kyc_pair_in_time", pair + ";" + expire},
+		{"agreed after a week", "23514 kyc_pair_in_time", pair + ";" + kycWeek + ";" + without(resume, pair+";")},
+		{"decided twice", "LP013 was already decided", pair + ";" + refuse + ";UPDATE kyc_paired_reviews SET decision_code='OTHER'"},
+		{"reason of the second one replaced", "LP013 was already decided", pair + ";" + refuse + ";UPDATE kyc_paired_reviews SET decision_cipher=~other~"},
+		{"reason of the first one replaced", "LP003", pair + ";UPDATE kyc_paired_reviews SET reason_cipher=~other~"},
+		{"first person replaced", "LP003", pair + ";UPDATE kyc_paired_reviews SET proposed_by='ops-3'"},
+		{"opened again", "LP013", pair + ";" + refuse + ";UPDATE kyc_paired_reviews SET status='PENDING',decided_by=NULL,decision_request=NULL,decision_code=NULL,decision_reference=NULL,decision_cipher=NULL,decision_key_version=NULL,decided_at=NULL"},
+		{"erased", "LP003", pair + ";DELETE FROM kyc_paired_reviews"},
+	})
+	// Refused, by the first one as well, and ended by the system. Then it is opened anew.
+	d.run(t, pair, strings.NewReplacer("'ops-1'", "'ops-2'", "decision_request=", "decision_request='no:'||").Replace(refuse), swap(pair, "'RESUME:'", "'second:'"))
+	d.run(t, kycWeek+";"+expire+" WHERE review_id LIKE 'second:%'")
+	d.run(t, strings.ReplaceAll(resume, "'RESUME:'", "'third:'"), release)
+	expect(t, d.b, "(SELECT string_agg(split_part(review_id,':',1)||' '||status||' '||decided_by,',' ORDER BY review_id COLLATE \"C\")='RELEASE APPROVED ops-1,RESUME REJECTED ops-2,second REJECTED system:expiry,third APPROVED ops-1' FROM kyc_paired_reviews)"+
+		" AND (SELECT status='ACTIVE' FROM kyc_applications WHERE application_id='app3') AND (SELECT released_by='ops-1' FROM kyc_applications WHERE application_id='app4')")
 }

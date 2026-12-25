@@ -4,6 +4,7 @@ package integration
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,6 +42,12 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 			lead = key
 			change, keys = append(change, next, key+"="+key+"+1"), append(keys, key)
 			rest += "-'" + c + "'-'" + key + "'"
+		}
+		// Without a digest it is one that every row has, if there is one.
+		for _, c := range columns {
+			if digest == "" && !slices.Contains(optional, c) {
+				lead = strings.TrimSuffix(c, "_cipher") + "_key_version"
+			}
 		}
 		set, clock := strings.Join(change, ","), ""
 		requireOK(t, d.a.QueryRow(ctx, "SELECT min(attname) FROM pg_attribute WHERE attrelid=$1::regclass AND atttypid='timestamptz'::regtype AND attnotnull", table).Scan(&clock))
@@ -113,7 +120,7 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		for name, sql := range bad {
 			err := d.try(ctx, d.a, "UPDATE "+table+" SET "+sql)
 			var e *pgconn.PgError
-			if !errors.As(err, &e) || e.Code != "LP003" && e.Code != "LP013" {
+			if !errors.As(err, &e) || e.Code != "LP003" && e.Code != "LP013" && e.ConstraintName != "kyc_pair_decision" {
 				t.Errorf("%s: %s was not refused: %v", table, name, err)
 			}
 		}

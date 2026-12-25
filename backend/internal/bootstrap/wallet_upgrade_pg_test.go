@@ -109,7 +109,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 52 {
+	if len(seen) != 53 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -133,8 +133,8 @@ func testWalletTablesUpgrade(t *testing.T) {
 	// The worker's own rights suffice for a new customer, a switch with its
 	// history, and two journals locked together.
 	for _, sql := range []string{
-		`INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,locale,login_revision)
-		 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'en-US',1);
+		`INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_masked,locale,login_revision)
+		 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'x***@mail.test','en-US',1);
 		 INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
 		 VALUES('issuer','u1',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('hash'))`,
 		`INSERT INTO wallet_email_tokens(token_hash,entity_id,uid,purpose,target_email_hmac,target_email_hmac_key_version,identity_revision,expires_at)
@@ -273,7 +273,14 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	revision := int64(1)
 	decide := func(action kyc.Action, want string) {
 		t.Helper()
-		got, err := store.ReviewApplication(ctx, kyc.Order{RequestID: fmt.Sprint("R", revision), By: "ops-1", Reference: "case-1", ID: "A1", Version: 1, Revision: revision, Action: action, Code: "TEST", Note: "seen"})
+		order := kyc.Order{RequestID: fmt.Sprint("R", revision), By: "ops-1", Reference: "case-1", ID: "A1", Version: 1, Revision: revision, Action: action, Code: "TEST", Note: "seen"}
+		if action.Paired() {
+			first := order
+			first.RequestID, first.By, order.Pair = "P1", "ops-2", "P1"
+			_, err := store.ReviewApplication(ctx, first)
+			checkLocal(t, err)
+		}
+		got, err := store.ReviewApplication(ctx, order)
 		if checkLocal(t, err); got.Status != want {
 			t.Fatal("wrong status", got)
 		}
@@ -668,8 +675,8 @@ const convertUpgradeSeed = walletTablesSeed + `
 	 ('issuer','wallet:client','CLIENT','w1','wallet_available','USD','WALLET'),
 	 ('issuer','wallet:stock','TRADING','issuer','wallet_inventory','USDT','WALLET'),('issuer','wallet:stock','TRADING','issuer','wallet_inventory','USD','WALLET'),
 	 ('issuer','wallet:margin','FEE','issuer','convert_fee_revenue','USD','WALLET');
-	INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,locale,login_revision)
-	 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'en-US',1);
+	INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_masked,locale,login_revision)
+	 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'x***@mail.test','en-US',1);
 	INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
 	 VALUES('issuer','u1',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('hash'));
 	INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('issuer','w1','u1','party1');

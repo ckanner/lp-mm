@@ -84,13 +84,13 @@ const walletGrant = `
  REVOKE UPDATE ON
   wallet_rekeys,wallet_users,wallet_login_credentials,wallet_fund_passwords,wallet_totp_factors,wallet_email_tokens,wallet_email_changes,
   wallet_sessions,wallet_devices,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_mail_outbox,
-  kyc_drafts,kyc_applications,kyc_beneficial_owners,kyc_attachments,kyc_application_attachments,kyc_review_events,
+  kyc_drafts,kyc_applications,kyc_beneficial_owners,kyc_attachments,kyc_application_attachments,kyc_paired_reviews,kyc_review_events,
   kyc_attachment_views,wallet_accounts,wallet_provisioning_steps,wallet_virtual_accounts,wallet_crypto_addresses,
   wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_lookups,channel_facts,channel_fact_seals,channel_transfers,wallet_deposits,wallet_hold_actions,
   wallet_deposit_events,withdraw_auto_policies,wallet_withdrawals,wallet_payouts,wallet_payout_facts,wallet_payout_bounces,wallet_overpayments,wallet_controls,
   wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations,
   wallet_convert_policies,wallet_convert_quotes,wallet_convert_orders,wallet_recon_runs,channel_balance_snapshots,channel_health FROM lpmm_app;
- GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
+ GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_masked,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
  GRANT UPDATE(status,last_step,status_at,secret_cipher,secret_key_version) ON wallet_totp_factors TO lpmm_app;
  GRANT UPDATE(consumed_at,voided_at,target_email_hmac,target_email_hmac_key_version) ON wallet_email_tokens TO lpmm_app;
  GRANT UPDATE(old_confirmed_at,new_confirmed_at,status,status_at,old_email_hmac,old_email_hmac_key_version,new_email_cipher,new_email_key_version,
@@ -103,6 +103,7 @@ const walletGrant = `
  GRANT UPDATE(status,status_at,revision,refusal_final,released_by,release_reference,released_at,content_hmac,content_hmac_key_version,payload_cipher,payload_key_version) ON kyc_applications TO lpmm_app;
  GRANT UPDATE(details_cipher,details_key_version) ON kyc_beneficial_owners TO lpmm_app;
  GRANT UPDATE(scan_status,scan_report,scanned_at,detached_at,deleted_at,purged_at,dek_cipher,dek_key_version) ON kyc_attachments TO lpmm_app;
+ GRANT UPDATE(status,decided_by,decision_request,decision_code,decision_reference,decision_cipher,decision_key_version,decided_at,reason_cipher,reason_key_version) ON kyc_paired_reviews TO lpmm_app;
  GRANT UPDATE(note_cipher,note_key_version) ON kyc_review_events TO lpmm_app;
  GRANT UPDATE(status,status_at) ON wallet_accounts TO lpmm_app;
  GRANT UPDATE(provider,environment,level,status,attempts,forgiven,lease_owner,lease_until,searches,due_at,heard_at,external_reference,error_code,status_at) ON wallet_provisioning_steps TO lpmm_app;
@@ -130,7 +131,7 @@ const walletGrant = `
 
 const walletPrivileges = `
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_key_versions','INSERT,UPDATE')
- AND (SELECT count(*)=52 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+ AND (SELECT count(*)=53 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_')
  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_' AND (

@@ -17,6 +17,7 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
     UNION ALL SELECT 'kyc_drafts', count(*), 0 FROM kyc_drafts WHERE payload_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'kyc_applications', count(*), 0 FROM kyc_applications WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR payload_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'kyc_beneficial_owners', count(*), 0 FROM kyc_beneficial_owners WHERE details_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'kyc_paired_reviews', count(*), 0 FROM kyc_paired_reviews WHERE reason_key_version <> sqlc.arg(key_version)::integer OR decision_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'kyc_review_events', count(*), 0 FROM kyc_review_events WHERE note_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'kyc_attachments', count(*), 0 FROM kyc_attachments WHERE dek_key_version <> sqlc.arg(key_version)::integer
 ) held WHERE held.table_name = ANY(sqlc.arg(tables)::text[]) ORDER BY array_position(sqlc.arg(tables)::text[], held.table_name);
@@ -104,6 +105,8 @@ SELECT u.uid FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.u
     EXISTS (SELECT FROM kyc_drafts d WHERE d.entity_id = u.entity_id AND d.uid = u.uid AND d.payload_key_version < sqlc.arg(key_version))
     OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (a.payload_key_version < sqlc.arg(key_version)
         OR EXISTS (SELECT FROM kyc_beneficial_owners o WHERE o.entity_id = a.entity_id AND o.application_id = a.application_id AND o.version = a.version AND o.details_key_version < sqlc.arg(key_version))
+        OR EXISTS (SELECT FROM kyc_paired_reviews p WHERE p.entity_id = a.entity_id AND p.application_id = a.application_id AND p.version = a.version
+            AND (p.reason_key_version < sqlc.arg(key_version) OR p.decision_key_version < sqlc.arg(key_version)))
         OR EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = a.entity_id AND e.application_id = a.application_id AND e.version = a.version AND e.note_key_version < sqlc.arg(key_version))))
     OR EXISTS (SELECT FROM kyc_attachments t WHERE t.entity_id = u.entity_id AND t.uid = u.uid AND t.dek_key_version < sqlc.arg(key_version)))
 ORDER BY u.uid LIMIT 1 FOR NO KEY UPDATE;
@@ -127,6 +130,13 @@ SELECT e.event_id, e.application_id, e.version, e.revision, e.actor, e.source, e
 FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE e.entity_id = sqlc.arg(entity_id) AND a.uid = sqlc.arg(uid) AND e.note_key_version < sqlc.arg(key_version)::integer ORDER BY e.event_id FOR NO KEY UPDATE OF e;
 
+-- name: KycPairKeys :many
+SELECT p.review_id, p.application_id, p.version, p.kind, p.revision, p.proposed_by, p.reason_code, p.reference, p.reason_cipher, p.reason_key_version, p.status, coalesce(p.decided_by, '')::text AS decided_by,
+    coalesce(p.decision_request, '')::text AS decision_request, coalesce(p.decision_code, '')::text AS decision_code, coalesce(p.decision_reference, '')::text AS decision_reference,
+    p.decision_cipher, coalesce(p.decision_key_version, 0)::integer AS decision_key_version
+FROM kyc_paired_reviews p JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE p.entity_id = sqlc.arg(entity_id) AND a.uid = sqlc.arg(uid) AND (p.reason_key_version < sqlc.arg(key_version) OR p.decision_key_version < sqlc.arg(key_version)) ORDER BY p.review_id FOR NO KEY UPDATE OF p;
+
 -- name: KycDocumentKeys :many
 SELECT attachment_id, slot, coalesce(owner_id, '')::text AS owner_id, media_type, size_bytes, content_sha256, object_key, dek_cipher, dek_key_version FROM kyc_attachments
 WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND dek_key_version < sqlc.arg(key_version) ORDER BY attachment_id FOR NO KEY UPDATE;
@@ -144,6 +154,12 @@ WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_
 
 -- name: RekeyKycNote :exec
 UPDATE kyc_review_events SET note_cipher = sqlc.arg(note_cipher), note_key_version = sqlc.arg(key_version)::integer WHERE event_id = sqlc.arg(event_id);
+
+-- name: RekeyKycPair :exec
+-- Either text may have the key already. Then nothing is given for it.
+UPDATE kyc_paired_reviews SET reason_cipher = coalesce(sqlc.arg(reason_cipher), reason_cipher), reason_key_version = CASE WHEN sqlc.arg(reason_cipher)::bytea IS NULL THEN reason_key_version ELSE sqlc.arg(key_version)::integer END,
+    decision_cipher = coalesce(sqlc.arg(decision_cipher), decision_cipher), decision_key_version = CASE WHEN sqlc.arg(decision_cipher)::bytea IS NULL THEN decision_key_version ELSE sqlc.arg(key_version)::integer END
+WHERE entity_id = sqlc.arg(entity_id) AND review_id = sqlc.arg(review_id);
 
 -- name: RekeyKycDocument :exec
 UPDATE kyc_attachments SET dek_cipher = sqlc.arg(dek_cipher), dek_key_version = sqlc.arg(key_version) WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND attachment_id = sqlc.arg(attachment_id);

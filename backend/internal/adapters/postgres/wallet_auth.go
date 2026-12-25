@@ -21,10 +21,10 @@ import (
 // counters (source, pair, address), the address, the user, then sessions and
 // links of the user.
 type WalletAuth struct {
-	store  *Store
-	entity string
-	vault  *Vault
-	rules  walletauth.Rules
+	kycDesk
+	store *Store
+	vault *Vault
+	rules walletauth.Rules
 }
 
 const (
@@ -48,7 +48,7 @@ func NewWalletAuth(store *Store, entity string, vault *Vault, rules walletauth.R
 	if store == nil || !identifier.MatchString(entity) || !rules.Valid() {
 		return nil, ErrInvalid
 	}
-	return &WalletAuth{store, entity, vault, rules}, nil
+	return &WalletAuth{kycDesk{entity, vault.kyc}, store, vault, rules}, nil
 }
 
 // digests are one value under every key in use. New rows take the current one.
@@ -396,7 +396,7 @@ func (s *WalletAuth) Register(ctx context.Context, from walletauth.Origin, in wa
 			return granted, s.log(ctx, f, who, taken, "REGISTER", "EMAIL_TAKEN")
 		}
 		if err = f.q.AddWalletUser(ctx, db.AddWalletUserParams{EntityID: s.entity, Uid: in.UID, Locale: in.Locale, KeyVersion: s.vault.current,
-			EmailCipher: s.vault.seal(s.address(in.UID), []byte(in.Email.Reveal())), EmailHmac: who.email.current}); err != nil {
+			EmailCipher: s.vault.seal(s.address(in.UID), []byte(in.Email.Reveal())), EmailHmac: who.email.current, EmailMasked: authn.MaskEmail(in.Email.Reveal())}); err != nil {
 			return granted, err
 		}
 		if err = s.password(ctx, f, in.UID, 1, in.Credential); err != nil {

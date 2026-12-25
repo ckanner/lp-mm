@@ -11,12 +11,53 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addKycPair = `-- name: AddKycPair :one
+INSERT INTO kyc_paired_reviews (entity_id, review_id, application_id, version, kind, revision, proposed_by, reason_code, reference, reason_cipher, reason_key_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+    $10, $11)
+RETURNING created_at
+`
+
+type AddKycPairParams struct {
+	EntityID      string
+	ReviewID      string
+	ApplicationID string
+	Version       int64
+	Kind          string
+	Revision      int64
+	ProposedBy    string
+	ReasonCode    string
+	Reference     string
+	ReasonCipher  []byte
+	KeyVersion    int32
+}
+
+// The first of two people. The application is locked, and stands where they want to change it.
+func (q *Queries) AddKycPair(ctx context.Context, arg AddKycPairParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, addKycPair,
+		arg.EntityID,
+		arg.ReviewID,
+		arg.ApplicationID,
+		arg.Version,
+		arg.Kind,
+		arg.Revision,
+		arg.ProposedBy,
+		arg.ReasonCode,
+		arg.Reference,
+		arg.ReasonCipher,
+		arg.KeyVersion,
+	)
+	var created_at pgtype.Timestamptz
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const addKycReview = `-- name: AddKycReview :one
 INSERT INTO kyc_review_events (entity_id, application_id, version, revision, actor, source, from_status, to_status, reason_code, customer_reason, request_id, reference,
-    note_cipher, note_key_version)
+    note_cipher, note_key_version, paired_review)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, nullif($11::text, ''), nullif($12::text, ''),
-    $13, CASE WHEN $13::bytea IS NOT NULL THEN $14::integer END)
+    $13, CASE WHEN $13::bytea IS NOT NULL THEN $14::integer END, nullif($15::text, ''))
 RETURNING created_at
 `
 
@@ -35,6 +76,7 @@ type AddKycReviewParams struct {
 	Reference      string
 	NoteCipher     []byte
 	KeyVersion     int32
+	PairedReview   string
 }
 
 func (q *Queries) AddKycReview(ctx context.Context, arg AddKycReviewParams) (pgtype.Timestamptz, error) {
@@ -53,6 +95,7 @@ func (q *Queries) AddKycReview(ctx context.Context, arg AddKycReviewParams) (pgt
 		arg.Reference,
 		arg.NoteCipher,
 		arg.KeyVersion,
+		arg.PairedReview,
 	)
 	var created_at pgtype.Timestamptz
 	err := row.Scan(&created_at)
@@ -288,6 +331,43 @@ func (q *Queries) DueKycStep(ctx context.Context, arg DueKycStepParams) (DueKycS
 		&i.Revision,
 	)
 	return i, err
+}
+
+const endKycPair = `-- name: EndKycPair :one
+UPDATE kyc_paired_reviews SET status = $1, decided_by = $2::text, decision_request = nullif($3::text, ''), decision_code = nullif($4::text, ''),
+    decision_reference = nullif($5::text, ''), decision_cipher = $6, decision_key_version = CASE WHEN $6::bytea IS NOT NULL THEN $7::integer END,
+    decided_at = clock_timestamp()
+WHERE entity_id = $8 AND review_id = $9
+RETURNING decided_at::timestamptz AS decided_at
+`
+
+type EndKycPairParams struct {
+	Status            string
+	DecidedBy         string
+	DecisionRequest   string
+	DecisionCode      string
+	DecisionReference string
+	DecisionCipher    []byte
+	KeyVersion        int32
+	EntityID          string
+	ReviewID          string
+}
+
+func (q *Queries) EndKycPair(ctx context.Context, arg EndKycPairParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, endKycPair,
+		arg.Status,
+		arg.DecidedBy,
+		arg.DecisionRequest,
+		arg.DecisionCode,
+		arg.DecisionReference,
+		arg.DecisionCipher,
+		arg.KeyVersion,
+		arg.EntityID,
+		arg.ReviewID,
+	)
+	var decided_at pgtype.Timestamptz
+	err := row.Scan(&decided_at)
+	return decided_at, err
 }
 
 const hurryKycStep = `-- name: HurryKycStep :exec
@@ -526,8 +606,73 @@ func (q *Queries) KycDossierPapers(ctx context.Context, arg KycDossierPapersPara
 	return items, nil
 }
 
+const kycPairRequest = `-- name: KycPairRequest :one
+SELECT a.uid, p.review_id, p.application_id, p.version, p.kind, p.revision, p.status, p.proposed_by, p.reason_code, p.reference, p.reason_cipher, p.reason_key_version, p.created_at,
+    coalesce(p.decided_by, '')::text AS decided_by, coalesce(p.decision_request, '')::text AS decision_request, coalesce(p.decision_code, '')::text AS decision_code, coalesce(p.decision_reference, '')::text AS decision_reference,
+    p.decision_cipher, coalesce(p.decision_key_version, 0)::integer AS decision_key_version, coalesce(p.decided_at, p.created_at)::timestamptz AS decided_at
+FROM kyc_paired_reviews p JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE p.entity_id = $1 AND (p.review_id = $2::text OR p.decision_request = $2::text)
+`
+
+type KycPairRequestParams struct {
+	EntityID  string
+	RequestID string
+}
+
+type KycPairRequestRow struct {
+	Uid                string
+	ReviewID           string
+	ApplicationID      string
+	Version            int64
+	Kind               string
+	Revision           int64
+	Status             string
+	ProposedBy         string
+	ReasonCode         string
+	Reference          string
+	ReasonCipher       []byte
+	ReasonKeyVersion   int32
+	CreatedAt          pgtype.Timestamptz
+	DecidedBy          string
+	DecisionRequest    string
+	DecisionCode       string
+	DecisionReference  string
+	DecisionCipher     []byte
+	DecisionKeyVersion int32
+	DecidedAt          pgtype.Timestamptz
+}
+
+// What an earlier request with this number has opened or ended.
+func (q *Queries) KycPairRequest(ctx context.Context, arg KycPairRequestParams) (KycPairRequestRow, error) {
+	row := q.db.QueryRow(ctx, kycPairRequest, arg.EntityID, arg.RequestID)
+	var i KycPairRequestRow
+	err := row.Scan(
+		&i.Uid,
+		&i.ReviewID,
+		&i.ApplicationID,
+		&i.Version,
+		&i.Kind,
+		&i.Revision,
+		&i.Status,
+		&i.ProposedBy,
+		&i.ReasonCode,
+		&i.Reference,
+		&i.ReasonCipher,
+		&i.ReasonKeyVersion,
+		&i.CreatedAt,
+		&i.DecidedBy,
+		&i.DecisionRequest,
+		&i.DecisionCode,
+		&i.DecisionReference,
+		&i.DecisionCipher,
+		&i.DecisionKeyVersion,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
 const kycReviewRequest = `-- name: KycReviewRequest :one
-SELECT a.uid, e.application_id, e.version, e.revision, e.actor, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.reference::text AS reference,
+SELECT a.uid, e.application_id, e.version, e.revision, e.actor, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.reference::text AS reference, coalesce(e.paired_review, '')::text AS paired_review,
     e.note_cipher, coalesce(e.note_key_version, 0)::integer AS note_key_version, e.created_at
 FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE e.entity_id = $1 AND e.request_id = $2::text
@@ -549,6 +694,7 @@ type KycReviewRequestRow struct {
 	ReasonCode     string
 	CustomerReason string
 	Reference      string
+	PairedReview   string
 	NoteCipher     []byte
 	NoteKeyVersion int32
 	CreatedAt      pgtype.Timestamptz
@@ -569,6 +715,7 @@ func (q *Queries) KycReviewRequest(ctx context.Context, arg KycReviewRequestPara
 		&i.ReasonCode,
 		&i.CustomerReason,
 		&i.Reference,
+		&i.PairedReview,
 		&i.NoteCipher,
 		&i.NoteKeyVersion,
 		&i.CreatedAt,
@@ -620,7 +767,7 @@ type LockKycApplicationRow struct {
 
 // How an application moves on. Lock order: the event of the inbox, the guard of
 // the request number, the fact, the application, its step, the wallet account and
-// at last the question. Whoever waits for a lock reads the row again afterwards.
+// at last the question. A review by two people comes right behind the application. Whoever waits for a lock reads the row again afterwards.
 func (q *Queries) LockKycApplication(ctx context.Context, arg LockKycApplicationParams) (LockKycApplicationRow, error) {
 	row := q.db.QueryRow(ctx, lockKycApplication, arg.EntityID, arg.ApplicationID, arg.Version)
 	var i LockKycApplicationRow
@@ -633,6 +780,55 @@ func (q *Queries) LockKycApplication(ctx context.Context, arg LockKycApplication
 		&i.RefusalFinal,
 		&i.Released,
 		&i.Locale,
+	)
+	return i, err
+}
+
+const lockKycPair = `-- name: LockKycPair :one
+SELECT review_id, application_id, version, kind, revision, status, proposed_by, (clock_timestamp() >= created_at + interval '168 hours')::boolean AS expired
+FROM kyc_paired_reviews
+WHERE entity_id = $1 AND CASE WHEN $2::text <> '' THEN review_id = $2::text
+    ELSE application_id = $3 AND version = $4 AND kind = $5 AND status = 'PENDING' END FOR UPDATE
+`
+
+type LockKycPairParams struct {
+	EntityID      string
+	ReviewID      string
+	ApplicationID string
+	Version       int64
+	Kind          string
+}
+
+type LockKycPairRow struct {
+	ReviewID      string
+	ApplicationID string
+	Version       int64
+	Kind          string
+	Revision      int64
+	Status        string
+	ProposedBy    string
+	Expired       bool
+}
+
+// By its number, or without one the review that waits. A week after it was opened nobody can agree on it any more.
+func (q *Queries) LockKycPair(ctx context.Context, arg LockKycPairParams) (LockKycPairRow, error) {
+	row := q.db.QueryRow(ctx, lockKycPair,
+		arg.EntityID,
+		arg.ReviewID,
+		arg.ApplicationID,
+		arg.Version,
+		arg.Kind,
+	)
+	var i LockKycPairRow
+	err := row.Scan(
+		&i.ReviewID,
+		&i.ApplicationID,
+		&i.Version,
+		&i.Kind,
+		&i.Revision,
+		&i.Status,
+		&i.ProposedBy,
+		&i.Expired,
 	)
 	return i, err
 }
