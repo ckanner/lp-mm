@@ -15,6 +15,12 @@ var (
 	ErrSignature = errors.New("webhook signature rejected")
 	ErrWindow    = errors.New("webhook outside the accepted time window")
 	ErrMalformed = errors.New("signed webhook has an unexpected body")
+	// ErrUnneeded is genuine and says nothing that this channel uses, for example a
+	// test. It is acknowledged and not kept.
+	ErrUnneeded = errors.New("signed webhook is of no use here")
+	// ErrUnkeyed means that no secret is configured, so nobody can tell. The
+	// provider has to come again.
+	ErrUnkeyed = errors.New("no webhook secret is configured")
 )
 
 const MaxWebhookBody = 64 << 10
