@@ -17,6 +17,7 @@ Without --api-memory it looks for the smallest limit that holds.
 """
 import argparse
 import base64
+from collections import Counter
 from contextlib import contextmanager
 import copy
 import ipaddress
@@ -99,12 +100,17 @@ import {setTimeout as sleep} from "node:timers/promises";
 const [address, origin, store, schemaVersion] = process.argv.slice(1);
 const {host, hostname: servername} = new URL(origin);
 const ca = readFileSync("/srv/lpmm/ca");
+// A mail may wait for the next round of the courier. Whatever takes longer is a fault, not a reason to ask again.
 const call = (base, options, body) => new Promise((resolve, reject) => {
+  const late = setTimeout(() => {
+    reject(Object.assign(new Error("超时 " + (options.method ?? "GET") + " " + (options.path ?? new URL(base).pathname)), {late: true}));
+    req.destroy();
+  }, 15000);
   const req = request(base, {ca, agent: false, ...options}, res => {
     let text = "";
     res.on("data", part => text += part).on("end", () => resolve([res, text]));
   });
-  req.on("error", reject).end(body);
+  req.on("error", reject).on("close", () => { clearTimeout(late); reject(new Error("closed")); }).end(body);
 });
 async function ask(path, status, from, payload, who, method = payload ? "POST" : "GET") {
   const body = payload && JSON.stringify(payload);
@@ -114,7 +120,7 @@ async function ask(path, status, from, payload, who, method = payload ? "POST" :
   return [res, text];
 }
 for (let left = 60;; left--)
-  try { await ask("/session", 401, "198.51.100.9"); break; } catch (error) { if (!left) throw error; await sleep(500); }
+  try { await ask("/session", 401, "198.51.100.9"); break; } catch (error) { if (!left || error.late) throw error; await sleep(500); }
 const customers = [];
 for (const place of ["192.0.2.1", "192.0.2.1", "2001:db8:1:2::1", "2001:db8:1:2::2"]) {
   const from = "198.51.100." + (customers.length + 1), form = {email: randomUUID() + "@example.test", password: randomUUID()};
@@ -153,23 +159,39 @@ const {host, hostname: servername} = new URL(origin);
 const until = Date.now() + seconds * 1000;
 const body = Buffer.alloc(5 << 20, "a");
 body.write("%PDF-");
-const seen = {read: 0, refused: 0, closed: 0, slowest: 0, judged: 0, busy: 0, wrong: []};
-const call = (method, path, headers, send) => new Promise(resolve => {
+const seen = {read: 0, refused: 0, closed: 0, slowest: 0, judged: 0, busy: 0, wrong: [], late: []};
+// The API ends an attachment after 28 seconds. Anything else has 8, and 5 more to take back an attempt.
+const PATIENCE = {"附件": 35000, "普通请求": 15000, "登录": 15000};
+// Resolves to null after the time of its kind. That counts on its own, and its client asks nothing more.
+const call = (kind, method, path, headers, send) => new Promise(resolve => {
+  let at = "等待连接", answered = false;
+  const late = setTimeout(() => {
+    seen.late.push(kind + " " + at);
+    resolve(null);
+    req.destroy();
+  }, PATIENCE[kind]);
+  const done = answer => { clearTimeout(late); resolve(answer); };
   const req = request({hostname, port, servername, ca: readFileSync("/srv/lpmm/ca"), agent: false, method, path,
     headers: {host, origin, ...headers}}, res => {
     let text = "";
-    res.on("data", part => text += part).on("error", () => {}).on("close", () => resolve([res, text]));
+    answered = true;
+    at = "等待应答读完";
+    res.on("data", part => text += part).on("error", () => {}).on("close", () => done([res, text]));
   });
-  req.on("error", () => resolve([null, ""]));
+  req.on("socket", socket => socket.on("connect", () => at = "等待握手").on("secureConnect", () => at = "等待发完"));
+  // Not every end of a connection is an error.
+  req.on("finish", () => { if (!answered) at = "已发完，等待应答"; }).on("error", () => done([null, ""])).on("close", () => answered || done([null, ""]));
   send(req);
 });
 let documents = 0;
 async function visitor(_, i) {
   while (Date.now() < until) {
     const id = (++documents).toString(16).padStart(8, "0") + "-0000-4000-8000-000000000000";
-    const [res] = await call("PUT", "/wallet/v1/kyc/attachments/" + id + "?slot=passport",
+    const got = await call("附件", "PUT", "/wallet/v1/kyc/attachments/" + id + "?slot=passport",
       {...customers[i % customers.length], "content-type": "application/pdf", "content-length": body.length}, req =>
         req.write(body.subarray(0, -1), () => setTimeout(() => req.end("a"), 300)));
+    if (!got) return;
+    const [res] = got;
     if (res === null) seen.closed++;
     else if (res.statusCode === 200) seen.read++;
     else if (res.statusCode === 503 && res.headers["retry-after"] === "10") seen.refused++;
@@ -180,7 +202,9 @@ async function visitor(_, i) {
 async function ordinary() {
   while (Date.now() < until) {
     const begun = Date.now();
-    const [res, text] = await call("GET", "/wallet/v1/session", {"x-lpmm-client-ip": "192.0.2.9"}, req => req.end());
+    const got = await call("普通请求", "GET", "/wallet/v1/session", {"x-lpmm-client-ip": "192.0.2.9"}, req => req.end());
+    if (!got) return;
+    const [res, text] = got;
     seen.slowest = Math.max(seen.slowest, Date.now() - begun);
     if (res?.statusCode !== 401 || res.headers["retry-after"] || JSON.parse(text).code !== "UNAUTHENTICATED")
       seen.wrong.push("session " + res?.statusCode);
@@ -192,8 +216,10 @@ async function stranger() {
   while (Date.now() < until) {
     const [email, from] = who(+round, ++attempts);
     const text = JSON.stringify({email, password: "nobody has this one"});
-    const [res, answer] = await call("POST", "/wallet/v1/session/login",
+    const got = await call("登录", "POST", "/wallet/v1/session/login",
       {"content-type": "application/json", "content-length": Buffer.byteLength(text), "x-lpmm-client-ip": from}, req => req.end(text));
+    if (!got) return;
+    const [res, answer] = got;
     const code = res && JSON.parse(answer).code;
     if (res?.statusCode === 401 && code === "INVALID_CREDENTIALS") seen.judged++;
     else if (res?.statusCode === 503 && code === "UNAVAILABLE" && !res.headers["retry-after"]) seen.busy++;
@@ -238,8 +264,11 @@ def detail(text):
     return " " + (text.decode(errors="replace") if isinstance(text, bytes) else text)[-900:] if DETAILS else ""
 
 
-def docker(*args, **options):
-    done = subprocess.run(["docker", *map(str, args)], capture_output=True, **options)
+def docker(*args, timeout=300, **options):
+    try:
+        done = subprocess.run(["docker", *map(str, args)], capture_output=True, timeout=timeout, **options)
+    except subprocess.TimeoutExpired:
+        raise LocalError(f"docker {args[0]} 超过 {timeout} 秒没有结束") from None
     require(done.returncode == 0, f"docker {args[0]} 失败" + detail(done.stderr))
     return done.stdout.decode().strip()
 
@@ -384,7 +413,8 @@ exec postgres -D data
         start("api", {**tasks["api"], "Resources": {**tasks["api"]["Resources"], "MemoryMB": LIMITS[-1]}}, volumes["api"], platform)
         done = subprocess.run(["docker", *node("load", tasks["site"]["Config"]["ipv4_address"], volumes), CUSTOMERS, listening(tasks),
                                tasks["site"]["Env"]["LPMM_SITE_ORIGIN"], f"{STORE}:9443", SCHEMA], capture_output=True, timeout=120)
-        require(done.returncode == 0, "测试客户没有注册成功" + detail(done.stderr))
+        late = re.search(r"超时 [A-Z]+ [/\w-]+", done.stderr.decode(errors="replace"))
+        require(done.returncode == 0, "测试客户没有注册成功" + (f"，请求{late[0]}，{scene(['api'])}" if late else "") + detail(done.stderr))
         (root / "customers").write_bytes(done.stdout)
         docker("rm", "--force", names[2])
         fill(volumes["site"], ["customers"])
@@ -443,6 +473,24 @@ def status(name):
             + detail(logs.stdout + logs.stderr))
 
 
+def scene(names):
+    """What is left to see of the containers, for a report of something that did not end."""
+    def attempt(read):
+        try:
+            return read()
+        except (LocalError, ValueError, KeyError):
+            return "读不到"
+
+    def events(name):
+        now = counters(folder(f"{NAME}-{name}"))
+        return (" ".join(f"{key}={value}" for key, value in now.items() if key not in ("peak", "limit", "swap"))
+                + f"，峰值 {now['peak'] / MIB:.0f}/{now['limit'] / MIB:.0f} MiB")
+
+    # An ended container has no counters left.
+    return "；".join([f"{name} 状态、退出码、OOMKilled 为 {attempt(lambda: status(name))}，memory.events {attempt(lambda: events(name))}" for name in names]
+                     + [f"{name} 为 {attempt(lambda: status(name))}" for name in ("store", "postgres")])
+
+
 def reduced(tasks):
     tasks = copy.deepcopy(tasks)
     for task in tasks.values():
@@ -473,9 +521,25 @@ def measure(tasks, volumes, platform, target, count, seconds, logins=0):
                                  str(clients), str(duration), str(strangers), str(next(ROUNDS))], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def result(work):
-        out, err = work.communicate(timeout=120)
+        # Every request ends by itself before this. Only docker or the script can take longer.
+        try:
+            out, err = work.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            work.kill()
+            stuck("负载程序 120 秒没有结束")
         require(work.returncode == 0, "负载程序失败" + detail(err))
-        return json.loads(out)
+        seen = json.loads(out)
+        if seen["late"]:
+            stuck("请求超时 " + "，".join(f"{what} {n} 个" for what, n in Counter(seen["late"]).most_common()))
+        return seen
+
+    def stuck(what):
+        """Never a result, whatever else went well. A kill for memory explains it, and only that is a lack of memory."""
+        limits = "、".join(f"{name} {tasks[name]['Resources']['MemoryMB']}" for name in names)
+        text = f"直连 {target}，限额 {limits} MiB，附件并发 {count}、登录并发 {logins}：{what}。{scene(names)}"
+        for name in names:
+            enough(docker("inspect", "--format", "{{.State.OOMKilled}}", f"{NAME}-{name}", timeout=30) != "true", text)
+        require(False, text)
 
     cold = True
     try:
