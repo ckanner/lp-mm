@@ -122,7 +122,7 @@ test("任何明确拒绝都不换编号，被拒后沿用原编号再提交，�
     ["FUND_PASSWORD_INVALID", { fundPassword: "wrong password" }],
   ] as const)
     await expect(send({}, proof)).rejects.toThrow(name);
-  for (const name of ["RATE_LIMITED", "INSUFFICIENT_BALANCE", "UNAUTHENTICATED"] as const) {
+  for (const name of ["INSUFFICIENT_BALANCE", "UNAUTHENTICATED"] as const) {
     gateway.call.mockImplementationOnce(async () =>
       handlers.previewWithdrawal({ rail: "TRC20", amount: "100" }),
     );
@@ -136,6 +136,60 @@ test("任何明确拒绝都不换编号，被拒后沿用原编号再提交，�
   expect(await send({ amount: "50" })).toBe("sent");
   expect(numbers().size).toBe(1);
   expect(funds.orders).toHaveLength(1);
+});
+
+test("RATE_LIMITED 一律先查原单：另一标签页用同一编号提交过时显示那一笔，确定没有才说受限", async () => {
+  const { withdrawal, gateway, handlers, plan, inputs, send, funds } = start();
+  const limited = async (look?: Error, arrives?: Input<"submitWithdrawal">) => {
+    await withdrawal.preview(plan, account);
+    gateway.call.mockImplementationOnce(async () => {
+      if (arrives) handlers.submitWithdrawal(arrives);
+      throw new WalletFailure("RATE_LIMITED");
+    });
+    if (look) gateway.call.mockRejectedValueOnce(look);
+    return withdrawal.submit(secrets, account);
+  };
+  const looks = () =>
+    gateway.call.mock.calls.filter(([name]) => name === "lookupWithdrawal").length;
+  await expect(send({}, { otp: "000000" })).rejects.toThrow("OTP_INVALID");
+  expect(looks()).toBe(0);
+  // Nothing under the number: that is a limit, and nothing else.
+  await expect(limited()).rejects.toThrow("RATE_LIMITED");
+  expect(looks()).toBe(1);
+  expect(withdrawal.read().doubt).toBeUndefined();
+  // Without an answer to that, nobody knows.
+  for (const look of [lost, new WalletFailure("RATE_LIMITED")]) {
+    await expect(limited(look)).rejects.toThrow("RATE_LIMITED");
+    expect(withdrawal.read()).toMatchObject({ doubt: "unclear", offer: { plan } });
+  }
+  const [input] = inputs() as [Input<"submitWithdrawal">];
+  expect(await limited(undefined, { ...input, amount: "60", otp: code })).toBe("earlier");
+  expect(withdrawal.read()).toMatchObject({ order: funds.orders[0], doubt: undefined });
+  expect(funds.orders).toHaveLength(1);
+});
+
+test("限额的币种与所选渠道不符时只说过低或过高，不带金额", async () => {
+  const { withdrawal, gateway, plan } = start();
+  const until = "2026-12-24T08:00:00.000Z";
+  const limit = (currency: "USD" | "USDT") =>
+    new WalletFailure("AMOUNT_BELOW_MINIMUM", until, ["amount"], { amount: "10", currency });
+  const caught = async (call: Promise<unknown>) => refusalOf(await call.catch((error) => error));
+  gateway.call.mockRejectedValueOnce(limit("USDT"));
+  const kept = await caught(withdrawal.preview(plan, account));
+  expect(kept?.limit).toEqual({ amount: "10", currency: "USDT" });
+  gateway.call.mockRejectedValueOnce(limit("USD"));
+  const asked = await caught(withdrawal.preview(plan, account));
+  await withdrawal.preview(plan, account);
+  gateway.call.mockRejectedValueOnce(limit("USD"));
+  const sent = await caught(withdrawal.submit(secrets, account));
+  for (const refusal of [asked, sent]) {
+    expect(refusal).toMatchObject({
+      code: "AMOUNT_BELOW_MINIMUM",
+      retryAt: until,
+      fields: ["amount"],
+    });
+    expect(refusal?.limit).toBeUndefined();
+  }
 });
 
 test("答复丢失先查原单；查不到时不自动重发，客户以同一编号再提交，只有一笔", async () => {
@@ -702,7 +756,7 @@ test("换到别的页面再回来、再次提交都是客户的操作，轮询�
 test("离开页面后：查到原单、答 CONFLICT、此前有未知提交或编号不是本页的，都算结果未知，不算被拒", async () => {
   const leave = async (
     { withdrawal, gateway, plan, handlers }: ReturnType<typeof start>,
-    name: "OTP_INVALID" | "CONFLICT",
+    name: "OTP_INVALID" | "CONFLICT" | "RATE_LIMITED",
     late?: Input<"submitWithdrawal">,
   ) => {
     await withdrawal.preview(plan, account);
@@ -715,6 +769,14 @@ test("离开页面后：查到原单、答 CONFLICT、此前有未知提交或�
   };
   // Nothing was open: that is a refusal, and nothing else.
   expect(await leave(start(), "OTP_INVALID")).toBe("OTP_INVALID");
+  localStorage.clear();
+  expect(await leave(start(), "RATE_LIMITED")).toBe("RATE_LIMITED");
+  // Another tab has used the number that this one has made.
+  localStorage.clear();
+  const shared = start();
+  await expect(shared.send({}, { otp: "000000" })).rejects.toThrow("OTP_INVALID");
+  const [mine] = shared.inputs() as [Input<"submitWithdrawal">];
+  expect(await leave(shared, "RATE_LIMITED", { ...mine, otp: code })).toBeUndefined();
   for (const [name, arrives] of [
     ["OTP_INVALID", true],
     ["OTP_INVALID", false],
@@ -734,7 +796,7 @@ test("离开页面后：查到原单、答 CONFLICT、此前有未知提交或�
   expect(await leave(start(), "OTP_INVALID")).toBeUndefined();
 });
 
-test("受理的答复与确认过的金额、渠道或尾号不符时，不说成已提交，请客户先核对", async () => {
+test("受理的答复与确认过的金额、渠道或尾号不符时，不说成已提交，也不留下可再提交的内容", async () => {
   for (const change of [
     { requestedAmount: "900.000000" },
     { feeAmount: "3.000000" },
@@ -748,7 +810,15 @@ test("受理的答复与确认过的金额、渠道或尾号不符时，不说�
       ...handlers.submitWithdrawal(input as Input<"submitWithdrawal">),
       ...change,
     }));
-    expect(await withdrawal.submit(secrets, account), JSON.stringify(change)).toBe("earlier");
-    expect(withdrawal.read()).toMatchObject({ order: change, offer: { plan } });
+    expect(await withdrawal.submit(secrets, account), JSON.stringify(change)).toBe("unlike");
+    const { offer, to, ...rest } = withdrawal.read();
+    expect([offer, to]).toEqual([undefined, undefined]);
+    expect(rest).toMatchObject({ order: change, unlike: true });
+    // It stays so after a look at another page, but does not mark an order of another tab.
+    withdrawal.clear();
+    expect(withdrawal.read()).toMatchObject({ before: expect.any(String), unlike: true });
+    localStorage.setItem(key, "3".repeat(36));
+    withdrawal.clear();
+    expect(withdrawal.read().unlike).toBeFalsy();
   }
 });

@@ -63,7 +63,7 @@ export class WalletServer {
   readonly requests: string[] = [];
   readonly outside: string[] = [];
   /** Answers once instead of the customer record. */
-  readonly next = new Map<CallName, (input: unknown) => never | "drop">();
+  readonly next = new Map<CallName, (input: unknown) => "drop" | undefined>();
   /** Balances, instructions and payout methods, by the rules that the unit tests use. */
   readonly bank = fundsServer(
     (code, until, limit) =>

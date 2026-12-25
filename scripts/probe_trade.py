@@ -1621,9 +1621,9 @@ CASES = [
     ("packages/wallet/src/withdrawal.ts", "    if (!entry || entry.id !== id)\n      entry =", "    entry =", "packages/wallet/test/unit/withdrawal.test.ts", "答复丢失先查原单"),
     ("packages/wallet/src/withdrawal.ts", "    localStorage.setItem(keyOf(), entry.id);\n", "", "packages/wallet/test/unit/withdrawal.test.ts", "刷新后凭编号找回"),
     ("packages/wallet/src/withdrawal.ts", "/^[0-9a-f-]{36}$/.test(id)", "id", "packages/wallet/test/unit/withdrawal.test.ts", "浏览器不能保存编号时"),
-    ("packages/wallet/src/withdrawal.ts", "const open = conflict || tried.length > 0 || !mine;", "const open = conflict || !code;", "packages/wallet/test/unit/withdrawal.test.ts", "此前有过结果未知的提交时"),
-    ("packages/wallet/src/withdrawal.ts", "const open = conflict || tried.length > 0 || !mine;", "const open = conflict || tried.length > 0;", "packages/wallet/test/unit/withdrawal.test.ts", "刷新后凭编号找回"),
-    ("packages/wallet/src/withdrawal.ts", "const open = conflict || tried.length > 0 || !mine;", "const open = tried.length > 0 || !mine;", "packages/wallet/test/unit/withdrawal.test.ts", "别的标签页用同一编号提交过时"),
+    ("packages/wallet/src/withdrawal.ts", "let open = conflict || tried.length > 0 || !mine;", "let open = conflict || !code;", "packages/wallet/test/unit/withdrawal.test.ts", "此前有过结果未知的提交时"),
+    ("packages/wallet/src/withdrawal.ts", "let open = conflict || tried.length > 0 || !mine;", "let open = conflict || tried.length > 0;", "packages/wallet/test/unit/withdrawal.test.ts", "刷新后凭编号找回"),
+    ("packages/wallet/src/withdrawal.ts", "let open = conflict || tried.length > 0 || !mine;", "let open = tried.length > 0 || !mine;", "packages/wallet/test/unit/withdrawal.test.ts", "别的标签页用同一编号提交过时"),
     ("packages/wallet/src/withdrawal.ts", "open ? \"unclear\"", "!code ? \"unclear\"", "packages/wallet/test/unit/withdrawal.test.ts", "此前结果未知、再提交被拒且查不到"),
     ("packages/wallet/src/withdrawal.ts", "conflict ? \"stuck\"", "false ? \"stuck\"", "packages/wallet/test/unit/withdrawal.test.ts", "CONFLICT 却查不到"),
     ("packages/wallet/src/withdrawal.ts", "          throw conflict ? missing() : error;", "          throw error;", "packages/wallet/test/unit/withdrawal.test.ts", "CONFLICT 却查不到"),
@@ -1639,7 +1639,7 @@ CASES = [
     ("packages/wallet/src/withdrawal.ts", "    order.chargeBearer === terms.chargeBearer &&\n", "", "packages/wallet/test/unit/withdrawal.test.ts", "编号下的原单金额"),
     ("packages/wallet/src/withdrawal.ts", "      if (entry && held && held !== entry.id) {", "      if (false) {", "packages/wallet/test/unit/withdrawal.test.ts", "另一标签页已查到并开始下一笔时"),
     ("packages/wallet/src/withdrawal.ts", "if (kept() === clientWithdrawalId) localStorage", "localStorage", "packages/wallet/test/unit/withdrawal.test.ts", "另一标签页已查到并开始下一笔时"),
-    ("packages/wallet/src/withdrawal.ts", "      entry = undefined;\n      publish({ order: undefined, before: kept() });", "      publish({ order: undefined, before: kept() });", "packages/wallet/test/unit/withdrawal.test.ts", "答复丢失先查原单"),
+    ("packages/wallet/src/withdrawal.ts", "      entry = undefined;\n      publish({ order: undefined,", "      publish({ order: undefined,", "packages/wallet/test/unit/withdrawal.test.ts", "答复丢失先查原单"),
     ("packages/wallet/src/withdrawal.ts", "    if (order.clientWithdrawalId !== id) throw new TypeError(\"unexpected order\");\n", "", "packages/wallet/test/unit/withdrawal.test.ts", "CONFLICT 却查不到"),
     ("packages/wallet/src/withdrawal.ts", "          code === \"FEE_CHANGED\" && !order", "          false", "packages/wallet/test/unit/withdrawal.test.ts", "费率变更"),
     ("packages/wallet/src/withdrawal.ts", "ask(offer.plan, session).catch(() => undefined)", "ask(offer.plan, session).catch(() => offer)", "packages/wallet/test/unit/withdrawal.test.ts", "费率变更"),
@@ -1647,7 +1647,7 @@ CASES = [
     ("packages/wallet/src/withdrawal.ts", "      !same(terms.requestedAmount, amount, rail) ||\n", "", "packages/wallet/test/unit/withdrawal.test.ts", "预览答的不是所问"),
     ("packages/wallet/src/withdrawal.ts", "...(content.saveBeneficiary ? { mailToken } : {})", "mailToken", "packages/wallet/test/unit/withdrawal.test.ts", "新目标按填写的户名"),
     ("packages/wallet/src/withdrawal.ts", "    ...(saving ? { label } : {}),", "    label,", "packages/wallet/test/unit/withdrawal.test.ts", "新目标按填写的户名"),
-    ("packages/wallet/src/withdrawal.ts", "        if (turn !== life) throw open ? missing() : error;\n", "", "packages/wallet/test/unit/withdrawal.test.ts", "换人或退出即清"),
+    ("packages/wallet/src/withdrawal.ts", "        if (turn !== life) throw order || open ? missing() : error;\n", "", "packages/wallet/test/unit/withdrawal.test.ts", "换人或退出即清"),
     ("packages/wallet/src/withdrawal.ts", "      if (turn === life)\n        publish({\n          order,", "      publish({\n          order,", "packages/wallet/test/unit/withdrawal.test.ts", "换人或退出即清"),
     ("packages/wallet/src/withdrawal.ts", "      if (turn === life) publish({ offer });", "      publish({ offer });", "packages/wallet/test/unit/withdrawal.test.ts", "换人或退出即清"),
     ("packages/wallet/src/withdrawal.ts", "      if (turn === life) publish({ order, doubt: undefined });", "      publish({ order, doubt: undefined });", "packages/wallet/test/unit/withdrawal.test.ts", "换人或退出即清"),
@@ -1696,10 +1696,10 @@ CASES = [
     ("packages/wallet/src/Form.tsx", "  if (issue.limit)\n", "", "packages/wallet/test/unit/withdraw.test.tsx", "写明服务端给出的限额"),
     ("packages/wallet/src/issue.ts", "    ...(limit ? { limit } : {}),\n", "", "packages/wallet/test/unit/withdraw.test.tsx", "提交时才超限"),
     ("packages/wallet/src/gateway.ts", "amount && currency ? { amount", "false ? { amount", "packages/wallet/test/unit/gateway.test.ts", "拒绝带可重试时间"),
-    ("packages/wallet/src/withdrawal.ts", "throw open ? missing() : error;", "throw error;", "packages/wallet/test/unit/withdrawal.test.ts", "都算结果未知，不算被拒"),
-    ("packages/wallet/src/withdrawal.ts", "throw open ? missing() : error;", "throw order ? missing() : error;", "packages/wallet/test/unit/withdrawal.test.ts", "都算结果未知，不算被拒"),
-    ("packages/wallet/src/withdrawal.ts", "throw open ? missing() : error;", "throw missing();", "packages/wallet/test/unit/withdrawal.test.ts", "都算结果未知，不算被拒"),
-    ("packages/wallet/src/withdrawal.ts", "        if (!isOf(order, offer)) outcome = \"earlier\";\n", "", "packages/wallet/test/unit/withdrawal.test.ts", "受理的答复与确认过的金额"),
+    ("packages/wallet/src/withdrawal.ts", "throw order || open ? missing() : error;", "throw error;", "packages/wallet/test/unit/withdrawal.test.ts", "都算结果未知，不算被拒"),
+    ("packages/wallet/src/withdrawal.ts", "throw order || open ? missing() : error;", "throw order ? missing() : error;", "packages/wallet/test/unit/withdrawal.test.ts", "都算结果未知，不算被拒"),
+    ("packages/wallet/src/withdrawal.ts", "throw order || open ? missing() : error;", "throw missing();", "packages/wallet/test/unit/withdrawal.test.ts", "都算结果未知，不算被拒"),
+    ("packages/wallet/src/withdrawal.ts", "if (!isOf(order, offer)) {", "if (false) {", "packages/wallet/test/unit/withdrawal.test.ts", "受理的答复与确认过的金额"),
     ("packages/wallet/src/withdrawal.ts", "keccak(uid).slice(0, 2)", "[...uid].map((letter) => BigInt(letter.charCodeAt(0)))", "packages/wallet/test/unit/withdrawal.test.ts", "磁盘上只有编号"),
     ("packages/wallet/src/recipient.ts", "throw conflict || unclear.length ? new Error(\"lookup\") : error;", "throw error;", "packages/wallet/test/unit/recipient.test.ts", "此前有未知提交时算结果未知"),
     ("packages/wallet/src/recipient.ts", "throw conflict || unclear.length ? new Error(\"lookup\") : error;", "throw unclear.length ? new Error(\"lookup\") : error;", "packages/wallet/test/unit/recipient.test.ts", "此前有未知提交时算结果未知"),
@@ -1708,13 +1708,31 @@ CASES = [
     ("packages/wallet/src/Withdraw.tsx", "{doubt && step !== \"order\"", "{doubt && step === \"confirm\" && step !== \"order\"", "packages/wallet/test/unit/withdraw.test.tsx", "此前未确认的提示与查询仍在"),
     ("packages/wallet/src/Withdraw.tsx", "      tell(\"withdraw.missed\");\n      if (refusalOf(error)?.code === \"UNAUTHENTICATED\") desk.doubt(session.csrf);", "      tell(\"withdraw.missed\");", "packages/wallet/test/unit/withdraw.test.tsx", "此前未确认的提示与查询仍在"),
     ("packages/wallet/src/Withdraw.tsx", "if (busy || looking) return;", "if (busy) return;", "packages/wallet/test/unit/withdraw.test.tsx", "此前未确认的提示与查询仍在"),
-    ("packages/wallet/src/Withdraw.tsx", "{status === \"PROCESSING\" && <Fact name=\"withdraw.net\">", "{status && <Fact name=\"withdraw.net\">", "packages/wallet/test/unit/withdraw.test.tsx", "进度按状态写明")
+    ("packages/wallet/src/Withdraw.tsx", "{status === \"PROCESSING\" && <Fact name=\"withdraw.net\">", "{status && <Fact name=\"withdraw.net\">", "packages/wallet/test/unit/withdraw.test.tsx", "进度按状态写明"),
+    ("packages/wallet/src/withdrawal.ts", "if (open || code === \"RATE_LIMITED\")", "if (open)", "packages/wallet/test/unit/withdrawal.test.ts", "RATE_LIMITED 一律先查原单"),
+    ("packages/wallet/src/withdrawal.ts", "if (open || code === \"RATE_LIMITED\")", "if (open)", "packages/wallet/test/unit/withdraw.test.tsx", "两个标签页共用编号"),
+    ("packages/wallet/src/withdrawal.ts", "if (open || code === \"RATE_LIMITED\")", "if (code)", "packages/wallet/test/unit/withdrawal.test.ts", "RATE_LIMITED 一律先查原单"),
+    ("packages/wallet/src/withdrawal.ts", "            if (refusalOf(failure)?.code !== \"NOT_FOUND\") open = true;\n", "", "packages/wallet/test/unit/withdrawal.test.ts", "RATE_LIMITED 一律先查原单"),
+    ("packages/wallet/src/withdrawal.ts", "if (refusalOf(failure)?.code !== \"NOT_FOUND\") open = true;", "open = true;", "packages/wallet/test/unit/withdrawal.test.ts", "RATE_LIMITED 一律先查原单"),
+    ("packages/wallet/src/withdrawal.ts", "throw order || open ?", "throw open ?", "packages/wallet/test/unit/withdrawal.test.ts", "都算结果未知，不算被拒"),
+    ("packages/wallet/src/withdrawal.ts", "          outcome = \"unlike\";", "          outcome = \"earlier\";", "packages/wallet/test/unit/withdrawal.test.ts", "受理的答复与确认过的金额"),
+    ("packages/wallet/src/withdrawal.ts", "          sending.unlike = true;\n", "", "packages/wallet/test/unit/withdrawal.test.ts", "受理的答复与确认过的金额"),
+    ("packages/wallet/src/withdrawal.ts", "before === entry?.id ? entry?.unlike : undefined", "entry?.unlike", "packages/wallet/test/unit/withdrawal.test.ts", "受理的答复与确认过的金额"),
+    ("packages/wallet/src/withdrawal.ts", "refusal.limit.currency !== currencyOf(rail)", "false", "packages/wallet/test/unit/withdrawal.test.ts", "限额的币种与所选渠道不符时"),
+    ("packages/wallet/src/withdrawal.ts", "refusal.limit.currency !== currencyOf(rail)", "true", "packages/wallet/test/unit/withdrawal.test.ts", "限额的币种与所选渠道不符时"),
+    ("packages/wallet/src/withdrawal.ts", "\"previewWithdrawal\", request, session).catch(fitting(rail));", "\"previewWithdrawal\", request, session);", "packages/wallet/test/unit/withdraw.test.tsx", "写明服务端给出的限额"),
+    ("packages/wallet/src/withdrawal.ts", ".catch(fitting(offer.plan.rail))", "", "packages/wallet/test/unit/withdrawal.test.ts", "限额的币种与所选渠道不符时"),
+    ("packages/wallet/src/Withdraw.tsx", "{!unlike && (", "{(", "packages/wallet/test/unit/withdraw.test.tsx", "受理的内容与确认的不同"),
+    ("packages/wallet/src/Withdraw.tsx", "      {unlike && <p className=\"notice\">{t(\"withdraw.unlike\")}</p>}\n", "", "packages/wallet/test/unit/withdraw.test.tsx", "受理的内容与确认的不同"),
+    ("packages/wallet/src/Withdraw.tsx", "{over && <p>{t(\"withdraw.lookupOver\")}</p>}", "", "packages/wallet/test/unit/withdraw.test.tsx", "查上一次的编号到十分钟时"),
+    ("packages/wallet/src/Withdraw.tsx", "{over && <p>{t(\"withdraw.lookupOver\")}</p>}", "{<p>{t(\"withdraw.lookupOver\")}</p>}", "packages/wallet/test/unit/withdraw.test.tsx", "查上一次的编号到十分钟时"),
+    ("packages/wallet/src/Withdraw.tsx", "<p>{t(\"withdraw.availableHint\")}</p>", "", "packages/wallet/test/unit/withdraw.test.tsx", "显示该币种可用余额")
 ]
 
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1628
+EXPECTED = 1646
 
 
 def plan(part):

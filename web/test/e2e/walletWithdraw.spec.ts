@@ -67,6 +67,7 @@ for (const width of [375, 1440])
       await expect(on.field("withdraw.bearer")).toBeFocused();
       await on.see("withdraw.amountInvalid");
       await on.see("withdraw.available");
+      await on.see("withdraw.availableHint");
       await expect(on.main.getByText("1,250.50 USD", { exact: true })).toBeVisible();
       await on.inspect("wallet-withdraw-fill");
       await on.field("withdraw.bearer").selectOption("OUR");
@@ -183,6 +184,20 @@ test("提现 · 离线时不发送，动态码错误与费率变更都要重新�
   await prove(on);
   await on.step("withdraw.order");
   expect(funds.orders).toMatchObject([{ feeAmount: "3.000000" }]);
+  // The server takes another fee than it has shown. That is no way to a second withdrawal.
+  await on.press("withdraw.another");
+  await pick(on);
+  await preview(on);
+  server.next.set("submitWithdrawal", () => {
+    funds.fee = { ...funds.fee, amount: "9" };
+  });
+  await prove(on);
+  await on.step("withdraw.order");
+  await on.notice("notice.withdrawalUnlike");
+  await on.see("withdraw.unlike");
+  await expect(on.main.getByRole("button")).toHaveText([on.t("withdraw.refresh")]);
+  await on.inspect("wallet-withdraw-unlike");
+  expect(funds.orders).toHaveLength(2);
   expect(server.outside).toEqual([]);
 });
 

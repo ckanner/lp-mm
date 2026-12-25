@@ -150,9 +150,12 @@ function Available({ visit, session, currency }: Own & { currency: Currency }) {
   const row = only((items ?? []).filter((item) => item.currency === currency));
   const none = t(items ? "assets.none" : "form.loading");
   return (
-    <dl className="facts">
-      <Fact name="withdraw.available">{row ? formatMoney(row.available, currency) : none}</Fact>
-    </dl>
+    <>
+      <dl className="facts">
+        <Fact name="withdraw.available">{row ? formatMoney(row.available, currency) : none}</Fact>
+      </dl>
+      <p>{t("withdraw.availableHint")}</p>
+    </>
   );
 }
 
@@ -220,6 +223,7 @@ const notices = {
   sent: "notice.withdrawalSent",
   found: "notice.withdrawalFound",
   earlier: "notice.withdrawalEarlier",
+  unlike: "notice.withdrawalUnlike",
 } as const satisfies Record<Sent, MessageKey>;
 
 /** The terms are those of the server. The customer agrees to exactly what is shown. */
@@ -380,7 +384,8 @@ function Progress({
   session,
   order,
   offer,
-}: Own & { order: Order; offer: Offer | undefined }) {
+  unlike,
+}: Own & { order: Order; offer: Offer | undefined; unlike: boolean | undefined }) {
   const { locale, t } = useText();
   const { desk } = visit;
   const { withdrawal } = desk;
@@ -418,6 +423,7 @@ function Progress({
       </dl>
       <Result order={order} />
       {offer && <p className="notice">{t("withdraw.earlier")}</p>}
+      {unlike && <p className="notice">{t("withdraw.unlike")}</p>}
       <div className="kyc-actions">
         <button type="button" className="wallet-plain" onClick={look}>
           {t("withdraw.refresh")}
@@ -434,16 +440,18 @@ function Progress({
             {t("withdraw.discard")}
           </button>
         )}
-        <button
-          type="button"
-          className="wallet-plain"
-          onClick={() => {
-            if (!offer) desk.restart();
-            withdrawal.next(order);
-          }}
-        >
-          {t(offer ? "withdraw.goOn" : "withdraw.another")}
-        </button>
+        {!unlike && (
+          <button
+            type="button"
+            className="wallet-plain"
+            onClick={() => {
+              if (!offer) desk.restart();
+              withdrawal.next(order);
+            }}
+          >
+            {t(offer ? "withdraw.goOn" : "withdraw.another")}
+          </button>
+        )}
       </div>
     </>
   );
@@ -452,11 +460,14 @@ function Progress({
 /** Looks up what became of a request before. */
 function Before({ visit, session, before }: Own & { before: string }) {
   const { t } = useText();
-  const { failed, look } = useFollow(visit, session, before);
+  const { failed, over, look } = useFollow(visit, session, before);
   return (
     <>
       {failed ? (
-        <p role="alert">{t("withdraw.notFound")}</p>
+        <div role="alert">
+          <p>{t("withdraw.notFound")}</p>
+          {over && <p>{t("withdraw.lookupOver")}</p>}
+        </div>
       ) : (
         <p role="status">{t("form.loading")}</p>
       )}
@@ -511,7 +522,7 @@ export function Withdraw({ visit, session }: Own) {
   const { withdrawal } = visit.desk;
   const state = useSyncExternalStore(withdrawal.subscribe, withdrawal.read);
   const [keeps] = useState(withdrawal.keeps);
-  const { order, before, offer, to, doubt } = state;
+  const { order, before, offer, to, doubt, unlike } = state;
   const step = stepOf(state);
   // The form goes away when there is nothing left to submit, and the focus with it.
   const heading = useHeading(`${step} ${doubt}`);
@@ -527,6 +538,7 @@ export function Withdraw({ visit, session }: Own) {
           session={session}
           order={order}
           offer={offer}
+          unlike={unlike}
         />
       )}
       {step === "before" && (

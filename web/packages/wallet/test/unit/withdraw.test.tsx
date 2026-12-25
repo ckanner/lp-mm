@@ -203,6 +203,12 @@ test("预览被拒或没有答复时留在填写页，超限时写明服务端�
     await press("withdraw.preview");
     await alarm(`problem.${name}`);
   }
+  gateway.call.mockRejectedValueOnce(
+    new WalletFailure("AMOUNT_BELOW_MINIMUM", undefined, [], { amount: "20.00", currency: "USD" }),
+  );
+  await press("withdraw.preview");
+  await alarm("problem.AMOUNT_BELOW_MINIMUM");
+  expect(screen.queryByText(/20\.00/)).toBeNull();
   lose();
   await press("withdraw.preview");
   await alarm("withdraw.previewUnknown");
@@ -228,10 +234,12 @@ test("填写时显示该币种可用余额；没有、重复或读不到时写�
   const first = open({}, saved());
   await pick();
   await waitFor(() => expect(fact("withdraw.available")).toHaveTextContent("320.123456 USDT"));
+  expect(await see("withdraw.availableHint")).toBeVisible();
   await press("withdraw.other");
   await press("withdraw.new");
   await step("withdraw.fill");
   gone("withdraw.available");
+  gone("withdraw.availableHint");
   await userEvent.selectOptions(field("recipients.rail"), "USD_ABA");
   await waitFor(() => expect(fact("withdraw.available")).toHaveTextContent("1,250.50 USD"));
   first.unmount();
@@ -309,6 +317,80 @@ test("页面在后台时不查进度；十分钟后停下并说明，点刷新�
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("查上一次的编号到十分钟时说明已停止自动查询，点再查一次后继续", async () => {
+  localStorage.setItem(key, "0".repeat(36));
+  vi.useFakeTimers();
+  try {
+    const { count } = open({}, saved());
+    const pass = (time: number) => act(() => vi.advanceTimersByTimeAsync(time));
+    const over = () => screen.queryByText(zh("withdraw.lookupOver"));
+    await pass(5000);
+    expect(screen.getByRole("alert")).toHaveTextContent(zh("withdraw.notFound"));
+    expect(over()).toBeNull();
+    await pass(600000);
+    expect(over()).toBeVisible();
+    const all = count("lookupWithdrawal");
+    await pass(3600000);
+    expect(count("lookupWithdrawal")).toBe(all);
+    act(() => button(zh("recipients.lookup")).click());
+    await pass(0);
+    expect(count("lookupWithdrawal")).toBe(all + 1);
+    expect(over()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("受理的内容与确认的不同：只留刷新与客服，没有再提一笔的入口，离开再回来也一样", async () => {
+  const { gateway, handlers, inputs, funds } = open({}, saved());
+  await pick();
+  await preview();
+  gateway.call.mockImplementationOnce(async (_, input) => {
+    handlers.submitWithdrawal(input as Input<"submitWithdrawal">);
+    funds.orders = funds.orders.map((order) => ({ ...order, displayTarget: "****0000" }));
+    return funds.orders[0] as never;
+  });
+  await prove();
+  await step("withdraw.order");
+  expect(await see("notice.withdrawalUnlike")).toBeVisible();
+  const only = async () => {
+    expect(await screen.findByText(/与您确认的内容不同。/)).toHaveTextContent(brand.supportEmail);
+    expect(actions().map((one) => one.textContent)).toEqual([zh("withdraw.refresh")]);
+    gone("withdraw.earlier");
+  };
+  await only();
+  await press("withdraw.refresh");
+  await only();
+  visit("account");
+  await screen.findByRole("heading", { level: 1, name: zh("page.account") });
+  visit("withdraw");
+  await step("withdraw.order");
+  await only();
+  expect(inputs()).toHaveLength(1);
+});
+
+test("两个标签页共用编号：本页答 RATE_LIMITED 时先查，查到就显示那一笔，不只说受限", async () => {
+  const { gateway, handlers, inputs, numbers, funds, count } = open({}, saved());
+  await pick();
+  await preview();
+  await prove("000000");
+  await alarm("problem.OTP_INVALID");
+  gateway.call.mockRejectedValueOnce(new WalletFailure("RATE_LIMITED"));
+  await prove();
+  await alarm("problem.RATE_LIMITED");
+  gone("withdraw.unclear");
+  expect(count("lookupWithdrawal")).toBe(1);
+  const [input] = inputs() as [Input<"submitWithdrawal">];
+  handlers.submitWithdrawal({ ...input, amount: "60", otp: code });
+  gateway.call.mockRejectedValueOnce(new WalletFailure("RATE_LIMITED"));
+  await prove();
+  await step("withdraw.order");
+  expect(await see("notice.withdrawalEarlier")).toBeVisible();
+  expect(fact("withdraw.requested")).toHaveTextContent("60.000000 USDT");
+  expect(funds.orders).toHaveLength(1);
+  expect(numbers()).toBe(1);
 });
 
 test("断线：说明可能仍在处理，可查原单；再提交被拒也先查，沿用编号，只有一笔", async () => {

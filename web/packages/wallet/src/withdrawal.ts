@@ -5,7 +5,14 @@ import {
   type Rail,
   walletValues,
 } from "@lpmm/contracts/wallet";
-import { type Gateway, type Input, type Output, refusalOf, type Session } from "./api";
+import {
+  type Gateway,
+  type Input,
+  type Output,
+  refusalOf,
+  type Session,
+  WalletFailure,
+} from "./api";
 import { endsWith, numberOf, type Wanted } from "./recipient";
 
 export type Order = Output<"submitWithdrawal">;
@@ -24,10 +31,10 @@ export type Plan = Readonly<{
 export type Offer = Readonly<{ plan: Plan; terms: Terms }>;
 /**
  * "found": the answer was lost or a refusal, and the order is certainly this one.
- * "earlier": it may be that of a request before, or is not about what was asked, so what
- * is on this page may not have been accepted.
+ * "earlier": it may be that of a request before, so what is on this page may not have been
+ * accepted. "unlike": the server has accepted this one, but not as it was agreed to.
  */
-export type Sent = "sent" | "found" | "earlier";
+export type Sent = "sent" | "found" | "earlier" | "unlike";
 export type Withdrawing = Readonly<{
   /** The number of a request before. What became of it is looked up first. */
   before?: string | undefined;
@@ -40,6 +47,8 @@ export type Withdrawing = Readonly<{
    * server has an order under the number, but does not find it.
    */
   doubt?: "unclear" | "stuck" | undefined;
+  /** The order is not what the customer agreed to. Nothing else is sent from here. */
+  unlike?: boolean | undefined;
 }>;
 
 export const currencyOf = (rail: string): Currency => walletValues.rails[rail as Rail];
@@ -129,7 +138,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
   // The number this tab has sent, whether it made it, and what went out under it without
   // a clear answer. After a reload that is not known any more, and then an order that is
   // found is never taken for the last request.
-  let entry: Readonly<{ id: string; mine: boolean; tried: Offer[] }> | undefined;
+  let entry: { id: string; mine: boolean; tried: Offer[]; unlike?: true } | undefined;
   // How much longer the page may ask by itself. Only something that the customer does
   // brings a new one.
   let budget = { left: patience };
@@ -159,7 +168,8 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
     life = {};
     budget = { left: patience };
     state = {};
-    publish({ before: customer && kept() });
+    const before = customer && kept();
+    publish({ before, unlike: before === entry?.id ? entry?.unlike : undefined });
   }
   function checked(order: Order, id: string) {
     if (order.clientWithdrawalId !== id) throw new TypeError("unexpected order");
@@ -173,7 +183,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
   async function ask(plan: Plan, session: Session): Promise<Offer> {
     const { rail, amount, bearer } = plan;
     const request = { rail, amount, ...(bearer ? { chargeBearer: bearer } : {}) };
-    const terms = await gateway.call("previewWithdrawal", request, session);
+    const terms = await gateway.call("previewWithdrawal", request, session).catch(fitting(rail));
     const { chargeBearer = "" } = terms;
     // The customer agrees to what is shown. It has to be about what was asked.
     if (
@@ -184,6 +194,13 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
       throw new TypeError("unexpected terms");
     return { plan, terms };
   }
+  /** A limit in another currency says nothing about this amount. */
+  const fitting = (rail: Rail) => (error: unknown) => {
+    const refusal = refusalOf(error);
+    throw refusal?.limit && refusal.limit.currency !== currencyOf(rail)
+      ? new WalletFailure(refusal.code, refusal.retryAt, refusal.fields)
+      : error;
+  };
   // There is an order, and no telling which. That is no refusal.
   const missing = () => new Error("lookup");
   async function find(session: Session) {
@@ -244,7 +261,8 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
         await find(session);
         return "earlier";
       }
-      const { id, mine, tried } = claim();
+      const sending = claim();
+      const { id, mine, tried } = sending;
       const content = contentOf(offer);
       const sent = JSON.stringify(content);
       const isSame = (one: Offer) => JSON.stringify(contentOf(one)) === sent;
@@ -257,24 +275,34 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
       let order: Order | undefined;
       let outcome: Sent = "sent";
       try {
-        order = checked(await gateway.call("submitWithdrawal", request, session), id);
-        // The customer agreed to other terms than these.
-        if (!isOf(order, offer)) outcome = "earlier";
+        order = checked(
+          await gateway.call("submitWithdrawal", request, session).catch(fitting(offer.plan.rail)),
+          id,
+        );
+        if (!isOf(order, offer)) {
+          outcome = "unlike";
+          sending.unlike = true;
+        }
       } catch (error) {
         const code = refusalOf(error)?.code;
         if (!code) tried.push(offer);
         const conflict = code === "CONFLICT";
         // A refusal is only about this request. One before it, whose answer was lost or is
         // not known any more, may have its order all the same.
-        const open = conflict || tried.length > 0 || !mine;
-        if (open) order = await lookup(id, session).catch(() => undefined);
+        let open = conflict || tried.length > 0 || !mine;
+        // Another tab shares the number. This answer alone may hide the order of that one.
+        if (open || code === "RATE_LIMITED")
+          order = await lookup(id, session).catch((failure) => {
+            if (refusalOf(failure)?.code !== "NOT_FOUND") open = true;
+            return undefined;
+          });
         // The customer has to see the new fee, and to agree to it with new secrets.
         const renewed =
           code === "FEE_CHANGED" && !order
             ? await ask(offer.plan, session).catch(() => undefined)
             : offer;
         // Nobody is there to see the order. All that can be said is that it is not over.
-        if (turn !== life) throw open ? missing() : error;
+        if (turn !== life) throw order || open ? missing() : error;
         if (!order) {
           const doubt = conflict ? "stuck" : open ? "unclear" : undefined;
           publish({ offer: renewed, doubt });
@@ -293,6 +321,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
         publish({
           order,
           doubt: undefined,
+          unlike: outcome === "unlike",
           // What may not have been accepted stays for another try.
           ...(outcome === "earlier" ? {} : { offer: undefined, to: undefined }),
         });
@@ -302,7 +331,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
     next({ clientWithdrawalId }) {
       if (kept() === clientWithdrawalId) localStorage.removeItem(keyOf());
       entry = undefined;
-      publish({ order: undefined, before: kept() });
+      publish({ order: undefined, before: kept(), unlike: undefined });
     },
     follow(session, tell, asked) {
       let live = true;
