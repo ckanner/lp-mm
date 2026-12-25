@@ -586,6 +586,45 @@ type reviewer struct {
 	hasty error
 	// severe reads every decision event as a rejection.
 	severe bool
+	spoil  string
+}
+
+func (r reviewer) Ready(ctx context.Context) error {
+	if r.spoil == "closed" {
+		return ports.ErrUpstream
+	}
+	return r.Simulator.Ready(ctx)
+}
+
+func (r reviewer) SubmitApplication(ctx context.Context, in kyc.Submission) (kyc.VendorReceipt, error) {
+	hold := in.Hold
+	switch r.spoil {
+	case "deaf":
+		in.Hold = func(ctx context.Context, ref string) error { _ = hold(ctx, ref); return nil }
+	case "early":
+		out, err := r.Simulator.SubmitApplication(ctx, in)
+		in.Hold = func(context.Context, string) error { return nil }
+		if err != nil && in.VendorRef == "" {
+			_, _ = r.Simulator.SubmitApplication(ctx, in)
+		}
+		return out, err
+	case "forgetful":
+		in.VendorRef = ""
+	case "restless":
+		in.Hold = func(ctx context.Context, _ string) error { return hold(ctx, "another") }
+	}
+	return r.Simulator.SubmitApplication(ctx, in)
+}
+
+func (r reviewer) FindReview(ctx context.Context, requestID string) (kyc.VendorReceipt, error) {
+	out, err := r.Simulator.FindReview(ctx, requestID)
+	if r.spoil == "blind" {
+		return kyc.VendorReceipt{}, ports.ErrNotFound
+	}
+	if r.spoil == "sure" && err != nil {
+		err = nil
+	}
+	return out, err
 }
 
 func (r reviewer) VerifyWebhook(p ports.SignedPayload) (kyc.WebhookEvent, error) {
@@ -596,8 +635,8 @@ func (r reviewer) VerifyWebhook(p ports.SignedPayload) (kyc.WebhookEvent, error)
 	return e, err
 }
 
-func (r reviewer) QueryStatus(ctx context.Context, ref string) (kyc.Decision, error) {
-	d, err := r.Simulator.QueryStatus(ctx, ref)
+func (r reviewer) QueryStatus(ctx context.Context, requestID, ref string) (kyc.Decision, error) {
+	d, err := r.Simulator.QueryStatus(ctx, requestID, ref)
 	if r.hasty != nil && errors.Is(err, r.hasty) {
 		d.State, err = kyc.Rejected, nil
 	}
@@ -607,13 +646,30 @@ func (r reviewer) QueryStatus(ctx context.Context, ref string) (kyc.Decision, er
 func TestKYCDefects(t *testing.T) {
 	for spoil, rule := range map[reviewer]string{
 		{}: "", {hasty: ports.ErrNotFound}: "an empty query is unknown", {hasty: context.Canceled}: "a canceled query is unknown", {hasty: ports.ErrTimeout}: "a lost query is unknown",
-		{severe: true}: "a webhook reports the decision a query reports",
+		{severe: true}: "a webhook reports the decision a query reports", {spoil: "closed"}: "the account can be used", {spoil: "deaf"}: "a refused submission stops",
+		{spoil: "early"}: "a stopped submission is not in review", {spoil: "forgetful"}: "a number that the provider has lost opens nothing new",
+		{spoil: "restless"}: "a request has one number at the provider", {spoil: "blind"}: "the request number finds the review", {spoil: "sure"}: "a request that was never sent is not found",
 	} {
 		s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}}))
 		spoil.Simulator = s
 		expect(t, porttest.KYC{
 			Webhooks: deliveries(s), Provider: spoil, Fail: lose(s.FailNext), Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
-			Submission: kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"a": ports.NewSecret("b")}},
+			Submission: kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"a": ports.NewSecret("b")},
+				Hold: func(context.Context, string) error { return nil }},
+		}.Run, rule)
+	}
+}
+
+// A provider without a signed time has no window. A harness has to say so.
+func TestAgelessWebhooks(t *testing.T) {
+	for ageless, rule := range map[bool]string{true: "", false: "whether the signature has a time"} {
+		s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}}))
+		hooks := deliveries(s)
+		hooks.Expired, hooks.Ageless = nil, ageless
+		expect(t, porttest.KYC{
+			Webhooks: hooks, Provider: s, Fail: lose(s.FailNext), Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
+			Submission: kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"a": ports.NewSecret("b")},
+				Hold: func(context.Context, string) error { return nil }},
 		}.Run, rule)
 	}
 }

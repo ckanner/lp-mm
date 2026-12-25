@@ -1,6 +1,7 @@
 package simkyc_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -29,7 +30,8 @@ func start(t *testing.T) *simkyc.Simulator {
 }
 
 func submission() kyc.Submission {
-	return kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("Lovelace")}}
+	return kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("Lovelace")},
+		Hold: func(context.Context, string) error { return nil }}
 }
 
 func deliveries(resend func(...simkit.Fault) []ports.SignedPayload) porttest.Webhooks {
@@ -48,7 +50,8 @@ func TestContract(t *testing.T) {
 		},
 		Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
 	}.Run(t.Context(), t)
-	if s.Calls(simkyc.OpSubmit) != 5 {
+	// Five for the lost, repeated and altered request, and two for the one that was stopped.
+	if s.Calls(simkyc.OpSubmit) != 7 {
 		t.Fatal(s.Calls(simkyc.OpSubmit))
 	}
 }
@@ -86,11 +89,18 @@ func TestDecisions(t *testing.T) {
 	if err := s.Decide(first.VendorRef, kyc.Approved, ""); !errors.Is(err, ports.ErrConflict) {
 		t.Fatal("a final decision changed", err)
 	}
-	if d, err := s.QueryStatus(t.Context(), second.VendorRef); err != nil || d.State != kyc.Pending || d.Version != 2 {
+	if d, err := s.QueryStatus(t.Context(), second.RequestID, second.VendorRef); err != nil || d.State != kyc.Pending || d.Version != 2 {
 		t.Fatal("the decision reached another version", d, err)
 	}
+	if d, err := s.QueryStatus(t.Context(), second.RequestID, first.VendorRef); !errors.Is(err, ports.ErrConflict) || d.State != kyc.Unknown {
+		t.Fatal("the review of another request", d, err)
+	}
+	in.VendorRef = first.VendorRef
+	if _, err := s.SubmitApplication(t.Context(), in); !errors.Is(err, ports.ErrConflict) {
+		t.Fatal("two numbers for one request", err)
+	}
 	s.FailNext(simkyc.OpQuery, simkit.TimeoutExecuted)
-	if d, err := s.QueryStatus(t.Context(), first.VendorRef); !errors.Is(err, ports.ErrUnknown) || d != (kyc.Decision{VendorRef: first.VendorRef}) {
+	if d, err := s.QueryStatus(t.Context(), first.RequestID, first.VendorRef); !errors.Is(err, ports.ErrUnknown) || d != (kyc.Decision{VendorRef: first.VendorRef}) {
 		t.Fatal(d, err)
 	}
 	events := s.Drain()
@@ -98,7 +108,7 @@ func TestDecisions(t *testing.T) {
 	if err != nil || len(events) != 3 || e.Kind != ports.EventDecision || e.Decision.State != kyc.Rejected || e.Decision.Version != 1 || e.Decision.Reason != "DOCUMENT_UNREADABLE" {
 		t.Fatal(e, err)
 	}
-	if d, _ := s.QueryStatus(t.Context(), first.VendorRef); d != e.Decision {
+	if d, _ := s.QueryStatus(t.Context(), first.RequestID, first.VendorRef); d != e.Decision {
 		t.Fatal("the event differs from the query", d, e)
 	}
 }

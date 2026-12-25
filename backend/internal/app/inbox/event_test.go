@@ -187,7 +187,7 @@ func TestHostileDeliveries(t *testing.T) {
 func TestDecisionsPerVersion(t *testing.T) {
 	s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(3), Keys: []ports.WebhookKey{key}}))
 	d := newDesk()
-	in := kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("canary")}}
+	in := kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("canary")}, Hold: func(context.Context, string) error { return nil }}
 	first := must(s.SubmitApplication(t.Context(), in))
 	in.RequestID, in.Version = "R2", 2
 	second := must(s.SubmitApplication(t.Context(), in))
