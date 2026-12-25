@@ -97,6 +97,15 @@ type Outside struct {
 	// pass. Only the first cut of an account has none, and says so.
 	Step  *Step
 	First bool
+	// Nil makes the check over the whole history.
+	Base *Base
+}
+
+// Base is the last cut at which a sealed round found this pool equal, and what the
+// account held then. All that came before is settled, so the check goes on from here.
+type Base struct {
+	Cut    int64
+	Posted amount.Decimal
 }
 
 // Step leads from the cut before to this one.
@@ -120,6 +129,11 @@ type Line struct {
 // it has in the balance. Every document and every line is handed in, also those that
 // agree: two that are left out could make up for each other. Opening and lines have
 // to add up to the outside balance, and opening and documents to that of the books.
+//
+// With a base these are the lines listed since, and the documents of which anything
+// was booked or listed since, each with all of its lines from the beginning. What the
+// base had as NEXT_DAY is among them, although it was booked before. Some that are left
+// out are then noticed only if they have a net amount.
 type Document struct {
 	Pool
 	Kind    Kind
@@ -147,6 +161,13 @@ type group struct {
 
 func (a group) compare(b group) int {
 	return cmp.Or(a.Pool.compare(b.Pool), strings.Compare(string(a.kind), string(b.kind)), strings.Compare(a.subject, b.subject), cmp.Compare(a.id, b.id))
+}
+
+func (l Line) signed() amount.Decimal {
+	if l.Kind.inward() < 0 {
+		return l.Amount.Neg()
+	}
+	return l.Amount
 }
 
 func (l Line) group() group {
@@ -178,6 +199,9 @@ func (in Input) valid() bool {
 			if v != nil && !exact(o.Currency, *v) {
 				return false
 			}
+		}
+		if b := o.Base; b != nil && (b.Cut < 1 || b.Cut > o.Cut || !exact(o.Currency, b.Posted)) {
+			return false // A later base says nothing about this cut.
 		}
 		if o.Cut < 1 || o.Completed < o.Cut || o.AsOf.IsZero() || o.First != (o.Step == nil) || o.Step != nil && (!exact(o.Currency, o.Step.Posted) || !exact(o.Currency, o.Step.Listed)) {
 			return false
@@ -248,12 +272,18 @@ func Compare(r Round, check Check, in Input) (Outcome, error) {
 		}
 		slices.SortFunc(groups[p], group.compare)
 		var found []Item
-		// What neither lines nor documents nor the opening explain, on either side.
-		unlisted, undocumented, moved := m.sub(out.Posted, out.Opening), m.sub(book.Balance, book.Opening), amount.Decimal{}
+		// What neither lines nor documents nor the opening explain, on either side. At the
+		// base both sides were equal, and so was every document with its lines until then.
+		start, held := out.Opening, book.Opening
+		if out.Base != nil {
+			start, held = out.Base.Posted, out.Base.Posted
+		}
+		unlisted, undocumented, moved := m.sub(out.Posted, start), m.sub(book.Balance, held), amount.Decimal{}
 		for _, key := range groups[p] {
 			rows, listed, later := r.residual(&m, key, lines[key], documents[key], out)
 			found = append(found, rows...)
-			unlisted, undocumented, moved = m.sub(unlisted, listed), m.sub(undocumented, documents[key].Booked), m.add(moved, later)
+			settled := out.settled(&m, lines[key])
+			unlisted, undocumented, moved = m.sub(unlisted, m.sub(listed, settled)), m.sub(undocumented, m.sub(documents[key].Booked, settled)), m.add(moved, later)
 		}
 		// What belongs to the next day is neither in this balance nor in this book.
 		own := m.sub(book.Balance, moved)
@@ -278,6 +308,16 @@ func Compare(r Round, check Check, in Input) (Outcome, error) {
 		out.Result = NotConfigured
 	}
 	return m.final(out)
+}
+
+// settled is what the base already contains of these lines.
+func (o Outside) settled(m *maths, lines []Line) (sum amount.Decimal) {
+	for _, l := range lines {
+		if o.Base != nil && l.Cut > 0 && l.Cut <= o.Base.Cut {
+			sum = m.add(sum, l.signed())
+		}
+	}
+	return sum
 }
 
 // unusable says why an outside balance does not count.
@@ -305,10 +345,7 @@ func (r Round) residual(m *maths, key group, lines []Line, doc Document, out Out
 	var first, only Line
 	n := 0
 	for _, l := range lines {
-		v := l.Amount
-		if l.Kind.inward() < 0 {
-			v = v.Neg()
-		}
+		v := l.signed()
 		switch {
 		case l.Cut > 0 && l.Cut <= out.Cut:
 			listed = m.add(listed, v)
