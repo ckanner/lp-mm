@@ -800,7 +800,7 @@ echo "发信参数已写入。删除 $SMTP，再重启 wallet-api"
 
 **W8 更换钱包证书**（root，须设 `SRC`，即重新执行 W1 得到的输出目录）
 
-只替换 `wallet-api` 的 `crt`、`key`、`client.crt`、`client.key` 与 `wallet-site` 的 `crt`、`key`。`wallet.json`、`keys.json`、`db` 与两个 `ca` 都不动。签发者须与原来相同，更换签发者会影响主库与监控，须另行评审。运行中的进程继续用旧证书，完成后依次重启 wallet-api、wallet-site。W1 同时签发的 `pg` 证书不在这里使用。`wallet-documents` 的客户端证书也不在这里更换，见[附件存储与病毒扫描](../README.md#附件存储与病毒扫描)的启用步骤第 6 条。
+只替换 `wallet-api` 的 `crt`、`key`、`client.crt`、`client.key` 与 `wallet-site` 的 `crt`、`key`。`wallet.json`、`keys.json`、`db` 与两个 `ca` 都不动。签发者须与原来相同，更换签发者会影响主库与监控，须另行评审。运行中的进程继续用旧证书，完成后依次重启 wallet-api、wallet-site。W1 同时签发的 `pg` 证书不在这里使用。`wallet-documents` 的客户端证书也不在这里更换，见[附件存储与病毒扫描](../README.md#附件存储与病毒扫描)的启用步骤第 8 条。
 
 ```sh
 set -eu

@@ -82,10 +82,12 @@ func (s *Scanner) Scan(ctx context.Context, plain []byte) (scan.Report, error) {
 	if err != nil || !s.fresh(engine) {
 		return scan.Report{}, scan.ErrUnavailable
 	}
-	entered := false
+	entered, whole := false, false
 	verdict, err := s.ask(ctx, func(out io.Writer) error {
 		entered = true
-		return stream(out, plain)
+		err := stream(out, plain)
+		whole = err == nil
+		return err
 	})
 	if err != nil && !entered {
 		return scan.Report{}, scan.ErrUnavailable
@@ -94,7 +96,7 @@ func (s *Scanner) Scan(ctx context.Context, plain []byte) (scan.Report, error) {
 	switch {
 	case err != nil:
 		return scan.Report{}, scan.ErrUndecided
-	case verdict == "stream: OK":
+	case verdict == "stream: OK" && whole: // Nothing good is known of half a document.
 		return scan.Report{Clean: true, By: scan.Label(engine)}, nil
 	case bad && strings.HasPrefix(found, "stream: "):
 		return scan.Report{By: scan.Label(engine + " " + strings.TrimPrefix(found, "stream: "))}, nil
@@ -134,7 +136,7 @@ func (s *Scanner) ask(ctx context.Context, say func(io.Writer) error) (string, e
 	defer func() { _ = conn.Close() }()
 	// The end of the attempt also ends a conversation that hangs.
 	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })()
-	// A daemon that refuses a document answers before it has read all of it.
+	// A daemon that refuses a document may answer before it has read all of it.
 	wrote := say(conn)
 	text, err := bufio.NewReader(io.LimitReader(conn, reply)).ReadString(0)
 	if err != nil {

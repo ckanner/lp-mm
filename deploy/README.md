@@ -243,8 +243,10 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
 {
   "Version": "2012-10-17",
   "Statement": [
-    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::<桶名>/quarantine/*"},
-    {"Effect": "Allow", "Action": "kms:GenerateDataKey", "Resource": "<KMS 密钥 ARN>"}
+    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::<桶名>/quarantine/*",
+     "Condition": {"IpAddress": {"aws:SourceIp": "<钱包 API 的公网出口>/32"}}},
+    {"Effect": "Allow", "Action": "kms:GenerateDataKey", "Resource": "<KMS 密钥 ARN>",
+     "Condition": {"StringEquals": {"kms:ViaService": "s3.<区域>.amazonaws.com"}}}
   ]
 }
 ```
@@ -255,14 +257,22 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
 {
   "Version": "2012-10-17",
   "Statement": [
-    {"Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::<桶名>/quarantine/*"},
-    {"Effect": "Allow", "Action": ["s3:PutObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::<桶名>/clean/*"},
+    {"Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::<桶名>/quarantine/*",
+     "Condition": {"IpAddress": {"aws:SourceIp": "<检测进程的公网出口>/32"}}},
+    {"Effect": "Allow", "Action": ["s3:PutObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::<桶名>/clean/*",
+     "Condition": {"IpAddress": {"aws:SourceIp": "<检测进程的公网出口>/32"}}},
     {"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::<桶名>",
-     "Condition": {"StringLike": {"s3:prefix": ["quarantine/*", "clean/*"]}}},
-    {"Effect": "Allow", "Action": ["kms:GenerateDataKey", "kms:Decrypt"], "Resource": "<KMS 密钥 ARN>"}
+     "Condition": {"StringLike": {"s3:prefix": ["quarantine/*", "clean/*"]},
+                   "IpAddress": {"aws:SourceIp": "<检测进程的公网出口>/32"}}},
+    {"Effect": "Allow", "Action": ["kms:GenerateDataKey", "kms:Decrypt"], "Resource": "<KMS 密钥 ARN>",
+     "Condition": {"StringEquals": {"kms:ViaService": "s3.<区域>.amazonaws.com"}}}
   ]
 }
 ```
+
+- 来源限制只加在 S3 的语句上。经 S3 使用 KMS 的请求来自 AWS 服务，不能按来源地址限制，改由 `kms:ViaService` 限定。经 VPC 网关端点访问桶时没有公网来源，把 `aws:SourceIp` 换成 `aws:SourceVpce`。
+- 两个身份的访问密钥每 90 天轮换一次，步骤见下文第 7 步。KMS 密钥开启自动轮换。
+- `s3:ListBucket` 按前缀授权时，读取不存在的对象不带前缀，S3 因此答 403 而不是 404。日志此时是 `DOCUMENT_STORE_DENIED`，不是 `DOCUMENT_STORE_MISSING`。只有个别附件反复报告时先查对象是否存在，全部附件都报告时再查权限。以上策略没有在真实账户上验证，启用时须实测。
 
 运营端在 `OC07` 接入时另发第三个身份，只给 `clean/*` 的 `s3:GetObject` 与 `kms:Decrypt`。桶须关闭全部公开访问，用桶策略拒绝非 TLS 请求，默认 SSE-KMS，开启版本控制，非当前版本保留 30 天。因此程序删除后，旧版本仍会留 30 天。
 
@@ -278,14 +288,15 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
 1. 取得授权后，由负责人建桶、KMS 密钥与两个身份，装好扫描机并核对病毒库日期。
 2. 用 `wallet-documents` 的身份试写 `quarantine/`，用钱包 API 的身份试读任一对象，两者都须被拒绝。
 3. 首尔另需：为 172.28.24.22 签发数据库客户端证书，并加入 `pg_hba.conf` 与主机防火墙；建 `/etc/octoport/wallet-documents`（属主 65532，目录 0700，文件 0600），再在 `agent.hcl` 加同名只读 `host_volume` 并重启 Nomad 客户端。目录须先建好，否则客户端不能启动。
-4. 先启动 `wallet-documents`。首尔用 `-var wallet_enabled=true -var wallet_documents_enabled=true`，计划只应新增 `wallet-documents`。
-5. 钱包 API 的文件加入 `documents` 后重启。用合成的 PDF 与 EICAR 测试文件各传一份，核对前者变为 `CLEAN`、后者变为 `REJECTED`。
-6. **数据库客户端证书按 90 天签发，到期前更换。** 首尔的 W1 与 W8 只管钱包 API 与站点，不含 `wallet-documents`，须单独更换：
+4. `wallet-documents` 另需 112 MiB 内存。首尔节点预留后只余约 1 MiB，**须先扩容节点**，否则计划无法放置。
+5. 先启动 `wallet-documents`。首尔用 `-var wallet_enabled=true -var wallet_documents_enabled=true`，计划只应新增 `wallet-documents`。
+6. 钱包 API 的文件加入 `documents` 后重启。用合成的 PDF 与 EICAR 测试文件各传一份，核对前者变为 `CLEAN`、后者变为 `REJECTED`。
+7. 更换访问密钥时，先发新密钥并重启对应进程，确认日志没有 `DOCUMENT_STORE_DENIED`，再停用旧密钥。
+8. **数据库客户端证书按 90 天签发，到期前更换。** 首尔的 W1 与 W8 只管钱包 API 与站点，不含 `wallet-documents`，须单独更换：
    - 在隔离端用签发主库客户端证书的同一套 CA 签发新的 `client.crt` 与 `client.key`，CN 仍为 `lpmm_app`，用途仅为客户端认证。先以该目录的 `ca` 核对新证书，并核对它与私钥配对。
    - 在 `/etc/octoport/wallet-documents` 中各写成 `.new` 文件，属主 65532，权限 0600，再依次改名替换。`wallet.json`、`db` 与 `ca` 不动，不要移走或重建目录，里面有客户资料的密钥。
    - 只重启 `wallet-documents`，确认它连上主库且没有报错。运行中的进程继续用旧证书，中断时先补齐两个文件再重启。更换期间新附件停在隔离区，不会放行。
-7. 更换访问密钥时，先发新密钥并重启对应进程，确认日志没有 `DOCUMENT_STORE_DENIED`，再停用旧密钥。
-8. 停用时从钱包 API 的文件移除 `documents` 并重启，已存附件不受影响。
+9. 停用时从钱包 API 的文件移除 `documents` 并重启，已存附件不受影响。
 
 ### 网页
 
