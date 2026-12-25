@@ -67,12 +67,14 @@ class TestSeoul(unittest.TestCase):
         self.assertNotIn("Error when parsing TLS", output)
         self.assertIn("Configuration is valid", output)
 
-    def job(self, success=True, override="", wallet=None, market="testnet"):
+    def job(self, success=True, override="", wallet=None, market="testnet", documents=None):
         text = "images = " + json.dumps(self.images) + "\nops_backend = " + json.dumps(override)
         if market is not None:
             text += "\nmarket = " + json.dumps(market)
         if wallet is not None:
             text += "\nwallet_enabled = " + json.dumps(wallet)
+        if documents is not None:
+            text += "\nwallet_documents_enabled = " + json.dumps(documents)
         (self.root / "images.vars").write_text(text)
         return self.nomad("job", "run", "-output", "-var-file=images.vars",
                           SOURCE / "lpmm.nomad.hcl", success=success)
@@ -149,6 +151,25 @@ class TestSeoul(unittest.TestCase):
         patch = "registry.example.test/backend@sha256:" + "2" * 64
         patched, _ = self.groups(wallet=True, override=patch)
         self.assertEqual({n for n, g in patched.items() if g["Tasks"][0]["Config"]["image"] == patch}, {"ops-api"})
+
+    def test_documents_are_a_third_change(self):
+        closed, _ = self.groups()
+        opened, base = self.groups(wallet=True)
+        self.assertEqual(self.groups(wallet=True, documents=False), (opened, base))
+        # Alone it opens nothing.
+        self.assertEqual(self.groups(documents=True), (closed, base))
+        checked, same = self.groups(wallet=True, documents=True)
+        self.assertEqual(set(checked) - set(opened), {"wallet-documents"})
+        self.assertEqual(({name: checked[name] for name in opened}, same), (opened, base))
+        group = checked["wallet-documents"]
+        task = group["Tasks"][0]
+        self.assertEqual(task["Config"]["args"], ["--action", "wallet-documents", "--wallet-file", "/srv/lpmm/wallet.json"])
+        self.assertEqual((task["Config"]["image"], task["Config"]["network_mode"]), (self.images["backend"], "octoport-wallet"))
+        self.assertNotIn(task["Config"]["ipv4_address"], {g["Tasks"][0]["Config"]["ipv4_address"] for g in opened.values()})
+        self.assertEqual((task["User"], task["Env"] or {}, task["Resources"]["MemoryMB"]), ("65532:65532", {}, 112))
+        # Its own directory, so that the API never sees the identity that reads the documents.
+        self.assertEqual([(v["Source"], v["ReadOnly"]) for v in group["Volumes"].values()], [("wallet-documents", True)])
+        exits(checked, "testnet")
 
     def test_topology(self):
         for wallet in (False, True):

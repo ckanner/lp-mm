@@ -31,6 +31,8 @@ func walletSettings(t *testing.T) (settings map[string]any, dir string) {
 		"supportEmail": "help@example.test",
 		"smtp": map[string]any{"host": "mail.example.test", "port": 465, "security": "tls", "username": "sender", "password": "canary", "sender": "no-reply@example.test", "senderName": "Sample",
 			"authorityFile": filepath.Join(dir, "crt")},
+		"documents": map[string]any{"endpoint": "https://documents.example.test", "region": "sample-region", "accessKey": "an identity", "secretKey": "canary", "authorityFile": filepath.Join(dir, "crt")},
+		"scanner":   map[string]any{"address": "scanner.example.test:3310", "authorityFile": filepath.Join(dir, "crt")},
 	}, dir
 }
 
@@ -57,7 +59,7 @@ func TestWalletFile(t *testing.T) {
 	}
 	settings, dir := walletSettings(t)
 	got, err := readWallet(walletSettingsFile(t, dir, settings), walletSite)
-	if err != nil || got.vault == nil || got.sender == nil || got.letters == nil {
+	if err != nil || got.vault == nil || got.sender == nil || got.letters == nil || got.files == nil || got.scanner == nil {
 		t.Fatal("refused a complete file", err)
 	}
 	// The texts of the contract, with the site and the address of this one.
@@ -70,13 +72,16 @@ func TestWalletFile(t *testing.T) {
 			t.Error("missing text", locale)
 		}
 	}
-	mail := func(key string, value any) func(map[string]any) {
-		return func(s map[string]any) {
-			m := maps.Clone(s["smtp"].(map[string]any))
-			m[key] = value
-			s["smtp"] = m
+	part := func(name string) func(string, any) func(map[string]any) {
+		return func(key string, value any) func(map[string]any) {
+			return func(s map[string]any) {
+				m := maps.Clone(s[name].(map[string]any))
+				m[key] = value
+				s[name] = m
+			}
 		}
 	}
+	mail, files, scanner := part("smtp"), part("documents"), part("scanner")
 	empty := filepath.Join(dir, "empty")
 	checkLocal(t, os.WriteFile(empty, nil, 0600))
 	for name, change := range map[string]func(map[string]any){
@@ -85,6 +90,10 @@ func TestWalletFile(t *testing.T) {
 		"short key":     func(s map[string]any) { s["keys"] = []any{map[string]any{"version": 2, "secret": []byte("short")}} },
 		"no support":    func(s map[string]any) { delete(s, "supportEmail") }, "plain text": mail("security", "none"), "no password": mail("password", ""),
 		"relative authority": mail("authorityFile", "crt"), "missing authority": mail("authorityFile", filepath.Join(dir, "none")), "empty authority": mail("authorityFile", empty),
+		// A store that is not complete is no reason to go on without one.
+		"store without TLS": files("endpoint", "http://documents.example.test"), "no secret": files("secretKey", ""), "store with another authority": files("authorityFile", empty),
+		"unknown store field": files("skipScan", true), "scanner without a port": scanner("address", "scanner.example.test"), "scanner with another authority": scanner("authorityFile", empty),
+		"unknown scanner field": scanner("optional", true),
 	} {
 		changed := maps.Clone(settings)
 		change(changed)
@@ -106,8 +115,14 @@ func TestWalletFile(t *testing.T) {
 		t.Error("read two values", err)
 	}
 	// Without a mail server the keys still work. Its certificate may be a public one.
+	files("authorityFile", "")(settings)
+	if got, err = readWallet(walletSettingsFile(t, dir, settings), walletSite); err != nil || got.files == nil {
+		t.Error("a public certificate", err)
+	}
 	delete(settings, "smtp")
-	if got, err = readWallet(walletSettingsFile(t, dir, settings), walletSite); err != nil || got.vault == nil || got.sender != nil || got.letters != nil {
+	delete(settings, "documents")
+	delete(settings, "scanner")
+	if got, err = readWallet(walletSettingsFile(t, dir, settings), walletSite); err != nil || got.vault == nil || got.sender != nil || got.letters != nil || got.files != nil || got.scanner != nil {
 		t.Error("keys alone", err)
 	}
 }

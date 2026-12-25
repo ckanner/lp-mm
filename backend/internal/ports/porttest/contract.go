@@ -571,46 +571,55 @@ func (h Mail) Run(ctx context.Context, r Reporter) {
 	s.rule(errors.Is(err, ports.ErrInvalid), "an empty message is invalid", err)
 }
 
+// Documents needs an empty store, whose objects hold at most Largest bytes.
 type Documents struct {
-	Store      docstore.Store
-	Quarantine docstore.Quarantine
-	// Upload is accepted. Oversized differs in DocumentID and size only.
-	Upload, Oversized docstore.Upload
+	Keeper  docstore.Keeper
+	Largest int
 }
 
 func (h Documents) Run(ctx context.Context, r Reporter) {
 	r.Helper()
 	s := suite{r, "docstore"}
-	id := h.Upload.DocumentID
-	_, err := h.Store.Stat(ctx, id)
-	s.rule(errors.Is(err, docstore.ErrMissing), "an unknown document is missing", err)
-	bad := h.Upload
-	bad.SHA256 = h.Oversized.SHA256
-	_, err = h.Store.Put(ctx, bad)
-	s.rule(errors.Is(err, docstore.ErrDigest), "a wrong digest is rejected", err)
-	_, err = h.Store.Put(ctx, h.Oversized)
-	s.rule(errors.Is(err, docstore.ErrTooLarge), "an oversized document is rejected", err)
-	_, err = h.Store.Put(ctx, docstore.Upload{})
-	s.rule(errors.Is(err, docstore.ErrInvalid), "an empty upload is invalid", err)
-	first, err := h.Store.Put(ctx, h.Upload)
-	s.rule(err == nil && first.Status == docstore.Quarantined && first.SHA256 == h.Upload.SHA256 && first.KeyVersion == h.Upload.KeyVersion &&
-		first.Size == int64(len(h.Upload.Ciphertext)), "a new document is quarantined", first, err)
-	_, raw, err := h.Store.Open(ctx, id)
-	s.rule(errors.Is(err, docstore.ErrQuarantined) && raw == nil, "a quarantined document stays closed", len(raw), err)
-	_, raw, err = h.Quarantine.Inspect(ctx, id)
-	s.rule(err == nil && slices.Equal(raw, h.Upload.Ciphertext), "the scanner reads the stored bytes", len(raw), err)
-	_, err = h.Quarantine.Resolve(ctx, id, docstore.Quarantined)
-	s.rule(errors.Is(err, docstore.ErrInvalid), "quarantine is not a scan result", err)
-	o, err := h.Quarantine.Resolve(ctx, id, docstore.Clean)
-	s.rule(err == nil && o.Status == docstore.Clean, "a scan result is recorded", o, err)
-	_, err = h.Quarantine.Resolve(ctx, id, docstore.Rejected)
-	s.rule(errors.Is(err, docstore.ErrConflict), "a scan result is final", err)
-	o, raw, err = h.Store.Open(ctx, id)
-	s.rule(err == nil && slices.Equal(raw, h.Upload.Ciphertext) && o.KeyVersion == h.Upload.KeyVersion, "a clean document opens unchanged", o, err)
-	again, err := h.Store.Put(ctx, h.Upload)
-	s.rule(err == nil && again == o, "a repeated upload returns the original with its status", again, err)
-	bad = h.Upload
-	bad.KeyVersion += "x"
-	_, err = h.Store.Put(ctx, bad)
-	s.rule(errors.Is(err, docstore.ErrConflict), "an upload with other content conflicts", err)
+	const here, there = docstore.Quarantine, docstore.Clean
+	holds := func(area docstore.Area, name string, want []byte) bool {
+		got, err := h.Keeper.Get(ctx, area, name)
+		if want == nil {
+			return errors.Is(err, docstore.ErrMissing) && got == nil
+		}
+		return err == nil && slices.Equal(got, want)
+	}
+	s.rule(holds(here, "D1", nil), "an unknown object is missing")
+	s.rule(h.Keeper.Delete(ctx, here, "D1") == nil, "nothing is left to delete")
+	entries, err := h.Keeper.List(ctx, here, "")
+	s.rule(err == nil && len(entries) == 0, "an empty store lists nothing", entries, err)
+	for name, err := range map[string]error{
+		"empty": h.Keeper.Put(ctx, here, "D1", nil), "oversized": h.Keeper.Put(ctx, here, "D1", make([]byte, h.Largest+1)),
+		"name": h.Keeper.Put(ctx, here, "../D1", []byte("a")), "area": h.Keeper.Put(ctx, "other", "D1", []byte("a")), "deletion": h.Keeper.Delete(ctx, here, "a/b"),
+	} {
+		s.rule(errors.Is(err, ports.ErrInvalid), "an invalid request is refused", name, err)
+	}
+	_, unnamed := h.Keeper.Get(ctx, here, "")
+	_, unlisted := h.Keeper.List(ctx, "other", "")
+	s.rule(errors.Is(unnamed, ports.ErrInvalid) && errors.Is(unlisted, ports.ErrInvalid), "nothing outside is read", unnamed, unlisted)
+	largest := make([]byte, h.Largest)
+	for name, sealed := range map[string][]byte{"D2": {0, 255, '\n'}, "D1": largest, "D-3": []byte("c")} {
+		err := h.Keeper.Put(ctx, here, name, sealed)
+		s.rule(err == nil && holds(here, name, sealed), "an object is kept as it is", name, err)
+	}
+	s.rule(holds(there, "D1", nil), "the areas are apart")
+	s.rule(h.Keeper.Put(ctx, here, "D1", []byte("next")) == nil && holds(here, "D1", []byte("next")), "an object is replaced")
+	var names []string
+	for after := ""; len(names) < 9; after = names[len(names)-1] {
+		entries, err = h.Keeper.List(ctx, here, after)
+		if err != nil || len(entries) == 0 {
+			break
+		}
+		for _, e := range entries {
+			s.rule(!e.At.IsZero(), "an object has a time", e.Name)
+			names = append(names, e.Name)
+		}
+	}
+	s.rule(err == nil && slices.Equal(names, []string{"D-3", "D1", "D2"}), "every object is listed once and in order", names, err)
+	s.rule(h.Keeper.Put(ctx, there, "D1", []byte("new")) == nil && h.Keeper.Delete(ctx, here, "D1") == nil && holds(here, "D1", nil) && holds(there, "D1", []byte("new")),
+		"only the named object is deleted")
 }

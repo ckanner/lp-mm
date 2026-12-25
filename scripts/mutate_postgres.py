@@ -900,6 +900,19 @@ def wallet_kyc(probe):
     probe(sql, "wallet_kyc.sql.go", "'REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR'", "'REJECTED_INTERNAL'", "TestWalletDraft")
     probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "slot <> 'recoveryIdentity'", "TestWalletDraft")
     probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "detached_at IS NULL", "TestWalletDraft")
+    probe(store, "wallet_papers.go", "terms.Most - 1", "terms.Most", "TestWalletPaperQuota")
+    papers = sql, "wallet_papers.sql.go"
+    probe(*papers, "WHERE entity_id = $1 AND uid = $2 AND attachment_id = $3\n`", "WHERE entity_id = $1 AND $2::text <> '' AND attachment_id = $3\n`", "TestWalletPapers")
+    probe(*papers, "coalesce(owner_id, '') = $4::text", "$4::text IS NOT NULL", "TestWalletPapers")
+    probe(*papers, "(slot = 'recoveryIdentity') = $3::boolean", "$3::boolean IS NOT NULL", "TestWalletPaperQuota")
+    probe(*papers, " AND created_at > clock_timestamp() - interval '1 day'", "", "TestWalletPaperQuota")
+    probe(*papers, "AND scan_status = 'QUARANTINED' AND deleted_at IS NULL\nORDER", "AND deleted_at IS NULL\nORDER", "TestWalletDocuments")
+    probe(*papers, "attachment_id = $5 AND scan_status = 'QUARANTINED' AND deleted_at IS NULL", "attachment_id = $5 AND scan_status = 'QUARANTINED'", "TestWalletDocuments")
+    probe(*papers, "a.scan_status = 'REJECTED' AND a.scanned_at < clock_timestamp() - interval '7 days'", "a.scan_status = 'REJECTED'", "TestWalletDocuments")
+    probe(*papers, "interval '7 days')\n    AND NOT EXISTS (SELECT FROM kyc_application_attachments b WHERE ", "interval '7 days')\n    AND NOT EXISTS (SELECT FROM kyc_application_attachments b WHERE false AND ", "TestWalletDocuments")
+    probe(*papers, "r.attachment_id = a.attachment_id)\nORDER BY a.uid", "r.attachment_id = a.attachment_id AND false)\nORDER BY a.uid", "TestWalletDocuments")
+    probe(*papers, "a.created_at < clock_timestamp() - interval '7 days'", "true", "TestWalletDocuments")
+    probe(*papers, "THEN 'REJECTED' ELSE 'CLEAN' END", "THEN 'CLEAN' ELSE 'REJECTED' END", "TestWalletDocuments")
 
 
 def register(probe):

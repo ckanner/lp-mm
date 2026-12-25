@@ -24,14 +24,6 @@ const (
 	// Hertz sets no deadline before the second request of a connection. This
 	// one covers the handshake, the headers and a JSON body together.
 	walletRead = 5 * time.Second
-	// An admitted attachment starts its own deadline. The site in front stops
-	// waiting for an answer after 10 seconds, so more could never be used.
-	uploadRead = 10 * time.Second
-	// Attachments are the only large bodies, and they arrive before anybody has
-	// signed in. The memory of the deployment is measured with this many.
-	uploadSlots = 4
-	// No admitted attachment keeps its slot longer than uploadRead.
-	uploadRetry = "10"
 )
 
 // CustomerWallet is the listener of the customer wallet. Hertz hands over a
@@ -76,21 +68,18 @@ func (w Wallet) Bind(h *server.Hertz) error {
 	if !found {
 		return id.ErrInvalid
 	}
-	slots := make(chan struct{}, uploadSlots)
+	taken := &slots{by: map[string]int{}}
 	for _, route := range slices.Sorted(maps.Keys(routes.BodyLimits)) {
 		if method, path, _ := strings.Cut(route, " "); strings.HasPrefix(path, walletPrefix) {
-			h.Handle(method, path, w.pending(route, slots))
+			h.Handle(method, path, w.pending(route, taken))
 		}
 	}
 	return nil
 }
 
 // pending judges a request by its origin and size before anything looks into it.
-//
-// All attachment routes share the slots. A request holds one from before its
-// body is read until its handler ends, however it ends. Without a free slot it
-// is refused unread, which also closes the connection. Other routes never wait.
-func (w Wallet) pending(route string, slots chan struct{}) app.HandlerFunc {
+// All attachment routes share the slots.
+func (w Wallet) pending(route string, taken *slots) app.HandlerFunc {
 	limit, upload := routes.BodyLimits[route], slices.Contains(routes.UploadRoutes, route)
 	return func(ctx context.Context, c *app.RequestContext) {
 		r, err := w.admit(c)
@@ -99,18 +88,13 @@ func (w Wallet) pending(route string, slots chan struct{}) app.HandlerFunc {
 			return
 		}
 		size := c.Request.Header.ContentLength()
+		if upload && size <= limit {
+			out, err := w.upload(ctx, c, r, route, limit, taken)
+			w.reply(c, r, out, err)
+			return
+		}
 		if size <= limit {
-			if upload {
-				select {
-				case slots <- struct{}{}:
-					defer func() { <-slots }()
-				default:
-					c.Header("Retry-After", uploadRetry)
-					w.refuse(c, r, "UNAVAILABLE")
-					return
-				}
-			}
-			if size, err = receive(c, limit, upload); err != nil {
+			if size, err = receive(c, limit, 0); err != nil {
 				c.AbortWithStatus(consts.StatusRequestTimeout)
 				return
 			}
@@ -131,17 +115,17 @@ func (w Wallet) pending(route string, slots chan struct{}) app.HandlerFunc {
 
 // receive reads the body of an admitted request. An announced body ends at its
 // length: Hertz would also hand over what follows it, which belongs to the next
-// request. Its length is also its only allocation, never beyond the limit. A
-// chunked body announces nothing, so stop one byte beyond the limit. A body within the limit replaces the stream and keeps the connection usable.
-func receive(c *app.RequestContext, limit int, upload bool) (int, error) {
-	if conn := c.GetConn(); upload && conn != nil {
-		_ = conn.SetReadTimeout(uploadRead)
-	}
+// request. Its length is also its only allocation, never beyond the limit but for
+// the room that its reader asks for. A
+// chunked body announces nothing, so stop one byte beyond the limit. A body within
+// the limit replaces the stream and keeps the connection usable.
+func receive(c *app.RequestContext, limit, spare int) (int, error) {
 	var body []byte
 	var err error
 	most := limit + 1
 	if size := c.Request.Header.ContentLength(); size >= 0 {
-		body = make([]byte, min(most, size))
+		size = min(most, size)
+		body = make([]byte, size, size+spare)
 		_, err = io.ReadFull(c.RequestBodyStream(), body)
 	} else {
 		body, err = io.ReadAll(io.LimitReader(c.RequestBodyStream(), int64(most)))

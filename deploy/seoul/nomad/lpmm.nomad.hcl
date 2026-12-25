@@ -28,6 +28,14 @@ variable "wallet_enabled" {
   default = false
 }
 
+# A third change, once the store and the scanner exist. Its group needs a volume
+# in agent.hcl, a certificate for the database and a way out to both of them, see
+# deploy/README.md. It does nothing without wallet_enabled.
+variable "wallet_documents_enabled" {
+  type    = bool
+  default = false
+}
+
 # Permit an ops-only patch without restarting the trading API or worker. Every
 # backend checks the exact schema, so never keep it across a migration.
 variable "ops_backend" {
@@ -96,6 +104,15 @@ locals {
       env    = { for name in ["LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"] : name => "true" if k == "platform" }
       memory = try(s.memory.api, 768)
     } },
+    # Checks the documents of the customers. It listens nowhere.
+    { for name in ["wallet-documents"] : name => {
+      image  = var.images.backend
+      ip     = "172.28.24.22"
+      net    = "wallet"
+      args   = ["--action", name, "--wallet-file", "/srv/lpmm/wallet.json"]
+      env    = {}
+      memory = 112
+    } if var.wallet_enabled && var.wallet_documents_enabled },
     {
       worker = {
         image  = var.images.backend

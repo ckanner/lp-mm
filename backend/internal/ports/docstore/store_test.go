@@ -1,19 +1,28 @@
 package docstore
 
-import "testing"
+import (
+	"strings"
+	"testing"
 
-func TestUploadShape(t *testing.T) {
-	good := Upload{DocumentID: "D1", KeyVersion: "k1", Ciphertext: []byte{0}}
-	if !good.Valid() {
-		t.Fatal("valid upload")
+	"github.com/ckanner/lp-mm/backend/internal/ports"
+)
+
+func TestCheck(t *testing.T) {
+	for _, area := range []Area{Quarantine, Clean} {
+		for _, name := range []string{"A", "a-1_B", strings.Repeat("a", 64)} {
+			if err := Check(area, name); err != nil {
+				t.Error("refused", area, name)
+			}
+		}
+		for _, name := range []string{"", "..", "../a", "a/b", "/a", "a.tmp", "-a", "a\n", "a b", strings.Repeat("a", 65)} {
+			if err := Check(area, name); err != ports.ErrInvalid {
+				t.Error("accepted", name)
+			}
+		}
 	}
-	for name, change := range map[string]func(*Upload){
-		"number": func(u *Upload) { u.DocumentID = "../D1" }, "key": func(u *Upload) { u.KeyVersion = "" }, "body": func(u *Upload) { u.Ciphertext = nil },
-	} {
-		bad := good
-		change(&bad)
-		if bad.Valid() {
-			t.Error("accepted", name)
+	for _, area := range []Area{"", "CLEAN", "clean/", "other"} {
+		if err := Check(area, "a"); err != ports.ErrInvalid {
+			t.Error("accepted", area)
 		}
 	}
 }

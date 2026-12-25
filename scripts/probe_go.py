@@ -43,7 +43,7 @@ def probe(change=None, expected=""):
 
 
 def main():
-    for layer in ("app/quote", "app/inbox", "app/inbox/inboxtest", "app/inbox/inboxmem", "ports", "ports/kyc", "ports/fiatrail", "ports/custody", "ports/mail", "ports/docstore",
+    for layer in ("app/quote", "app/inbox", "app/inbox/inboxtest", "app/inbox/inboxmem", "ports", "ports/kyc", "ports/fiatrail", "ports/custody", "ports/mail", "ports/docstore", "ports/scan",
                   "ports/simkit", "ports/porttest", "domain/amount", "domain/address"):
         for edge in ("net", "net/http", "net/http/httputil", "database/sql", "database/sql/driver", "os", "os/exec", "golang.org/x/crypto/sha3", "golang.org/x/crypto/bcrypt"):
             if layer == "domain/address" and edge == "golang.org/x/crypto/sha3":

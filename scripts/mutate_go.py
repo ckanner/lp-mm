@@ -46,28 +46,28 @@ SURFACES = [
     ("internal/adapters/httpapi", "wallet.go", "slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "slices.Min(slices.Collect(maps.Values(routes.BodyLimits)))", "TestWalletTotalLimit"),
     ("internal/adapters/httpapi", "wallet.go", "slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "4*slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "TestWalletTotalLimit"),
     ("internal/adapters/httpapi", "wallet.go", "_ = conn.SetReadDeadline(time.Now().Add(walletRead))", "_ = conn.SetReadDeadline(time.Now().Add(2 * walletRead))", "TestWalletBodyAdmission"),
-    ("internal/adapters/httpapi", "wallet.go", "_ = conn.SetReadTimeout(uploadRead)", "_ = conn.SetReadTimeout(2 * uploadRead)", "TestWalletBodyAdmission"),
-    ("internal/adapters/httpapi", "wallet.go", "upload && conn != nil", "conn != nil", "TestWalletBodyAdmission"),
+    ("internal/adapters/httpapi", "wallet_papers.go", "_ = conn.SetReadTimeout(uploadRead)", "_ = conn.SetReadTimeout(2 * uploadRead)", "TestWalletUploadShares"),
+    ("internal/adapters/httpapi", "router.go", "time.Sleep(parting)", "_ = parting", "TestWalletBodyAdmission"),
     ("internal/adapters/httpapi", "wallet.go", "io.LimitReader(c.RequestBodyStream(), int64(most))", "c.RequestBodyStream()", "TestWalletBodyAdmission"),
-    ("internal/adapters/httpapi", "wallet.go", "make([]byte, min(most, size))", "make([]byte, most)", "TestWalletPipelinedRequest"),
-    ("internal/adapters/httpapi", "wallet.go", "make([]byte, min(most, size))", "make([]byte, min(most, size)-size/8193)", "TestWalletPipelinedRequest"),
+    ("internal/adapters/httpapi", "wallet.go", "size = min(most, size)", "size = most", "TestWalletPipelinedRequest"),
+    ("internal/adapters/httpapi", "wallet.go", "size = min(most, size)", "size = min(most, size) - size/8193", "TestWalletPipelinedRequest"),
     ("internal/adapters/httpapi", "wallet.go", "if err == nil && len(body) <= limit {", "if err == nil {", "TestWalletHiddenRequest"),
     ("internal/adapters/httpapi", "router.go", "if c.Request.IsBodyStream() {", "if c.Request.IsBodyStream() && c.Request.Header.ContentLength() >= 0 {", "TestWalletHiddenRequest"),
-    ("internal/adapters/httpapi", "router.go", "		c.SetConnectionClose()\n", "", "TestWalletHiddenRequest"),
+    ("internal/adapters/httpapi", "router.go", "		c.SetConnectionClose()\n", "", "TestWalletUploadSlots"),
     ("internal/adapters/httpapi", "wallet.go", "		if size <= limit {\n", "		if size >= -2 {\n", "TestWalletBodyAdmission"),
     ("internal/adapters/httpapi", "wallet.go", "c.Request.SetBodyRaw(body)", "_ = body", "TestWalletConnectionReuse"),
-    ("internal/adapters/httpapi", "router.go", "		c.SetConnectionClose()\n", "", "TestWalletBodyAdmission"),
+    ("internal/adapters/httpapi", "router.go", "		c.Request.ResetBody()\n", "", "TestWalletBodyAdmission"),
     ("internal/adapters/httpapi", "router.go", "h.Use(abandonBody, recovery.Recovery(recovery.WithRecoveryHandler(recoverRequest)))", "h.Use(recovery.Recovery(recovery.WithRecoveryHandler(recoverRequest)), abandonBody)", "TestWalletBodyAdmission"),
     ("internal/adapters/httpapi", "wallet.go", "case size > limit && upload:", "case size > limit+1 && upload:", "TestWalletRoutes"),
-    ("internal/adapters/httpapi", "wallet_accounts.go", "	if w.Accounts == nil {\n		w.refuse(c, r, \"UNAVAILABLE\")\n", "	if w.Accounts == nil {\n		c.Data(200, \"application/json\", []byte(\"{}\"))\n", "TestWalletRoutes"),
+    ("internal/adapters/httpapi", "wallet_accounts.go", "\tif w.Accounts == nil {\n\t\treturn ticket, who, auth.ErrUnavailable", "\tif w.Accounts == nil {\n\t\treturn ticket, who, auth.ErrInvalid", "TestWalletRoutes"),
     ("internal/adapters/httpapi", "wallet.go", "w.Site != id.Wallet", "false", "TestWalletBinding"),
     ("internal/adapters/httpapi", "wallet.go", 'scope == "RECOVERY" && slices.Contains(routes.RecoveryRoutes, route)', 'scope == "RECOVERY"', "TestRecoveryScope"),
-    ("internal/adapters/httpapi", "wallet.go", "uploadSlots = 4", "uploadSlots = 1 << 20", "TestWalletUploadSlots"),
-    ("internal/adapters/httpapi", "wallet.go", "w.pending(route, slots)", "w.pending(route, make(chan struct{}, cap(slots)))", "TestWalletUploadSlots"),
-    ("internal/adapters/httpapi", "wallet.go", "defer func() { <-slots }()", "defer func() {\n						if err == nil {\n							<-slots\n						}\n					}()", "TestWalletUploadSlots"),
-    ("internal/adapters/httpapi", "wallet.go", "defer func() { <-slots }()", "defer func() {\n						if err != nil {\n							<-slots\n						}\n					}()", "TestWalletUploadSlots"),
-    ("internal/adapters/httpapi", "wallet.go", "			if upload {\n", "			if true {\n", "TestWalletUploadSlots"),
-    ("internal/adapters/httpapi", "wallet.go", '					c.Header("Retry-After", uploadRetry)\n', "", "TestWalletUploadSlots"),
+    ("internal/adapters/httpapi", "wallet_papers.go", "uploadSlots = 4", "uploadSlots = 1 << 20", "TestWalletUploadSlots"),
+    ("internal/adapters/httpapi", "wallet.go", "w.pending(route, taken)", "w.pending(route, &slots{by: maps.Clone(taken.by)})", "TestWalletUploadSlots"),
+    ("internal/adapters/httpapi", "wallet_papers.go", "defer give()", "defer func() {\n\t\tif len(in.Body) > 0 {\n\t\t\tgive()\n\t\t}\n\t}()", "TestWalletUploadSlots"),
+    ("internal/adapters/httpapi", "wallet_papers.go", "defer give()", "defer func() {\n\t\tif len(in.Body) == 0 {\n\t\t\tgive()\n\t\t}\n\t}()", "TestWalletUploadSlots"),
+    ("internal/adapters/httpapi", "wallet_papers.go", " || s.by[from] == sourceSlots", "", "TestWalletUploadShares"),
+    ("internal/adapters/httpapi", "wallet_papers.go", "\t\tc.Header(\"Retry-After\", uploadRetry)\n", "", "TestWalletUploadSlots"),
     ("internal/adapters/httpapi", "wallet.go", "_, err = io.ReadFull(c.RequestBodyStream(), body)", "body, err = io.ReadAll(io.LimitReader(c.RequestBodyStream(), int64(len(body))))", "TestWalletAttachmentAllocation"),
     ("internal/adapters/httpapi", "session.go", "case id.Operations:", "case id.Operations, id.Wallet:", "TestWalletBinding"),
     ("internal/adapters/httpapi", "closed.go", 'h.Any("/v1/*path", deskClosed)', 'h.GET("/v1/*path", deskClosed)', "TestDeskClosed"),
@@ -652,8 +652,8 @@ def wallet_signin():
     mail, boot, store = "internal/adapters/smtp", "internal/bootstrap", "internal/adapters/postgres"
     detect(http, "wallet_accounts.go", "!ScopeAllows(who.Scope, route)", "false", "TestWalletScopes")
     detect(http, "wallet_accounts.go", "w.ticket(c, route == readRoute)", "w.ticket(c, true)", "TestWalletScopes")
-    detect(http, "wallet_accounts.go", "!slices.Contains(openRoutes, route)", "!slices.Contains(openRoutes, route) && w.calls()[route] != nil", "TestWalletScopes")
-    detect(http, "wallet_accounts.go", "if route != signOutRoute {", "if true {", "TestWalletSession")
+    detect(http, "wallet_accounts.go", "if slices.Contains(openRoutes, route) {", "if slices.Contains(openRoutes, route) || w.calls()[route] == nil {", "TestWalletScopes")
+    detect(http, "wallet_accounts.go", "err != nil || route == signOutRoute {", "err != nil {", "TestWalletSession")
     detect(http, "wallet_accounts.go", "; Secure; HttpOnly;", "; Secure;", "TestWalletEntry")
     detect(http, "wallet_accounts.go", "auth.Origin{Address: r.Address,", 'auth.Origin{Address: string(c.GetHeader("X-Lpmm-Client-IP")),', "TestWalletEntry")
     detect(http, "wallet_accounts.go", "w.explain(c, r, refusal.Code, refusal.RetryAt, nil)", "w.refuse(c, r, refusal.Code)", "TestWalletRefusals")
@@ -677,7 +677,7 @@ def wallet_signin():
     detect(mail, "smtp.go", "MinVersion: tls.VersionTLS12, ServerName: cfg.Host}", "MinVersion: tls.VersionTLS12, ServerName: cfg.Host, InsecureSkipVerify: true}", "TestNoPlainText")
     detect(mail, "smtp.go", "	if err = body.Close(); err != nil {\n		return permanent(err)", "	if err = body.Close(); err != nil {\n		return nil", "TestOutcomes")
     detect(mail, "smtp.go", "_ = conn.SetDeadline(until)", "_ = until", "TestOutcomes")
-    detect(boot, "runtime.go", 'r.WalletFile != "" && r.Action != "wallet" && !rekey', "false", "TestWalletFileReachesTheService")
+    detect(boot, "runtime.go", "r.WalletFile != \"\" && r.Action != \"wallet\" && r.Action != walletDocuments && !rekey", "false", "TestWalletFileReachesTheService")
     detect(boot, "wallet.go", "strict.DisallowUnknownFields()", "_ = strict", "TestWalletFile")
     detect(boot, "persistent.go", "		if r.courier != nil {", "		if false {", "TestWalletCourierRuns")
     detect(store, "wallet_auth.go", "{within(64), within(56), within(48)}", "{within(64)}", "TestWalletSubjects")
@@ -810,6 +810,85 @@ def wallet_kyc():
     detect(store, "kyc_seals.go", "		if done {", "		if done || true {", "TestWalletRekeyPapers")
     detect(store, "kyc_seals.go", "	if err != nil {\n		return nil, nil, false\n	}\n", "	_ = err\n", "TestWalletRekeyPapers")
     detect(store, "wallet_auth.go", " || !vault.kyc.usable() {", " {", "TestWalletRekeyPapers")
+
+
+def wallet_papers():
+    """OC05: attachments, their store and scanner, and who may send how many."""
+    store, engine, http, boot = "internal/adapters/postgres", "internal/app/kyc", "internal/adapters/httpapi", "internal/bootstrap"
+    bucket, scanner = "internal/adapters/s3store", "internal/adapters/clamd"
+    detect(http, "wallet_papers.go", " || s.by[customer] == 1", "", "TestWalletUploadShares")
+    detect(http, "wallet_papers.go", "Prefix(64)", "Prefix(128)", "TestSource")
+    detect(http, "wallet_papers.go", "case len(values) != 1 || values[0] == \"\":", "case values[0] == \"\":", "TestWalletUpload")
+    detect(http, "wallet_papers.go", "case name == \"ownerId\":", "case name == \"ownerId\", name == \"name\":", "TestWalletUpload")
+    detect(http, "wallet_papers.go", "Proof: route == uploadProofRoute", "Proof: false", "TestWalletUpload")
+    detect(http, "wallet_papers.go", "w.Applications.Expects(who, in); err != nil {", "w.Applications.Expects(who, in); false {", "TestWalletUpload")
+    detect(http, "wallet_papers.go", "case size > limit:", "case size > limit && false:", "TestWalletChunkedUpload")
+    detect(engine, "papers.go", "case !known || !m.ids.MatchString(in.ID):", "case !known:", "TestExpects")
+    detect(engine, "papers.go", "case !known || !m.ids", "case known && !known || !m.ids", "TestExpects")
+    detect(engine, "papers.go", " && in.Owner == \"\"\n", "\n", "TestExpects")
+    detect(engine, "papers.go", " && m.ids.MatchString(in.Owner)", "", "TestExpects")
+    detect(engine, "papers.go", "case !slices.Contains(m.Upload.MediaTypes, in.MediaType):", "case false:", "TestExpects")
+    detect(engine, "papers.go", "case !in.Proof && !who.Verified:", "case !who.Verified:", "TestExpects")
+    detect(engine, "papers.go", "case !in.Proof && !who.Verified:", "case false:", "TestExpects")
+    detect(engine, "papers.go", "case s.Files == nil:", "case false:", "TestExpects")
+    detect(engine, "papers.go", "[]byte(starts[in.MediaType])", "nil", "TestUploadRefusals")
+    detect(engine, "papers.go", "len(in.Body) > s.Matrix.Upload.MaxBytes", "len(in.Body) > 2*s.Matrix.Upload.MaxBytes", "TestUploadRefusals")
+    detect(engine, "papers.go", "err != nil || found {", "err != nil || found && false {", "TestUploadRefusals")
+    detect(engine, "papers.go", "Object: rand.Text()", "Object: p.ID", "TestUpload")
+    detect(engine, "papers.go", "terms = Terms{Most: mostProofs}", "terms = Terms{Most: mostPapers}", "TestTerms")
+    detect(engine, "papers.go", "own.Attachments.has(d.Slot) && slices", "own.Attachments.has(d.Slot) || slices", "TestTerms")
+    detect(engine, "papers.go", "entity, uid, p.ID, p.Slot", "entity, p.ID, p.Slot", "TestUpload")
+    detect(engine, "papers.go", "p.MediaType, p.SHA256)", "p.MediaType)", "TestUpload")
+    detect(engine, "papers.go", "aead.Seal(plain[:0], nil", "aead.Seal(nil, nil", "TestSealInPlace")
+    detect(engine, "papers.go", "m.Upload.MaxBytes > 0 && ", "", "TestParseRefuses")
+    detect(engine, "papers.go", "starts[name] == \"\"", "name == \"\"", "TestParseRefuses")
+    detect(engine, "checker.go", "if !report.Clean {", "if false {", "TestCheck")
+    detect(engine, "checker.go", "docstore.Clean, h.Object, sealed)", "docstore.Clean, h.Object, plain)", "TestCheck")
+    detect(engine, "checker.go", "err != nil || !decided {", "err != nil || !decided && false {", "TestCheckRepeats")
+    detect(engine, "checker.go", "return stored(c.Files.Delete(ctx, docstore.Quarantine, h.Object))", "return nil", "TestCheck")
+    detect(engine, "checker.go", "case errors.Is(err, scan.ErrUndecided), errors.Is(err, errDamaged):", "case errors.Is(err, scan.ErrUndecided):", "TestNoVerdict")
+    detect(engine, "checker.go", "case errors.Is(err, errStore):", "case false:", "TestStoreTrouble")
+    detect(engine, "checker.go", "most = mostAway", "most = mostTries", "TestStoreTrouble")
+    detect(engine, "checker.go", "			lost = 0\n			continue", "			continue", "TestStoreTrouble")
+    detect(engine, "checker.go", "if lost == mostLost {", "if false {", "TestStoreTrouble")
+    detect(engine, "checker.go", "			l.from = next\n", "", "TestStoreTrouble")
+    detect(engine, "checker.go", "if whole {", "if whole || true {", "TestStoreTrouble")
+    detect(engine, "checker.go", "case ctx.Err() != nil:", "case false:", "TestStoreTrouble")
+    detect(engine, "checker.go", "firstRetry << tries", "firstRetry", "TestNoVerdict")
+    detect(engine, "checker.go", "if c.Now().Before(last.until) {", "if false {", "TestNoVerdict")
+    detect(engine, "checker.go", "h.Object, docstore.Quarantine, docstore.Clean)", "h.Object, docstore.Quarantine)", "TestClear")
+    detect(engine, "checker.go", "if len(orphans) > mostOrphans {", "if false {", "TestSweepStops")
+    detect(engine, "checker.go", "now.Add(-orphanAge)", "now", "TestSweep")
+    detect(engine, "checker.go", " && docstore.Check(area, e.Name) == nil", "", "TestSweep")
+    detect(engine, "checker.go", "slices.Contains(needed, name)", "slices.Contains(needed, \"\")", "TestSweep")
+    detect(engine, "checker.go", "now.Before(c.swept.Add(sweepEvery))", "false", "TestSweep")
+    detect(engine, "checker.go", "min(2*rest, mostRest)", "2 * rest", "TestRun")
+    detect(store, "wallet_papers.go", " || user.IdentityRevision != who.Revision:", ":", "TestWalletAdmitPaper")
+    detect(store, "wallet_papers.go", "row.Detached || old != in {", "old != in {", "TestWalletAdmitPaper")
+    detect(store, "wallet_papers.go", "row.Detached || old != in {", "row.Detached {", "TestWalletAdmitPaper")
+    detect(store, "wallet_papers.go", "if !verified {", "if false {", "TestWalletAdmitPaper")
+    detect(store, "wallet_papers.go", "err != nil || terms.Fits(draft) {", "err != nil || terms.Fits(draft) || true {", "TestWalletAdmitPaper")
+    detect(store, "wallet_papers.go", "err != nil || found || refusal != granted {", "err != nil || found && false || refusal != granted {", "TestWalletAddPaper")
+    detect(store, "wallet_papers.go", "if err = s.takeBack(ctx, f, who.UID, in.Document); err != nil {", "if false {", "TestWalletAddPaper")
+    detect(store, "wallet_papers.go", " || err == nil && row.Slot == \"recoveryIdentity\"", "", "TestWalletDropPaper")
+    detect(boot, "runtime.go", "r.Action == walletDocuments && customers.files == nil", "false", "TestWalletDocumentsProcess")
+    detect(boot, "runtime.go", "r.Action != \"wallet\" && r.Action != walletDocuments && !rekey", "r.Action != \"wallet\" && !rekey", "TestWalletDocumentsProcess")
+    detect(bucket, "sign.go", "escape(req.URL.Path, true)", "req.URL.Path", "TestSignatureOfAWS")
+    detect(bucket, "sign.go", "req.Header.Set(hashed, digest(body))", "req.Header.Set(hashed, digest(nil))", "TestSignatureOfAWS")
+    detect(bucket, "store.go", "cfg.Endpoint != \"https://\"+u.Host", "false", "TestConfig")
+    detect(bucket, "store.go", "if len(out) > most {", "if false {", "TestRefusals")
+    detect(bucket, "store.go", "case code != http.StatusOK && code != http.StatusNoContent:", "case false:", "TestRefusals")
+    detect(bucket, "store.go", "!found || name <= after {", "!found {", "TestRefusals")
+    detect(bucket, "store.go", "return ports.ErrUnknown\n", "return err\n", "TestSilence")
+    detect(bucket, "store.go", "!errors.Is(err, docstore.ErrMissing) {", "err != nil {", "TestRefusals")
+    detect(scanner, "clamd.go", "err != nil || !s.fresh(engine) {", "err != nil {", "TestNoVerdict")
+    detect(scanner, "clamd.go", "		entered = true\n", "", "TestNoVerdict")
+    detect(scanner, "clamd.go", "case verdict == \"stream: OK\" &&", "case strings.HasSuffix(verdict, \"OK\") &&", "TestNoVerdict")
+    detect(scanner, "clamd.go", "&& whole:", "&& (whole || true):", "TestHalfRead")
+    detect(scanner, "clamd.go", "bad && strings.HasPrefix(found, \"stream: \")", "bad", "TestNoVerdict")
+    detect(scanner, "clamd.go", "age < oldest+zones", "age < 2*oldest+zones", "TestNoVerdict")
+    detect(scanner, "clamd.go", "age > -zones && ", "", "TestNoVerdict")
+    detect(scanner, "clamd.go", "if filepath.IsAbs(cfg.Address) {\n\t\tif len(cfg.Authorities) > 0 {", "if filepath.IsAbs(cfg.Address) {\n\t\tif false {", "TestConfig")
 
 
 def wallet_codec():
@@ -1015,10 +1094,10 @@ def wallet_channels():
         ("internal/adapters/simcobo", "simulator.go", "Malformed: !in.Valid()", "Malformed: false", "TestContract"),
         ("internal/adapters/simva", "simulator.go", "s.requests[in.RequestID] = old", "_ = old", "TestContract"),
         ("internal/adapters/simmail", "inbox.go", "found && old.message != in", "false", "TestContract"),
-        ("internal/adapters/localdocstore", "store.go", "err == nil && o.Status != docstore.Clean", "false", "TestContract"),
-        ("internal/adapters/localdocstore", "store.go", "len(in.Ciphertext) > s.limit", "len(in.Ciphertext) >= s.limit", "TestSizeLimit"),
-        ("internal/adapters/localdocstore", "store.go", "o.SHA256 != hash(body)", "false", "TestDamagedFile"),
-        ("internal/adapters/localdocstore", "store.go", "return hash([]byte(id))", "return id", "TestNamesStayInside"),
+        ("internal/adapters/localdocstore", "store.go", "f.Name() > after", "f.Name() >= after", "TestContract"),
+        ("internal/adapters/localdocstore", "store.go", "len(sealed) > s.largest", "len(sealed) >= s.largest", "TestContract"),
+        ("internal/adapters/localdocstore", "store.go", "!errors.Is(err, fs.ErrNotExist) {\n\t\treturn err", "err != nil {\n\t\treturn err", "TestContract"),
+        ("internal/adapters/localdocstore", "store.go", "errors.Join(ctx.Err(), docstore.Check(area, name))", "ctx.Err()", "TestContract"),
     ]:
         detect(*case)
 
@@ -1030,6 +1109,7 @@ def main():
     wallet_signin()
     wallet_security()
     wallet_kyc()
+    wallet_papers()
     wallet_channels()
     position_engine()
     order_contention()

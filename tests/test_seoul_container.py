@@ -1,6 +1,7 @@
 """The memory standard of the wallet and the CI step that enforces it. No Docker."""
 from contextlib import nullcontext, redirect_stdout
 import io
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -107,6 +108,10 @@ class TestStep(unittest.TestCase):
                 self.assertNotEqual(changed, text)
                 with self.assertRaises(ValueError):
                     enforced(changed)
+
+    def test_same_kyc_version(self):
+        # The draft of the test customers names it. The node has no copy of the contract.
+        self.assertEqual(check.SCHEMA, str(json.loads((ROOT / "contracts/kyc-fields.json").read_text(encoding="utf-8"))["version"]))
 
     def test_same_database_image(self):
         images = set(re.findall(r"image: (postgres:\S+)", (WORKFLOWS / "quality.yml").read_text(encoding="utf-8")))

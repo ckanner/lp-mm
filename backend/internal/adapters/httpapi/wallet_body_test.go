@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"runtime"
 	"slices"
 	"strconv"
@@ -21,6 +20,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	wallet "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes"
 )
@@ -43,12 +43,23 @@ func (p pipes) Accept() (net.Conn, error) {
 
 func (p pipes) Close() error { close(p.done); return nil }
 
-type caller struct{ net.Conn }
+type caller struct {
+	net.Conn
+	from string
+}
 
-func (caller) RemoteAddr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 40000} }
+func (c caller) RemoteAddr() net.Addr { return &net.TCPAddr{IP: net.ParseIP(c.from), Port: 40000} }
 
-// walletServer runs the real transport of the wallet listener.
+// walletServer runs the real transport of the wallet listener without any use
+// case. servingWallet has them.
 func walletServer(t *testing.T, use func(t *testing.T, dial func() net.Conn)) {
+	t.Helper()
+	servingWallet(t, walletFor(browserFor(id.Wallet)), func(t *testing.T, dial func(string) net.Conn) {
+		use(t, func() net.Conn { return dial("127.0.0.1") })
+	})
+}
+
+func servingWallet(t *testing.T, w Wallet, use func(t *testing.T, dial func(from string) net.Conn)) {
 	t.Helper()
 	// Hertz starts its shared date clock with the first answer it encodes. It
 	// never ends, so it must not belong to a single test.
@@ -56,13 +67,13 @@ func walletServer(t *testing.T, use func(t *testing.T, dial func() net.Conn)) {
 	synctest.Test(t, func(t *testing.T) {
 		ln := pipes{conns: make(chan net.Conn), done: make(chan struct{})}
 		h := CustomerWallet(ln)
-		if err := walletFor(browserFor(id.Wallet)).Bind(h); err != nil {
+		if err := w.Bind(h); err != nil {
 			t.Fatal(err)
 		}
 		h.POST("/wallet/failure", func(context.Context, *app.RequestContext) { panic("private") })
 		// The body exactly as a wallet use case would receive it.
 		h.POST("/wallet/echo", func(_ context.Context, c *app.RequestContext) {
-			if _, err := receive(c, 64<<10, false); err != nil {
+			if _, err := receive(c, 64<<10, 0); err != nil {
 				c.AbortWithStatus(http.StatusRequestTimeout)
 				return
 			}
@@ -78,9 +89,9 @@ func walletServer(t *testing.T, use func(t *testing.T, dial func() net.Conn)) {
 				t.Error(err)
 			}
 		}()
-		use(t, func() net.Conn {
+		use(t, func(from string) net.Conn {
 			near, far := net.Pipe()
-			ln.conns <- caller{far}
+			ln.conns <- caller{far, from}
 			return near
 		})
 	})
@@ -116,14 +127,13 @@ func TestWalletBodyAdmission(t *testing.T) {
 		{"panic", head("POST", "/wallet/failure", own, announced(attachment)), filler, 500, 0, 32 << 10},
 		// A chunked body has no announced length. Stop just past the limit.
 		{"chunked json", head("POST", login, own, chunked), "500000\r\n" + filler, 413, 0, 96 << 10},
-		// Read completely, so the connection waits for another request.
-		{"attachment", head("PUT", upload, own, announced(attachment)), filler, 503, 5 * time.Second, attachment + 1024},
+		// Nobody has signed in, so nothing of a file is received either.
+		{"attachment", head("PUT", upload, own, announced(attachment)), filler, 503, 0, 32 << 10},
 		// Stalled before and after the request reaches its route.
 		{"nothing", "", "", 0, walletRead, 0},
 		{"headers", head("POST", login, own, announced(100))[:40], "", 0, walletRead, 40},
 		{"no body", head("POST", login, own, announced(100)), "", 408, walletRead, 1024},
 		{"half json", head("POST", login, own, announced(20000)), filler[:9000], 408, walletRead, 16 << 10},
-		{"half attachment", head("PUT", upload, own, announced(attachment)), filler[:9000], 408, uploadRead, 16 << 10},
 		{"half foreign", head("PUT", upload, "platform.localhost:4166", announced(attachment)), filler[:9000], 403, 0, 16 << 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,11 +145,15 @@ func TestWalletBodyAdmission(t *testing.T) {
 					n, _ := io.Copy(conn, io.MultiReader(strings.NewReader(tc.request), strings.NewReader(tc.body)))
 					sent <- n
 				}()
-				// The connection always ends, with at most a single answer.
-				answer, err := io.ReadAll(conn)
-				elapsed := time.Since(start)
-				if err != nil || elapsed != tc.after || strings.Count(string(answer), "HTTP/1.1 ") > 1 {
-					t.Fatalf("%v after %s: %q", err, elapsed, answer)
+				// The connection always ends, with at most a single answer. Whoever still
+				// sends has a moment to read it.
+				answer, answered, err := told(conn)
+				ended := tc.after
+				if tc.body != "" {
+					ended += parting
+				}
+				if err != nil || answered.Sub(start) != tc.after || time.Since(start) != ended || strings.Count(string(answer), "HTTP/1.1 ") > 1 {
+					t.Fatalf("%v after %s, %s: %q", err, answered.Sub(start), time.Since(start), answer)
 				}
 				if n := <-sent; n > int64(tc.accepted) {
 					t.Errorf("received %d bytes", n)
@@ -155,6 +169,18 @@ func TestWalletBodyAdmission(t *testing.T) {
 			})
 		})
 	}
+}
+
+// told reads until the server ends the connection, and tells when it began to answer.
+func told(conn net.Conn) ([]byte, time.Time, error) {
+	first := make([]byte, 1)
+	n, err := conn.Read(first)
+	at := time.Now()
+	if err == io.EOF {
+		return nil, at, nil
+	}
+	rest, end := io.ReadAll(conn)
+	return append(first[:n], rest...), at, errors.Join(err, end)
 }
 
 // exchange sends everything at once, the way a proxy pipelines, and returns
@@ -246,106 +272,12 @@ func TestWalletHiddenRequest(t *testing.T) {
 			walletServer(t, func(t *testing.T, dial func() net.Conn) {
 				start := time.Now()
 				statuses, _ := exchange(t, dial(), tc.request)
-				if !slices.Equal(statuses, []int{tc.status}) || time.Since(start) != 0 {
+				var ended time.Duration
+				if tc.status == 413 {
+					ended = parting
+				}
+				if !slices.Equal(statuses, []int{tc.status}) || time.Since(start) != ended {
 					t.Fatal(statuses, time.Since(start))
-				}
-			})
-		})
-	}
-}
-
-// Attachments share a few slots, taken before the body is read. Every way a
-// request can end gives its slot back, and nothing else waits for one.
-func TestWalletUploadSlots(t *testing.T) {
-	const own, some, attachment = "wallet.localhost:4166", 9000, 5 << 20
-	paths := []string{"/wallet/v1/recovery/attachments/item-1", "/wallet/v1/kyc/attachments/item-1"}
-	rest := strings.Repeat("a", attachment-some)
-	status := func(t *testing.T, in io.Reader) *http.Response {
-		t.Helper()
-		res, err := http.ReadResponse(bufio.NewReader(in), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res
-	}
-	for name, end := range map[string]func(t *testing.T, conn net.Conn){
-		"answered": func(t *testing.T, conn net.Conn) {
-			go func() { _, _ = io.WriteString(conn, rest) }()
-			if res := status(t, conn); res.StatusCode != 503 || res.Header.Get("Retry-After") != "" {
-				t.Fatal(res.StatusCode, res.Header)
-			}
-		},
-		"stalled": func(t *testing.T, conn net.Conn) {
-			if res := status(t, conn); res.StatusCode != 408 {
-				t.Fatal(res.StatusCode)
-			}
-		},
-		"disconnected": func(t *testing.T, conn net.Conn) { _ = conn.Close() },
-	} {
-		t.Run(name, func(t *testing.T) {
-			walletServer(t, func(t *testing.T, dial func() net.Conn) {
-				var opened []net.Conn
-				defer func() {
-					for _, conn := range opened {
-						_ = conn.Close()
-					}
-				}()
-				call := func(request string) net.Conn {
-					conn := dial()
-					opened = append(opened, conn)
-					go func() { _, _ = io.WriteString(conn, request) }()
-					return conn
-				}
-				upload := func(i int, size int) net.Conn {
-					request := head("PUT", paths[i%len(paths)], own, "Content-Length: "+strconv.Itoa(size))
-					return call(request + rest[:some])
-				}
-				var held []net.Conn
-				fill := func() {
-					held = nil
-					for i := range 4 {
-						conn := upload(i, attachment)
-						_ = conn.SetReadDeadline(time.Now().Add(time.Millisecond))
-						if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
-							t.Fatalf("attachment %d was not admitted: %d %v", i, n, err)
-						}
-						_ = conn.SetReadDeadline(time.Time{})
-						held = append(held, conn)
-					}
-				}
-				fill()
-				for i := range paths {
-					start, conn := time.Now(), upload(i, attachment)
-					answer, err := io.ReadAll(conn)
-					if err != nil || time.Since(start) != 0 {
-						t.Fatal("refused attachment kept its connection", err, time.Since(start))
-					}
-					res := status(t, bytes.NewReader(answer))
-					body, _ := io.ReadAll(res.Body)
-					if res.StatusCode != 503 || res.Header.Get("Retry-After") != "10" || !res.Close || problemCode(t, body) != "UNAVAILABLE" {
-						t.Fatalf("%d %v %s", res.StatusCode, res.Header, body)
-					}
-				}
-				for _, tc := range []struct {
-					conn net.Conn
-					want int
-				}{
-					{call(head("GET", "/wallet/healthz", own)), 200},
-					{call(head("POST", wallet.SignInPath, own, "Content-Length: 20000") + rest[:20000]), 503},
-					{upload(0, attachment+1), 413},
-				} {
-					if res := status(t, tc.conn); res.StatusCode != tc.want || res.Header.Get("Retry-After") != "" {
-						t.Fatal("ordinary request", res.StatusCode, res.Header)
-					}
-				}
-				// One lost slot would refuse the last of the next four.
-				for range 2 {
-					for _, conn := range held {
-						end(t, conn)
-						_ = conn.Close()
-					}
-					synctest.Wait()
-					fill()
 				}
 			})
 		})
@@ -359,9 +291,9 @@ func TestWalletAttachmentAllocation(t *testing.T) {
 	c.Request.SetBodyStream(strings.NewReader(strings.Repeat("a", size)), size)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	n, err := receive(c, size, true)
+	n, err := receive(c, size, kyc.Spare)
 	runtime.ReadMemStats(&after)
-	if spent := after.TotalAlloc - before.TotalAlloc; n != size || err != nil || len(c.Request.Body()) != size || spent > size+size/8 {
+	if spent := after.TotalAlloc - before.TotalAlloc; n != size || err != nil || len(c.Request.Body()) != size || cap(c.Request.Body()) != size+kyc.Spare || spent > size+size/8 {
 		t.Fatal(n, err, spent)
 	}
 }
