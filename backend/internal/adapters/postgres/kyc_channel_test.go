@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func TestKycTake(t *testing.T) {
 		"expired": {[]sqlStep{due("SENDING", "PENDING_KYC_VENDOR", ""), reserve}, kyc.Find},
 		"unknown": {[]sqlStep{due("UNKNOWN", "PENDING_KYC_VENDOR", ""), reserve}, kyc.Find},
 		"heard":   {[]sqlStep{heard, reserve}, kyc.Find},
-		"filed":   {[]sqlStep{nothing, question, rowOf("ClaimChannelLookup", int32(2), stamp(walletAt))}, kyc.Poll},
+		"filed":   {[]sqlStep{nothing, question, rowOf("ClaimChannelLookup", int32(2), stamp(walletAt), int32(0), []int64{})}, kyc.Poll},
 	} {
 		walletPath(t, name, c.steps, nil, take)
 		err := walletRun(t, c.steps, nil, take)
@@ -360,7 +361,7 @@ func TestKycQuestionEnds(t *testing.T) {
 		s.store = New(runs)
 		_, err := channelOf(t, s, new([]inbox.Incident)).Learn(t.Context(), kyc.Job{Task: kyc.Poll, ID: "A1", Version: 2, Reference: "V1", Owner: "w1", Attempt: 3, Lookup: 7},
 			port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, State: c.state, At: walletAt})
-		if want := []any{pgtype.Text{String: c.want.result, Valid: c.want.result != ""}, c.want.wait.Microseconds(), inbox.Gap.Microseconds(), int64(7), "w1", int32(3)}; err != nil || !slices.Equal(runs.args["SettleChannelLookup"], want) {
+		if want := []any{false, []int64(nil), pgtype.Text{String: c.want.result, Valid: c.want.result != ""}, c.want.wait.Microseconds(), inbox.Gap.Microseconds(), int64(7), "w1", int32(3)}; err != nil || !reflect.DeepEqual(runs.args["SettleChannelLookup"], want) {
 			t.Error(name, runs.args["SettleChannelLookup"], err)
 		}
 	}

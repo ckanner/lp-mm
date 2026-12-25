@@ -50,7 +50,7 @@ func NewPatience(pace inbox.Retry) (Patience, error) {
 // one. The caller sets Recorded if the answer has just been recorded. What ends here
 // without a record is found by the statement, should it exist after all.
 func (p Patience) After(q inbox.Question, found Found) (string, time.Duration) {
-	last := int(q.Attempt) >= p.pace.Limit
+	last := p.spent(q)
 	switch {
 	case found == Settled:
 		return Final, 0
@@ -63,4 +63,14 @@ func (p Patience) After(q inbox.Question, found Found) (string, time.Duration) {
 		return Exhausted, 0
 	}
 	return "", p.pace.Delay(int(q.Attempt))
+}
+
+// spent means that this answer is the last one that anybody waits for. A provider that
+// does not answer at all does not count, however often it was asked.
+func (p Patience) spent(q inbox.Question) bool { return int(q.Misses)+1 >= p.pace.Limit }
+
+// lost says whether nothing came of the question. Whoever has decided to ask hears of
+// it, also if we go on asking because it is on our books.
+func (p Patience) lost(q inbox.Question, found Found, result string) bool {
+	return result != "" && result != Final || found == Missing && p.spent(q)
 }

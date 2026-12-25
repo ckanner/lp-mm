@@ -54,7 +54,7 @@ CREATE TABLE kyc_applications (
     -- The provider takes no other attempt of this person. Until somebody releases
     -- it, the version counts as under way.
     refusal_final boolean NOT NULL DEFAULT false,
-    released_by text CHECK (released_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    released_by text CHECK (released_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     release_reference text CHECK (release_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     released_at timestamptz,
     submitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -392,6 +392,7 @@ CREATE TABLE kyc_review_events (
     FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
     CONSTRAINT kyc_review_once UNIQUE (entity_id, application_id, version, revision),
     CONSTRAINT kyc_review_request UNIQUE (entity_id, request_id),
+    CONSTRAINT kyc_review_person CHECK (source <> 'OPERATOR' OR actor ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     CONSTRAINT kyc_rejection_reason CHECK (left(to_status, 8) <> 'REJECTED' OR from_status = to_status OR btrim(customer_reason) <> ''),
     -- Who may do what. An event is one move, or it would hide the states between.
     -- An operator also releases a final refusal and lets a failed request go

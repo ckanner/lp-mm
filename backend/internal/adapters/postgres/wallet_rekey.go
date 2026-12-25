@@ -224,7 +224,7 @@ func (s *WalletAuth) rekeyUser(ctx context.Context, f *Facts, after string) (str
 			known = append(known, string(email))
 		}
 	}
-	if email, ok := s.named(known, user.EmailHmacKeyVersion, user.EmailHmac); ok && user.EmailHmacKeyVersion < target {
+	if email, ok := s.named(known, user.EmailHmacKeyVersion, user.EmailHmac); ok && min(user.EmailHmacKeyVersion, user.EmailKeyVersion) < target {
 		// Whoever has moved to an address since then got it sealed with the current key.
 		sealed := user.EmailCipher
 		if user.EmailKeyVersion < target {
@@ -238,7 +238,7 @@ func (s *WalletAuth) rekeyUser(ctx context.Context, f *Facts, after string) (str
 	for _, c := range changes {
 		old, first := s.named(known, c.NewEmailHmacKeyVersion, c.OldEmailHmac) // Both digests have one version.
 		next, second := s.named(known, c.NewEmailHmacKeyVersion, c.NewEmailHmac)
-		if !first || !second || c.NewEmailHmacKeyVersion >= target {
+		if !first || !second || min(c.NewEmailHmacKeyVersion, c.NewEmailKeyVersion) >= target {
 			continue
 		}
 		// Proposed under the current key for a user of the older one, the address
@@ -284,10 +284,10 @@ func (s *WalletAuth) rekeyMail(ctx context.Context, f *Facts, after string) (str
 	if err != nil {
 		return after, nil, err
 	}
-	text, closed := s.vault.unseal(row.PayloadKeyVersion, s.envelope(row.MailID, row.Template), row.PayloadCipher)
-	if closed != nil || !hmac.Equal(s.content(row.PayloadHmacKeyVersion, row.Template, text), row.PayloadHmac) {
+	text, sealed, ok := s.vault.again(row.PayloadKeyVersion, s.envelope(row.MailID, row.Template), row.PayloadCipher)
+	if !ok || !hmac.Equal(s.content(row.PayloadHmacKeyVersion, row.Template, text), row.PayloadHmac) {
 		return row.MailID, nil, nil
 	}
 	return row.MailID, []int64{1}, f.q.RekeyWalletMail(ctx, db.RekeyWalletMailParams{EntityID: s.entity, MailID: row.MailID, KeyVersion: s.vault.current,
-		PayloadHmac: s.content(s.vault.current, row.Template, text), PayloadCipher: s.vault.seal(s.envelope(row.MailID, row.Template), text)})
+		PayloadHmac: s.content(s.vault.current, row.Template, text), PayloadCipher: sealed})
 }

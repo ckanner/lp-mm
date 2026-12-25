@@ -60,8 +60,8 @@ SELECT count(*) FROM wallet_rekeys WHERE rekey_id > sqlc.arg(mark) AND table_nam
 -- name: NextWalletUserKey :one
 -- The user comes before his changes and links, in the order of every use case.
 SELECT u.uid, u.email_cipher, u.email_key_version, u.email_hmac, u.email_hmac_key_version FROM wallet_users u
-WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid > sqlc.arg(after) AND (u.email_hmac_key_version < sqlc.arg(key_version)
-    OR EXISTS (SELECT FROM wallet_email_changes c WHERE c.entity_id = u.entity_id AND c.uid = u.uid AND c.new_email_hmac_key_version < sqlc.arg(key_version))
+WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid > sqlc.arg(after) AND (least(u.email_hmac_key_version, u.email_key_version) < sqlc.arg(key_version)::integer
+    OR EXISTS (SELECT FROM wallet_email_changes c WHERE c.entity_id = u.entity_id AND c.uid = u.uid AND least(c.new_email_hmac_key_version, c.old_email_hmac_key_version, c.new_email_key_version) < sqlc.arg(key_version)::integer)
     OR EXISTS (SELECT FROM wallet_email_tokens t WHERE t.entity_id = u.entity_id AND t.uid = u.uid AND t.target_email_hmac_key_version < sqlc.arg(key_version)))
 ORDER BY u.uid LIMIT 1 FOR NO KEY UPDATE;
 
@@ -79,7 +79,7 @@ WHERE entity_id = sqlc.arg(entity_id) AND factor_id > sqlc.arg(after) AND secret
 
 -- name: NextWalletMailKey :one
 SELECT mail_id, template, payload_hmac, payload_hmac_key_version, payload_cipher, payload_key_version FROM wallet_mail_outbox
-WHERE entity_id = sqlc.arg(entity_id) AND mail_id > sqlc.arg(after) AND payload_hmac_key_version < sqlc.arg(key_version) ORDER BY mail_id LIMIT 1 FOR NO KEY UPDATE;
+WHERE entity_id = sqlc.arg(entity_id) AND mail_id > sqlc.arg(after) AND least(payload_hmac_key_version, payload_key_version) < sqlc.arg(key_version)::integer ORDER BY mail_id LIMIT 1 FOR NO KEY UPDATE;
 
 -- name: RekeyWalletUser :exec
 UPDATE wallet_users SET email_cipher = sqlc.arg(email_cipher), email_key_version = sqlc.arg(key_version), email_hmac = sqlc.arg(email_hmac), email_hmac_key_version = sqlc.arg(key_version)
@@ -105,7 +105,7 @@ WHERE entity_id = sqlc.arg(entity_id) AND mail_id = sqlc.arg(mail_id);
 -- use case, then the draft, the submitted versions and the documents.
 SELECT u.uid FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid > sqlc.arg(after) AND (
     EXISTS (SELECT FROM kyc_drafts d WHERE d.entity_id = u.entity_id AND d.uid = u.uid AND d.payload_key_version < sqlc.arg(key_version))
-    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (a.payload_key_version < sqlc.arg(key_version)
+    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (least(a.payload_key_version, a.content_hmac_key_version) < sqlc.arg(key_version)
         OR EXISTS (SELECT FROM kyc_beneficial_owners o WHERE o.entity_id = a.entity_id AND o.application_id = a.application_id AND o.version = a.version AND o.details_key_version < sqlc.arg(key_version))
         OR EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = a.entity_id AND e.application_id = a.application_id AND e.version = a.version AND e.note_key_version < sqlc.arg(key_version))))
     OR EXISTS (SELECT FROM kyc_attachments t WHERE t.entity_id = u.entity_id AND t.uid = u.uid AND t.dek_key_version < sqlc.arg(key_version)))
@@ -117,7 +117,7 @@ WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND payload_key_ve
 
 -- name: KycApplicationKeys :many
 SELECT application_id, version, applicant_type, schema_version, content_hmac, content_hmac_key_version, payload_cipher, payload_key_version FROM kyc_applications
-WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND payload_key_version < sqlc.arg(key_version) ORDER BY application_id, version FOR NO KEY UPDATE;
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND least(payload_key_version, content_hmac_key_version) < sqlc.arg(key_version)::integer ORDER BY application_id, version FOR NO KEY UPDATE;
 
 -- name: KycOwnerKeys :many
 SELECT o.application_id, o.version, o.owner_id, o.principal, coalesce(o.ownership_percent::text, '')::text AS percent, o.controls, o.details_cipher, o.details_key_version
@@ -161,7 +161,7 @@ WHERE entity_id = sqlc.arg(entity_id) AND transfer_id = sqlc.arg(transfer_id);
 
 -- name: NextChannelCaseKey :one
 SELECT case_id, kind, subject, content_hmac, content_hmac_key_version, evidence_cipher, evidence_key_version, replaced_cipher, coalesce(replaced_key_version, 0)::integer AS replaced_key_version FROM channel_cases
-WHERE entity_id = sqlc.arg(entity_id) AND case_id > sqlc.arg(after) AND content_hmac_key_version < sqlc.arg(key_version) ORDER BY case_id LIMIT 1 FOR NO KEY UPDATE;
+WHERE entity_id = sqlc.arg(entity_id) AND case_id > sqlc.arg(after) AND least(content_hmac_key_version, evidence_key_version, replaced_key_version) < sqlc.arg(key_version)::integer ORDER BY case_id LIMIT 1 FOR NO KEY UPDATE;
 
 -- name: RekeyChannelCase :exec
 -- Only an adopted report has replaced something.

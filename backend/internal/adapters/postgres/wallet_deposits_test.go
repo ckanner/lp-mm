@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"slices"
@@ -65,7 +66,7 @@ func TestDepositStatements(t *testing.T) {
 	payer := vault.review.seal(payerPlace("issuer", key), []byte("Ada"))
 	content := vault.kyc.seal(kycVersionPlace("issuer", "u1", "app1", 2, "INDIVIDUAL", 3), []byte("{\"fields\":{\"firstName\":\"Ada\",\"lastName\":\"Example\"}}"))
 	row := func(change func([]any)) sqlStep {
-		values := []any{"D1", "KYT_PENDING", "USD", "USD_ABA", "5", "w1", "", "", "", []string{}, "bank", "bank-1", "acct", payer, int32(2), false, false, false}
+		values := []any{"D1", "KYT_PENDING", "USD", "USD_ABA", "5", "w1", "", "", "", []string{}, "bank", "bank-1", "acct", payer, int32(2), false, false, false, false}
 		change(values)
 		return rowOf("LockWalletDeposit", values...)
 	}
@@ -90,14 +91,14 @@ func TestDepositStatements(t *testing.T) {
 		steps []sqlStep
 		do    func(context.Context, *DepositTx) error
 	}{
-		"listing": {[]sqlStep{rowOf("MovementListing", true, true, true, int64(7), true, "t0", true)}, func(ctx context.Context, x *DepositTx) error {
+		"listing": {[]sqlStep{rowOf("MovementListing", true, true, true, int64(7), true, "t0", true, true)}, func(ctx context.Context, x *DepositTx) error {
 			got, err := x.Listing(ctx, "bank", moved.ID)
-			if err == nil && got != (deposits.Listing{Registered: true, Listed: true, Payer: true, Destination: true, Other: "t0", Asked: true, Adopted: 7}) {
+			if err == nil && got != (deposits.Listing{Registered: true, Listed: true, Payer: true, Destination: true, Other: "t0", Asked: true, Adopted: 7, Done: true}) {
 				t.Error(got)
 			}
 			return err
 		}},
-		"place": {[]sqlStep{rowOf("MovementPlace", "w1", true, "hot")}, func(ctx context.Context, x *DepositTx) error {
+		"place": {[]sqlStep{one("HoldChannelPlace"), rowOf("MovementPlace", "w1", true, "hot")}, func(ctx context.Context, x *DepositTx) error {
 			got, err := x.Place(ctx, "bank", moved.ID, "acct")
 			if err == nil && got != (deposits.Place{Account: "w1", Ours: true, Receiver: "hot"}) {
 				t.Error(got)
@@ -163,8 +164,8 @@ func TestDepositStatements(t *testing.T) {
 		"nobody": {[]sqlStep{row(func(v []any) { v[5], v[13] = "", []byte(nil) })}, read(func(d deposits.Deposit) bool {
 			return d.ID == "D1" && d.Account == "" && !d.Active && !d.Found && d.Payer == (ports.Secret{}) && d.Amount == five && d.Pool == "bank-1" && d.Provider == "bank"
 		}), nil},
-		"found, on a chain": {[]sqlStep{row(func(v []any) { v[2], v[5], v[6], v[15], v[16], v[17] = "USDT", "", "w1", true, true, true }), rowOf("LockWalletReceiver", "u1", "SUSPENDED")}, read(func(d deposits.Deposit) bool {
-			return d.Account == "w1" && d.Found && !d.Active && d.ReportsDiffer && d.RisksDiffer && d.RiskConfirmed
+		"found, on a chain": {[]sqlStep{row(func(v []any) { v[2], v[5], v[6], v[15], v[16], v[17], v[18] = "USDT", "", "w1", true, true, true, true }), rowOf("LockWalletReceiver", "u1", "SUSPENDED")}, read(func(d deposits.Deposit) bool {
+			return d.Account == "w1" && d.Found && !d.Active && d.ReportsDiffer && d.RisksDiffer && d.RiskConfirmed && d.RiskReported
 		}), nil},
 		"closed":           {[]sqlStep{row(same), active, rowOf("WalletReceiverClosed", true), missing("VerifiedKyc")}, read(func(d deposits.Deposit) bool { return !d.Active && d.Holder == (ports.Secret{}) }), nil},
 		"payer tampered":   {[]sqlStep{row(func(v []any) { v[13] = bent })}, read(nil), errTampered},
@@ -185,24 +186,35 @@ func TestDepositCases(t *testing.T) {
 	vault := depositVault(t)
 	c := deposits.Case{Account: deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: "pool"}, Kind: "FAKE_TOKEN", Subject: "transfer:cobo:t1", Transfer: "t1",
 		Source: inbox.Source{Channel: inbox.Statement, Reference: "p1"}, Evidence: ports.NewSecret("{}")}
-	row := func(version int32, status, decision, text string) any {
-		return []any{int64(5), status, decision, caseDigest(vault.review.keys[version].digest, "issuer", c.Kind, c.Subject, []byte(text)), version}
+	row := func(id int64, status, decision string, final, unbooked bool) any {
+		return []any{id, status, decision, final, unbooked}
 	}
+	keys := rowOf("ChannelCaseKeys", false)
+	about := func(rows ...any) []sqlStep { return []sqlStep{keys, rowOf("ChannelCasesAbout", rows...)} }
+	with := func(steps []sqlStep, last sqlStep) []sqlStep { return append(steps, last) }
+	add, see := rowOf("AddChannelCase", int64(6)), countOf("SeeChannelCase", 1)
+	final := c
+	final.Final = &deposits.Confirmed{}
 	for title, k := range map[string]struct {
-		steps  []sqlStep
-		opened bool
+		c     deposits.Case
+		steps []sqlStep
+		id    int64
 	}{
-		"first":              {[]sqlStep{rowOf("ChannelCasesAbout"), rowOf("AddChannelCase", int64(6))}, true},
-		"another report":     {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "OPEN", "", "{1}")), rowOf("AddChannelCase", int64(6))}, true},
-		"again":              {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "OPEN", "", "{}")), countOf("SeeChannelCase", 1)}, false},
-		"under an older key": {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "CLOSED", "RECHECK", "{}"), row(1, "APPROVED", "RECHECK", "{}")), countOf("SeeChannelCase", 1)}, false},
-		"decided for good":   {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "CLOSED", "DISMISS", "{}"))}, false},
-		"looked at again":    {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "CLOSED", "RECHECK", "{}")), rowOf("AddChannelCase", int64(6))}, true},
+		"first":            {c, with(about(), add), 6},
+		"open":             {c, with(about(row(4, "CLOSED", "RECHECK", false, false), row(5, "APPROVED", "RECHECK", false, false)), see), 5},
+		"decided for good": {c, about(row(5, "CLOSED", "DISMISS", false, true)), 5},
+		"looked at again":  {c, with(about(row(5, "CLOSED", "RECHECK", false, false)), add), 6},
+		"dismissed before it was looked at again": {c, about(row(5, "CLOSED", "DISMISS", false, false), row(7, "CLOSED", "RECHECK", false, false)), 5},
+		"not final then":      {final, with(about(row(5, "CLOSED", "KEEP", false, false)), add), 6},
+		"final, not booked":   {final, with(about(row(5, "CLOSED", "KEEP", true, true)), add), 6},
+		"final and booked":    {final, about(row(5, "CLOSED", "KEEP", true, false)), 5},
+		"final, seen since":   {final, about(row(4, "CLOSED", "KEEP", false, false), row(5, "CLOSED", "KEEP", true, false)), 5},
+		"final once, not now": {c, about(row(5, "CLOSED", "KEEP", true, true)), 5},
 	} {
 		t.Run(title, func(t *testing.T) {
 			do := func(f *Facts) error {
-				id, opened, err := (&DepositTx{&CaseTx{&InboxTx{f, "issuer"}, vault.review}, vault}).File(t.Context(), c)
-				if opened != (k.opened && err == nil) || err == nil && id != map[bool]int64{true: 6, false: 5}[opened] && title != "decided for good" {
+				id, opened, err := (&CaseTx{&InboxTx{f, "issuer"}, vault.review}).File(t.Context(), k.c)
+				if err == nil && (id != k.id || opened != (id == 6)) || err != nil && opened {
 					t.Error("opened", id, opened, err)
 				}
 				return err
@@ -211,10 +223,26 @@ func TestDepositCases(t *testing.T) {
 			interruptSQL(t, k.steps, do)
 		})
 	}
-	unknown := row(2, "OPEN", "", "{}").([]any)
-	unknown[4] = int32(9)
-	runSQL(t, []sqlStep{rowOf("ChannelCasesAbout", unknown)}, func(f *Facts) error {
-		_, _, err := (&DepositTx{&CaseTx{&InboxTx{f, "issuer"}, vault.review}, vault}).File(t.Context(), c)
+	// Every key at hand is tried, in order. Only a key that is between them or beyond them
+	// may hide a case.
+	vault, err := NewWalletVault(walletSecret(5), walletSecret(6), walletSecret(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &inboxRuns{t: t, runs: []inboxRun{run(append(about(), add)...)}, args: map[string][]any{}}
+	s, _ := NewReviews(New(source), "issuer", vault)
+	if err := s.Within(t.Context(), false, func(ctx context.Context, x *CaseTx) error { _, _, err := x.File(ctx, c); return err }); err != nil {
+		t.Fatal(err)
+	}
+	var digests [][]byte
+	for _, version := range []int32{2, 5, 6} {
+		digests = append(digests, caseDigest(vault.review.keys[version].digest, "issuer", c.Kind, c.Subject, []byte("{}")))
+	}
+	if got := fmt.Sprint(source.args["ChannelCaseKeys"], source.args["ChannelCasesAbout"]); got != fmt.Sprint([]any{"issuer", c.Kind, c.Subject, int32(2), int32(6), []int32{3, 4}}, []any{"issuer", c.Kind, c.Subject, digests}) {
+		t.Error("asked for", got)
+	}
+	runSQL(t, []sqlStep{rowOf("ChannelCaseKeys", true)}, func(f *Facts) error {
+		_, _, err := (&CaseTx{&InboxTx{f, "issuer"}, vault.review}).File(t.Context(), c)
 		return err
 	}, inbox.ErrIncomparable)
 }

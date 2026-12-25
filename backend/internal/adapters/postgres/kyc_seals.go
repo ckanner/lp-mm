@@ -52,11 +52,15 @@ func kycDigest(key []byte, entity, uid, application string, version int64, diges
 	return keyed(key, "kyc_applications", entity, uid, application, fmt.Sprint(version), digest)
 }
 
-// again opens a text and seals it with the current key, for the same place.
+// again opens a text and seals it with the current key, for the same place. What has
+// that key already stays as it is: the rest of its row may be older.
 func (v *Vault) again(version int32, place, sealed []byte) (text, next []byte, ok bool) {
 	text, err := v.unseal(version, place, sealed)
 	if err != nil {
 		return nil, nil, false
+	}
+	if version >= v.current {
+		return text, sealed, true
 	}
 	return text, v.seal(place, text), true
 }

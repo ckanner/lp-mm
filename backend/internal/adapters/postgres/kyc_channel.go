@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/deposits"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
@@ -278,7 +279,7 @@ func (c *KycChannel) Learn(ctx context.Context, job kyc.Job, d port.Decision) (s
 			}
 		}
 		status = at.Status
-		return granted, f.answer(ctx, inquiry{job.Lookup, job.Owner, job.Attempt}, result, wait)
+		return granted, f.answer(ctx, inquiry{job.Lookup, job.Owner, job.Attempt}, deposits.End{Result: result, Wait: wait})
 	})
 	if err != nil {
 		return "", err

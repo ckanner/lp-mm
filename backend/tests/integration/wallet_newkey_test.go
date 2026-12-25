@@ -421,22 +421,31 @@ func TestWalletNewKeyChannels(t *testing.T) {
 	d := openTables(t, "00043_wallet_recon")
 	ctx := t.Context()
 	place := func(names ...string) []byte { return []byte(ports.Canonical(names...).Reveal()) }
-	seal := func(text string, names ...string) string {
+	sealed := func(version int32, text string, names ...string) string {
 		nonce := sha256.Sum256(place(names...))
-		return "'\\x" + hex.EncodeToString(labelSeal(t, 1, label).Seal(nonce[:12:12], nonce[:12], []byte(text), place(names...))) + "'"
+		return "'\\x" + hex.EncodeToString(labelSeal(t, version, label).Seal(nonce[:12:12], nonce[:12], []byte(text), place(names...))) + "'"
 	}
-	report := func(version int32) string {
+	seal := func(text string, names ...string) string { return sealed(1, text, names...) }
+	about := func(version int32, kind, subject string) string {
 		sum := sha256.Sum256([]byte("{\"amount\":\"6\"}"))
 		mac := hmac.New(sha256.New, labelKey(version, label, "digest"))
-		mac.Write(place("channel_cases", "issuer", "TRANSFER_DIVERGENT", "t1", hex.EncodeToString(sum[:])))
+		mac.Write(place("channel_cases", "issuer", kind, subject, hex.EncodeToString(sum[:])))
 		return "'\\x" + hex.EncodeToString(mac.Sum(nil)) + "'"
 	}
+	report := func(version int32) string { return about(version, "TRANSFER_DIVERGENT", "t1") }
 	d.run(t, channelAccounts, walletArrival("w1", "t1", "USDT", "TRC20", "tx1", "5", "DEPOSIT"), walletArrival("w1", "t2", "USDT", "TRC20", "tx2", "5", "DEPOSIT"),
 		"UPDATE channel_transfers SET counterparty_cipher="+seal("payer", "channel_transfers", "counterparty", "issuer", "t1")+",counterparty_key_version=1 WHERE transfer_id='t1'",
 		strings.Replace(caseRow, "~report~", seal("{\"amount\":\"6\"}", "channel_cases", "evidence", "issuer", "TRANSFER_DIVERGENT", "t1"), 1)+"'TRANSFER_DIVERGENT','t1','t1',"+report(1)+")",
 		proposeCase("t1", "ADOPT"), approveCase("t1"), executeCase("t1", ",replaced_cipher="+seal("5", "channel_cases", "replaced", "issuer", "TRANSFER_DIVERGENT", "t1")+",replaced_key_version=1"),
 		strings.Replace(caseRow, "~report~", seal("{\"amount\":\"6\"}", "channel_cases", "evidence", "issuer", "TRANSFER_DIVERGENT", "t1"), 1)+"'TRANSFER_DIVERGENT','t1','t1',"+report(1)+")")
 	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
+	// Of these rows one half has moved already.
+	half := func(kind string, evidence int32) string {
+		row := strings.Replace(caseRow, "~report~", sealed(evidence, "{\"amount\":\"6\"}", "channel_cases", "evidence", "issuer", kind, "t2"), 1)
+		return row + "'" + kind + "','t2','t2'," + about(3-evidence, kind, "t2") + ")"
+	}
+	d.past(t, half("REBOOKED", 1)+";"+half("NATIVE_TO_CUSTOMER", 2)+
+		";UPDATE channel_cases SET content_hmac_key_version=2 WHERE kind='REBOOKED';UPDATE channel_cases SET evidence_key_version=2 WHERE kind='NATIVE_TO_CUSTOMER'")
 	// What does not open stays, and does not keep the ones after it.
 	change := "UPDATE channel_cases SET evidence_cipher=set_byte(evidence_cipher,20,get_byte(evidence_cipher,20)#1) WHERE status='CLOSED'"
 	d.past(t, change)
@@ -444,20 +453,54 @@ func TestWalletNewKeyChannels(t *testing.T) {
 	if !errors.Is(err, postgres.ErrRekeyLeft) {
 		t.Fatal("replaced what does not open", got, err)
 	}
-	rekeyed(t, got[10:], "channel_transfers 1 0 0;channel_cases 1 1 0;")
+	rekeyed(t, got[10:], "channel_transfers 1 0 0;channel_cases 3 1 0;")
 	d.past(t, change)
 	got, err = service.store.Rekey(ctx, owner, "owner", "case-1")
 	requireOK(t, err)
 	rekeyed(t, got[10:], "channel_transfers 0 0 0;channel_cases 1 0 0;")
-	expect(t, d.a, "(SELECT count(*)=2 AND bool_and(content_hmac="+report(2)+" AND content_hmac_key_version=2) FROM channel_cases)")
+	expect(t, d.a, "(SELECT count(*)=4 AND bool_and(content_hmac=CASE kind WHEN 'REBOOKED' THEN "+about(2, "REBOOKED", "t2")+"::bytea WHEN 'NATIVE_TO_CUSTOMER' THEN "+about(2, "NATIVE_TO_CUSTOMER", "t2")+" ELSE "+report(2)+
+		" END AND content_hmac_key_version=2 AND evidence_key_version=2 AND coalesce(replaced_key_version,2)=2) FROM channel_cases)")
+	// The end of a case may come from a process that still seals with the older key.
+	d.past(t, "UPDATE channel_cases SET replaced_cipher="+seal("5", "channel_cases", "replaced", "issuer", "TRANSFER_DIVERGENT", "t1")+",replaced_key_version=1 WHERE replaced_cipher IS NOT NULL;DELETE FROM wallet_rekeys;DELETE FROM wallet_key_versions")
+	got, err = service.store.Rekey(ctx, owner, "owner", "case-1")
+	requireOK(t, err)
+	rekeyed(t, got[10:], "channel_transfers 0 0 0;channel_cases 1 0 0;")
 	for column, names := range map[string][]string{"counterparty": {"channel_transfers", "counterparty", "issuer", "t1"}, "evidence": {"channel_cases", "evidence", "issuer", "TRANSFER_DIVERGENT", "t1"}, "replaced": {"channel_cases", "replaced", "issuer", "TRANSFER_DIVERGENT", "t1"}} {
 		var sealed []byte
-		requireOK(t, d.b.QueryRow(ctx, "SELECT "+column+"_cipher FROM "+names[0]+" WHERE "+column+"_key_version=2 LIMIT 1").Scan(&sealed))
+		requireOK(t, d.b.QueryRow(ctx, "SELECT "+column+"_cipher FROM "+names[0]+" WHERE "+column+"_key_version=2 AND transfer_id='t1' LIMIT 1").Scan(&sealed))
 		text, err := labelSeal(t, 2, label).Open(nil, sealed[:12], sealed[12:], place(names...))
 		if want := map[string]string{"counterparty": "payer", "evidence": "{\"amount\":\"6\"}", "replaced": "5"}[column]; err != nil || string(text) != want {
 			t.Error(column, "does not open under the next key alone", err)
 		}
 	}
+}
+
+// A row counts as moved only if every sealed value and every digest of it has.
+func TestWalletNewKeyHalves(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	one := openCustomers(t, d.b, walletKey(1)).client(t, d, 1, "one@example.test")
+	d.papers(t, one.pass.Session.UID)
+	d.past(t, `CREATE TABLE old_users AS SELECT uid,email_cipher FROM wallet_users;CREATE TABLE old_mail AS SELECT mail_id,payload_cipher FROM wallet_mail_outbox WHERE payload_cipher IS NOT NULL;
+ CREATE TABLE old_papers AS SELECT application_id,content_hmac FROM kyc_applications`)
+	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
+	_, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+	requireOK(t, err)
+	d.past(t, `UPDATE wallet_users u SET email_cipher=o.email_cipher,email_key_version=1 FROM old_users o WHERE o.uid=u.uid;
+ UPDATE wallet_mail_outbox m SET payload_cipher=o.payload_cipher,payload_key_version=1 FROM old_mail o WHERE o.mail_id=m.mail_id;
+ UPDATE kyc_applications a SET content_hmac=o.content_hmac,content_hmac_key_version=1 FROM old_papers o WHERE o.application_id=a.application_id;
+ DELETE FROM wallet_rekeys;DELETE FROM wallet_key_versions;DELETE FROM wallet_login_guards`)
+	got, err := service.store.Rekey(ctx, owner, "owner", "case-2")
+	requireOK(t, err)
+	for i, table := range map[int]string{0: "wallet_users", 4: "wallet_mail_outbox", 6: "kyc_applications"} {
+		if got[i].Table != table || got[i].Replaced == 0 || got[i].Left != 0 {
+			t.Error("one half was left behind", got[i])
+		}
+	}
+	expect(t, d.a, `(SELECT bool_and(email_key_version=2 AND email_hmac_key_version=2) FROM wallet_users) AND (SELECT count(*)>0 AND bool_and(payload_key_version=2 AND payload_hmac_key_version=2) FROM wallet_mail_outbox WHERE payload_cipher IS NOT NULL)
+ AND (SELECT bool_and(payload_key_version=2 AND content_hmac_key_version=2) FROM kyc_applications)`)
+	one.customers = openCustomers(t, d.b, walletKey(2))
+	one.signIn(t, customerPassword)
 }
 
 // A process that nobody has told yet writes to a table that is closed already,

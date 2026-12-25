@@ -32,6 +32,7 @@ const (
 	Webhook   Channel = "WEBHOOK"  // Only in an Incident and for an unreadable event. No fact comes from it.
 	Query     Channel = "QUERY"
 	Statement Channel = "STATEMENT"
+	Operator  Channel = "OPERATOR" // Something that people have decided here.
 )
 
 // Source says where an observation comes from. Reference is the event number of

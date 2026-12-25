@@ -78,9 +78,24 @@ func walletFinal(asset string) string {
 }
 
 const (
-	channelAccounts = "INSERT INTO channel_accounts(entity_id,provider,environment,provider_account,registered_by,reference) VALUES('issuer','cobo','SIMULATED','pool','admin','case-1'),('issuer','cobo','SIMULATED','pool-2','admin','case-1')," +
-		"('issuer','cobo','PRODUCTION','pool','admin','case-1'),('issuer','bank','SIMULATED','bank-1','admin','case-1'),('issuer','bank-2','SIMULATED','bank-2','admin','case-1')"
-	depositPolicies = "INSERT INTO wallet_deposit_policies(entity_id,network,version,finality,confirmations,minimum,recheck_hours,requested_by,approved_by) SELECT 'issuer',n,1,'PROVIDER_AND_COUNT',3,1,24,'admin','lead' FROM unnest(ARRAY['ERC20','TRC20','SOL']) n"
+	// What two people have registered, by one statement each: their names, and the row.
+	twoPeople = `CREATE FUNCTION test_registered(first text,second text,kind text,number text,content jsonb) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+ INSERT INTO channel_registrations(entity_id,request,kind,content,requested_by) VALUES('issuer',number,kind,jsonb_strip_nulls(content),first);
+ UPDATE channel_registrations SET status='APPROVED',decided_by=second,decided_at=now(),decision_request=number||'-ok' WHERE request=number;
+ EXECUTE format('INSERT INTO %1$I SELECT (jsonb_populate_record(NULL::%1$I,$1)).*',kind) USING content||jsonb_build_object('entity_id','issuer','registration',number,'requested_by',first,'approved_by',second,'created_at',now());
+END$$;
+CREATE FUNCTION test_account(provider text,environment text,account text) RETURNS void LANGUAGE sql AS $$
+ SELECT test_registered('admin','lead','channel_accounts','account-'||provider||'-'||environment||'-'||account,jsonb_build_object('provider',provider,'environment',environment,'provider_account',account,'reference','case-1'))$$;
+CREATE FUNCTION test_place(first text,second text,provider text,account text,id text,network text,location text,asset text,vault text,pool text,ends text DEFAULT NULL) RETURNS void LANGUAGE sql AS $$
+ SELECT test_registered(first,second,'channel_own_receivers','place-'||id,jsonb_build_object('receiver_id',id,'provider',provider,'environment','SIMULATED','provider_account',account,'network',network,
+  'location',location,'asset',asset,'vault',vault,'pool_key',pool,'ended_receiver_id',ends,'reference','case-1'))$$;
+CREATE FUNCTION test_bank(first text,second text,provider text,account text,id text,location text,asset text,vault text,pool text) RETURNS void LANGUAGE sql AS $$
+ SELECT test_place(first,second,provider,account,id,NULL,location,asset,vault,pool)$$;
+CREATE FUNCTION test_policy(first text,second text,network text,version bigint,finality text,confirmations integer,minimum numeric,hours integer) RETURNS void LANGUAGE sql AS $$
+ SELECT test_registered(first,second,'wallet_deposit_policies','policy-'||network||'-'||version,jsonb_build_object('network',network,'version',version,'finality',finality,'confirmations',confirmations,'minimum',minimum,'recheck_hours',hours))$$;`
+	channelAccounts = twoPeople + "SELECT test_account('cobo','SIMULATED','pool'),test_account('cobo','SIMULATED','pool-2'),test_account('bank','SIMULATED','bank-1'),test_account('bank-2','SIMULATED','bank-2')"
+	depositPolicies = "SELECT test_policy('admin','lead',n,1,'PROVIDER_AND_COUNT',3,1,24) FROM unnest(ARRAY['ERC20','TRC20','SOL']) n"
 )
 
 // A request over 1000 USDT with a fee of 2, frozen and waiting to be judged.
@@ -246,6 +261,8 @@ func TestWalletCashflowTables(t *testing.T) {
 	// over open rows alone does not serve them.
 	d.indexed(t, "wallet_payouts withdrawal_id", "wallet_payouts hold_action_id", "wallet_hold_actions deposit_id", "wallet_hold_actions bounce_id",
 		"wallet_hold_actions late_payout_id", "wallet_email_changes uid", "wallet_recoveries attachment_id")
+	// The form of a hash is that of a real chain in a real environment only.
+	d.run(t, "SET LOCAL session_replication_role=replica;INSERT INTO channel_accounts(entity_id,provider,environment,provider_account,registration,requested_by,approved_by,reference) VALUES('issuer','cobo','PRODUCTION','pool','none','admin','lead','case-1')")
 	d.refuse(t, slicesOf(depositRefusals(giveBack), withdrawalRefusals(quota), ruleRefusals()))
 	// Letter case matters on SOL. Claimed money reaches its customer from the hold.
 	d.run(t, strings.Replace(walletTransfer("t8", "USDT", "SOL", strings.Repeat("aB3", 29), "1", "DEPOSIT"), "'SIMULATED'", "'PRODUCTION'", 1),
@@ -254,7 +271,7 @@ func TestWalletCashflowTables(t *testing.T) {
 			"UPDATE wallet_hold_actions SET status='COMPLETED',settled=50,journal_id="+journalOf("WALLET_HOLD_RELEASE", "a3", "release")+" WHERE action_id='a3';"+walletStep("deposit", "d3", "AVAILABLE", "released=50,remaining=0"))
 	d.rekey(t, "wallet_withdrawals")
 	t.Run("malformed", func(t *testing.T) {
-		d.malformed(t, "from_status to_status channel_transfers.asset channel_transfers.network wallet_control_events.changed_by wallet_control_events.reason cost_asset wallet_payouts.currency wallet_payout_bounces.currency withdraw_auto_policies.currency wallet_deposits.network wallet_deposits.amount wallet_controls.version wallet_control_events.version wallet_deposit_events.revision wallet_withdrawal_events.revision fact_no", tables...)
+		d.malformed(t, "from_status to_status channel_transfers.asset channel_transfers.network wallet_control_events.reason cost_asset wallet_payouts.currency wallet_payout_bounces.currency withdraw_auto_policies.currency wallet_deposits.network wallet_deposits.amount wallet_controls.version wallet_control_events.version wallet_deposit_events.revision wallet_withdrawal_events.revision fact_no", tables...)
 	})
 	t.Run("downgrade", func(t *testing.T) { d.keeps(t, "00041_wallet_cashflows", tables...) })
 }
@@ -410,10 +427,12 @@ func depositRefusals(giveBack string) []refusal {
 		{"hold for an unknown reason", "23514 wallet_deposits_hold_reasons_check", walletStep("deposit", "d5", "COMPLIANCE_HOLD", "hold_reasons=hold_reasons||'{OTHER}'")},
 		{"wire credited without a screening", "23514 wallet_deposit_cleared", ready("USD") + credit("WALLET_DEPOSIT", "d9", "USD", "5", "wallet:w1") + open("name_result='MATCHED'")},
 		{"wire credited without its sender", "23514 wallet_deposit_cleared", ready("USD") + credit("WALLET_DEPOSIT", "d9", "USD", "5", "wallet:w1") + open("kyt_result='PASSED'")},
-		{"policy of one person", "23514 wallet_deposit_policy_two_people", strings.NewReplacer("n,1,", "n,2,", "'lead'", "'admin'").Replace(depositPolicies)},
+		{"policy of one person", "23514 channel_registration_two_people", strings.NewReplacer("n,1,", "n,2,", "'lead'", "'admin'").Replace(depositPolicies)},
 		{"policy that counts to nothing", "23514 wallet_deposit_policy_count", strings.NewReplacer("n,1,", "n,2,", ",3,1,", ",0,1,").Replace(depositPolicies)},
 		{"policy with a number that nobody counts to", "23514 wallet_deposit_policy_count", strings.NewReplacer("n,1,", "n,2,", "PROVIDER_AND_COUNT", "PROVIDER").Replace(depositPolicies)},
 		{"deposit policy version skipped", "LP013 must continue", strings.Replace(depositPolicies, "n,1,", "n,3,", 1)},
+		{"credit that no deposit names", "LP014 no deposit names", credit("WALLET_DEPOSIT", "d99", "USD", "5", "wallet:w1")},
+		{"deposit policy that nobody has approved", "LP013 nobody has approved", "INSERT INTO wallet_deposit_policies(entity_id,network,version,finality,confirmations,minimum,recheck_hours,registration,requested_by,approved_by) VALUES('issuer','TRC20',2,'PROVIDER_AND_COUNT',1,1,24,'policy-TRC20-1','admin','lead')"},
 		{"deposit policy rewritten", "LP003", "UPDATE wallet_deposit_policies SET minimum=2"},
 		{"final money without a count", "23514 wallet_deposit_confirmed", arrive("USDT", "5") + walletStep("deposit", "d9", "KYT_PENDING", "")},
 		{"final money without its policy", "23514 wallet_deposit_final", arrive("USDT", "5") + walletStep("deposit", "d9", "KYT_PENDING", "confirmations=3,required_confirmations=3")},

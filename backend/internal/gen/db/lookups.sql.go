@@ -12,19 +12,19 @@ import (
 )
 
 const askChannelLookup = `-- name: AskChannelLookup :execrows
-INSERT INTO channel_lookups AS l (entity_id, provider, environment, kind, reference, recorded, triggers, due_at,
+INSERT INTO channel_lookups AS l (entity_id, provider, environment, kind, reference, recorded, triggers, case_ids, due_at,
     provider_account, asset, network, external_tx_id, line_index)
-SELECT $1, $2, $3, $4, $5, $6::boolean, $7::integer,
-    greatest(clock_timestamp() + $8::bigint * interval '1 microsecond', (SELECT max(o.asked_at) FROM channel_lookups o WHERE o.entity_id = $1
-        AND o.provider = $2 AND o.environment = $3 AND o.kind = $4 AND o.reference = $5) + $9::bigint * interval '1 microsecond'),
-    $10::text, $11::text, $12::text, $13::text, $14::integer
+SELECT $1, $2, $3, $4, $5, $6::boolean, $7::integer, coalesce($8::bigint[], '{}'),
+    greatest(clock_timestamp() + $9::bigint * interval '1 microsecond', (SELECT max(o.asked_at) FROM channel_lookups o WHERE o.entity_id = $1
+        AND o.provider = $2 AND o.environment = $3 AND o.kind = $4 AND o.reference = $5) + $10::bigint * interval '1 microsecond'),
+    $11::text, $12::text, $13::text, $14::text, $15::integer
 WHERE $6::boolean
     OR EXISTS (SELECT FROM channel_lookups o WHERE o.entity_id = $1 AND o.provider = $2 AND o.environment = $3
         AND o.kind = $4 AND o.reference = $5 AND o.ended_at IS NULL)
     OR (SELECT count(*) FROM channel_lookups o WHERE o.entity_id = $1 AND o.provider = $2 AND o.environment = $3
-        AND o.kind = $4 AND NOT o.recorded AND o.ended_at IS NULL) < $15::integer
+        AND o.kind = $4 AND NOT o.recorded AND o.ended_at IS NULL) < $16::integer
 ON CONFLICT (entity_id, provider, environment, kind, reference) WHERE ended_at IS NULL
-DO UPDATE SET triggers = l.triggers + excluded.triggers, recorded = l.recorded OR excluded.recorded, due_at = least(l.due_at, excluded.due_at)
+DO UPDATE SET triggers = l.triggers + excluded.triggers, recorded = l.recorded OR excluded.recorded, case_ids = l.case_ids || excluded.case_ids, due_at = least(l.due_at, excluded.due_at)
 `
 
 type AskChannelLookupParams struct {
@@ -35,6 +35,7 @@ type AskChannelLookupParams struct {
 	Reference       string
 	Recorded        bool
 	Triggers        int32
+	CaseIds         []int64
 	WaitUs          int64
 	GapUs           int64
 	ProviderAccount pgtype.Text
@@ -57,6 +58,7 @@ func (q *Queries) AskChannelLookup(ctx context.Context, arg AskChannelLookupPara
 		arg.Reference,
 		arg.Recorded,
 		arg.Triggers,
+		arg.CaseIds,
 		arg.WaitUs,
 		arg.GapUs,
 		arg.ProviderAccount,
@@ -75,7 +77,7 @@ func (q *Queries) AskChannelLookup(ctx context.Context, arg AskChannelLookupPara
 const claimChannelLookup = `-- name: ClaimChannelLookup :one
 UPDATE channel_lookups SET claimed_by = $1::text, claimed_until = clock_timestamp() + $2::bigint * interval '1 microsecond',
     claimed_triggers = triggers, attempts = attempts + 1
-WHERE lookup_id = $3 RETURNING attempts, claimed_until
+WHERE lookup_id = $3 RETURNING attempts, claimed_until, misses, case_ids
 `
 
 type ClaimChannelLookupParams struct {
@@ -87,13 +89,20 @@ type ClaimChannelLookupParams struct {
 type ClaimChannelLookupRow struct {
 	Attempts     int32
 	ClaimedUntil pgtype.Timestamptz
+	Misses       int32
+	CaseIds      []int64
 }
 
 // The caller has locked the row and found it due, without a lease that still runs.
 func (q *Queries) ClaimChannelLookup(ctx context.Context, arg ClaimChannelLookupParams) (ClaimChannelLookupRow, error) {
 	row := q.db.QueryRow(ctx, claimChannelLookup, arg.ClaimedBy, arg.LeaseUs, arg.LookupID)
 	var i ClaimChannelLookupRow
-	err := row.Scan(&i.Attempts, &i.ClaimedUntil)
+	err := row.Scan(
+		&i.Attempts,
+		&i.ClaimedUntil,
+		&i.Misses,
+		&i.CaseIds,
+	)
 	return i, err
 }
 
@@ -186,15 +195,18 @@ func (q *Queries) NextChannelLookup(ctx context.Context, arg NextChannelLookupPa
 }
 
 const settleChannelLookup = `-- name: SettleChannelLookup :execrows
-UPDATE channel_lookups SET claimed_by = NULL, claimed_until = NULL,
-    result = CASE WHEN triggers = claimed_triggers THEN $1::text END,
-    ended_at = CASE WHEN triggers = claimed_triggers AND $1::text IS NOT NULL THEN clock_timestamp() END,
-    due_at = CASE WHEN triggers = claimed_triggers THEN clock_timestamp() + $2::bigint * interval '1 microsecond'
-        ELSE greatest(clock_timestamp(), asked_at + $3::bigint * interval '1 microsecond') END
-WHERE lookup_id = $4 AND claimed_by = $5::text AND attempts = $6 AND ended_at IS NULL
+UPDATE channel_lookups SET claimed_by = NULL, claimed_until = NULL, misses = misses + $1::boolean::integer,
+    case_ids = ARRAY(SELECT c FROM unnest(case_ids) c WHERE c <> ALL (coalesce($2::bigint[], '{}'))),
+    result = CASE WHEN triggers = claimed_triggers THEN $3::text END,
+    ended_at = CASE WHEN triggers = claimed_triggers AND $3::text IS NOT NULL THEN clock_timestamp() END,
+    due_at = CASE WHEN triggers = claimed_triggers THEN clock_timestamp() + $4::bigint * interval '1 microsecond'
+        ELSE greatest(clock_timestamp(), asked_at + $5::bigint * interval '1 microsecond') END
+WHERE lookup_id = $6 AND claimed_by = $7::text AND attempts = $8 AND ended_at IS NULL
 `
 
 type SettleChannelLookupParams struct {
+	Missed    bool
+	Returned  []int64
 	Result    pgtype.Text
 	WaitUs    int64
 	GapUs     int64
@@ -206,9 +218,11 @@ type SettleChannelLookupParams struct {
 // The last statement with an answer. No row means that somebody else has the
 // question by now, and then nothing of the answer may stay. Without a result the
 // question goes on after the wait. A message in the meantime asks again as soon as
-// the gap allows.
+// the gap allows. The cases in returned are open again and wait for nothing more.
 func (q *Queries) SettleChannelLookup(ctx context.Context, arg SettleChannelLookupParams) (int64, error) {
 	result, err := q.db.Exec(ctx, settleChannelLookup,
+		arg.Missed,
+		arg.Returned,
 		arg.Result,
 		arg.WaitUs,
 		arg.GapUs,

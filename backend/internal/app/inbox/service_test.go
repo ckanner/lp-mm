@@ -665,7 +665,7 @@ func TestMovementsAreAskedInFull(t *testing.T) {
 		"impossible account":  {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ProviderAccount = "my vault" }},
 		"impossible asset":    {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.Asset = "US DT" }},
 		"impossible network":  {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.Network = "TRC 20" }},
-		"impossible number":   {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ExternalTxID = "0x abc" }},
+		"impossible number":   {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ExternalTxID = "0x\nabc" }},
 		"no account":          {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ProviderAccount = "" }},
 	} {
 		if c.of == nil {

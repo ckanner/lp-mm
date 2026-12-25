@@ -12,6 +12,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/deposits"
+	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	"github.com/jackc/pgx/v5"
 )
@@ -29,7 +30,7 @@ func openDecisions(t *testing.T) *opsDesk {
 	requireOK(t, err)
 	store, err := postgres.NewReviews(postgres.New(inboxPool(t, d.cfg.RuntimeParams["search_path"])), "issuer", vault)
 	requireOK(t, err)
-	reviews, err := deposits.NewReviews(store, 24*time.Hour)
+	reviews, err := deposits.NewReviews(store, "SIMULATED", d.hear, 24*time.Hour)
 	requireOK(t, err)
 	return &opsDesk{d, reviews}
 }
@@ -168,7 +169,8 @@ func TestWalletDecisionsAdopted(t *testing.T) {
 	early.Status = ports.Booked
 	d.says(t, early)
 	d.stands(t, early, "AVAILABLE w1 PASSED - 3/3/v1 {} OBSERVED>CONFIRMING>CONFIRMING>KYT_PENDING>AVAILABLE WALLET_DEPOSIT:D:wallet:vault:6,WALLET_DEPOSIT:C:wallet:w1:6")
-	// Seen on its way at first and final later, it is credited at once.
+	// Seen on its way at first and final later, it is credited at once, with the count of
+	// the last report.
 	late := coin("w1", "TRC20", "a6", "5")
 	late.Status = ports.Confirming
 	d.lists(t, late)
@@ -181,7 +183,7 @@ func TestWalletDecisionsAdopted(t *testing.T) {
 	id = d.about(t, late, "TRANSFER_DIVERGENT")
 	d.decided(t, id, "p6", "ADOPT")
 	requireOK(t, d.Execute(ctx, id))
-	d.stands(t, late, "AVAILABLE w1 PASSED - 7/3/v1 {} OBSERVED>CONFIRMING>CONFIRMING>KYT_PENDING>AVAILABLE WALLET_DEPOSIT:D:wallet:vault:6,WALLET_DEPOSIT:C:wallet:w1:6 ASKED")
+	d.stands(t, late, "AVAILABLE w1 PASSED - 9/3/v1 {} OBSERVED>CONFIRMING>CONFIRMING>KYT_PENDING>AVAILABLE WALLET_DEPOSIT:D:wallet:vault:6,WALLET_DEPOSIT:C:wallet:w1:6 ASKED")
 
 	// The account is looked at again at that moment.
 	closed, id := d.contradicts(t, wire("w1", "A5", "5", "Eve Example"), func(x *ports.Transfer) { x.Counterparty = ports.NewSecret("Ada Example") })
@@ -389,7 +391,8 @@ func TestWalletDecisionsScreened(t *testing.T) {
 	d.decided(t, id, "p1", "KEEP")
 	requireOK(t, d.Execute(ctx, id))
 	d.lists(t, kept)
-	d.stands(t, kept, "AVAILABLE w1 PASSED - 3/3/v1 {} OBSERVED>CONFIRMING>KYT_PENDING>AVAILABLE WALLET_DEPOSIT:D:wallet:vault:5,WALLET_DEPOSIT:C:wallet:w1:5 ASKED")
+	// Kept or not, a report has called it risky. Nobody but a person releases it.
+	d.stands(t, kept, "COMPLIANCE_HOLD w1 HIGH_RISK - 3/3/v1 {HIGH_RISK} OBSERVED>CONFIRMING>KYT_PENDING>COMPLIANCE_HOLD WALLET_DEPOSIT_HOLD:D:wallet:vault:5,WALLET_DEPOSIT_HOLD:C:wallet:w1:hold:5 ASKED")
 	confirmed, id := differs("e2")
 	d.decided(t, id, "p2", "CONFIRM_RISK")
 	requireOK(t, d.Execute(ctx, id))
@@ -400,15 +403,19 @@ func TestWalletDecisionsScreened(t *testing.T) {
 	d.decided(t, id, "p3", "CONFIRM_RISK")
 	requireOK(t, d.Execute(ctx, id))
 	d.stands(t, held, "COMPLIANCE_HOLD w1 HIGH_RISK - 3/3/v1 {KYT_CONFLICT,HIGH_RISK} OBSERVED>CONFIRMING>KYT_PENDING>COMPLIANCE_HOLD>COMPLIANCE_HOLD>COMPLIANCE_HOLD WALLET_DEPOSIT_HOLD:D:wallet:vault:5,WALLET_DEPOSIT_HOLD:C:wallet:w1:hold:5 ASKED")
-	// Kept, a contradiction about the content never opens another case either.
+	// Once the money is booked, a contradiction about the content that was settled never
+	// opens another case.
 	x := coin("w1", "TRC20", "e4", "5")
-	other, id := d.contradicts(t, x, func(x *ports.Transfer) { x.Amount = depositValue("6") })
+	d.lists(t, x)
+	other := x
+	other.Amount = depositValue("6")
+	d.lists(t, other)
+	id = d.about(t, x, "TRANSFER_DIVERGENT")
 	d.decided(t, id, "p4", "KEEP")
 	requireOK(t, d.Execute(ctx, id))
-	d.lists(t, other)
+	d.lists(t, other, x)
 	d.cases(t, x, "TRANSFER_DIVERGENT*1")
-	d.lists(t, x)
-	d.stands(t, x, "AVAILABLE w1 PASSED - 3/3/v1 {} OBSERVED>CONFIRMING>KYT_PENDING>AVAILABLE WALLET_DEPOSIT:D:wallet:vault:5,WALLET_DEPOSIT:C:wallet:w1:5 ASKED")
+	d.stands(t, x, creditedAs("5"))
 }
 
 // Another look asks the provider, and only its answer counts. A line that nobody could
@@ -424,7 +431,7 @@ func TestWalletDecisionsRechecked(t *testing.T) {
 	d.decided(t, id, "p1", "RECHECK")
 	requireOK(t, d.Execute(ctx, id))
 	d.state(t, id, "CLOSED RECHECK 1 0")
-	d.stands(t, x, "NOTHING ASKED")
+	d.stands(t, x, "NOTHING ASKED ONCE")
 	d.says(t, x)
 	d.stands(t, x, creditedAs("5"))
 	// An answer about something else leads back to what was asked.
@@ -458,7 +465,7 @@ func TestWalletDecisionsRechecked(t *testing.T) {
 	_, err := d.Approve(ctx, id, "p3", "a3", "ops-2")
 	requireOK(t, err)
 	requireOK(t, d.Execute(ctx, id))
-	d.stands(t, line, "NOTHING ASKED")
+	d.stands(t, line, "NOTHING ASKED ONCE")
 	d.says(t, line)
 	d.stands(t, line, creditedAs("5"))
 }
@@ -468,28 +475,48 @@ func TestWalletDecisionsReceivers(t *testing.T) {
 	d := openDecisions(t)
 	ctx := t.Context()
 	d.run(t, "INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope) VALUES('issuer','wallet:vault:ERC20','CUSTODY','pool','hot_vault:ERC20','USDT','WALLET')")
-	hot := deposits.Receiver{ID: "hot", Account: deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: "pool"}, Network: "ERC20", Location: hotEther, Asset: "USDT", Vault: "HOT", Pool: "wallet:vault:ERC20",
-		RequestedBy: "ops-1", ApprovedBy: "ops-2", Reference: "letter-1"}
-	alone, taken := hot, hot
-	alone.ApprovedBy = "ops-1"
-	taken.Location = ethAddress
-	for want, r := range map[error]deposits.Receiver{deposits.ErrSamePerson: alone, postgres.ErrInvalid: taken} {
-		if _, err := d.RegisterReceiver(ctx, r); !errors.Is(err, want) {
-			t.Fatal(err, "instead of", want)
-		}
-	}
-	end := deposits.Receiver{ID: "hot-end", Ends: "hot", RequestedBy: "ops-1", ApprovedBy: "ops-2", Reference: "letter-2"}
-	if _, err := d.EndReceiver(ctx, end); !errors.Is(err, deposits.ErrNoReceiver) {
-		t.Fatal(err)
+	hot := deposits.Receiver{Account: deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: "pool"}, Network: "ERC20", Location: hotEther, Asset: "USDT", Vault: "HOT", Pool: "wallet:vault:ERC20", Reference: "letter-1"}
+	propose := func(request string, r deposits.Receiver) (bool, error) {
+		return d.ProposeReceiver(ctx, request, "ops-1", r)
 	}
 	for _, again := range []bool{false, true} {
-		if replay, err := d.RegisterReceiver(ctx, hot); err != nil || replay != again {
+		if replay, err := propose("hot", hot); err != nil || replay != again {
 			t.Fatal(replay, err)
 		}
 	}
-	other := hot
-	other.Reference = "letter-3"
-	if _, err := d.RegisterReceiver(ctx, other); !errors.Is(err, deposits.ErrRequest) {
+	if _, err := d.Admit(ctx, "hot", "a1", "ops-1"); !errors.Is(err, deposits.ErrSamePerson) {
+		t.Fatal("one person is enough", err)
+	}
+	if _, err := d.ProposeEnd(ctx, "hot-end", "ops-1", "hot", "letter-2"); !errors.Is(err, deposits.ErrNoReceiver) {
+		t.Fatal(err)
+	}
+	for _, again := range []bool{false, true} {
+		if replay, err := d.Admit(ctx, "hot", "a1", "ops-2"); err != nil || replay != again {
+			t.Fatal(replay, err)
+		}
+	}
+	other, taken, elsewhere := hot, hot, hot
+	other.Reference, taken.Location, elsewhere.Environment = "letter-3", ethAddress, "PRODUCTION"
+	if _, err := propose("hot", other); !errors.Is(err, deposits.ErrRequest) {
+		t.Fatal("another content under the same number", err)
+	}
+	if _, err := propose("a1", other); !errors.Is(err, deposits.ErrRequest) {
+		t.Fatal("the number of an approval", err)
+	}
+	if _, err := propose("far", elsewhere); !errors.Is(err, inbox.ErrInvalid) {
+		t.Fatal("a place in another environment", err)
+	}
+	_, err := propose("taken", taken)
+	requireOK(t, err)
+	if _, err := d.Admit(ctx, "taken", "a2", "ops-2"); !errors.Is(err, postgres.ErrInvalid) {
+		t.Fatal("a customer receives money there", err)
+	}
+	for _, again := range []bool{false, true} {
+		if replay, err := d.Decline(ctx, "taken", "a2", "ops-2", "it belongs to a customer"); err != nil || replay != again {
+			t.Fatal(replay, err)
+		}
+	}
+	if _, err := d.Admit(ctx, "taken", "a3", "ops-2"); !errors.Is(err, deposits.ErrDecided) {
 		t.Fatal(err)
 	}
 	ours := coin("w1", "ERC20", "9a", "5")
@@ -497,12 +524,26 @@ func TestWalletDecisionsReceivers(t *testing.T) {
 	d.lists(t, ours)
 	d.stands(t, ours, "LISTED")
 	customer := cryptoAddress + "'w1','ERC20','" + strings.ToLower(hotEther) + "','cobo','x9')"
-	for range 2 { // Before and after its end.
+	for n := range 2 { // Before and after its end.
 		if refused := d.try(ctx, d.a, customer); !refusedBy(refused, "LP014 one of ours") {
 			t.Fatal("our place became a customer's", refused)
 		}
-		_, err := d.EndReceiver(ctx, end)
-		requireOK(t, err)
+		if n == 0 {
+			_, err := d.ProposeEnd(ctx, "hot-end", "ops-1", "hot", "letter-2")
+			requireOK(t, err)
+			_, err = d.Admit(ctx, "hot-end", "a4", "ops-2")
+			requireOK(t, err)
+		}
 	}
 	expect(t, d.b, "(SELECT count(*)=2 AND count(DISTINCT (location,asset,vault,pool_key))=1 FROM channel_own_receivers WHERE location=lower($1))", hotEther)
+	// An account and the next policy of a chain need two people as well.
+	_, err = d.ProposeAccount(ctx, "acc", "ops-1", "letter-4", deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: "pool-3"})
+	requireOK(t, err)
+	_, err = d.ProposePolicy(ctx, "pol", "ops-1", deposits.DepositPolicy{Network: "TRC20", Version: 2, Finality: "PROVIDER_AND_COUNT", Confirmations: 5, Minimum: depositValue("0.5"), RecheckHours: 24})
+	requireOK(t, err)
+	for _, request := range []string{"acc", "pol"} {
+		_, err := d.Admit(ctx, request, request+"-ok", "ops-2")
+		requireOK(t, err)
+	}
+	expect(t, d.b, "(SELECT approved_by='ops-2' FROM channel_accounts WHERE provider_account='pool-3') AND (SELECT confirmations=5 AND minimum=0.5 AND requested_by='ops-1' FROM wallet_deposit_policies WHERE network='TRC20' AND version=2)")
 }

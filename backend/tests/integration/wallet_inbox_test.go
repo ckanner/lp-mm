@@ -79,6 +79,8 @@ type inboxCase struct {
 func openInbox(t *testing.T) *inboxCase {
 	t.Helper()
 	c := &inboxCase{openTables(t, "00041_wallet_cashflows"), newInboxKeys()}
+	// What follows from a message is a journal here, without a deposit that names it.
+	c.run(t, unexplained)
 	requireOK(t, c.ledger(t).WithinFacts(t.Context(), func(f *postgres.Facts) error {
 		for _, a := range []postgres.Account{{Key: "wallet:inbox-vault", Category: "CUSTODY", Owner: "vault", Subaccount: "main"},
 			{Key: "wallet:inbox-client", Category: "CLIENT", Owner: "w1", Subaccount: "wallet_available"}} {

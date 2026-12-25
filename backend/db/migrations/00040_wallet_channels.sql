@@ -75,21 +75,113 @@ CREATE TRIGGER wallet_crypto_addresses_clock BEFORE INSERT ON wallet_crypto_addr
 CREATE TRIGGER wallet_crypto_addresses_facts BEFORE UPDATE OR DELETE ON wallet_crypto_addresses
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
--- Our account with a provider, in one of its environments. The four columns name
--- it wherever a fact of that provider is recorded.
+-- Every number that somebody of ours gives a request about the channels, whatever it
+-- was for. It never means anything else again, also after a proposal was sent back.
+CREATE TABLE channel_requests (
+    entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    request text NOT NULL CHECK (request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    used_for text NOT NULL CHECK (used_for ~ '^[a-z_]+[.][a-z_]+$'),
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, request)
+);
+CREATE TRIGGER channel_requests_clock BEFORE INSERT ON channel_requests
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('recorded_at');
+CREATE TRIGGER channel_requests_facts BEFORE UPDATE OR DELETE ON channel_requests
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+
+-- Arguments: the columns with the numbers of requests.
+-- +goose StatementBegin
+CREATE FUNCTION channel_request() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO channel_requests (entity_id, request, used_for)
+    SELECT NEW.entity_id, to_jsonb(NEW) ->> k, TG_TABLE_NAME || '.' || k FROM unnest(TG_ARGV::text[]) k
+    WHERE to_jsonb(NEW) ->> k <> coalesce(to_jsonb(OLD) ->> k, '');
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+
+-- What two people register: an account with a provider, a place of our own, or when a
+-- deposit is final. The first one writes it down and a second one approves exactly
+-- that, each in a request of his own. The row itself is written with the approval.
+CREATE TABLE channel_registrations (
+    entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    request text NOT NULL CHECK (request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    kind text NOT NULL CHECK (kind IN ('channel_accounts', 'channel_own_receivers', 'wallet_deposit_policies')),
+    -- The columns of that row, without those that follow from the registration.
+    content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
+    status text NOT NULL DEFAULT 'PROPOSED' CHECK (status IN ('PROPOSED', 'APPROVED', 'RETURNED')),
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    decided_by text CHECK (decided_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    decision_request text CHECK (decision_request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    decided_at timestamptz,
+    return_reason text CHECK (btrim(return_reason) <> '' AND length(return_reason) <= 500),
+    PRIMARY KEY (entity_id, request),
+    CONSTRAINT channel_registration_decision CHECK (num_nonnulls(decided_by, decision_request, decided_at) = CASE status WHEN 'PROPOSED' THEN 0 ELSE 3 END
+        AND (return_reason IS NOT NULL) = (status = 'RETURNED')),
+    CONSTRAINT channel_registration_two_people CHECK (status <> 'APPROVED' OR requested_by <> decided_by)
+);
+CREATE TRIGGER channel_registrations_clock BEFORE INSERT OR UPDATE ON channel_registrations
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('requested_at', 'decided_at');
+CREATE TRIGGER channel_registrations_columns BEFORE UPDATE OR DELETE ON channel_registrations
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'decided_by', 'decision_request', 'decided_at', 'return_reason');
+CREATE TRIGGER channel_registrations_once BEFORE UPDATE ON channel_registrations
+    FOR EACH ROW WHEN (OLD.status <> 'PROPOSED') EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER channel_registrations_state BEFORE INSERT OR UPDATE ON channel_registrations
+    FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PROPOSED', 'PROPOSED>APPROVED', 'PROPOSED>RETURNED');
+CREATE TRIGGER channel_registrations_request AFTER INSERT OR UPDATE ON channel_registrations
+    FOR EACH ROW EXECUTE FUNCTION channel_request('request', 'decision_request');
+
+-- The row says what was approved and nothing else, and names both people.
+-- +goose StatementBegin
+CREATE FUNCTION channel_registered() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM channel_registrations r WHERE r.entity_id = NEW.entity_id AND r.request = NEW.registration AND r.kind = TG_TABLE_NAME AND r.status = 'APPROVED'
+        AND (r.requested_by, r.decided_by) = (NEW.requested_by, NEW.approved_by)
+        AND r.content = jsonb_strip_nulls(to_jsonb(NEW) - '{entity_id,registration,requested_by,approved_by,created_at}'::text[]);
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'nobody has approved this registration' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- Our account with a provider. The four columns name it wherever a fact of that
+-- provider is recorded. One database holds the money of one environment only.
 CREATE TABLE channel_accounts (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     provider text NOT NULL CHECK (provider ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     environment text NOT NULL CHECK (environment ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     provider_account text NOT NULL CHECK (provider_account ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    registered_by text NOT NULL CHECK (registered_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    registration text NOT NULL,
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    approved_by text NOT NULL CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reference text NOT NULL CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (environment, provider_account),
-    CONSTRAINT channel_account_whole UNIQUE (entity_id, provider, environment, provider_account)
+    CONSTRAINT channel_account_whole UNIQUE (entity_id, provider, environment, provider_account),
+    CONSTRAINT channel_account_registration UNIQUE (entity_id, registration),
+    FOREIGN KEY (entity_id, registration) REFERENCES channel_registrations (entity_id, request)
 );
+-- +goose StatementBegin
+CREATE FUNCTION channel_environment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('channel-environment', 0));
+    IF EXISTS (SELECT FROM channel_accounts a WHERE a.environment <> NEW.environment) THEN
+        RAISE EXCEPTION 'this database belongs to another environment' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
 CREATE TRIGGER channel_accounts_clock BEFORE INSERT ON channel_accounts
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER channel_accounts_environment BEFORE INSERT ON channel_accounts
+    FOR EACH ROW EXECUTE FUNCTION channel_environment();
+CREATE TRIGGER channel_accounts_registered BEFORE INSERT ON channel_accounts
+    FOR EACH ROW EXECUTE FUNCTION channel_registered();
 CREATE TRIGGER channel_accounts_facts BEFORE UPDATE OR DELETE ON channel_accounts
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
@@ -117,8 +209,9 @@ CREATE TABLE channel_own_receivers (
     vault text NOT NULL CHECK (vault IN ('HOT', 'COLD', 'GAS', 'BANK')),
     pool_key text NOT NULL,
     ended_receiver_id text,
-    requested_by text NOT NULL CHECK (requested_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    approved_by text NOT NULL CHECK (approved_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    registration text NOT NULL,
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    approved_by text NOT NULL CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reference text NOT NULL CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, receiver_id),
@@ -130,7 +223,8 @@ CREATE TABLE channel_own_receivers (
     CONSTRAINT channel_own_bank CHECK ((vault = 'BANK') = (network IS NULL)),
     CONSTRAINT channel_own_asset CHECK (asset IN ('USD', 'USDT') AND (asset = 'USD') = (network IS NULL)
         OR asset || '/' || network IN ('ETH/ERC20', 'TRX/TRC20', 'SOL/SOL')),
-    CONSTRAINT channel_own_two_people CHECK (requested_by <> approved_by)
+    CONSTRAINT channel_own_registration UNIQUE (entity_id, registration),
+    FOREIGN KEY (entity_id, registration) REFERENCES channel_registrations (entity_id, request)
 );
 CREATE INDEX channel_own_places ON channel_own_receivers (channel_place(network, provider, location));
 
@@ -175,6 +269,8 @@ CREATE TRIGGER channel_own_receivers_facts BEFORE UPDATE OR DELETE ON channel_ow
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 CREATE TRIGGER channel_own_receivers_guard BEFORE INSERT ON channel_own_receivers
     FOR EACH ROW EXECUTE FUNCTION channel_own_guard();
+CREATE TRIGGER channel_own_receivers_registered BEFORE INSERT ON channel_own_receivers
+    FOR EACH ROW EXECUTE FUNCTION channel_registered();
 
 -- Arguments: the column of the network, or '' for a bank, and that of the place.
 -- +goose StatementBegin
@@ -216,7 +312,7 @@ CREATE TABLE wallet_beneficiaries (
     display_target text NOT NULL CHECK (length(display_target) BETWEEN 1 AND 64 AND display_target !~ '[[:cntrl:]]'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     verified_at timestamptz,
-    verified_by text CHECK (verified_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    verified_by text CHECK (verified_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     deleted_at timestamptz,
     PRIMARY KEY (entity_id, beneficiary_id),
     CONSTRAINT wallet_beneficiary_request UNIQUE (entity_id, wallet_account_id, client_beneficiary_id),
@@ -274,7 +370,7 @@ CREATE TABLE channel_webhook_events (
     last_error text NOT NULL DEFAULT '' CHECK (last_error ~ '^([A-Z][A-Z0-9_]{0,63})?$'),
     -- Failed too often. Nothing is decided, and a person has to release it.
     suspended_at timestamptz,
-    released_by text CHECK (released_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    released_by text CHECK (released_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     release_reference text CHECK (release_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     released_at timestamptz,
     disposition text CHECK (disposition IN ('TRIGGERED', 'UNKNOWN_REFERENCE', 'OVERLOADED', 'ENDED', 'UNREADABLE')),
@@ -369,6 +465,11 @@ CREATE TABLE channel_lookups (
     claimed_by text CHECK (claimed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     claimed_until timestamptz,
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    -- How many of them were answered without the last word. Patience counts these: a
+    -- provider that does not answer says nothing about the movement.
+    misses integer NOT NULL DEFAULT 0 CHECK (misses >= 0),
+    -- The cases whose decision was to ask. They open again if nothing comes of it.
+    case_ids bigint[] NOT NULL DEFAULT '{}' CHECK (array_position(case_ids, NULL) IS NULL),
     -- When it was asked last. The next one keeps its distance, however many
     -- messages arrive.
     asked_at timestamptz,
@@ -380,7 +481,7 @@ CREATE TABLE channel_lookups (
     provider_account text CHECK (provider_account ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     asset text CHECK (asset ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     network text CHECK (network ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    external_tx_id text CHECK (external_tx_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    external_tx_id text CHECK (external_tx_id ~ '^[!-~]([ -~]{0,254}[!-~])?$'),
     line_index integer CHECK (line_index >= 0),
     CONSTRAINT channel_lookup_movement CHECK (num_nonnulls(provider_account, asset, network, external_tx_id, line_index)
         = CASE WHEN kind IN ('TRANSFER', 'REVERSAL') THEN 5 ELSE 0 END),
@@ -400,7 +501,7 @@ CREATE INDEX channel_lookup_last ON channel_lookups (entity_id, provider, enviro
 -- +goose StatementBegin
 CREATE FUNCTION channel_lookup_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF OLD.ended_at IS NOT NULL OR NEW.triggers < OLD.triggers OR OLD.recorded AND NOT NEW.recorded THEN
+    IF OLD.ended_at IS NOT NULL OR NEW.triggers < OLD.triggers OR NEW.misses NOT IN (OLD.misses, OLD.misses + 1) OR OLD.recorded AND NOT NEW.recorded THEN
         RAISE EXCEPTION 'a question cannot be taken back' USING ERRCODE = 'LP013';
     END IF;
     IF NEW.attempts <> OLD.attempts THEN
@@ -423,7 +524,7 @@ CREATE TRIGGER channel_lookups_guard BEFORE UPDATE ON channel_lookups
 CREATE TRIGGER channel_lookups_clock BEFORE INSERT OR UPDATE ON channel_lookups
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'ended_at');
 CREATE TRIGGER channel_lookups_columns BEFORE UPDATE OR DELETE ON channel_lookups
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('recorded', 'due_at', 'triggers', 'claimed_triggers', 'claimed_by', 'claimed_until', 'attempts', 'ended_at', 'result');
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('recorded', 'due_at', 'triggers', 'claimed_triggers', 'claimed_by', 'claimed_until', 'attempts', 'misses', 'case_ids', 'ended_at', 'result');
 
 -- The latest accepted knowledge about one payment, transfer, screening, account
 -- or application at one provider, whichever way it was reported. A row starts
@@ -536,7 +637,7 @@ CREATE TABLE channel_cases (
     provider text NOT NULL,
     environment text NOT NULL,
     provider_account text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('TRANSFER_DIVERGENT', 'SCREENING_DIVERGENT', 'FAKE_TOKEN', 'BAD_LINE', 'MISMATCHED_ANSWER', 'SECOND_SPELLING', 'NATIVE_TO_CUSTOMER', 'UNREGISTERED_ASSET', 'REBOOKED',
+    kind text NOT NULL CHECK (kind IN ('TRANSFER_DIVERGENT', 'SCREENING_DIVERGENT', 'FAKE_TOKEN', 'BAD_LINE', 'MISMATCHED_ANSWER', 'SECOND_SPELLING', 'NATIVE_TO_CUSTOMER', 'UNREGISTERED_ASSET', 'REBOOKED', 'OWN_PLACE_UNMATCHED',
         'PAYOUT_DISPUTE', 'PAYOUT_RESOLUTION', 'COST_CONFLICT', 'RETURN_CLAIM')),
     subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 512 AND subject !~ '[[:cntrl:]]'),
     -- The transfer may not be recorded yet, so nothing is referenced.
@@ -551,31 +652,38 @@ CREATE TABLE channel_cases (
     last_seen_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     seen integer NOT NULL DEFAULT 1 CHECK (seen > 0),
     status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'PROPOSED', 'APPROVED', 'CLOSED')),
-    -- Why the report counts as final, as in wallet_deposits. It is no evidence of the case.
+    -- Why the report counts as final, as in wallet_deposits, by the last time that it
+    -- came. It is no evidence of the case.
     confirmations integer CHECK (confirmations >= 0),
     required_confirmations integer,
     policy_version bigint CHECK (policy_version > 0),
     decision text CHECK (decision ~ '^[A-Z][A-Z0-9_]{0,63}$'),
     grounds text CHECK (btrim(grounds) <> '' AND length(grounds) <= 500),
     -- What to ask the provider about, if the line itself could not be read.
-    asked_movement text CHECK (length(asked_movement) BETWEEN 1 AND 1024 AND asked_movement !~ '[[:cntrl:]]'),
+    asked_movement text CHECK (length(asked_movement) BETWEEN 1 AND 4096 AND asked_movement !~ '[[:cntrl:]]'),
     -- Digest of everything that the proposal was made on.
     decided_digest bytea CHECK (octet_length(decided_digest) = 32),
-    proposed_by text CHECK (proposed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    proposed_by text CHECK (proposed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     propose_request text CHECK (propose_request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     proposed_at timestamptz,
-    approved_by text CHECK (approved_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    approved_by text CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     approve_request text CHECK (approve_request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     approved_at timestamptz,
     -- When to try next, and since when somebody has to be told that it is not done.
     due_at timestamptz,
     execute_by timestamptz,
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    -- Who wants to take the approved decision back, because it cannot be carried out.
+    -- A second person has to agree.
+    recall_by text CHECK (recall_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    recall_request text CHECK (recall_request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    recall_reason text CHECK (btrim(recall_reason) <> '' AND length(recall_reason) <= 500),
+    recalled_at timestamptz,
     executed_at timestamptz,
     closed_at timestamptz,
     -- Who sent the last proposal back and why. Earlier ones are kept in rounds,
     -- which only this table itself writes.
-    returned_by text CHECK (returned_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    returned_by text CHECK (returned_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     return_reason text CHECK (btrim(return_reason) <> '' AND length(return_reason) <= 500),
     rounds jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(rounds) = 'array'),
     -- What the decision has replaced in the transfer.
@@ -598,8 +706,6 @@ CREATE TABLE channel_cases (
     revised_cost_asset text CHECK (revised_cost_asset IN ('USD', 'USDT', 'ETH', 'TRX', 'SOL')),
     revised_cost_amount numeric CHECK (valid_magnitude(revised_cost_amount)),
     PRIMARY KEY (entity_id, case_id),
-    CONSTRAINT channel_case_propose_request UNIQUE (entity_id, propose_request),
-    CONSTRAINT channel_case_approve_request UNIQUE (entity_id, approve_request),
     FOREIGN KEY (entity_id, provider, environment, provider_account) REFERENCES channel_accounts (entity_id, provider, environment, provider_account),
     CONSTRAINT channel_case_two_people CHECK (proposed_by <> approved_by),
     -- What can be decided about a deposit. The kinds of a payment get theirs with
@@ -615,6 +721,7 @@ CREATE TABLE channel_cases (
     CONSTRAINT channel_case_proposal CHECK (num_nonnulls(decision, grounds, decided_digest, proposed_by, propose_request, proposed_at) = CASE status WHEN 'OPEN' THEN 0 ELSE 6 END),
     CONSTRAINT channel_case_approval CHECK (num_nonnulls(approved_by, approve_request, approved_at, due_at, execute_by)
         = CASE WHEN status = 'APPROVED' OR executed_at IS NOT NULL THEN 5 ELSE 0 END AND (attempts = 0 OR approved_by IS NOT NULL)),
+    CONSTRAINT channel_case_recall CHECK (num_nonnulls(recall_by, recall_request, recall_reason, recalled_at) = CASE WHEN recall_by IS NULL THEN 0 ELSE 4 END AND (recall_by IS NULL OR approved_by IS NOT NULL)),
     CONSTRAINT channel_case_end CHECK ((status = 'CLOSED') = (closed_at IS NOT NULL) AND (executed_at IS NULL OR closed_at IS NOT NULL)),
     CONSTRAINT channel_case_return CHECK (num_nonnulls(returned_by, return_reason)
         = CASE WHEN status = 'OPEN' AND rounds <> '[]' OR status = 'CLOSED' AND executed_at IS NULL THEN 2 ELSE 0 END),
@@ -632,6 +739,10 @@ CREATE TABLE channel_cases (
 CREATE UNIQUE INDEX channel_case_open ON channel_cases (entity_id, kind, subject, content_hmac) WHERE status <> 'CLOSED';
 CREATE INDEX channel_case_transfer ON channel_cases (entity_id, transfer_id) WHERE status <> 'CLOSED';
 CREATE INDEX channel_case_due ON channel_cases (entity_id, due_at) WHERE status = 'APPROVED';
+-- A repeated report is found by its digest, and the second index says whether there is
+-- one under a key that is not at hand.
+CREATE INDEX channel_case_report ON channel_cases (entity_id, content_hmac);
+CREATE INDEX channel_case_keys ON channel_cases (entity_id, kind, subject, content_hmac_key_version);
 
 -- +goose StatementBegin
 CREATE FUNCTION channel_case_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -654,9 +765,17 @@ BEGIN
         OR OLD.status = 'APPROVED' AND (NEW.approved_by, NEW.approve_request, NEW.approved_at, NEW.execute_by) IS DISTINCT FROM (OLD.approved_by, OLD.approve_request, OLD.approved_at, OLD.execute_by)) THEN
         RAISE EXCEPTION 'the decision was already made' USING ERRCODE = 'LP013';
     END IF;
+    -- Only after it has failed. The process sends a decision back by itself if the facts
+    -- have changed, and otherwise it takes two people.
+    IF NEW.recall_by IS NOT NULL AND (NEW.recall_by, NEW.recall_request, NEW.recall_reason, NEW.recalled_at) IS DISTINCT FROM (OLD.recall_by, OLD.recall_request, OLD.recall_reason, OLD.recalled_at)
+            AND (OLD.recall_by IS NOT NULL OR OLD.status <> 'APPROVED' OR OLD.attempts = 0)
+       OR OLD.status = 'APPROVED' AND NEW.status = 'OPEN' AND NEW.returned_by <> 'wallet-funds' AND coalesce(OLD.recall_by = NEW.returned_by, true) THEN
+        RAISE EXCEPTION 'two people take back a decision that has failed' USING ERRCODE = 'LP013';
+    END IF;
     IF OLD.status <> 'OPEN' AND NEW.status = 'OPEN' THEN
         NEW.rounds := OLD.rounds || jsonb_build_object('decision', OLD.decision, 'asked_movement', OLD.asked_movement, 'grounds', OLD.grounds, 'proposed_by', OLD.proposed_by, 'propose_request', OLD.propose_request, 'proposed_at', OLD.proposed_at,
             'approved_by', OLD.approved_by, 'approve_request', OLD.approve_request, 'approved_at', OLD.approved_at, 'attempts', OLD.attempts,
+            'recall_by', OLD.recall_by, 'recall_request', OLD.recall_request, 'recall_reason', OLD.recall_reason, 'recalled_at', OLD.recalled_at,
             'returned_by', NEW.returned_by, 'return_reason', NEW.return_reason, 'returned_at', clock_timestamp());
     END IF;
     RETURN NEW;
@@ -664,13 +783,12 @@ END;
 $$;
 -- +goose StatementEnd
 CREATE TRIGGER channel_cases_clock BEFORE INSERT OR UPDATE ON channel_cases
-    FOR EACH ROW EXECUTE FUNCTION wallet_clock('first_seen_at', 'last_seen_at', 'proposed_at', 'approved_at', 'executed_at', 'closed_at');
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('first_seen_at', 'last_seen_at', 'proposed_at', 'approved_at', 'recalled_at', 'executed_at', 'closed_at');
 CREATE TRIGGER channel_cases_columns BEFORE UPDATE OR DELETE ON channel_cases
     FOR EACH ROW EXECUTE FUNCTION wallet_columns('last_seen_at', 'seen', 'confirmations', 'required_confirmations', 'policy_version', 'status', 'decision', 'asked_movement', 'grounds', 'decided_digest', 'proposed_by', 'propose_request', 'proposed_at',
-        'approved_by', 'approve_request', 'approved_at', 'due_at', 'execute_by', 'attempts', 'executed_at', 'closed_at', 'returned_by', 'return_reason', 'replaced_cipher', 'replaced_key_version');
-CREATE TRIGGER channel_cases_once_confirmations BEFORE UPDATE OF confirmations, required_confirmations, policy_version ON channel_cases
-    FOR EACH ROW WHEN (OLD.confirmations IS NOT NULL AND (NEW.confirmations, NEW.required_confirmations, NEW.policy_version) IS DISTINCT FROM (OLD.confirmations, OLD.required_confirmations, OLD.policy_version))
-    EXECUTE FUNCTION wallet_once();
+        'approved_by', 'approve_request', 'approved_at', 'due_at', 'execute_by', 'attempts', 'recall_by', 'recall_request', 'recall_reason', 'recalled_at', 'executed_at', 'closed_at', 'returned_by', 'return_reason', 'replaced_cipher', 'replaced_key_version');
+CREATE TRIGGER channel_cases_request AFTER INSERT OR UPDATE ON channel_cases
+    FOR EACH ROW EXECUTE FUNCTION channel_request('propose_request', 'approve_request', 'recall_request');
 CREATE TRIGGER channel_cases_guard BEFORE INSERT OR UPDATE ON channel_cases
     FOR EACH ROW EXECUTE FUNCTION channel_case_guard();
 CREATE TRIGGER channel_cases_state BEFORE INSERT OR UPDATE ON channel_cases
@@ -697,7 +815,7 @@ $$;
 
 -- +goose Down
 -- The older schema has no place for these facts.
-LOCK TABLE wallet_virtual_accounts, wallet_crypto_addresses, wallet_beneficiaries, channel_accounts, channel_own_receivers,
+LOCK TABLE wallet_virtual_accounts, wallet_crypto_addresses, wallet_beneficiaries, channel_requests, channel_registrations, channel_accounts, channel_own_receivers,
     channel_webhook_events, channel_webhook_conflicts, channel_lookups, channel_facts, channel_fact_seals, channel_cases IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
@@ -705,7 +823,7 @@ DECLARE
     kept text;
     live boolean;
 BEGIN
-    FOREACH kept IN ARRAY ARRAY['wallet_virtual_accounts', 'wallet_crypto_addresses', 'wallet_beneficiaries', 'channel_accounts', 'channel_own_receivers',
+    FOREACH kept IN ARRAY ARRAY['wallet_virtual_accounts', 'wallet_crypto_addresses', 'wallet_beneficiaries', 'channel_requests', 'channel_registrations', 'channel_accounts', 'channel_own_receivers',
         'channel_webhook_events', 'channel_webhook_conflicts', 'channel_lookups', 'channel_facts', 'channel_fact_seals', 'channel_cases'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
@@ -717,5 +835,5 @@ $$;
 -- +goose StatementEnd
 DROP TRIGGER kyc_applications_answered ON kyc_applications;
 DROP TRIGGER kyc_applications_bank_closed ON kyc_applications;
-DROP TABLE channel_cases, channel_fact_seals, channel_facts, channel_lookups, channel_webhook_conflicts, channel_webhook_events, wallet_beneficiaries, channel_own_receivers, channel_accounts, wallet_crypto_addresses, wallet_virtual_accounts;
-DROP FUNCTION channel_own_guard(), channel_customer_place(), channel_place(text, text, text), channel_case_guard(), channel_conflict_differs(), channel_lookup_guard(), channel_fact_guard(), kyc_answered(), kyc_bank_closed();
+DROP TABLE channel_cases, channel_fact_seals, channel_facts, channel_lookups, channel_webhook_conflicts, channel_webhook_events, wallet_beneficiaries, channel_own_receivers, channel_accounts, channel_registrations, channel_requests, wallet_crypto_addresses, wallet_virtual_accounts;
+DROP FUNCTION channel_request(), channel_registered(), channel_environment(), channel_own_guard(), channel_customer_place(), channel_place(text, text, text), channel_case_guard(), channel_conflict_differs(), channel_lookup_guard(), channel_fact_guard(), kyc_answered(), kyc_bank_closed();

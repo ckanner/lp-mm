@@ -59,19 +59,24 @@ func TestCaseStatements(t *testing.T) {
 	}
 	named := asJSON(id)
 	locked := func(final, required pgtype.Int4, policy pgtype.Int8, rounds string) sqlStep {
-		return rowOf("LockChannelCase", "APPROVED", "RECHECK", string(named), "why", []byte("digest"), "ops-1", "p2", "ops-2", "a2", []byte(rounds), int32(4), final, required, policy, true, true)
+		return rowOf("LockChannelCase", "BAD_LINE", "line:bank:bank-1", "APPROVED", "RECHECK", string(named), "why", []byte("digest"), "ops-1", "p2", "ops-2", "a2", "ops-5", "c2", "hopeless", []byte(rounds), int32(4), final, required, policy, true, true)
 	}
 	number := func(n int32) pgtype.Int4 { return pgtype.Int4{Int32: n, Valid: true} }
-	rounds := `[{"decision":"DISMISS","asked_movement":null,"grounds":"no","proposed_by":"ops-3","propose_request":"p1","approved_by":null,"approve_request":null,"returned_by":"ops-4","return_reason":"wrong","attempts":0}]`
-	before := []deposits.Round{{Decision: deposits.Decision{Request: "p1", By: "ops-3", Choice: "DISMISS", Grounds: "no"}, ReturnedBy: "ops-4", Reason: "wrong"}}
-	now := deposits.Round{Decision: deposits.Decision{Request: "p2", By: "ops-1", Choice: "RECHECK", Grounds: "why", Movement: id}, Approval: "a2", ApprovedBy: "ops-2"}
+	rounds := `[{"decision":"DISMISS","asked_movement":null,"grounds":"no","proposed_by":"ops-3","propose_request":"p1","approved_by":null,"approve_request":null,"recall_request":"c1","recall_by":"ops-6","recall_reason":"no use","returned_by":"ops-4","return_reason":"wrong","attempts":0}]`
+	before := []deposits.Round{{Decision: deposits.Decision{Request: "p1", By: "ops-3", Choice: "DISMISS", Grounds: "no"}, Recall: "c1", RecalledBy: "ops-6", RecallReason: "no use", ReturnedBy: "ops-4", Reason: "wrong"}}
+	now := deposits.Round{Decision: deposits.Decision{Request: "p2", By: "ops-1", Choice: "RECHECK", Grounds: "why", Movement: id}, Approval: "a2", ApprovedBy: "ops-2", Recall: "c2", RecalledBy: "ops-5", RecallReason: "hopeless"}
 	record := func(cipher []byte) sqlStep {
-		return rowOf("DepositRecord", "D1", "CONFIRMING", "DEPOSIT", "SIMULATED", "bank-1", "USD", "USD_ABA", "W1", int32(3), "5", "0", "", "acct", "", cipher, int32(2), true)
+		return rowOf("MovementRecord", "D1", "CONFIRMING", "DEPOSIT", "SIMULATED", "bank-1", "USD", "USD_ABA", "W1", int32(3), "5", "0", "", "acct", "", cipher, int32(2), true, stamp(time.Unix(1, 0)), true)
 	}
 	one := func(name string) []sqlStep { return []sqlStep{countOf(name, 1)} }
-	hot := deposits.Receiver{ID: "r2", Account: deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: "pool"}, Network: "SOL", Location: "x", Asset: "USDT", Vault: "HOT", Pool: "vault", Ends: "r1",
-		RequestedBy: "ops-1", ApprovedBy: "ops-2", Reference: "c1"}
-	place := rowOf("OwnReceiver", "cobo", "SIMULATED", "pool", "SOL", "x", "USDT", "HOT", "vault", "r1", "ops-1", "ops-2", "c1")
+	hot := deposits.Receiver{Account: deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: "pool"}, Network: "SOL", Location: "x", Asset: "USDT", Vault: "HOT", Pool: "vault"}
+	place := rowOf("OwnReceiver", "cobo", "SIMULATED", "pool", "SOL", "x", "USDT", "HOT", "vault")
+	entry := deposits.Registration{Request: "r2", By: "ops-1", Kind: "channel_accounts", Content: "{}", Status: deposits.CaseApproved, DecidedBy: "ops-2", Decision: "a2", Reason: "why"}
+	apply := func(kind string) func(context.Context, *DepositTx) error {
+		return func(ctx context.Context, x *DepositTx) error {
+			return x.Apply(ctx, deposits.Registration{Request: "r2", Kind: kind})
+		}
+	}
 	ruling := func(want deposits.Ruling) func(context.Context, *DepositTx) error {
 		return func(ctx context.Context, x *DepositTx) error {
 			got, err := x.Ruling(ctx, 7)
@@ -81,9 +86,9 @@ func TestCaseStatements(t *testing.T) {
 			return err
 		}
 	}
-	ruled := deposits.Ruling{Status: deposits.CaseApproved, Now: now, Before: before, Digest: []byte("digest"), Basis: "facts", Attempts: 4, Due: true, Overdue: true, Final: &deposits.Confirmed{Confirmations: 4, Required: 3, Policy: 2}}
+	ruled := deposits.Ruling{Kind: "BAD_LINE", Subject: "line:bank:bank-1", Reports: []deposits.Reported{{Risk: ports.RiskClear}, {Case: 7, Final: true, Risk: ports.RiskHigh}}, Status: deposits.CaseApproved, Now: now, Before: before, Digest: []byte("digest"), Basis: "facts", Attempts: 4, Due: true, Overdue: true, Final: &deposits.Confirmed{Confirmations: 4, Required: 3, Policy: 2}}
 	fresh := ruled
-	fresh.Before, fresh.Final = nil, nil
+	fresh.Before, fresh.Final, fresh.Reports = nil, nil, nil
 	for title, c := range map[string]struct {
 		steps []sqlStep
 		do    func(context.Context, *DepositTx) error
@@ -96,11 +101,11 @@ func TestCaseStatements(t *testing.T) {
 			}
 			return err
 		}},
-		"ruling":    {[]sqlStep{locked(number(4), number(3), pgtype.Int8{Int64: 2, Valid: true}, rounds), rowOf("ChannelCaseBasis", "facts")}, ruling(ruled)},
-		"not final": {[]sqlStep{locked(pgtype.Int4{}, pgtype.Int4{}, pgtype.Int8{}, "[]"), rowOf("ChannelCaseBasis", "facts")}, ruling(fresh)},
+		"ruling":    {[]sqlStep{locked(number(4), number(3), pgtype.Int8{Int64: 2, Valid: true}, rounds), rowOf("ChannelCaseBasis", "facts"), rowOf("ChannelCaseReports", []any{int64(0), false, "CLEAR"}, []any{int64(7), true, "HIGH"})}, ruling(ruled)},
+		"not final": {[]sqlStep{locked(pgtype.Int4{}, pgtype.Int4{}, pgtype.Int8{}, "[]"), rowOf("ChannelCaseBasis", "facts"), rowOf("ChannelCaseReports")}, ruling(fresh)},
 		"record": {[]sqlStep{record(payer)}, func(ctx context.Context, x *DepositTx) error {
 			got, err := x.Record(ctx, key)
-			if want := (deposits.Record{Deposit: "D1", Status: deposits.Confirming, Adopted: true, Transfer: ports.Transfer{ID: id, Kind: ports.Deposit, Amount: five, Destination: "acct", Counterparty: ports.NewSecret("Ada")}}); err == nil && got != want {
+			if want := (deposits.Record{Deposit: "D1", Status: deposits.Confirming, Adopted: true, Final: true, Transfer: ports.Transfer{ID: id, Kind: ports.Deposit, Amount: five, Destination: "acct", Counterparty: ports.NewSecret("Ada"), At: moment(stamp(time.Unix(1, 0)))}}); err == nil && got != want {
 				t.Error(got.Deposit, got.ID, got.Counterparty.Reveal())
 			}
 			return err
@@ -110,11 +115,22 @@ func TestCaseStatements(t *testing.T) {
 		}},
 		"approve": {one("ApproveChannelCase"), func(ctx context.Context, x *DepositTx) error { return x.Approve(ctx, 7, "a2", "ops-2", time.Hour) }},
 		"return":  {one("ReturnChannelCase"), func(ctx context.Context, x *DepositTx) error { return x.Return(ctx, 7, "ops-2", "no") }},
+		"recall":  {one("RecallChannelCase"), func(ctx context.Context, x *DepositTx) error { return x.Recall(ctx, 7, "c2", "ops-5", "hopeless") }},
+		"waiting": {[]sqlStep{rowOf("WaitingChannelCases", []any{int64(7), "BAD_LINE", "line:1"}, []any{int64(9), "REBOOKED", "transfer:1"})}, func(ctx context.Context, x *DepositTx) error {
+			got, err := x.Waiting(ctx, time.Hour, 5)
+			if want := []deposits.Case{{Kind: "BAD_LINE", Subject: "line:1"}, {Kind: "REBOOKED", Subject: "transfer:1"}}; err == nil && !slices.Equal(got, want) {
+				t.Error(got)
+			}
+			return err
+		}},
 		"adopt": {one("AdoptMovement"), func(ctx context.Context, x *DepositTx) error {
 			return x.Adopt(ctx, 7, key, deposits.Replacement{Amount: five, Payer: ports.NewSecret("EVE")})
 		}},
 		"adopt the payer": {one("AdoptMovement"), func(ctx context.Context, x *DepositTx) error {
 			return x.Adopt(ctx, 7, key, deposits.Replacement{Payer: ports.NewSecret("EVE")})
+		}},
+		"adopt what was withheld": {one("AdoptMovement"), func(ctx context.Context, x *DepositTx) error {
+			return x.Adopt(ctx, 7, key, deposits.Replacement{Deducted: &five})
 		}},
 		"close":           {one("CloseChannelCase"), func(ctx context.Context, x *DepositTx) error { return x.Close(ctx, 7, ports.Secret{}) }},
 		"close, replaced": {[]sqlStep{kase(sealed), countOf("CloseChannelCase", 1)}, func(ctx context.Context, x *DepositTx) error { return x.Close(ctx, 7, ports.NewSecret("{}")) }},
@@ -126,7 +142,40 @@ func TestCaseStatements(t *testing.T) {
 			}
 			return err
 		}},
-		"register": {one("AddOwnReceiver"), func(ctx context.Context, x *DepositTx) error { return x.Register(ctx, hot) }},
+		"enter": {one("AddChannelRegistration"), func(ctx context.Context, x *DepositTx) error {
+			fresh, err := x.Enter(ctx, entry)
+			if fresh != (err == nil) {
+				t.Error(fresh, err)
+			}
+			return err
+		}},
+		"enter again": {[]sqlStep{countOf("AddChannelRegistration", 0)}, func(ctx context.Context, x *DepositTx) error {
+			fresh, err := x.Enter(ctx, entry)
+			if fresh {
+				t.Error("written twice")
+			}
+			return err
+		}},
+		"registration": {[]sqlStep{rowOf("LockChannelRegistration", "channel_accounts", "{}", "APPROVED", "ops-1", "ops-2", "a2", "why", true)}, func(ctx context.Context, x *DepositTx) error {
+			got, same, err := x.Registration(ctx, "r2", "{}")
+			if err == nil && (got != entry || !same) {
+				t.Error(got, same)
+			}
+			return err
+		}},
+		"decide": {one("DecideChannelRegistration"), func(ctx context.Context, x *DepositTx) error {
+			return x.Decide(ctx, "r2", deposits.ProposalReturned, "ops-2", "a2", "why")
+		}},
+		"account":      {one("ApplyChannelAccount"), apply("channel_accounts")},
+		"new receiver": {one("ApplyOwnReceiver"), apply("channel_own_receivers")},
+		"new policy":   {one("ApplyDepositPolicy"), apply("wallet_deposit_policies")},
+		"unmatched": {[]sqlStep{rowOf("UnmatchedAtReceiver", []any{"t1"}, []any{"t2"})}, func(ctx context.Context, x *DepositTx) error {
+			got, err := x.Unmatched(ctx, "r2")
+			if err == nil && !slices.Equal(got, []string{"t1", "t2"}) {
+				t.Error(got)
+			}
+			return err
+		}},
 	} {
 		t.Run(title, func(t *testing.T) {
 			do := func(f *Facts) error {
@@ -143,11 +192,19 @@ func TestCaseStatements(t *testing.T) {
 		do    func(context.Context, *DepositTx) error
 		want  error
 	}{
-		"no case":           {[]sqlStep{sqlError("ChannelCase", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Case(ctx, 7); return err }, deposits.ErrNoCase},
-		"evidence tampered": {[]sqlStep{kase(bent)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Case(ctx, 7); return err }, errTampered},
-		"rounds broken":     {[]sqlStep{locked(pgtype.Int4{}, pgtype.Int4{}, pgtype.Int8{}, "")}, func(ctx context.Context, x *DepositTx) error { _, err := x.Ruling(ctx, 7); return err }, ErrInvalid},
-		"payer tampered":    {[]sqlStep{record(bent)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Record(ctx, key); return err }, errTampered},
-		"no record": {[]sqlStep{sqlError("DepositRecord", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error {
+		"no case":                         {[]sqlStep{sqlError("ChannelCase", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Case(ctx, 7); return err }, deposits.ErrNoCase},
+		"evidence tampered":               {[]sqlStep{kase(bent)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Case(ctx, 7); return err }, errTampered},
+		"evidence does not open":          {[]sqlStep{kase(bent)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Case(ctx, 7); return err }, deposits.ErrSealed},
+		"evidence does not open, closing": {[]sqlStep{kase(bent)}, func(ctx context.Context, x *DepositTx) error { return x.Close(ctx, 7, ports.NewSecret("{}")) }, deposits.ErrSealed},
+		"no case to decide":               {[]sqlStep{sqlError("LockChannelCase", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Ruling(ctx, 7); return err }, deposits.ErrNoCase},
+		"no proposal": {[]sqlStep{sqlError("LockChannelRegistration", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error {
+			_, _, err := x.Registration(ctx, "r2", "{}")
+			return err
+		}, deposits.ErrNoProposal},
+		"not what was approved": {[]sqlStep{countOf("ApplyOwnReceiver", 0)}, apply("channel_own_receivers"), ErrInvalid},
+		"rounds broken":         {[]sqlStep{locked(pgtype.Int4{}, pgtype.Int4{}, pgtype.Int8{}, "")}, func(ctx context.Context, x *DepositTx) error { _, err := x.Ruling(ctx, 7); return err }, ErrInvalid},
+		"payer tampered":        {[]sqlStep{record(bent)}, func(ctx context.Context, x *DepositTx) error { _, err := x.Record(ctx, key); return err }, errTampered},
+		"no record": {[]sqlStep{sqlError("MovementRecord", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error {
 			if got, err := x.Record(ctx, key); got != (deposits.Record{}) || err != nil {
 				t.Error(got.Deposit, err)
 			}
@@ -161,11 +218,9 @@ func TestCaseStatements(t *testing.T) {
 			return err
 		}, nil},
 		"no receiver": {[]sqlStep{sqlError("OwnReceiver", pgx.ErrNoRows)}, func(ctx context.Context, x *DepositTx) error {
-			if _, err := x.Receiver(ctx, "r2"); !errors.Is(err, deposits.ErrNoReceiver) {
-				t.Error(err)
-			}
-			return nil // The next statement registers it.
-		}, nil},
+			_, err := x.Receiver(ctx, "r2")
+			return err
+		}, deposits.ErrNoReceiver},
 		"case is gone": {[]sqlStep{countOf("ReturnChannelCase", 0)}, func(ctx context.Context, x *DepositTx) error { return x.Return(ctx, 7, "ops-2", "no") }, ErrInvalid},
 		"number is used": {[]sqlStep{sqlError("ProposeChannelCase", &pgconn.PgError{Code: "23505"})}, func(ctx context.Context, x *DepositTx) error {
 			err := x.Propose(ctx, 7, deposits.Decision{}, nil)

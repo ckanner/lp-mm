@@ -9,8 +9,14 @@ SELECT EXISTS (SELECT FROM channel_accounts a WHERE a.entity_id = sqlc.arg(entit
     coalesce((SELECT o.transfer_id FROM channel_transfers o WHERE o.environment = sqlc.arg(environment) AND o.provider_account = sqlc.arg(provider_account) AND o.asset = 'USD' AND sqlc.arg(asset)::text = 'USD'
         AND o.external_tx_id = sqlc.arg(external_tx_id) AND o.line_index = sqlc.arg(line_index) AND o.transfer_id <> sqlc.arg(transfer_id)), '')::text AS other,
     EXISTS (SELECT FROM channel_lookups l WHERE l.entity_id = sqlc.arg(entity_id) AND l.provider = sqlc.arg(provider) AND l.environment = sqlc.arg(environment) AND l.kind = 'TRANSFER'
-        AND l.reference = sqlc.arg(transfer_id) AND l.recorded AND l.ended_at IS NULL)::boolean AS asked
+        AND l.reference = sqlc.arg(transfer_id) AND l.recorded AND l.ended_at IS NULL)::boolean AS asked,
+    (t.transfer_id IS NOT NULL AND NOT EXISTS (SELECT FROM wallet_deposits d WHERE d.entity_id = t.entity_id AND d.transfer_id = t.transfer_id
+        AND (d.status IN ('OBSERVED', 'CONFIRMING', 'KYT_PENDING') OR d.status IN ('COMPLIANCE_HOLD', 'RETURNING') AND d.kyt_result IS NULL)))::boolean AS done
 FROM (SELECT) one LEFT JOIN channel_transfers t ON t.entity_id = sqlc.arg(entity_id) AND t.transfer_id = sqlc.arg(transfer_id);
+
+-- name: HoldChannelPlace :exec
+-- Whoever registers this place comes before or after the movement, see channel_own_guard.
+SELECT pg_advisory_xact_lock_shared(hashtextextended('channel-place/' || channel_place(CASE WHEN sqlc.arg(asset)::text <> 'USD' THEN sqlc.arg(network)::text END, sqlc.arg(provider)::text, sqlc.arg(destination)::text), 0));
 
 -- name: MovementPlace :one
 -- The customer is found as in wallet_transfer_owner. A place of ours stays one after
@@ -68,7 +74,8 @@ SELECT d.deposit_id, d.status, d.currency, d.network, trim_scale(d.amount)::text
     t.provider, t.provider_account, coalesce(t.destination, '') AS destination, t.counterparty_cipher, coalesce(t.counterparty_key_version, 0)::integer AS counterparty_key_version,
     EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = d.entity_id AND c.transfer_id = d.transfer_id AND c.kind = 'TRANSFER_DIVERGENT' AND c.status <> 'CLOSED')::boolean AS reports_differ,
     EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = d.entity_id AND c.transfer_id = d.transfer_id AND c.kind = 'SCREENING_DIVERGENT' AND c.status <> 'CLOSED')::boolean AS risks_differ,
-    EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = d.entity_id AND c.transfer_id = d.transfer_id AND c.kind = 'SCREENING_DIVERGENT' AND c.status = 'CLOSED' AND c.decision = 'CONFIRM_RISK')::boolean AS risk_confirmed
+    EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = d.entity_id AND c.transfer_id = d.transfer_id AND c.kind = 'SCREENING_DIVERGENT' AND c.status = 'CLOSED' AND c.decision = 'CONFIRM_RISK')::boolean AS risk_confirmed,
+    wallet_high_risk(d.entity_id, d.transfer_id)::boolean AS risk_reported
 FROM wallet_deposits d JOIN channel_transfers t USING (entity_id, transfer_id)
 WHERE d.entity_id = sqlc.arg(entity_id) AND d.transfer_id = sqlc.arg(transfer_id) FOR NO KEY UPDATE OF d;
 
@@ -121,15 +128,18 @@ UPDATE wallet_deposits SET name_result = sqlc.arg(name_result)::text, revision =
 -- name: AddDepositReasons :execrows
 UPDATE wallet_deposits SET hold_reasons = sqlc.arg(hold_reasons), revision = revision + 1 WHERE entity_id = sqlc.arg(entity_id) AND deposit_id = sqlc.arg(deposit_id);
 
--- name: DepositRecord :one
-SELECT d.deposit_id, d.status, t.kind, t.environment, t.provider_account, t.asset, t.network, t.external_tx_id, t.line_index, trim_scale(t.amount)::text AS amount, trim_scale(t.deducted)::text AS deducted,
+-- name: MovementRecord :one
+SELECT coalesce(d.deposit_id, '') AS deposit_id, coalesce(d.status, '') AS status, t.kind, t.environment, t.provider_account, t.asset, t.network, t.external_tx_id, t.line_index, trim_scale(t.amount)::text AS amount, trim_scale(t.deducted)::text AS deducted,
     coalesce(t.contract, '') AS contract, coalesce(t.destination, '') AS destination, coalesce(t.payout_reference, '') AS payout_reference, t.counterparty_cipher,
-    coalesce(t.counterparty_key_version, 0)::integer AS counterparty_key_version, (t.adopted_case_id IS NOT NULL)::boolean AS adopted
-FROM wallet_deposits d JOIN channel_transfers t USING (entity_id, transfer_id)
-WHERE d.entity_id = sqlc.arg(entity_id) AND d.transfer_id = sqlc.arg(transfer_id) FOR NO KEY UPDATE OF d;
+    coalesce(t.counterparty_key_version, 0)::integer AS counterparty_key_version, (t.adopted_case_id IS NOT NULL)::boolean AS adopted, t.occurred_at,
+    EXISTS (SELECT FROM channel_facts f WHERE f.entity_id = t.entity_id AND f.stage = 'FINAL'
+        AND f.subject = coalesce('case-' || t.adopted_case_id || '-', '') || 'transfer:' || t.provider || ':' || t.transfer_id)::boolean AS final
+FROM channel_transfers t LEFT JOIN wallet_deposits d ON d.entity_id = t.entity_id AND d.transfer_id = t.transfer_id
+WHERE t.entity_id = sqlc.arg(entity_id) AND t.transfer_id = sqlc.arg(transfer_id);
 
 -- name: AdoptMovement :execrows
 UPDATE channel_transfers SET adopted_case_id = sqlc.arg(case_id)::bigint, amount = coalesce(nullif(sqlc.arg(amount)::text, '')::numeric, amount),
+    deducted = coalesce(nullif(sqlc.arg(deducted)::text, '')::numeric, deducted),
     counterparty_cipher = coalesce(sqlc.narg(counterparty_cipher), counterparty_cipher), counterparty_key_version = coalesce(sqlc.narg(counterparty_key_version), counterparty_key_version)
 WHERE entity_id = sqlc.arg(entity_id) AND transfer_id = sqlc.arg(transfer_id);
 

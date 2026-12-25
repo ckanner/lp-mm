@@ -42,7 +42,7 @@ func (q *Queries) CountWalletRekeys(ctx context.Context, arg CountWalletRekeysPa
 
 const kycApplicationKeys = `-- name: KycApplicationKeys :many
 SELECT application_id, version, applicant_type, schema_version, content_hmac, content_hmac_key_version, payload_cipher, payload_key_version FROM kyc_applications
-WHERE entity_id = $1 AND uid = $2 AND payload_key_version < $3 ORDER BY application_id, version FOR NO KEY UPDATE
+WHERE entity_id = $1 AND uid = $2 AND least(payload_key_version, content_hmac_key_version) < $3::integer ORDER BY application_id, version FOR NO KEY UPDATE
 `
 
 type KycApplicationKeysParams struct {
@@ -310,7 +310,7 @@ func (q *Queries) KycOwnerKeys(ctx context.Context, arg KycOwnerKeysParams) ([]K
 
 const nextChannelCaseKey = `-- name: NextChannelCaseKey :one
 SELECT case_id, kind, subject, content_hmac, content_hmac_key_version, evidence_cipher, evidence_key_version, replaced_cipher, coalesce(replaced_key_version, 0)::integer AS replaced_key_version FROM channel_cases
-WHERE entity_id = $1 AND case_id > $2 AND content_hmac_key_version < $3 ORDER BY case_id LIMIT 1 FOR NO KEY UPDATE
+WHERE entity_id = $1 AND case_id > $2 AND least(content_hmac_key_version, evidence_key_version, replaced_key_version) < $3::integer ORDER BY case_id LIMIT 1 FOR NO KEY UPDATE
 `
 
 type NextChannelCaseKeyParams struct {
@@ -405,7 +405,7 @@ func (q *Queries) NextWalletFactorKey(ctx context.Context, arg NextWalletFactorK
 const nextWalletKycKey = `-- name: NextWalletKycKey :one
 SELECT u.uid FROM wallet_users u WHERE u.entity_id = $1 AND u.uid > $2 AND (
     EXISTS (SELECT FROM kyc_drafts d WHERE d.entity_id = u.entity_id AND d.uid = u.uid AND d.payload_key_version < $3)
-    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (a.payload_key_version < $3
+    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (least(a.payload_key_version, a.content_hmac_key_version) < $3
         OR EXISTS (SELECT FROM kyc_beneficial_owners o WHERE o.entity_id = a.entity_id AND o.application_id = a.application_id AND o.version = a.version AND o.details_key_version < $3)
         OR EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = a.entity_id AND e.application_id = a.application_id AND e.version = a.version AND e.note_key_version < $3)))
     OR EXISTS (SELECT FROM kyc_attachments t WHERE t.entity_id = u.entity_id AND t.uid = u.uid AND t.dek_key_version < $3))
@@ -429,7 +429,7 @@ func (q *Queries) NextWalletKycKey(ctx context.Context, arg NextWalletKycKeyPara
 
 const nextWalletMailKey = `-- name: NextWalletMailKey :one
 SELECT mail_id, template, payload_hmac, payload_hmac_key_version, payload_cipher, payload_key_version FROM wallet_mail_outbox
-WHERE entity_id = $1 AND mail_id > $2 AND payload_hmac_key_version < $3 ORDER BY mail_id LIMIT 1 FOR NO KEY UPDATE
+WHERE entity_id = $1 AND mail_id > $2 AND least(payload_hmac_key_version, payload_key_version) < $3::integer ORDER BY mail_id LIMIT 1 FOR NO KEY UPDATE
 `
 
 type NextWalletMailKeyParams struct {
@@ -463,8 +463,8 @@ func (q *Queries) NextWalletMailKey(ctx context.Context, arg NextWalletMailKeyPa
 
 const nextWalletUserKey = `-- name: NextWalletUserKey :one
 SELECT u.uid, u.email_cipher, u.email_key_version, u.email_hmac, u.email_hmac_key_version FROM wallet_users u
-WHERE u.entity_id = $1 AND u.uid > $2 AND (u.email_hmac_key_version < $3
-    OR EXISTS (SELECT FROM wallet_email_changes c WHERE c.entity_id = u.entity_id AND c.uid = u.uid AND c.new_email_hmac_key_version < $3)
+WHERE u.entity_id = $1 AND u.uid > $2 AND (least(u.email_hmac_key_version, u.email_key_version) < $3::integer
+    OR EXISTS (SELECT FROM wallet_email_changes c WHERE c.entity_id = u.entity_id AND c.uid = u.uid AND least(c.new_email_hmac_key_version, c.old_email_hmac_key_version, c.new_email_key_version) < $3::integer)
     OR EXISTS (SELECT FROM wallet_email_tokens t WHERE t.entity_id = u.entity_id AND t.uid = u.uid AND t.target_email_hmac_key_version < $3))
 ORDER BY u.uid LIMIT 1 FOR NO KEY UPDATE
 `

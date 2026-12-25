@@ -60,6 +60,9 @@ func convert(id, quote, account string) conversion {
 	}
 }
 
+// Money of a customer that no deposit explains. A real journal of a deposit has one.
+const unexplained, explained = "ALTER TABLE journals DISABLE TRIGGER journals_wallet_deposit", "ALTER TABLE journals ENABLE TRIGGER journals_wallet_deposit"
+
 const convertAccounts = `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
  SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:inventory','TRADING','issuer','wallet_inventory'),('wallet:convert','FEE','issuer','convert_fee_revenue'),
   ('wallet:other','TRADING','issuer','wallet_other'),('wallet:foreign','TRADING','elsewhere','wallet_inventory')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`
@@ -68,9 +71,9 @@ const convertAccounts = `INSERT INTO ledger_accounts(entity_id,account_key,categ
 func (d *walletTables) conversions(t *testing.T) {
 	t.Helper()
 	d.cashflows(t)
-	d.run(t, convertAccounts,
+	d.run(t, convertAccounts, unexplained,
 		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
-		postWallet("WALLET_DEPOSIT", "cash-2", "credit", "USD", "D wallet:bank 10000", "C wallet:w2 10000"),
+		postWallet("WALLET_DEPOSIT", "cash-2", "credit", "USD", "D wallet:bank 10000", "C wallet:w2 10000"), explained,
 		"INSERT INTO execution_locks VALUES('issuer');INSERT INTO execution_controls VALUES('issuer',1,'start','manager','','session-1',false,0,ARRAY['spot-1'])",
 		"INSERT INTO risk_books(entity_id) VALUES('issuer') ON CONFLICT DO NOTHING;INSERT INTO position_heads(entity_id,instrument) VALUES('issuer','USDT/USD')",
 		convertTerms("BUY", "1")+convertTerms("SELL", "1"),
@@ -377,8 +380,8 @@ func TestWalletConvertDesk(t *testing.T) {
 	d := &walletTables{database: b.database}
 	d.users(t)
 	d.run(t, walletAccountRows, `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
- SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts,
-		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
+ SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts, unexplained,
+		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"), explained,
 		convertTerms("BUY", "1")+convertQuote("q1", "w1", "BUY", "2000"))
 	s, req := b.scope, orders.Request{Pair: btcRisk.Instrument, Side: "BUY", Quantity: "0.05"}
 	coin := func(o catalog.Observation) { s.Observations["USDT"] = o }
@@ -431,8 +434,8 @@ func TestWalletConvertRecon(t *testing.T) {
 	controls = read()
 	d.users(t)
 	d.run(t, walletAccountRows, `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
- SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts,
-		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
+ SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts, unexplained,
+		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"), explained,
 		"INSERT INTO execution_controls SELECT 'issuer',max(revision)+1,'again','manager','','session-9',false,max(revision),ARRAY['spot-1'] FROM execution_controls",
 		convertTerms("BUY", "1")+convertQuote("q1", "w1", "BUY", "200")+convertQuote("q2", "w1", "BUY", "300"))
 	d.exchange(t, "o1", "q1", time.Now().UTC().Truncate(time.Microsecond))

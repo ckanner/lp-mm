@@ -234,7 +234,7 @@ func TestTransferIdentity(t *testing.T) {
 		"ERC20":   {true, []string{"0x" + hash, "0X" + strings.ToUpper(hash)}, []string{hash, "0x" + hash[1:], "0x" + hash + "0", "0x" + hash[1:] + "g"}},
 		"TRC20":   {true, []string{hash}, []string{"0x" + hash, hash[1:], hash + "0", hash[1:] + "g"}},
 		"SOL":     {false, []string{strings.Repeat("5", 64), strings.Repeat("zA", 44)}, []string{strings.Repeat("5", 63), strings.Repeat("5", 89), strings.Repeat("5", 63) + "0"}},
-		"USD_ABA": {false, []string{"any-Number"}, []string{""}},
+		"USD_ABA": {false, []string{"any-Number", "REF 12/34 #5", strings.Repeat("x", 256)}, []string{"", " x", "x ", "x\ty", "Zürich", strings.Repeat("x", 257)}},
 	} {
 		for _, text := range c.good {
 			x, lower := TransferID{"SANDBOX", "vault", "USDT", network, text, 0}, TransferID{"SANDBOX", "vault", "USDT", network, strings.ToLower(text), 0}
@@ -248,6 +248,16 @@ func TestTransferIdentity(t *testing.T) {
 			}
 		}
 	}
+	for name, change := range map[string]func(*TransferID){
+		"space in the account": func(x *TransferID) { x.ProviderAccount = "my vault" }, "long account": func(x *TransferID) { x.ProviderAccount = strings.Repeat("a", 129) },
+		"environment": func(x *TransferID) { x.Env = "SIM ULATED" }, "asset": func(x *TransferID) { x.Asset = "" }, "network": func(x *TransferID) { x.Network = "TRC 20" },
+		"line": func(x *TransferID) { x.LineIndex = 1 << 31 },
+	} {
+		bad := TransferID{Simulated, "vault", "USDT", "TRC20", "abc", 0}
+		if change(&bad); bad.Valid() {
+			t.Error("cannot be stored", name)
+		}
+	}
 	good := Transfer{ID: id, Kind: Deposit, Status: Booked, Amount: dec(t, "1"), Risk: RiskHigh, At: time.Unix(1, 0)}
 	if !good.Valid() {
 		t.Fatal("valid transfer")
@@ -257,11 +267,23 @@ func TestTransferIdentity(t *testing.T) {
 		"scale": func(x *Transfer) { x.Amount = dec(t, "0.0000001") }, "deducted": func(x *Transfer) { x.Deducted = dec(t, "-1") },
 		"kind": func(x *Transfer) { x.Kind = "GIFT" }, "status": func(x *Transfer) { x.Status = "" },
 		"risk": func(x *Transfer) { x.Risk = "MAYBE" }, "time": func(x *Transfer) { x.At = time.Time{} },
+		"place": func(x *Transfer) { x.Destination = "my place" }, "payout": func(x *Transfer) { x.PayoutID = "P 1" }, "contract": func(x *Transfer) { x.Contract = "0x-1" },
+		"long name": func(x *Transfer) { x.Counterparty = NewSecret(strings.Repeat("a", 4001)) }, "odd name": func(x *Transfer) { x.Counterparty = NewSecret("\xff") },
+		"no such chain": func(x *Transfer) { x.ID.Network = "BTC" }, "dollars on a chain": func(x *Transfer) { x.ID.Asset = "USD" },
+		"payout of another coin": func(x *Transfer) { x.Kind, x.ID.Asset = Payout, "ETH" },
 	} {
 		bad := good
 		change(&bad)
 		if bad.Valid() {
 			t.Error("accepted", name)
+		}
+	}
+	for name, change := range map[string]func(*Transfer){
+		"long name": func(x *Transfer) { x.Counterparty = NewSecret(strings.Repeat("a", 4000)) }, "wire": func(x *Transfer) { x.ID.Asset, x.ID.Network = "USD", "USD_SWIFT" },
+		"forged label": func(x *Transfer) { x.ID.Asset = "ETH" }, "coin of the chain": func(x *Transfer) { x.Kind, x.ID.Asset = Payout, "TRX" }, "payout": func(x *Transfer) { x.Kind = Payout },
+	} {
+		if x := good; !func() bool { change(&x); return x.Valid() }() {
+			t.Error("refused", name)
 		}
 	}
 }

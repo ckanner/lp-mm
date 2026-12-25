@@ -60,6 +60,7 @@ type Deposit struct {
 	// Reports about the money, or about its risk, contradict each other.
 	ReportsDiffer, RisksDiffer bool
 	RiskConfirmed              bool // Two people have settled that on the high risk.
+	RiskReported               bool // Some report about this money has called it risky.
 }
 
 // Confirmed says why the money counts as final. A wire has no policy.
@@ -104,7 +105,7 @@ func (d Deposit) findings(risk ports.Risk) (out findings) {
 		}
 	}
 	switch {
-	case d.RiskConfirmed || risk == ports.RiskHigh && !d.RisksDiffer:
+	case d.RiskConfirmed || !d.RisksDiffer && (d.RiskReported || risk == ports.RiskHigh):
 		out.risk = HighRisk
 		out.reasons = append(out.reasons, HighRisk)
 	case risk == ports.RiskClear && !d.RisksDiffer:
@@ -120,8 +121,8 @@ func (d Deposit) findings(risk ports.Risk) (out findings) {
 }
 
 // judge says what happens to a deposit now. The same facts give no step a second time.
-// Whether the money is final is what the stored fact says, and the count comes with the
-// report that made it so.
+// Money is booked only if it is final by the stored fact and by the report at hand, whose
+// count is in seen: a chain can take back what was final before.
 func judge(d Deposit, final bool, risk ports.Risk, seen *Confirmed) (steps []Step) {
 	at := d.Status
 	if d.Found {
@@ -139,8 +140,8 @@ func judge(d Deposit, final bool, risk ports.Risk, seen *Confirmed) (steps []Ste
 	now := d.findings(risk)
 	switch at {
 	case KYTPending:
-		if !final {
-			return steps // Two people have adopted another amount, and nobody has confirmed it.
+		if !final || seen == nil {
+			return steps
 		}
 		if reasons := append(now.receiver, now.reasons...); len(reasons) > 0 {
 			return append(steps, Step{To: Hold, Reason: reasons[0], Risk: now.risk, Name: now.name, Reasons: reasons, Booked: true})

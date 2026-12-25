@@ -22,6 +22,13 @@ const (
 	Unclaimed inbox.IncidentKind = "PLATFORM_UNCLAIMED"
 	// CaseOpened repeats only with another report.
 	CaseOpened inbox.IncidentKind = "CASE_OPENED"
+	// Receded means that the provider has called money final before, and does not any
+	// more. It repeats with every answer. Nothing is booked in the meantime.
+	Receded inbox.IncidentKind = "FINAL_NO_MORE"
+	// RiskReported is a high risk in a report that contradicts the first one.
+	RiskReported inbox.IncidentKind = "HIGH_RISK_REPORTED"
+	// CaseWaiting is a case that nobody has decided about for too long.
+	CaseWaiting inbox.IncidentKind = "CASE_WAITING"
 )
 
 // Policy says when money on a chain is final. Without a version there is none.
@@ -45,6 +52,7 @@ type Listing struct {
 	Other              string // The same wire, listed under the other network.
 	Asked              bool   // Somebody is going to ask about it anyway.
 	Adopted            int64  // The case whose report has replaced the first one.
+	Done               bool   // Listed, and nothing about it is open.
 }
 
 // Movement is one of our own that nobody has explained yet. Place is our registration
@@ -63,8 +71,18 @@ type Books interface {
 	Place(ctx context.Context, provider string, id ports.TransferID, destination string) (Place, error)
 }
 
-// Tx is one transaction about one movement. The order of its locks: the guard, the
-// facts, the deposit, the account of the customer, the ledger accounts, the question.
+// End is what becomes of a question after an answer. Without a result it goes on after
+// the wait.
+type End struct {
+	Result   string
+	Wait     time.Duration
+	Missed   bool    // It was answered without the last word.
+	Returned []int64 // Cases that are open again and wait for nothing more.
+}
+
+// Tx is one transaction about one movement. The order of its locks: the guard, the place
+// of the money, the facts, the deposit, the account of the customer, the ledger
+// accounts, the question.
 type Tx interface {
 	Books
 	Cases
@@ -78,11 +96,12 @@ type Tx interface {
 	// Step writes one change of the deposit with its event, and the journal if the
 	// money is booked. A ledger account that is missing ends the transaction.
 	Step(ctx context.Context, d Deposit, s Step, from inbox.Source) error
-	// File opens a case, unless the same report has one that is open or has been
-	// decided for good. The number is that of the open case.
-	File(ctx context.Context, c Case) (id int64, opened bool, err error)
-	Ask(ctx context.Context, about inbox.Lookup, wait time.Duration) error
-	Settle(ctx context.Context, q inbox.Question, result string, wait time.Duration) error
+	// Ask opens a question or joins the open one. The cases are those whose decision it
+	// is to ask.
+	Ask(ctx context.Context, about inbox.Lookup, wait time.Duration, cases ...int64) error
+	Settle(ctx context.Context, q inbox.Question, end End) error
+	// Waiting lists cases that nobody has decided about for so long, oldest first.
+	Waiting(ctx context.Context, age time.Duration, limit int) ([]Case, error)
 	// Adopt replaces the movement by what the case reports. Close ends the case, with
 	// what was replaced, and Postpone counts an attempt that has failed.
 	Adopt(ctx context.Context, id int64, key string, next Replacement) error
@@ -100,17 +119,18 @@ type Store[T any] interface {
 // of the customers. A message never gets here: see Rules.
 type Service[T Tx] struct {
 	store    Store[T]
+	env      string
 	merger   *inbox.Merger[T]
 	alarm    inbox.Alarm
 	patience Patience
 	tokens   map[string]string
 }
 
-// New takes the contract of USDT on every chain that is open. There is no default for
-// any of it.
-func New[T Tx](store Store[T], sealer *inbox.Sealer, alarm inbox.Alarm, pace inbox.Retry, tokens map[string]string) (*Service[T], error) {
+// New takes the one environment whose money this process works with, and the contract of
+// USDT on every chain that is open. There is no default for any of it.
+func New[T Tx](store Store[T], env string, sealer *inbox.Sealer, alarm inbox.Alarm, pace inbox.Retry, tokens map[string]string) (*Service[T], error) {
 	patience, err := NewPatience(pace)
-	if store == nil || err != nil {
+	if store == nil || env == "" || err != nil {
 		return nil, ErrUnconfigured
 	}
 	for network, contract := range tokens {
@@ -123,7 +143,7 @@ func New[T Tx](store Store[T], sealer *inbox.Sealer, alarm inbox.Alarm, pace inb
 	if err != nil {
 		return nil, err
 	}
-	return &Service[T]{store, merger, alarm, patience, maps.Clone(tokens)}, nil
+	return &Service[T]{store, env, merger, alarm, patience, maps.Clone(tokens)}, nil
 }
 
 // round is one transaction about one report.
@@ -162,6 +182,9 @@ func (s *Service[T]) run(ctx context.Context, again bool, provider string, from 
 // Only a line that says something impossible is filed and passed over. After any other
 // error the same line has to come again before the next one.
 func (s *Service[T]) Line(ctx context.Context, at Account, page string, t ports.Transfer) error {
+	if at.Environment != s.env {
+		return inbox.ErrInvalid
+	}
 	if !t.Valid() {
 		return s.Refuse(ctx, at, page, evidence(badLine, at.Provider, t, t.ID))
 	}
@@ -177,22 +200,30 @@ func (s *Service[T]) Line(ctx context.Context, at Account, page string, t ports.
 // Refuse files a line that nobody can read. The subject has no digest of it, because
 // that could be tried out.
 func (s *Service[T]) Refuse(ctx context.Context, at Account, page string, line ports.Secret) error {
+	if at.Environment != s.env {
+		return inbox.ErrInvalid
+	}
 	return s.run(ctx, true, at.Provider, inbox.Source{Channel: inbox.Statement, Reference: page}, func(ctx context.Context, r *round[T]) error {
 		subject := "line:" + at.Provider + ":" + at.Number
 		if err := r.tx.Guard(ctx, subject); err != nil {
 			return err
 		}
-		_, err := r.file(ctx, Case{Account: at, Kind: badLine, Subject: subject, Evidence: line})
+		_, err := r.file(ctx, Case{Account: at, Kind: badLine, Subject: subject, Evidence: ports.NewSecret(clip(line.Reveal(), longestLine))})
 		return err
 	})
 }
 
 // Answer takes what the provider has said about a movement, or why there is no answer.
 // The question is settled last and once. If nobody can tell whether that was stored,
-// it is not tried again: the question comes back after its lease.
+// it is not tried again: the question comes back after its lease. If the provider could
+// not be asked, the caller gets that failure back once the question has been put off,
+// and has to count it: here it is no news about the movement.
 func (s *Service[T]) Answer(ctx context.Context, q inbox.Question, t ports.Transfer, failure error) error {
+	if q.Environment != s.env {
+		return inbox.ErrInvalid
+	}
 	from := inbox.Source{Channel: inbox.Query, Reference: fmt.Sprintf("%d:%d", q.ID, q.Attempt)}
-	return s.run(ctx, false, q.Provider, from, func(ctx context.Context, r *round[T]) error {
+	err := s.run(ctx, false, q.Provider, from, func(ctx context.Context, r *round[T]) error {
 		q, found, err := q, Unreachable, error(nil)
 		switch {
 		case errors.Is(failure, ports.ErrNotFound):
@@ -204,8 +235,44 @@ func (s *Service[T]) Answer(ctx context.Context, q inbox.Question, t ports.Trans
 		if err != nil {
 			return err
 		}
-		result, wait := s.patience.After(q, found)
-		return r.tx.Settle(ctx, q, result, wait)
+		end := End{Missed: found != Unreachable}
+		end.Result, end.Wait = s.patience.After(q, found)
+		if s.patience.lost(q, found, end.Result) {
+			for _, id := range q.Cases {
+				if err := r.reopen(ctx, id); err != nil {
+					return err
+				}
+			}
+			end.Returned = q.Cases
+		}
+		return r.tx.Settle(ctx, q, end)
+	})
+	if errors.Is(failure, ports.ErrNotFound) {
+		return err
+	}
+	return errors.Join(failure, err)
+}
+
+// reopen files the same report once more, because another look has brought nothing.
+func (r *round[T]) reopen(ctx context.Context, id int64) error {
+	c, err := r.tx.Case(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, _, err = r.tx.File(ctx, c); err == nil {
+		r.tell(CaseReturned, c.Kind+"/"+c.Subject)
+	}
+	return err
+}
+
+// Remind tells about cases that nobody has decided about for so long.
+func (s *Service[T]) Remind(ctx context.Context, age time.Duration, limit int) error {
+	return s.run(ctx, true, "", inbox.Source{}, func(ctx context.Context, r *round[T]) error {
+		waiting, err := r.tx.Waiting(ctx, age, limit)
+		for _, c := range waiting {
+			r.tell(CaseWaiting, c.Kind+"/"+c.Subject)
+		}
+		return err
 	})
 }
 

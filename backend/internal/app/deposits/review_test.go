@@ -13,7 +13,12 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
-func (d *desk) Case(context.Context, int64) (Case, error) { return d.kase, d.call("") }
+func (d *desk) Case(context.Context, int64) (Case, error) {
+	if d.sealed {
+		return Case{}, ErrSealed
+	}
+	return d.kase, d.call("")
+}
 
 func (d *desk) Ruling(context.Context, int64) (Ruling, error) { return d.ruling, d.call("locked") }
 
@@ -46,24 +51,46 @@ func (d *desk) Postpone(_ context.Context, _ int64, wait time.Duration) error {
 	return d.call("postponed %s", wait)
 }
 
-func (d *desk) Receiver(_ context.Context, id string) (Receiver, error) {
-	out, ok := d.receiver[id]
-	if err := d.call(""); err != nil || ok {
-		return out, err
-	}
-	return Receiver{}, ErrNoReceiver
+func (d *desk) Recall(_ context.Context, _ int64, request, by, reason string) error {
+	return d.call("recalled %s %s %s", by, request, reason)
 }
 
-func (d *desk) Register(_ context.Context, r Receiver) error {
-	d.receiver[r.ID] = r
-	return d.call("registered %s", r.ID)
+func (d *desk) Enter(_ context.Context, r Registration) (bool, error) {
+	_, known := d.entered[r.Request]
+	if !known {
+		d.entered[r.Request] = r
+	}
+	return !known, d.call("")
 }
+
+func (d *desk) Registration(_ context.Context, request, content string) (Registration, bool, error) {
+	r, ok := d.entered[request]
+	if err := d.call(""); err != nil {
+		return r, false, err
+	}
+	if !ok {
+		return r, false, ErrNoProposal
+	}
+	return r, r.Content == content, nil
+}
+
+func (d *desk) Decide(_ context.Context, request string, to CaseStatus, by, number, reason string) error {
+	return d.call("%s %s %s %s %s", request, to, by, number, reason)
+}
+
+func (d *desk) Apply(_ context.Context, r Registration) error { return d.call("applied %s", r.Kind) }
+
+func (d *desk) Receiver(_ context.Context, id string) (Receiver, error) {
+	return d.receiver, d.call("")
+}
+
+func (d *desk) Unmatched(context.Context, string) ([]string, error) { return d.unmatched, d.call("") }
 
 // contradicted is a case about a report that differs from the record in what change does.
 func contradicted(status Status, change func(*ports.Transfer)) *desk {
 	d := newDesk()
 	known := changed(wire(), func(x *ports.Transfer) { x.Destination = "acct" })
-	d.record = Record{Transfer: known, Deposit: "D1", Status: status}
+	d.record = Record{Transfer: known, Deposit: "D1", Status: status, Final: true}
 	d.kase = Case{Account: pool, Kind: transferDivergent, Subject: "transfer:cobo:t1", Transfer: known.ID.Key(), Source: inbox.Source{Channel: inbox.Query, Reference: "7:1"},
 		Evidence: evidence(transferDivergent, "cobo", changed(known, change), known.ID)}
 	return d
@@ -71,7 +98,9 @@ func contradicted(status Status, change func(*ports.Transfer)) *desk {
 
 func reviews(t *testing.T, d *desk) *Reviews[*desk] {
 	t.Helper()
-	s, err := NewReviews[*desk](d, time.Hour)
+	s, err := NewReviews[*desk](d, "SIMULATED", func(_ context.Context, i inbox.Incident) {
+		d.did = append(d.did, "TOLD "+string(i.Kind)+" "+i.Subject+" "+string(i.Source.Channel)+" "+i.Source.Reference)
+	}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,12 +124,15 @@ func broken(t *testing.T, build func() *desk, run func(*desk) error) {
 }
 
 func TestNewReviews(t *testing.T) {
-	for _, c := range []struct {
+	alarm := func(context.Context, inbox.Incident) {}
+	for n, c := range []struct {
 		store Store[*desk]
+		env   string
+		alarm inbox.Alarm
 		term  time.Duration
-	}{{nil, time.Hour}, {newDesk(), 0}} {
-		if s, err := NewReviews[*desk](c.store, c.term); s != nil || !errors.Is(err, ErrUnconfigured) {
-			t.Error(c.term, err)
+	}{{nil, "SIMULATED", alarm, time.Hour}, {newDesk(), "", alarm, time.Hour}, {newDesk(), "SIMULATED", nil, time.Hour}, {newDesk(), "SIMULATED", alarm, 0}} {
+		if s, err := NewReviews[*desk](c.store, c.env, c.alarm, c.term); s != nil || !errors.Is(err, ErrUnconfigured) {
+			t.Error(n, err)
 		}
 	}
 }
@@ -148,6 +180,12 @@ func TestReplacement(t *testing.T) {
 			t.Error(name, got.Amount, got.Payer.Reveal(), got.Was.Reveal(), err)
 		}
 	}
+	// What was withheld may be replaced as long as no customer has a deposit for it.
+	d := contradicted("", func(x *ports.Transfer) { more(x); x.Deducted = six })
+	d.record.Deposit = ""
+	if got, err := d.kase.replacement(d.record); err != nil || got.Amount.String() != "6" || got.Deducted.String() != "6" || got.Was.Reveal() != `{"amount":"5","counterparty":"ada example","deducted":"0"}` {
+		t.Error(got.Amount, got.Deducted, got.Was.Reveal(), err)
+	}
 }
 
 // Every case is about one movement. An answer about another one leads back to what was
@@ -191,12 +229,24 @@ func TestReviews(t *testing.T) {
 	}
 	proposed := func() *desk {
 		d := open()
-		d.ruling.Status, d.ruling.Now, d.ruling.Digest = CaseProposed, Round{Decision: p}, digest("facts")
+		d.ruling.Status, d.ruling.Now, d.ruling.Digest = CaseProposed, Round{Decision: p}, digest(d.ruling.facts())
 		return d
 	}
 	approved := func() *desk {
 		d := proposed()
 		d.ruling.Status, d.ruling.Now.Approval, d.ruling.Now.ApprovedBy = CaseApproved, "a1", "ops-2"
+		return d
+	}
+	failed := func() *desk { d := approved(); d.ruling.Attempts = 1; return d }
+	recalled := func() *desk {
+		d := failed()
+		d.ruling.Now.Recall, d.ruling.Now.RecalledBy, d.ruling.Now.RecallReason = "c1", "ops-3", "hopeless"
+		return d
+	}
+	taken := func() *desk {
+		d := recalled()
+		d.ruling.Before, d.ruling.Now, d.ruling.Status = []Round{d.ruling.Now}, Round{}, CaseOpen
+		d.ruling.Before[0].ReturnedBy, d.ruling.Before[0].Reason = "ops-4", "hopeless"
 		return d
 	}
 	returned := func() *desk {
@@ -214,6 +264,12 @@ func TestReviews(t *testing.T) {
 	}
 	reject := func(proposal, by, reason string) func(*Reviews[*desk]) (bool, error) {
 		return func(s *Reviews[*desk]) (bool, error) { return s.Reject(t.Context(), 7, proposal, by, reason) }
+	}
+	recall := func(proposal, request, by, reason string) func(*Reviews[*desk]) (bool, error) {
+		return func(s *Reviews[*desk]) (bool, error) { return s.Recall(t.Context(), 7, proposal, request, by, reason) }
+	}
+	takeBack := func(request, by string) func(*Reviews[*desk]) (bool, error) {
+		return func(s *Reviews[*desk]) (bool, error) { return s.TakeBack(t.Context(), 7, request, by) }
 	}
 	for name, c := range map[string]struct {
 		at     func() *desk
@@ -248,12 +304,35 @@ func TestReviews(t *testing.T) {
 		"not that proposal":    {at: proposed, run: approve("p0", "a1", "ops-2"), want: ErrDecided},
 		"nothing to approve":   {at: open, run: approve("p1", "a1", "ops-2"), want: ErrDecided},
 		"facts have changed":   {at: func() *desk { d := proposed(); d.ruling.Basis = "news"; return d }, run: approve("p1", "a1", "ops-2"), want: ErrChanged},
-		"nobody":               {at: proposed, run: approve("p1", "a1", ""), want: inbox.ErrInvalid},
+		"called risky since": {at: func() *desk {
+			d := proposed()
+			d.ruling.Reports = []Reported{{Case: 7, Risk: ports.RiskHigh}}
+			return d
+		},
+			run: approve("p1", "a1", "ops-2"), want: ErrChanged},
+		"nobody": {at: proposed, run: approve("p1", "a1", ""), want: inbox.ErrInvalid},
 
 		"rejected":          {at: proposed, run: reject("p1", "ops-1", "a mistake"), did: "returned ops-1 a mistake"},
 		"rejected again":    {at: returned, run: reject("p1", "ops-3", "not enough"), replay: true},
 		"rejected too late": {at: approved, run: reject("p1", "ops-2", "no"), want: ErrDecided},
 		"reject another":    {at: proposed, run: reject("p2", "ops-2", "no"), want: ErrDecided},
+
+		"kept before it is final": {at: func() *desk { d := open(); d.record.Final = false; return d }, run: propose(with(func(d *Decision) { d.Choice = keep })), want: ErrRefused},
+		"other environment":       {at: func() *desk { d := open(); d.kase.Environment = "production"; return d }, run: propose(p), want: inbox.ErrInvalid},
+
+		"recalled":                {at: failed, run: recall("p1", "c1", "ops-3", "hopeless"), did: "recalled ops-3 c1 hopeless"},
+		"recalled again":          {at: recalled, run: recall("p1", "c1", "ops-3", "hopeless"), replay: true},
+		"recalled again, late":    {at: taken, run: recall("p1", "c1", "ops-3", "hopeless"), replay: true},
+		"recall of another":       {at: recalled, run: recall("p1", "c1", "ops-3", "no use"), want: ErrRequest},
+		"second recall":           {at: recalled, run: recall("p1", "c2", "ops-3", "hopeless"), want: ErrDecided},
+		"recall without a cause":  {at: approved, run: recall("p1", "c1", "ops-3", "hopeless"), want: ErrRefused},
+		"recall, not approved":    {at: proposed, run: recall("p1", "c1", "ops-3", "hopeless"), want: ErrDecided},
+		"recall, other proposal":  {at: failed, run: recall("p2", "c1", "ops-3", "hopeless"), want: ErrDecided},
+		"taken back":              {at: recalled, run: takeBack("c1", "ops-4"), did: "returned ops-4 hopeless"},
+		"taken back again":        {at: taken, run: takeBack("c1", "ops-4"), replay: true},
+		"taken back by the same":  {at: recalled, run: takeBack("c1", "ops-3"), want: ErrSamePerson},
+		"taken back, not asked":   {at: failed, run: takeBack("c1", "ops-4"), want: ErrDecided},
+		"taken back, done by now": {at: func() *desk { d := recalled(); d.ruling.Status = CaseClosed; return d }, run: takeBack("c1", "ops-4"), want: ErrDecided},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := c.at()
@@ -267,56 +346,151 @@ func TestReviews(t *testing.T) {
 		})
 	}
 	d := open()
-	if _, err := reviews(t, d).Propose(t.Context(), 7, p); err != nil || !slices.Equal(d.ruling.Digest, digest("facts")) || !d.again {
+	if _, err := reviews(t, d).Propose(t.Context(), 7, p); err != nil || !slices.Equal(d.ruling.Digest, digest("facts[]")) || !d.again {
 		t.Fatal("bound to other facts", err)
+	}
+	d.ruling.Reports = []Reported{{Risk: ports.RiskClear}, {Case: 7, Final: true, Risk: ports.RiskHigh}}
+	if c, at, err := reviews(t, d).Look(t.Context(), 7); err != nil || c.Evidence != d.kase.Evidence || !slices.Equal(at.Reports, d.ruling.Reports) {
+		t.Fatal("somebody decides without the reports", at.Reports, err)
+	}
+	d.sealed = true
+	if _, _, err := reviews(t, d).Look(t.Context(), 7); !errors.Is(err, ErrSealed) {
+		t.Fatal(err)
 	}
 }
 
-// A place has one spelling and two people, and its end copies everything but them.
-func TestReceivers(t *testing.T) {
-	hot := Receiver{ID: "r1", Account: pool, Network: "ERC20", Location: "0xAB", Asset: "USDT", Vault: "HOT", Pool: "wallet:vault", RequestedBy: "ops-1", ApprovedBy: "ops-2", Reference: "c1"}
-	stored := hot
-	stored.Location = "0xab"
-	end := Receiver{ID: "r2", Ends: "r1", RequestedBy: "ops-3", ApprovedBy: "ops-4", Reference: "c2"}
-	ended := stored
-	ended.ID, ended.Ends, ended.RequestedBy, ended.ApprovedBy, ended.Reference = "r2", "r1", "ops-3", "ops-4", "c2"
-	same := hot
-	same.ApprovedBy = same.RequestedBy
-	other := hot
-	other.Pool = "wallet:cold"
-	register := func(r Receiver) func(*Reviews[*desk]) (bool, error) {
-		return func(s *Reviews[*desk]) (bool, error) { return s.RegisterReceiver(t.Context(), r) }
-	}
-	finish := func(s *Reviews[*desk]) (bool, error) { return s.EndReceiver(t.Context(), end) }
+// One person proposes what we have, in the words of the table, and another one admits it.
+func TestRegistry(t *testing.T) {
+	five, _ := amount.Parse("5", 6)
+	hot := Receiver{Account: pool, Network: "ERC20", Location: "0xAB", Asset: "USDT", Vault: "HOT", Pool: "wallet:vault", Reference: "c1"}
+	bank := Receiver{Account: pool, Location: "va 1", Asset: "USD", Vault: "BANK", Pool: "wallet:bank", Reference: "c1"}
+	account := func(s *Reviews[*desk]) (bool, error) { return s.ProposeAccount(t.Context(), "r1", "ops-1", "c1", pool) }
 	for name, c := range map[string]struct {
-		known  []Receiver
-		run    func(*Reviews[*desk]) (bool, error)
-		id     string
-		left   Receiver
-		replay bool
-		want   error
+		run           func(*Reviews[*desk]) (bool, error)
+		kind, content string
 	}{
-		"registered":     {run: register(hot), id: "r1", left: stored},
-		"again":          {known: []Receiver{stored}, run: register(hot), id: "r1", left: stored, replay: true},
-		"number is used": {known: []Receiver{stored}, run: register(other), id: "r1", left: stored, want: ErrRequest},
-		"one person":     {run: register(same), id: "r1", want: ErrSamePerson},
-		"ended":          {known: []Receiver{stored}, run: finish, id: "r2", left: ended},
-		"ended again":    {known: []Receiver{stored, ended}, run: finish, id: "r2", left: ended, replay: true},
-		"end of nothing": {run: finish, id: "r2", want: ErrNoReceiver},
+		"account": {account, "channel_accounts", `{"environment":"SIMULATED","provider":"cobo","provider_account":"pool","reference":"c1"}`},
+		"place": {func(s *Reviews[*desk]) (bool, error) { return s.ProposeReceiver(t.Context(), "r1", "ops-1", hot) }, "channel_own_receivers",
+			`{"asset":"USDT","environment":"SIMULATED","location":"0xab","network":"ERC20","pool_key":"wallet:vault","provider":"cobo","provider_account":"pool","receiver_id":"r1","reference":"c1","vault":"HOT"}`},
+		"bank account": {func(s *Reviews[*desk]) (bool, error) { return s.ProposeReceiver(t.Context(), "r1", "ops-1", bank) }, "channel_own_receivers",
+			`{"asset":"USD","environment":"SIMULATED","location":"va 1","pool_key":"wallet:bank","provider":"cobo","provider_account":"pool","receiver_id":"r1","reference":"c1","vault":"BANK"}`},
+		"end": {func(s *Reviews[*desk]) (bool, error) { return s.ProposeEnd(t.Context(), "r1", "ops-1", "r0", "c2") }, "channel_own_receivers",
+			`{"asset":"USDT","ended_receiver_id":"r0","environment":"SIMULATED","location":"0xab","network":"ERC20","pool_key":"wallet:vault","provider":"cobo","provider_account":"pool","receiver_id":"r1","reference":"c2","vault":"HOT"}`},
+		"policy": {func(s *Reviews[*desk]) (bool, error) {
+			return s.ProposePolicy(t.Context(), "r1", "ops-1", DepositPolicy{Network: "ERC20", Version: 2, Finality: "PROVIDER_AND_COUNT", Confirmations: 12, Minimum: five, RecheckHours: 24})
+		}, "wallet_deposit_policies", `{"confirmations":12,"finality":"PROVIDER_AND_COUNT","minimum":5,"network":"ERC20","recheck_hours":24,"version":2}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			known := Registration{Request: "r1", By: "ops-1", Kind: c.kind, Content: c.content, Status: CaseProposed}
+			build := func(entered ...Registration) func() *desk {
+				return func() *desk {
+					d := newDesk()
+					d.receiver, d.entered = hot, map[string]Registration{}
+					for _, r := range entered {
+						d.entered[r.Request] = r
+					}
+					return d
+				}
+			}
+			d := build()()
+			if replay, err := c.run(reviews(t, d)); replay || err != nil || d.entered["r1"] != known {
+				t.Fatal(replay, err, d.entered)
+			}
+			broken(t, build(), func(d *desk) error { _, err := c.run(reviews(t, d)); return err })
+			// The same number means the same thing, however far that has come.
+			done := known
+			done.Status, done.DecidedBy, done.Decision = CaseApproved, "ops-2", "a1"
+			if replay, err := c.run(reviews(t, build(done)())); !replay || err != nil {
+				t.Fatal("again", err)
+			}
+			broken(t, build(done), func(d *desk) error { _, err := c.run(reviews(t, d)); return err })
+			for _, change := range []func(*Registration){func(r *Registration) { r.By = "ops-2" }, func(r *Registration) { r.Kind = "other" }, func(r *Registration) { r.Content = "{}" }} {
+				other := known
+				change(&other)
+				if replay, err := c.run(reviews(t, build(other)())); replay || !errors.Is(err, ErrRequest) {
+					t.Fatal("the number of another", replay, err)
+				}
+			}
+		})
+	}
+	d := newDesk()
+	d.entered = map[string]Registration{}
+	s := reviews(t, d)
+	far := pool
+	far.Environment = "production"
+	for _, err := range []error{
+		func() error { _, err := s.ProposeAccount(t.Context(), "r1", "ops-1", "c1", far); return err }(),
+		func() error { _, err := s.ProposeAccount(t.Context(), "", "ops-1", "c1", pool); return err }(),
+		func() error { _, err := s.ProposeAccount(t.Context(), "r1", "", "c1", pool); return err }(),
+		func() error { _, err := s.Admit(t.Context(), "", "a1", "ops-2"); return err }(),
+		func() error { _, err := s.Admit(t.Context(), "r1", "", "ops-2"); return err }(),
+		func() error { _, err := s.Decline(t.Context(), "r1", "a1", "", "no"); return err }(),
+	} {
+		if !errors.Is(err, inbox.ErrInvalid) || d.calls != 0 {
+			t.Fatal(err, d.calls)
+		}
+	}
+}
+
+// A proposal is decided once, by somebody else, and money that waits at a new place of
+// ours is no longer waiting for nobody.
+func TestRegistryDecisions(t *testing.T) {
+	proposal := Registration{Request: "r1", By: "ops-1", Kind: receivers, Content: "{}", Status: CaseProposed}
+	with := func(change func(*Registration)) Registration { r := proposal; change(&r); return r }
+	approved := with(func(r *Registration) { r.Status, r.DecidedBy, r.Decision = CaseApproved, "ops-2", "a1" })
+	declined := with(func(r *Registration) {
+		r.Status, r.DecidedBy, r.Decision, r.Reason = ProposalReturned, "ops-2", "a1", "no"
+	})
+	admit := func(request, by string) func(*Reviews[*desk]) (bool, error) {
+		return func(s *Reviews[*desk]) (bool, error) { return s.Admit(t.Context(), "r1", request, by) }
+	}
+	decline := func(by, reason string) func(*Reviews[*desk]) (bool, error) {
+		return func(s *Reviews[*desk]) (bool, error) { return s.Decline(t.Context(), "r1", "a1", by, reason) }
+	}
+	const subject = "transfer:cobo:t1"
+	found := []string{"r1 APPROVED ops-2 a1", "applied channel_own_receivers", "case OWN_PLACE_UNMATCHED transfer"}
+	for name, c := range map[string]struct {
+		known     Registration
+		unmatched []string
+		filed     bool
+		run       func(*Reviews[*desk]) (bool, error)
+		did       []string
+		replay    bool
+		want      error
+	}{
+		"admitted":               {known: proposal, run: admit("a1", "ops-2"), did: found[:2]},
+		"money waits there":      {known: proposal, unmatched: []string{"t1"}, run: admit("a1", "ops-2"), did: append(slices.Clone(found), "TOLD CASE_OPENED OWN_PLACE_UNMATCHED/"+subject+" OPERATOR a1")},
+		"and is known":           {known: proposal, unmatched: []string{"t1"}, filed: true, run: admit("a1", "ops-2"), did: found},
+		"an account":             {known: with(func(r *Registration) { r.Kind = accounts }), unmatched: []string{"t1"}, run: admit("a1", "ops-2"), did: []string{found[0], "applied channel_accounts"}},
+		"admitted again":         {known: approved, run: admit("a1", "ops-2"), replay: true},
+		"number of another":      {known: approved, run: admit("a1", "ops-3"), want: ErrRequest},
+		"too late":               {known: approved, run: admit("a2", "ops-2"), want: ErrDecided},
+		"one person":             {known: proposal, run: admit("a1", "ops-1"), want: ErrSamePerson},
+		"nothing there":          {run: admit("a1", "ops-2"), want: ErrNoProposal},
+		"declined":               {known: proposal, run: decline("ops-1", "a mistake"), did: []string{"r1 RETURNED ops-1 a1 a mistake"}},
+		"declined again":         {known: declined, run: decline("ops-2", "no"), replay: true},
+		"declined for no reason": {known: declined, run: decline("ops-2", "a mistake"), want: ErrRequest},
+		"declined, not granted":  {known: declined, run: admit("a1", "ops-2"), want: ErrRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			build := func() *desk {
 				d := newDesk()
-				d.receiver = map[string]Receiver{}
-				for _, r := range c.known {
-					d.receiver[r.ID] = r
+				d.filed, d.unmatched, d.record, d.entered = c.filed, c.unmatched, Record{Transfer: wire()}, map[string]Registration{}
+				d.receiver = Receiver{Account: pool}
+				if c.known.Request != "" {
+					d.entered["r1"] = c.known
 				}
 				return d
 			}
 			d := build()
 			replay, err := c.run(reviews(t, d))
-			if !errors.Is(err, c.want) || (c.want == nil) != (err == nil) || replay != c.replay || d.receiver[c.id] != c.left {
-				t.Fatal(replay, err, d.receiver)
+			if !errors.Is(err, c.want) || (c.want == nil) != (err == nil) || replay != c.replay || !slices.Equal(d.did, c.did) {
+				t.Fatalf("%v %v %q", replay, err, d.did)
+			}
+			for _, filed := range d.cases {
+				if filed.Account != pool || filed.Transfer != "t1" || filed.Subject != subject || filed.Source != (inbox.Source{Channel: inbox.Operator, Reference: "a1"}) {
+					t.Fatal("filed", filed.Account, filed.Transfer, filed.Subject, filed.Source)
+				}
 			}
 			if c.want == nil {
 				broken(t, build, func(d *desk) error { _, err := c.run(reviews(t, d)); return err })
@@ -332,7 +506,7 @@ func TestExecute(t *testing.T) {
 	eve := func(x *ports.Transfer) { x.Counterparty = ports.NewSecret("Eve") }
 	// The report has facts of its own: it is final and its screening is clear.
 	approve := func(d *desk, choice string) *desk {
-		d.ruling = Ruling{Status: CaseApproved, Due: true, Basis: "facts", Digest: digest("facts"), Attempts: 1, Now: Round{Decision: Decision{Choice: choice}}, Final: &Confirmed{Policy: 0}}
+		d.ruling = Ruling{Status: CaseApproved, Due: true, Kind: "SOME", Subject: "case", Basis: "facts", Digest: digest("facts[]"), Attempts: 1, Now: Round{Decision: Decision{Choice: choice}}, Final: &Confirmed{Policy: 0}}
 		d.deposit = Deposit{ID: "D1", Status: Confirming, Asset: "USD", Account: "w1", Active: true, Payer: ports.NewSecret("Eve"), Holder: ports.NewSecret("eve")}
 		transfer, screening := inbox.Subjects("cobo", wire().ID.Key())
 		d.facts["case-7-"+transfer] = inbox.Fact{Subject: "case-7-" + transfer, Stage: inbox.Final}
@@ -357,6 +531,11 @@ func TestExecute(t *testing.T) {
 		"amount adopted": {func() *desk {
 			return approve(contradicted(Confirming, func(x *ports.Transfer) { x.Amount = six }), adopt)
 		}, []string{"adopted 7", "CONFIRMING REPORT_ADOPTED of 6", "closed", "KYT_PENDING 0/0/v0", "AVAILABLE PASSED MATCHED booked"}},
+		"amount without a deposit": {func() *desk {
+			d := approve(contradicted(Confirming, func(x *ports.Transfer) { x.Amount = six }), adopt)
+			d.record.Deposit, d.record.Status, d.deposit = "", "", Deposit{}
+			return d
+		}, []string{"adopted 7", "closed"}},
 		"not final yet": {func() *desk {
 			d := approve(contradicted(Confirming, eve), adopt)
 			clear(d.facts)
@@ -373,8 +552,17 @@ func TestExecute(t *testing.T) {
 			d.facts[screening] = inbox.Fact{Subject: screening, Stage: inbox.Final, Outcome: string(ports.RiskClear)}
 			return d
 		}, []string{"closed", "COMPLIANCE_HOLD FINDINGS_ADDED HIGH_RISK", "COMPLIANCE_HOLD FINDINGS_ADDED MATCHED", "COMPLIANCE_HOLD FINDINGS_ADDED KYT_CONFLICT+HIGH_RISK"}},
-		"looked at again": {about(fakeToken, recheck), []string{"closed", asks}},
-		"dismissed":       {about(fakeToken, dismiss), []string{"closed"}},
+		"kept, and called risky": {func() *desk {
+			d := about(transferDivergent, keep)()
+			d.deposit.Status, d.deposit.RiskReported = Hold, true
+			d.deposit.Reasons, d.deposit.Risk, d.deposit.Name = []string{reportsOpen}, Passed, Matched
+			_, screening := inbox.Subjects("cobo", wire().ID.Key())
+			d.facts[screening] = inbox.Fact{Subject: screening, Stage: inbox.Final, Outcome: string(ports.RiskClear)}
+			return d
+		}, []string{"closed", "COMPLIANCE_HOLD FINDINGS_ADDED TRANSFER_CONFLICT+HIGH_RISK"}},
+		"looked at again":            {about(fakeToken, recheck), []string{"closed", asks + " once for [7]"}},
+		"looked at again, our books": {func() *desk { d := about(rebooked, recheck)(); d.listing.Listed = true; return d }, []string{"closed", asks + " for [7]"}},
+		"dismissed":                  {about(fakeToken, dismiss), []string{"closed"}},
 		"facts have changed": {func() *desk { d := about(transferDivergent, keep)(); d.ruling.Basis = "news"; return d },
 			[]string{"returned wallet-funds FACTS_CHANGED", "TOLD CASE_RETURNED TRANSFER_DIVERGENT/transfer"}},
 		"done already":  {func() *desk { d := about(fakeToken, recheck)(); d.ruling.Status = CaseClosed; return d }, nil},
@@ -395,20 +583,43 @@ func TestExecute(t *testing.T) {
 	// Somebody has named the line that nobody could read.
 	d := approve(newDesk(), recheck)
 	d.kase, d.ruling.Now.Movement = Case{Account: pool, Kind: badLine, Subject: "line:cobo:pool", Evidence: ports.NewSecret("?")}, wire().ID
-	if err := serve(t, d).Execute(t.Context(), 7); err != nil || !slices.Equal(d.did, []string{"guard line:cobo", "locked", "closed", asks}) {
+	if err := serve(t, d).Execute(t.Context(), 7); err != nil || !slices.Equal(d.did, []string{"guard line:cobo", "locked", "closed", asks + " once for [7]"}) {
 		t.Fatal(err, d.did)
 	}
-	// After an error it waits, longer each time, and after the time limit somebody hears of it.
-	for _, late := range []bool{false, true} {
-		d = about(fakeToken, recheck)()
-		d.ruling.Overdue, d.breaks = late, 4 // The end of the case.
-		want := []string{guard, "locked", guard, "locked", "postponed 2m0s"}
-		if late {
-			want = append(want, "TOLD CASE_OVERDUE FAKE_TOKEN/transfer")
+	// After an error it waits, longer each time, and after the time limit somebody hears of
+	// it. What does not open waits as well.
+	for name, c := range map[string]struct {
+		overdue, sealed bool
+		want            []string
+	}{
+		"failed":     {want: []string{guard, "locked", "locked", "postponed 2m0s"}},
+		"overdue":    {overdue: true, want: []string{guard, "locked", "locked", "postponed 2m0s", "TOLD CASE_OVERDUE SOME/case"}},
+		"unreadable": {overdue: true, sealed: true, want: []string{"locked", "postponed 2m0s", "TOLD CASE_UNREADABLE SOME/case", "TOLD CASE_OVERDUE SOME/case"}},
+	} {
+		d, want := about(fakeToken, recheck)(), errDown
+		d.ruling.Overdue, d.sealed, d.breaks = c.overdue, c.sealed, 4 // The end of the case.
+		if c.sealed {
+			d.breaks, want = 0, ErrSealed
 		}
-		if err := serve(t, d).Execute(t.Context(), 7); !errors.Is(err, errDown) || !slices.Equal(d.did, want) || d.again {
+		if err := serve(t, d).Execute(t.Context(), 7); !errors.Is(err, want) || !slices.Equal(d.did, c.want) || d.again {
+			t.Fatal(name, err, d.did)
+		}
+	}
+	// Somebody else has finished it in the meantime, or not even that can be found out.
+	for _, both := range []bool{false, true} {
+		d := about(fakeToken, recheck)()
+		d.sealed, d.ruling.Status = true, CaseClosed
+		if both {
+			d.breaks = 1
+		}
+		if err := serve(t, d).Execute(t.Context(), 7); !errors.Is(err, ErrSealed) || errors.Is(err, errDown) != both || !slices.Equal(d.did, []string{"locked"}[:min(len(d.did), 1)]) {
 			t.Fatal(err, d.did)
 		}
+	}
+	d = about(fakeToken, recheck)()
+	d.kase.Environment = "production"
+	if err := serve(t, d).Execute(t.Context(), 7); !errors.Is(err, inbox.ErrInvalid) || !slices.Equal(d.did, []string{"locked", "postponed 2m0s"}) {
+		t.Fatal("a case of another environment", err, d.did)
 	}
 	// A decision that does not fit the record any more is an error as well.
 	d = approve(contradicted(Available, eve), adopt)

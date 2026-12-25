@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"io"
 	"slices"
@@ -244,5 +245,62 @@ func TestWalletRekeyChannels(t *testing.T) {
 		t.Run(name, func(*testing.T) {
 			run("NextChannelCaseKey", row, func(s *WalletAuth, f *Facts) (string, []int64, error) { return s.rekeyCase(t.Context(), f, "8") }, "9")
 		})
+	}
+}
+
+// A row may have one part under the current key and another under the older one. All of
+// it ends under the current one, and what is there already stays as it is.
+func TestWalletRekeyHalfRows(t *testing.T) {
+	both := newKeyFor(t, New(nil), "issuer", 2, 1)
+	review := both.vault.review
+	seal := func(v *Vault, version int32, place, text []byte) []byte {
+		older := *v
+		older.current = version
+		return older.seal(place, text)
+	}
+	body, email := []byte("{}"), []byte("a@example.test")
+	place, was := casePlace("evidence", "issuer", "FAKE_TOKEN", "S1"), casePlace("replaced", "issuer", "FAKE_TOKEN", "S1")
+	letter := both.envelope("M1", "mail.verifyEmail")
+	for _, digest := range []int32{1, 2} {
+		cipher := 3 - digest
+		text, before := seal(review, cipher, place, body), seal(review, digest, was, body)
+		user, mail := seal(both.vault, cipher, both.address("U1"), email), seal(both.vault, cipher, letter, body)
+		source := &inboxRuns{t: t, args: map[string][]any{}, runs: []inboxRun{
+			run(rowOf("NextChannelCaseKey", int64(9), "FAKE_TOKEN", "S1", caseDigest(review.keys[digest].digest, "issuer", "FAKE_TOKEN", "S1", body), digest, text, cipher, before, digest), countOf("RekeyChannelCase", 1)),
+			run(rowOf("NextWalletUserKey", "U1", user, cipher, both.digest(digest, string(email)), digest),
+				rowOf("WalletChangeKeys", []any{"C1", both.digest(digest, string(email)), user, cipher, both.digest(digest, string(email)), digest}), rowOf("WalletTokenKeys"),
+				countOf("RekeyWalletUser", 1), countOf("RekeyWalletChange", 1)),
+			run(rowOf("NextWalletMailKey", "M1", "mail.verifyEmail", both.content(digest, "mail.verifyEmail", body), digest, mail, cipher), countOf("RekeyWalletMail", 1)),
+		}}
+		s := newKeyFor(t, New(source), "issuer", 2, 1)
+		for _, move := range []func(context.Context, *Facts, string) (string, []int64, error){s.rekeyCase, s.rekeyUser, s.rekeyMail} {
+			if err := s.store.repeat(t.Context(), false, func(f *Facts) error {
+				_, moved, err := move(t.Context(), f, "")
+				if len(moved) == 0 || moved[0] != 1 {
+					t.Error("left as it was", moved)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		source.done(true, true, true)
+		for _, c := range []struct {
+			name    string
+			column  int
+			vault   *Vault
+			place   []byte
+			old     []byte
+			version int32
+			want    []byte
+		}{
+			{"RekeyChannelCase", 2, review, place, text, cipher, body}, {"RekeyChannelCase", 3, review, was, before, digest, body},
+			{"RekeyWalletUser", 0, both.vault, both.address("U1"), user, cipher, email}, {"RekeyWalletMail", 2, both.vault, letter, mail, cipher, body},
+		} {
+			now := source.args[c.name][c.column].([]byte)
+			if got, err := c.vault.unseal(2, c.place, now); err != nil || !slices.Equal(got, c.want) || slices.Equal(now, c.old) != (c.version == 2) {
+				t.Error(c.name, c.column, "digest", digest, err)
+			}
+		}
 	}
 }

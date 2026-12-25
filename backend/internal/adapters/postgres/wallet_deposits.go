@@ -65,7 +65,7 @@ func (x *InboxTx) Listing(ctx context.Context, provider string, id ports.Transfe
 	}
 	row, err := x.q.MovementListing(ctx, db.MovementListingParams{EntityID: x.entity, Provider: provider, Environment: id.Env, ProviderAccount: id.ProviderAccount,
 		Asset: id.Asset, ExternalTxID: ports.TransactionID(id.Network, id.ExternalTxID), LineIndex: int32(id.LineIndex), TransferID: id.Key()})
-	return deposits.Listing{Registered: row.Registered, Listed: row.Listed, Payer: row.Payer, Destination: row.Destination, Other: row.Other, Asked: row.Asked, Adopted: row.Adopted}, x.fail(err)
+	return deposits.Listing{Registered: row.Registered, Listed: row.Listed, Payer: row.Payer, Destination: row.Destination, Other: row.Other, Asked: row.Asked, Adopted: row.Adopted, Done: row.Done}, x.fail(err)
 }
 
 // Place implements deposits.Books.
@@ -73,6 +73,15 @@ func (x *InboxTx) Place(ctx context.Context, provider string, id ports.TransferI
 	row, err := x.q.MovementPlace(ctx, db.MovementPlaceParams{EntityID: x.entity, Provider: provider, Environment: id.Env, ProviderAccount: id.ProviderAccount,
 		Asset: id.Asset, Network: id.Network, Destination: address.Spelling(id.Network, destination)})
 	return deposits.Place{Account: row.Account, Ours: row.Ours, Receiver: row.Receiver}, x.fail(err)
+}
+
+// Place implements deposits.Books. Whoever registers the place comes before or after the
+// movement, and sees it or is seen.
+func (x *DepositTx) Place(ctx context.Context, provider string, id ports.TransferID, destination string) (deposits.Place, error) {
+	if err := x.q.HoldChannelPlace(ctx, db.HoldChannelPlaceParams{Asset: id.Asset, Network: id.Network, Provider: provider, Destination: address.Spelling(id.Network, destination)}); err != nil {
+		return deposits.Place{}, x.fail(err)
+	}
+	return x.InboxTx.Place(ctx, provider, id, destination)
 }
 
 // Policy implements deposits.Tx.
@@ -135,7 +144,7 @@ func (x *DepositTx) Deposit(ctx context.Context, key string) (deposits.Deposit, 
 	value, _ := amount.Parse(row.Amount, 18) // The column admits nothing else.
 	out := deposits.Deposit{ID: row.DepositID, Status: deposits.Status(row.Status), Asset: row.Currency, Network: row.Network, Amount: value, Provider: row.Provider, Pool: row.ProviderAccount,
 		Risk: row.KytResult, Name: row.NameResult, Reasons: row.HoldReasons, Account: row.WalletAccountID + row.Found, Found: row.Found != "",
-		ReportsDiffer: row.ReportsDiffer, RisksDiffer: row.RisksDiffer, RiskConfirmed: row.RiskConfirmed}
+		ReportsDiffer: row.ReportsDiffer, RisksDiffer: row.RisksDiffer, RiskConfirmed: row.RiskConfirmed, RiskReported: row.RiskReported}
 	if row.CounterpartyCipher != nil {
 		name, err := x.vault.review.unseal(row.CounterpartyKeyVersion, payerPlace(x.entity, key), row.CounterpartyCipher)
 		if err != nil {
