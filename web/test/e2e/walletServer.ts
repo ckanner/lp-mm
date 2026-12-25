@@ -39,7 +39,7 @@ export class Refusal extends Error {
   readonly retryAt: string | undefined;
   readonly fields: string[];
   readonly limit: Limit | undefined;
-  constructor(code: ProblemCode, seconds?: number | "", fields: string[] = [], limit?: Limit) {
+  constructor(code: ProblemCode, seconds?: number, fields: string[] = [], limit?: Limit) {
     super(code);
     this.limit = limit;
     this.fields = fields;
@@ -67,7 +67,7 @@ export class WalletServer {
   /** Balances, instructions and payout methods, by the rules that the unit tests use. */
   readonly bank = fundsServer(
     (code, until, limit) =>
-      new Refusal(code, until && (Date.parse(until) - Date.now()) / 1000, [], limit),
+      new Refusal(code, until ? (Date.parse(until) - Date.now()) / 1000 : undefined, [], limit),
   );
   /** The letters by page. */
   readonly letters = new Map<string, string>();
