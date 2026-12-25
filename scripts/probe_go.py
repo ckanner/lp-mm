@@ -77,6 +77,19 @@ def main():
                f"internal/{simulator}/sim.go": "package sim\nfunc Sim() {}\n",
                f"internal/{simulator}/sim_test.go": 'package sim\nimport "testing"\nfunc TestSim(t *testing.T) { Sim() }\n'},
               f"forbidden dependency internal/{name} -> {MODULE}/internal/{simulator}")
+    # A test program that can resolve a name needs the guard, whichever of the two
+    # programs it belongs to and whether the test or the code brings the network.
+    online = {"internal/adapters/wire/dial.go": 'package wire\nimport "net"\nfunc Port(a string) string { _, p, _ := net.SplitHostPort(a); return p }\n',
+              "internal/adapters/wire/dial_test.go": 'package wire\nimport "testing"\nfunc TestPort(t *testing.T) { Port("a:1") }\n',
+              "internal/netguard/guard.go": "package netguard\nfunc Guard() int { return 5 }\n",
+              "internal/netguard/guard_test.go": 'package netguard\nimport "testing"\nfunc TestGuard(t *testing.T) { Guard() }\n'}
+    guard = f'package PACKAGE\nimport _ "{MODULE}/internal/netguard"\n'
+    probe(online, "unit tests without a network guard " + MODULE + "/internal/adapters/wire")
+    probe({**online, "internal/adapters/wire/guard_test.go": guard.replace("PACKAGE", "wire")})
+    client = 'package guard\nimport ("net/http"; "testing")\nfunc TestClient(t *testing.T) { _ = http.StatusOK }\n'
+    for tag in ("", "//go:build simulation\n\n"):
+        probe({"internal/domain/guard/client_test.go": tag + client}, "unit tests without a network guard " + MODULE + "/internal/domain/guard")
+    probe({**online, "internal/adapters/wire/dial.go": guard.replace("PACKAGE", "wire") + "func Port(a string) string { return a }\n"}, "forbidden dependency")
     # The test program alone reaches the simulated venue, and both programs are tested.
     use = f'//go:build simulation\n\npackage use\nimport _ "{MODULE}/internal/adapters/simvenue"\nfunc Use() int {{ return 1 }}\n'
     both = {"internal/bootstrap/local.go": use, "internal/bootstrap/release.go": "//go:build !simulation\n\npackage use\nfunc Use() int { return 2 }\n",
