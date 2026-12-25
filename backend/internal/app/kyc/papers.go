@@ -19,6 +19,10 @@ import (
 // take.
 const Unreadable = "ATTACHMENT_INVALID"
 
+// Shut means that no document is accepted here. Trying again does not help, unlike
+// after Unavailable.
+const Shut = "UPLOADS_CLOSED"
+
 // Within a day a customer sends at most so many documents of an application, and
 // so many for a recovery.
 const (
@@ -79,7 +83,7 @@ func (s Service) Expects(who Customer, in Upload) error {
 	case !in.Proof && !who.Verified:
 		return Refusal{Code: Unverified}
 	case s.Files == nil:
-		return Refusal{Code: Unavailable}
+		return Refusal{Code: Shut}
 	}
 	return nil
 }

@@ -202,7 +202,7 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet --wallet 1
 
 ### 附件存储与病毒扫描
 
-**默认关闭。** 配置文件没有 `documents` 时，上传接口答 `UNAVAILABLE`，钱包其余功能不变，启动日志提示「钱包未配置附件存储，上传接口不可用」。程序不会改用本地文件或内存。以下资源仓库不会创建，**须先取得用户授权**。
+**默认关闭。** 配置文件没有 `documents` 时，上传接口答 `UPLOADS_CLOSED`，钱包其余功能不变，启动日志提示「钱包未配置附件存储，上传接口不可用」。程序不会改用本地文件或内存。以下资源仓库不会创建，**须先取得用户授权**。
 
 附件由两个身份不同的进程处理：
 
@@ -230,6 +230,22 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
 - `endpoint` 只收 `https`，桶名写在域名里。`authorityFile` 为空时使用系统信任的证书机构。
 - `scanner.address` 是 TLS 地址，或本机套接字的绝对路径。clamd 自身没有 TLS，跨机时须在扫描机上用 stunnel 之类终止。明文 TCP 不支持。
 - **没有 `scanner`、扫描器连不上、病毒库超过 7 天未更新或结论不明时，附件一律停在隔离区**，不会放行，也没有跳过开关。日志只有编号，如 `DOCUMENT_SCANNER_UNAVAILABLE`、`DOCUMENT_STORE_DENIED`，不含文件名与内容。
+- 日志不写附件、客户或对象的编号。要找出是哪一件，用只读账号查库，结果只在库内核对，不要外传：
+
+  ```sql
+  -- 仍在隔离区的件。等待远超一轮检测的，就是反复告警的那些。
+  SELECT uid, attachment_id, slot, object_key, created_at FROM kyc_attachments
+  WHERE scan_status = 'QUARANTINED' AND deleted_at IS NULL ORDER BY created_at;
+  -- 已撤下、对象却还没有删掉的件。
+  SELECT uid, attachment_id, slot, object_key, deleted_at FROM kyc_attachments
+  WHERE deleted_at IS NOT NULL AND purged_at IS NULL ORDER BY deleted_at;
+  -- 检出病毒、对象还留在隔离区的件。7 天内属正常，已提交的会一直保留。
+  -- 其余超过 7 天仍在的，就是删除失败的那些。
+  SELECT uid, attachment_id, slot, object_key, scanned_at FROM kyc_attachments
+  WHERE scan_status = 'REJECTED' AND purged_at IS NULL ORDER BY scanned_at;
+  ```
+
+  `object_key` 就是对象在 `quarantine/` 或 `clean/` 下的名字，据此到存储端查看该对象的权限与是否存在。以上都查不出异常时，告警来自没有登记的对象，须在存储端按写入时间查找满 24 小时的对象。
 - 对象在写入前已由程序加密，存储方看不到明文。扫描器收到的是明文，须视同证件库管理：不落日志、不留样本。
 - 自动删除的只有对象，登记行保留：客户撤下或替换的附件随即删除，检出病毒的件 7 天后删除，没有登记的对象满 24 小时后删除。**已提交的资料一律不自动删除，检出病毒的也不删。**
 

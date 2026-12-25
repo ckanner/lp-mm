@@ -49,6 +49,8 @@ type clerk struct {
 	sent   kyc.Upload
 	unfit  error // Of an upload without its body.
 	paper  kyc.Paper
+	order  kyc.Request
+	far    kyc.Progress
 }
 
 func newClerk() *clerk { return &clerk{live: authn.Issue(), next: authn.Issue(), scope: "FULL"} }

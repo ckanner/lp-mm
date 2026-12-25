@@ -13,9 +13,12 @@ import (
 
 // drawer holds one draft. It answers with what it was given.
 type drawer struct {
-	record Record
-	err    error
-	asked  []string
+	record  Record
+	at      Standing
+	version Version
+	err     error
+	asked   []string
+	wanted  Request
 }
 
 func (d *drawer) Draft(_ context.Context, uid string) (Record, error) {
@@ -39,6 +42,19 @@ func (*drawer) AddPaper(context.Context, Customer, Paper, Terms, Sealed) (Paper,
 }
 
 func (*drawer) DropPaper(context.Context, Customer, string) error { panic("not here") }
+
+func (d *drawer) Submit(_ context.Context, who Customer, in Request, judge func(Record) (Version, error)) (at Standing, err error) {
+	d.asked, d.wanted = append(d.asked, who.UID), in
+	if d.version, err = judge(d.record); err == nil {
+		at, err = d.at, d.err
+	}
+	return at, err
+}
+
+func (d *drawer) Standing(_ context.Context, uid string) (Standing, error) {
+	d.asked = append(d.asked, uid)
+	return d.at, d.err
+}
 
 var writer = Customer{UID: "U1", Revision: 2, Verified: true}
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
@@ -22,7 +23,7 @@ func (c *customers) applications(t *testing.T) kyc.Service {
 	}
 	matrix, err := kyc.Parse(text[0], text[1])
 	requireOK(t, err)
-	return kyc.Service{Store: c.store, Matrix: matrix}
+	return kyc.Service{Store: c.store, Matrix: matrix, Now: time.Now}
 }
 
 func filler(s walletauth.Session) kyc.Customer {

@@ -18,7 +18,7 @@ func TestWalletApplications(t *testing.T) {
 	checkLocal(t, err)
 	service, err := walletApplications(full, localCluster{})
 	checkLocal(t, err)
-	if service.Store == nil || service.Matrix == nil || service.Files != full.files || service.Entity != issuer || out.Len() != 0 {
+	if service.Store == nil || service.Matrix == nil || service.Files != full.files || service.Entity != issuer || service.Banking || out.Len() != 0 {
 		t.Error("incomplete service", out)
 	}
 	service.Report("DOCUMENT_STORE_DENIED")
@@ -31,7 +31,7 @@ func TestWalletApplications(t *testing.T) {
 		t.Error("no store", err, out)
 	}
 	in := kyc.Upload{Document: kyc.Document{Slot: "passport"}, ID: "00000000-0000-4000-8000-000000000001", MediaType: "image/png"}
-	if err = service.Expects(kyc.Customer{Verified: true}, in); err == nil || !strings.Contains(err.Error(), "UNAVAILABLE") {
+	if err = service.Expects(kyc.Customer{Verified: true}, in); err == nil || !strings.Contains(err.Error(), "UPLOADS_CLOSED") {
 		t.Error("accepts a document without a store", err)
 	}
 	if _, err = walletApplications(&walletSetup{}, localCluster{}); err == nil {
