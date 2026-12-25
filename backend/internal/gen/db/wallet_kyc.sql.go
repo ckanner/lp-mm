@@ -90,8 +90,8 @@ func (q *Queries) AddKycOwner(ctx context.Context, arg AddKycOwnerParams) error 
 }
 
 const addKycSubmitted = `-- name: AddKycSubmitted :exec
-INSERT INTO kyc_review_events (entity_id, application_id, version, actor, source, from_status, to_status)
-VALUES ($1, $2, $3, $4, 'CUSTOMER', 'UNSUBMITTED', 'PENDING_INTERNAL')
+INSERT INTO kyc_review_events (entity_id, application_id, version, revision, actor, source, from_status, to_status)
+VALUES ($1, $2, $3, 1, $4, 'CUSTOMER', 'UNSUBMITTED', 'PENDING_INTERNAL')
 `
 
 type AddKycSubmittedParams struct {
@@ -224,7 +224,7 @@ func (q *Queries) KycPapers(ctx context.Context, arg KycPapersParams) ([]KycPape
 
 const kycReviews = `-- name: KycReviews :many
 SELECT to_status, customer_reason, created_at FROM kyc_review_events
-WHERE entity_id = $1 AND application_id = $2 AND version = $3 ORDER BY event_id
+WHERE entity_id = $1 AND application_id = $2 AND version = $3 AND from_status <> to_status ORDER BY revision
 `
 
 type KycReviewsParams struct {
@@ -239,7 +239,8 @@ type KycReviewsRow struct {
 	CreatedAt      pgtype.Timestamptz
 }
 
-// Only what the customer may read. The note and who decided stay inside.
+// Only what the customer may read. The note, who decided and what has changed no
+// status stay inside.
 func (q *Queries) KycReviews(ctx context.Context, arg KycReviewsParams) ([]KycReviewsRow, error) {
 	rows, err := q.db.Query(ctx, kycReviews, arg.EntityID, arg.ApplicationID, arg.Version)
 	if err != nil {
@@ -262,7 +263,7 @@ func (q *Queries) KycReviews(ctx context.Context, arg KycReviewsParams) ([]KycRe
 
 const kycStanding = `-- name: KycStanding :one
 SELECT application_id, version, applicant_type, status, submitted_at FROM kyc_applications
-WHERE entity_id = $1 AND uid = $2 ORDER BY version DESC LIMIT 1
+WHERE entity_id = $1 AND uid = $2 AND purpose = 'OPENING' ORDER BY version DESC LIMIT 1
 `
 
 type KycStandingParams struct {
@@ -326,8 +327,8 @@ func (q *Queries) KycSubmission(ctx context.Context, arg KycSubmissionParams) (K
 
 const kycUnderWay = `-- name: KycUnderWay :one
 
-SELECT EXISTS (SELECT FROM kyc_applications WHERE entity_id = $1 AND uid = $2
-    AND status NOT IN ('REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR', 'REJECTED_VA_PROVIDER'))::boolean
+SELECT EXISTS (SELECT FROM kyc_applications WHERE entity_id = $1 AND uid = $2 AND purpose = 'OPENING'
+    AND (status NOT IN ('REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR', 'REJECTED_VA_PROVIDER', 'CLOSED', 'RENEWED') OR refusal_final AND released_at IS NULL))::boolean
 `
 
 type KycUnderWayParams struct {
@@ -337,6 +338,8 @@ type KycUnderWayParams struct {
 
 // What a customer fills in to open an account. Whoever writes locks the user
 // first, so that nobody submits, changes keys or stops the user meanwhile.
+// The same condition as the index kyc_one_in_flight. A renewal is none of the
+// customer's: the account stays open whatever becomes of it.
 func (q *Queries) KycUnderWay(ctx context.Context, arg KycUnderWayParams) (bool, error) {
 	row := q.db.QueryRow(ctx, kycUnderWay, arg.EntityID, arg.Uid)
 	var column_1 bool

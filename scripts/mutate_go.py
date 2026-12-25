@@ -852,6 +852,55 @@ def wallet_submit():
     detect(store, "wallet_submit.go", "!before {", "!before || true {", "TestWalletStanding")
 
 
+def kyc_review():
+    """OC06: which decision applies, what an answer of the provider means, and who may report it."""
+    store, engine, ports = "internal/adapters/postgres", "internal/app/kyc", "internal/ports/kyc"
+    detect(engine, "review.go", "o.Code == \"\" && o.Action == Approve", "o.Code == \"\"", "TestOrders")
+    detect(engine, "review.go", " && (o.Action == Reject || o.Reason == \"\")", "", "TestOrders")
+    detect(engine, "review.go", "(o.Action == Reject) == (strings.TrimSpace(o.Reason) != \"\") && ", "", "TestOrders")
+    detect(engine, "review.go", "{\"by\", number.MatchString(o.By)}", "{\"by\", true}", "TestOrders")
+    detect(engine, "review.go", "{\"reference\", number.MatchString(o.Reference)}", "{\"reference\", true}", "TestOrders")
+    detect(engine, "review.go", "Closed, Opened: Closed,", "Closed, Opened: Closed, Active: Closed,", "TestActions")
+    detect(engine, "review.go", "Suspend: {Active: Suspended,", "Suspend: {Active: Suspended, Suspended: Active,", "TestActions")
+    detect(engine, "review.go", "\treturn texts[\"\"]", "\treturn reason", "TestDeclined")
+    detect(engine, "steps.go", "(c.Environment == \"sandbox\" || c.Environment == \"production\")", "c.Environment != \"\"", "TestChannel")
+    detect(engine, "steps.go", "wrong = wrong || !sent || !named", "wrong = wrong || !named", "TestSettle")
+    detect(engine, "steps.go", "wrong = wrong || sent || r.Reference != \"\" || r.Code != \"\"", "wrong = wrong || r.Reference != \"\" || r.Code != \"\"", "TestSettle")
+    detect(engine, "steps.go", "[]string{NotFound, NotSubmitted, Lost, Divergent}", "[]string{NotFound, NotSubmitted, Divergent}", "TestSettle")
+    detect(engine, "steps.go", "if at.Reference != \"\" && reference != at.Reference {", "if false {", "TestSettle")
+    detect(engine, "steps.go", "case search && at.Since < settled:", "case search && at.Since < 0:", "TestSettle")
+    detect(engine, "steps.go", "case search && reference != \"\":", "case search && false:", "TestSettle")
+    detect(engine, "steps.go", "r.Answer != Refused && plan.Code", "plan.Code", "TestSettle")
+    detect(engine, "steps.go", "plan.Code != Lost && ", "", "TestSettle")
+    detect(engine, "steps.go", " && plan.Code != Divergent && at.Tries", " && at.Tries", "TestSettle")
+    detect(engine, "steps.go", "at.Tries < again.Limit", "at.Tries <= again.Limit", "TestSettle")
+    detect(engine, "steps.go", "\tif at.Code == Divergent {", "\tif false {", "TestSettle")
+    detect(ports, "provider.go", " || s == RejectedFinal", "", "TestSubmissionShape")
+    detect(store, "wallet_review.go", "if at.Revision != in.Revision {", "if false {", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "!at.RefusalFinal", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "at.Released", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "if err != nil || open {", "if err != nil || open && false {", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "if step.ErrorCode == kyc.Lost {", "if false {", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "step.Status != \"FAILED\" || ", "", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", " || step.ErrorCode == kyc.Divergent", "", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "return was == in && ", "return was.RequestID == in.RequestID && ", "TestWalletReviewAgain")
+    detect(store, "wallet_review.go", " && in.Action.From(old.FromStatus) == old.ToStatus", "", "TestWalletReviewAgain")
+    detect(store, "kyc_seals.go", "e.CustomerReason, e.RequestID, e.Reference)", "e.CustomerReason, e.RequestID)", "TestWalletNoteSeals")
+    detect(store, "kyc_seals.go", "e.ApplicationID, e.Version, e.Revision, e.Actor", "e.ApplicationID, e.Version, e.Actor", "TestWalletNoteSeals")
+    detect(store, "kyc_channel.go", "if auth == nil || !channel.Valid() {", "if auth == nil {", "TestKycChannelSetup")
+    detect(store, "kyc_channel.go", "held := at.LeaseOwner == job.Owner", "held := true", "TestKycSettle")
+    detect(store, "kyc_channel.go", "moment(at.DueAt).Equal(job.Due)", "true", "TestKycSettle")
+    detect(store, "kyc_channel.go", "at.Attempts == job.Attempt && ", "", "TestKycSettle")
+    detect(store, "kyc_channel.go", "at.Provider.String == c.channel.Provider && ", "", "TestKycSettle")
+    detect(store, "kyc_channel.go", "int(at.Attempts - at.Forgiven)", "int(at.Attempts)", "TestKycSettle")
+    detect(store, "kyc_channel.go", "if plan.Status == \"FAILED\" && !plan.Resend {", "if false {", "TestKycSettle")
+    detect(store, "kyc_channel.go", " && at.ExternalReference != \"\" && at.ExternalReference != reference {", " && at.ExternalReference == \"?\" {", "TestKycRenew")
+    detect(store, "kyc_channel.go", "err == nil && at.Status != kyc.PendingVendor", "false", "TestKycLearn")
+    detect(store, "kyc_channel.go", "int64(d.Version) != job.Version || ", "", "TestKycLearn")
+    detect(store, "kyc_channel.go", " || step.ExternalReference != d.VendorRef {", " {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "\tif err != nil || id == \"\" {", "\tif err != nil && false || id == \"?\" {", "TestKycHeard")
+
+
 def wallet_papers():
     """OC05: attachments, their store and scanner, and who may send how many."""
     store, engine, http, boot = "internal/adapters/postgres", "internal/app/kyc", "internal/adapters/httpapi", "internal/bootstrap"
@@ -1153,6 +1202,7 @@ def main():
     wallet_signin()
     wallet_security()
     wallet_kyc()
+    kyc_review()
     wallet_submit()
     wallet_papers()
     wallet_channels()
