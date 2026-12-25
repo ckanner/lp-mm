@@ -1322,8 +1322,11 @@ CASES = [
     ('packages/wallet/src/gateway.ts', 'if (problemStatus(code) !== response.status)', 'if (false)', 'packages/wallet/test/unit/gateway.test.ts', '不合契约时不当作登录结果'),
     ('packages/wallet/src/gateway.ts', '...(session ? { "X-CSRF-Token": session.csrf } : {}),', '', 'packages/wallet/test/unit/gateway.test.ts', '只走同源钱包接口'),
     ('packages/wallet/src/WalletApp.tsx', 'onClick={store.check}', 'onClick={unknown ? store.signOut : store.check}', 'packages/wallet/test/unit/walletApp.test.tsx', '退出未确认时只提供核对'),
-    ('packages/wallet/src/WalletApp.tsx', 'hidden={state.kind === "checking"}', 'hidden={false}', 'packages/wallet/test/unit/walletApp.test.tsx', '重新核对期间遮住正文'),
+    ('packages/wallet/src/WalletApp.tsx', 'hidden={covered}', 'hidden={false}', 'packages/wallet/test/unit/walletApp.test.tsx', '重新核对期间遮住正文'),
     ('packages/wallet/src/text.tsx', 'saved ?? chosen ?? known(account) ?? browser', 'known(account) ?? saved ?? chosen ?? browser', 'packages/wallet/test/unit/walletApp.test.tsx', '中英切换立即生效'),
+    ('packages/wallet/src/WalletApp.tsx', 'state.kind === "checking" && !state.guest', 'state.kind === "checking"', 'packages/wallet/test/unit/walletApp.test.tsx', '未登录时重新核对，正在填写的内容'),
+    ('packages/wallet/src/session.ts', 'state.kind === "guest" || (state.kind === "checking" && state.guest)', 'state.kind === "guest"', 'packages/wallet/test/unit/session.test.ts', '未登录时重新核对不遮住页面'),
+    ('packages/wallet/src/session.ts', 'if (pending?.during === "check") cancel();', '', 'packages/wallet/test/unit/session.test.ts', '未登录时重新核对不遮住页面'),
     # OC17: letters, one write at a time, the clock of the server, and secrets in memory.
     ("packages/wallet/src/links.ts", "window.history.replaceState(null, \"\", `${pathname}${search}${path}`);", "", "packages/wallet/test/unit/links.test.ts", "令牌同一步从地址栏抹去"),
     ("packages/wallet/src/links.ts", "token && isToken(token)", "token", "packages/wallet/test/unit/links.test.ts", "不合契约的令牌不采用"),
@@ -1971,7 +1974,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1885
+EXPECTED = 1888
 
 
 def plan(part):

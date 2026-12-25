@@ -4,8 +4,9 @@ import { type Gateway, refusalOf, type Session, WalletFailure } from "./api";
 export { type Gateway, type Session, WalletFailure } from "./api";
 
 export type SessionState = Readonly<
-  // A covered page keeps only its language. Nothing personal is rendered.
-  | { kind: "checking"; locale?: string }
+  // A covered page keeps only its language. Nothing personal is rendered. A guest
+  // has nothing to cover, and goes on typing.
+  | { kind: "checking"; locale?: string; guest?: true }
   | { kind: "guest"; ended: boolean }
   | { kind: "failed"; during: "check" | "signOut"; code: ProblemCode }
   | { kind: "ready"; session: Session }
@@ -95,7 +96,12 @@ export function createSession(gateway: Gateway): SessionStore {
   }
   function cover() {
     if (state.kind === "ready") held = state.session;
-    publish({ kind: "checking", ...(held ? { locale: held.locale } : {}) });
+    const guest = state.kind === "guest" || (state.kind === "checking" && state.guest);
+    publish({
+      kind: "checking",
+      ...(held ? { locale: held.locale } : {}),
+      ...(guest ? { guest } : {}),
+    });
   }
   async function check() {
     // A sign-out reports its own outcome. Never cut it short.
@@ -157,6 +163,9 @@ export function createSession(gateway: Gateway): SessionStore {
     }
   }
   function write(task: () => Promise<Outcome>) {
+    // Only a guest can send something meanwhile. An answer from before it would be
+    // out of date. It asks again when it is done.
+    if (pending?.during === "check") cancel();
     const done = perform(task);
     // The caller handles a failure. Whoever waits only needs the end.
     writing = done.catch(() => {});

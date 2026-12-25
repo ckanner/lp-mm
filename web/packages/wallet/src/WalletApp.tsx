@@ -83,7 +83,9 @@ function Shell({
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef<Readonly<{ view: string; place: string }>>(undefined);
   const session = state.kind === "ready" ? state.session : undefined;
-  const settled = state.kind === "ready" || state.kind === "guest";
+  // A guest keeps the page, and what is being typed there, while the session is checked.
+  const covered = state.kind === "checking" && !state.guest;
+  const settled = !covered && state.kind !== "failed";
   const page = settled ? resolve(hash, session, link?.page) : undefined;
   const view = page ?? state.kind;
   const letter = link?.page === page ? link : undefined;
@@ -177,7 +179,7 @@ function Shell({
           </p>
         )}
         {state.kind === "checking" && <p role="status">{t("shell.checking")}</p>}
-        <section className="panel" hidden={state.kind === "checking"}>
+        <section className="panel" hidden={covered}>
           <h1 ref={heading} tabIndex={-1}>
             {title}
           </h1>

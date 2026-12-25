@@ -201,6 +201,50 @@ test("重新核对期间遮住正文", async () => {
   expect(screen.queryByRole("status")).toBeNull();
 });
 
+test("未登录时重新核对，正在填写的内容、焦点和输入都不中断", async () => {
+  const heard: (() => void)[] = [];
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      readonly name: string;
+      constructor(name: string) {
+        this.name = name;
+      }
+      set onmessage(hear: () => void) {
+        if (this.name === "lpmm:session:wallet") heard.push(hear);
+      }
+      close() {}
+    },
+  );
+  let reply = (_: Session | null) => {};
+  const read = vi
+    .fn<Gateway["read"]>()
+    .mockResolvedValueOnce(null)
+    .mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          reply = resolve;
+        }),
+    );
+  window.history.replaceState(null, "", "/app#/forgot-password");
+  open(null, { read });
+  await title(zh("page.forgotPassword"));
+  const field = screen.getByLabelText(zh("form.email"));
+  await userEvent.type(field, "ann@");
+  act(() => {
+    for (const hear of heard) hear();
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("status")).toHaveTextContent(zh("shell.checking"));
+  await userEvent.keyboard("example.");
+  await act(async () => reply(null));
+  await userEvent.keyboard("test");
+  expect(field).toBeVisible();
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("ann@example.test");
+  vi.unstubAllGlobals();
+});
+
 test("后台页面的整个文档没有邮箱、编号和状态，语言保持账户设置", async () => {
   let hidden = false;
   vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
