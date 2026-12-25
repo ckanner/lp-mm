@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"runtime"
@@ -20,7 +21,9 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
+	auth "github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	wallet "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes"
 )
@@ -95,6 +98,121 @@ func servingWallet(t *testing.T, w Wallet, use func(t *testing.T, dial func(from
 			return near
 		})
 	})
+}
+
+// silent is a clerk whose database does not answer. A minute is for ever.
+type silent struct{ *clerk }
+
+func (silent) wait(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Minute):
+	}
+	return auth.ErrUnavailable
+}
+
+func (s silent) Read(ctx context.Context, _ authn.Ticket) (auth.Session, error) {
+	return auth.Session{}, s.wait(ctx)
+}
+
+func (s silent) SignIn(ctx context.Context, _ auth.Origin, _ auth.SignIn) (auth.Pass, error) {
+	return auth.Pass{}, s.wait(ctx)
+}
+
+// Nobody waits longer than the site in front, with a session or without one.
+func TestWalletSilentStore(t *testing.T) {
+	k := newClerk()
+	w := counterFor(t, browserFor(id.Wallet), k).Wallet
+	w.Accounts = silent{k}
+	const own = "wallet.localhost:4166"
+	for name, request := range map[string]string{
+		"session": head("GET", wallet.ReadSessionPath, own, "Cookie: __Host-lpmm-wallet="+k.live.Cookie()),
+		"sign in": head("POST", wallet.SignInPath, own, "Content-Type: application/json", "Content-Length: 2") + "{}",
+	} {
+		servingWallet(t, w, func(t *testing.T, dial func(string) net.Conn) {
+			conn, start := dial("192.0.2.1"), time.Now()
+			defer func() { _ = conn.Close() }()
+			go func() { _, _ = io.WriteString(conn, request) }()
+			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil || res.StatusCode != http.StatusServiceUnavailable || time.Since(start) != walletTotal {
+				t.Fatal(name, res, err, time.Since(start))
+			}
+		})
+	}
+}
+
+// frozen is a clerk whose database stops answering, and comes back later.
+type frozen struct {
+	*clerk
+	since *bool
+}
+
+func (f frozen) Read(ctx context.Context, t authn.Ticket) (auth.Session, error) {
+	if *f.since {
+		return silent{f.clerk}.Read(ctx, t)
+	}
+	return f.clerk.Read(ctx, t)
+}
+
+// The first request is accepted. Then the database freezes, and the customer sends the
+// same number again. Nobody has looked for it, so nobody may say it was not accepted.
+func TestWalletSameNumberWhileFrozen(t *testing.T) {
+	k, since := newClerk(), false
+	k.far = kyc.Progress{Standing: kyc.Standing{ID: "P1", Status: "PENDING_INTERNAL", Version: 1, SubmittedAt: walletNow}}
+	w := counterFor(t, browserFor(id.Wallet), k).Wallet
+	w.Accounts = frozen{k, &since}
+	const body = `{"clientSubmissionId":"S1","applicationId":"P1","revision":"4"}`
+	who := []string{"Cookie: __Host-lpmm-wallet=" + k.live.Cookie(), "X-CSRF-Token: " + k.live.CSRF()}
+	servingWallet(t, w, func(t *testing.T, dial func(string) net.Conn) {
+		ask := func(request string) (int, string, time.Duration) {
+			t.Helper()
+			conn, start := dial("192.0.2.1"), time.Now()
+			defer func() { _ = conn.Close() }()
+			go func() { _, _ = io.WriteString(conn, request) }()
+			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.StatusCode, string(text), time.Since(start)
+		}
+		submit := head("POST", wallet.SubmitKycPath, "wallet.localhost:4166", append(who, "Content-Type: application/json", "Content-Length: "+strconv.Itoa(len(body)))...) + body
+		status, first, _ := ask(submit)
+		if status != 200 || k.order.Key != "S1" {
+			t.Fatal("not accepted", status, first)
+		}
+		since = true
+		if status, text, after := ask(submit); status != 503 || text != "RESULT_UNKNOWN" || after != walletTotal {
+			t.Error("the same number again", status, text, after)
+		}
+		// A request without a number is certainly not accepted.
+		if status, text, after := ask(head("GET", wallet.ReadKycPath, "wallet.localhost:4166", who...)); status != 503 || text != "UNAVAILABLE" || after != walletTotal {
+			t.Error("a question", status, text, after)
+		}
+		since = false
+		if status, text, _ := ask(submit); status != 200 || text != first {
+			t.Error("not the first answer", status, text)
+		}
+	})
+}
+
+// Whatever has a client number in the contract and a use case here keeps the promise.
+func TestWalletNumberedRoutes(t *testing.T) {
+	want := []string{submitRoute}
+	for route := range counterFor(t, browserFor(id.Wallet), newClerk()).calls() {
+		if _, path, _ := strings.Cut(route, " "); strings.HasPrefix(route, "POST ") && slices.ContainsFunc(slices.Collect(maps.Keys(wallet.BodyLimits)), func(other string) bool {
+			return strings.HasPrefix(other, "GET "+path+"/by-client-id/")
+		}) {
+			want = append(want, route)
+		}
+	}
+	slices.Sort(want)
+	if got := slices.Sorted(slices.Values(numbered)); !slices.Equal(got, want) {
+		t.Error(got, want)
+	}
 }
 
 func head(method, path, host string, headers ...string) string {

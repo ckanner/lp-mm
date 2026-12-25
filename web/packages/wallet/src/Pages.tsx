@@ -6,7 +6,7 @@ import { Assets, Deposit } from "./Funds";
 import { formatTime } from "./format";
 import { ForgotPassword, Register, ResetPassword, SignIn } from "./Guest";
 import { Onboarding } from "./Onboarding";
-import { Recipients } from "./Recipients";
+import { Cooldown, Recipients } from "./Recipients";
 import { Recovery } from "./Recovery";
 import { hrefOf, type Page } from "./route";
 import {
@@ -18,6 +18,7 @@ import {
   VerifyEmail,
 } from "./Settings";
 import { useText } from "./text";
+import { Withdraw } from "./Withdraw";
 
 type Row = Readonly<{
   label: MessageKey;
@@ -64,14 +65,9 @@ function rowsOf(session: Session): readonly Row[] {
 
 function Account({ visit, session }: Own) {
   const { locale, t } = useText();
-  const { cooldownUntil } = session;
   return (
     <>
-      {cooldownUntil && Date.parse(cooldownUntil) > visit.desk.now() && (
-        <p className="notice">
-          {t("account.cooldown", { time: formatTime(cooldownUntil, locale) })}
-        </p>
-      )}
+      <Cooldown visit={visit} session={session} />
       <dl className="facts">
         <div>
           <dt>{t("account.email")}</dt>
@@ -157,6 +153,7 @@ const customers: Partial<Record<Page, FunctionComponent<Own>>> = {
   assets: Assets,
   deposit: Deposit,
   recipients: Recipients,
+  withdraw: Withdraw,
 };
 
 /** Why the visitor landed here instead of the page they asked for. */

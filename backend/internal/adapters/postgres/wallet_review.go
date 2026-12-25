@@ -62,7 +62,7 @@ func (s *WalletAuth) ReviewApplication(ctx context.Context, in kyc.Order) (out k
 	}
 	first := false
 	err = s.conclude(ctx, "review application", &first, func(f *Facts) (walletauth.Refusal, error) {
-		out, first = kyc.Verdict{}, false
+		out = kyc.Verdict{}
 		if err := s.guard(ctx, f, in.ID, in.Version); err != nil {
 			return granted, err
 		}

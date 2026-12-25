@@ -67,7 +67,11 @@ type WalletProblem struct {
 	// Field identifiers that need correction. Never echoes a submitted value.
 	Fields []string `protobuf:"bytes,3,rep,name=fields,proto3" json:"fields,omitempty"`
 	// Present only when a later retry of the same action may succeed.
-	RetryAt       *string `protobuf:"bytes,4,opt,name=retry_at,json=retryAt,proto3,oneof" json:"retry_at,omitempty"`
+	RetryAt *string `protobuf:"bytes,4,opt,name=retry_at,json=retryAt,proto3,oneof" json:"retry_at,omitempty"`
+	// The limit that the requested amount broke. Both or neither, and only with
+	// AMOUNT_BELOW_MINIMUM (the minimum) and AMOUNT_ABOVE_MAXIMUM (the maximum).
+	LimitAmount   *string `protobuf:"bytes,5,opt,name=limit_amount,json=limitAmount,proto3,oneof" json:"limit_amount,omitempty"`
+	LimitCurrency *string `protobuf:"bytes,6,opt,name=limit_currency,json=limitCurrency,proto3,oneof" json:"limit_currency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -126,6 +130,20 @@ func (x *WalletProblem) GetFields() []string {
 func (x *WalletProblem) GetRetryAt() string {
 	if x != nil && x.RetryAt != nil {
 		return *x.RetryAt
+	}
+	return ""
+}
+
+func (x *WalletProblem) GetLimitAmount() string {
+	if x != nil && x.LimitAmount != nil {
+		return *x.LimitAmount
+	}
+	return ""
+}
+
+func (x *WalletProblem) GetLimitCurrency() string {
+	if x != nil && x.LimitCurrency != nil {
+		return *x.LimitCurrency
 	}
 	return ""
 }
@@ -3114,8 +3132,9 @@ type WithdrawalPreview struct {
 	RequestedAmount string                 `protobuf:"bytes,3,opt,name=requested_amount,json=requestedAmount,proto3" json:"requested_amount,omitempty"`
 	FeeAmount       string                 `protobuf:"bytes,4,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
 	NetAmount       string                 `protobuf:"bytes,5,opt,name=net_amount,json=netAmount,proto3" json:"net_amount,omitempty"`
-	Minimum         string                 `protobuf:"bytes,6,opt,name=minimum,proto3" json:"minimum,omitempty"`
-	Maximum         string                 `protobuf:"bytes,7,opt,name=maximum,proto3" json:"maximum,omitempty"`
+	// Both limits apply to requested_amount. A refusal over one of them names it too.
+	Minimum string `protobuf:"bytes,6,opt,name=minimum,proto3" json:"minimum,omitempty"`
+	Maximum string `protobuf:"bytes,7,opt,name=maximum,proto3" json:"maximum,omitempty"`
 	// The submission must repeat this revision. A changed fee needs a new consent.
 	FeeRevision string `protobuf:"bytes,8,opt,name=fee_revision,json=feeRevision,proto3" json:"fee_revision,omitempty"`
 	// Present for USD_SWIFT only.
@@ -3224,6 +3243,15 @@ func (x *WithdrawalPreview) GetChargeBearer() string {
 // is found, in whatever state, does the next withdrawal take a new number.
 // The replay digest leaves out fund_password, otp and mail_token. The same content sent
 // again brings the first order. Replay is judged before any secret, under the same lock.
+// Once there is an order under the number, only these answers are possible: that order,
+// CONFLICT, RESULT_UNKNOWN, or RATE_LIMITED after too many conflicts, also for the same
+// content. Those may have come from another tab, which shares the number. So RATE_LIMITED
+// never says that there is no withdrawal, even to a page whose every answer was clear, and
+// after a submission whose outcome is unknown no refusal under the same number does: look
+// it up first, and only then report the refusal.
+// OUTSTANDING_DUE, here and for a preview: the account owes something that is still being
+// checked. A retry does not help, support does. SECURITY_COOLDOWN also refuses to add a
+// payout method.
 // A new destination always gets a record of its own, with the holder and bank typed for
 // this withdrawal, and the payout uses that record only. "Saved" is a mark on a record: a
 // list shows saved ones that are not deleted, and one destination has one of them at most.
@@ -3427,15 +3455,17 @@ type Withdrawal struct {
 	// requested_amount - fee_amount.
 	NetAmount string `protobuf:"bytes,8,opt,name=net_amount,json=netAmount,proto3" json:"net_amount,omitempty"`
 	// Confirmed as paid to the receiver, without any fee.
-	SettledAmount     string  `protobuf:"bytes,9,opt,name=settled_amount,json=settledAmount,proto3" json:"settled_amount,omitempty"`
-	DisplayStatus     string  `protobuf:"bytes,10,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
-	DetailStatus      string  `protobuf:"bytes,11,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
-	CreatedAt         string  `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	SettledAmount string `protobuf:"bytes,9,opt,name=settled_amount,json=settledAmount,proto3" json:"settled_amount,omitempty"`
+	DisplayStatus string `protobuf:"bytes,10,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
+	DetailStatus  string `protobuf:"bytes,11,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
+	CreatedAt     string `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Present exactly when the withdrawal has ended: display_status is not PROCESSING.
 	CompletedAt       *string `protobuf:"bytes,13,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
 	FailureReasonCode *string `protobuf:"bytes,14,opt,name=failure_reason_code,json=failureReasonCode,proto3,oneof" json:"failure_reason_code,omitempty"`
 	// Never paid out and returned to the balance.
 	RefundedAmount string `protobuf:"bytes,15,opt,name=refunded_amount,json=refundedAmount,proto3" json:"refunded_amount,omitempty"`
-	// Paid out and later sent back by the bank, credited to the customer again.
+	// Paid out and later sent back by the bank. It is back in the account, but may be held
+	// until it has been checked.
 	// Only BOUNCED_RECORDED (required) and PARTIAL_REFUNDED (optional) carry it.
 	ReturnedAmount string `protobuf:"bytes,16,opt,name=returned_amount,json=returnedAmount,proto3" json:"returned_amount,omitempty"`
 	// Present for USD_SWIFT only.
@@ -4280,10 +4310,11 @@ type Transaction struct {
 	ActualAmount   *string `protobuf:"bytes,5,opt,name=actual_amount,json=actualAmount,proto3,oneof" json:"actual_amount,omitempty"`
 	ActualCurrency *string `protobuf:"bytes,6,opt,name=actual_currency,json=actualCurrency,proto3,oneof" json:"actual_currency,omitempty"`
 	// Withdrawal: the consented fee, not the collected one. Deposit and conversion:
-	// the fee taken from the amount.
-	FeeAmount         string  `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
-	FeeCurrency       string  `protobuf:"bytes,8,opt,name=fee_currency,json=feeCurrency,proto3" json:"fee_currency,omitempty"`
-	CreatedAt         string  `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// the fee taken from the amount. A withdrawal has a fee below requested_amount.
+	FeeAmount   string `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
+	FeeCurrency string `protobuf:"bytes,8,opt,name=fee_currency,json=feeCurrency,proto3" json:"fee_currency,omitempty"`
+	CreatedAt   string `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Withdrawal: present exactly when it has ended, that is, not PROCESSING.
 	CompletedAt       *string `protobuf:"bytes,10,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
 	DisplayStatus     string  `protobuf:"bytes,11,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
 	DetailStatus      string  `protobuf:"bytes,12,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
@@ -4479,14 +4510,18 @@ var File_wallet_proto protoreflect.FileDescriptor
 const file_wallet_proto_rawDesc = "" +
 	"\n" +
 	"\fwallet.proto\x12\x12octoport.wallet.v1\"\t\n" +
-	"\aNothing\"\x87\x01\n" +
+	"\aNothing\"\xff\x01\n" +
 	"\rWalletProblem\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\x12\x16\n" +
 	"\x06fields\x18\x03 \x03(\tR\x06fields\x12\x1e\n" +
-	"\bretry_at\x18\x04 \x01(\tH\x00R\aretryAt\x88\x01\x01B\v\n" +
-	"\t_retry_at\"[\n" +
+	"\bretry_at\x18\x04 \x01(\tH\x00R\aretryAt\x88\x01\x01\x12&\n" +
+	"\flimit_amount\x18\x05 \x01(\tH\x01R\vlimitAmount\x88\x01\x01\x12*\n" +
+	"\x0elimit_currency\x18\x06 \x01(\tH\x02R\rlimitCurrency\x88\x01\x01B\v\n" +
+	"\t_retry_atB\x0f\n" +
+	"\r_limit_amountB\x11\n" +
+	"\x0f_limit_currency\"[\n" +
 	"\x0fRegisterRequest\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\x12\x16\n" +

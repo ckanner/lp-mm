@@ -20,11 +20,11 @@ const parts = [
   ["assets.held", "held"],
 ] as const;
 /** The only one of its kind. Two of them contradict each other. */
-function only<T>(rows: readonly T[]): T | undefined {
+export function only<T>(rows: readonly T[]): T | undefined {
   return rows.length === 1 ? rows[0] : undefined;
 }
 
-function Fact({ name, children }: { name: MessageKey; children: ReactNode }) {
+export function Fact({ name, children }: { name: MessageKey; children: ReactNode }) {
   const { t } = useText();
   return (
     <div>

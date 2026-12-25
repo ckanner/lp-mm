@@ -504,7 +504,7 @@ func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.S
 			t.Fatal("wrote about a change that is over", err)
 		}
 	}
-	session, err := service.SetLocale(ctx, pass.Ticket, pass.Session, "zh-CN")
+	session, err := service.SetLocale(ctx, pass.Session, "zh-CN")
 	if checkLocal(t, err); session.Locale != "zh-CN" {
 		t.Fatal("wrong language")
 	}

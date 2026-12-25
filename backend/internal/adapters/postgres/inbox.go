@@ -73,8 +73,12 @@ func (s *Inbox) transact(ctx context.Context, lookup bool, do func(*InboxTx) err
 }
 
 func (s *Store) repeat(ctx context.Context, lookup bool, do func(*Facts) error) error {
+	return retry(ctx, lookup, func() error { return s.WithinFacts(ctx, do) })
+}
+
+func retry(ctx context.Context, lookup bool, run func() error) error {
 	for try := 1; ; try++ {
-		err := s.WithinFacts(ctx, do)
+		err := run()
 		var refused *pgconn.PgError
 		again := errors.As(err, &refused) && (refused.Code == "40001" || refused.Code == "40P01") || lookup && errors.Is(err, ErrCommitUnknown)
 		if !again || try == inboxTries {

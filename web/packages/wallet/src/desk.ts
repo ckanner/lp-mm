@@ -6,6 +6,7 @@ import type { Links } from "./links";
 import { createRecipient, type Recipient } from "./recipient";
 import { type Page, replacePage } from "./route";
 import type { Outcome, SessionStore } from "./session";
+import { createWithdrawal, type Withdrawal } from "./withdrawal";
 
 /** What a page has achieved so far. It ends with the page. */
 export type Work = Readonly<{
@@ -53,6 +54,7 @@ export type Desk = Readonly<{
   links: Links;
   application: Application;
   recipient: Recipient;
+  withdrawal: Withdrawal;
   check: () => Promise<void>;
   /** Asks once whether a session still stands. False: it was asked before. */
   doubt: (csrf: string | undefined) => boolean;
@@ -92,12 +94,14 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
   const recipient = createRecipient(gateway, () =>
     publish({ notice: { text: "notice.handedOver", of: "recipients", on: "recipients" } }),
   );
+  const withdrawal = createWithdrawal(gateway);
   return {
     now: gateway.now,
     call: gateway.call,
     links,
     application,
     recipient,
+    withdrawal,
     check,
     doubt(csrf) {
       if (csrf === doubted) return false;
@@ -115,7 +119,10 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
         leave(view, page === current && renewed !== undefined && csrf === renewed);
       const left = current;
       current = page;
-      if (page !== left) recipient.clear();
+      if (page !== left) {
+        recipient.clear();
+        withdrawal.clear();
+      }
       const { notice } = state;
       if (!notice && left === "onboarding" && page !== left && application.unsaved())
         publish({ notice: { text: "notice.kycUnsaved", of: left, on: page } });
@@ -193,6 +200,7 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
       leave("");
       application.clear();
       recipient.clear();
+      withdrawal.clear();
       store.signOut();
     },
   };

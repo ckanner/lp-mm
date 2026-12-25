@@ -543,6 +543,43 @@ func TestWalletBusy(t *testing.T) {
 	expect(t, d.b, "(SELECT bool_and(failures=1) FROM wallet_login_guards WHERE kind='IP') AND (SELECT count(*)=0 FROM wallet_security_events WHERE kind='LOCK')")
 }
 
+// The last step of a sign-in cannot be stored. However often that happens, the right
+// password locks nobody out, and whoever guesses has as many attempts as before.
+func TestWalletSignInUnstored(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	c := openCustomers(t, d.a, walletKey(1))
+	const email = "person@example.test"
+	answered(t, c.register(t, 1, email), "")
+	home, err := c.enter(t, 1, email, customerPassword)
+	answered(t, err, "")
+	try := func(times int, secret, want string) {
+		t.Helper()
+		for range times {
+			_, err := c.enter(t, 2, email, secret)
+			answered(t, err, want)
+		}
+	}
+	execute(t, d.b, "ALTER TABLE wallet_sessions ADD CONSTRAINT no_more CHECK (false) NOT VALID")
+	try(7, customerPassword, "UNAVAILABLE")
+	known := login(email, customerPassword)
+	known.Device = home.Device
+	for range 7 {
+		_, err = c.SignIn(t.Context(), from(2), known)
+		answered(t, err, "UNAVAILABLE")
+	}
+	expect(t, d.b, "(SELECT bool_and(failures=0 AND locked_until IS NULL) FROM wallet_login_guards WHERE kind IN ('PAIR','EMAIL'))")
+	// Nobody gets a guess back for the failures of the customer in between.
+	try(3, "wrong horse battery", "INVALID_CREDENTIALS")
+	try(7, customerPassword, "UNAVAILABLE")
+	expect(t, d.b, "(SELECT max(failures)=3 FROM wallet_login_guards WHERE kind='PAIR') AND (SELECT max(failures)=3 FROM wallet_login_guards WHERE kind='EMAIL')")
+	try(2, "wrong horse battery", "INVALID_CREDENTIALS")
+	try(1, "wrong horse battery", "ACCOUNT_LOCKED")
+	execute(t, d.b, "ALTER TABLE wallet_sessions DROP CONSTRAINT no_more")
+	try(1, customerPassword, "ACCOUNT_LOCKED")
+	_, err = c.SignIn(t.Context(), from(2), known)
+	answered(t, err, "")
+}
+
 // Somebody registers the address of another person and waits for that person to
 // open the link. It verifies nothing without the session of the same account.
 func TestWalletVerifyNeedsItsCustomer(t *testing.T) {

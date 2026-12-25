@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"reflect"
@@ -17,6 +18,16 @@ import (
 )
 
 var submission = kyc.Request{Key: "S1", ID: "P1", Revision: 4}
+
+// beginsOnce has lost its database after the first transaction.
+type beginsOnce struct{ *scriptTx }
+
+func (b beginsOnce) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+	if b.begin > 0 {
+		b.beginErr = io.EOF
+	}
+	return b.scriptTx.BeginTx(ctx, opts)
+}
 
 func TestWalletSubmit(t *testing.T) {
 	var got kyc.Standing
@@ -102,6 +113,16 @@ func TestWalletSubmit(t *testing.T) {
 	again := []sqlStep{live, fresh, sqlError("KycUnderWay", &pgconn.PgError{Code: "40P01"}), sqlError("LockWalletUser", io.EOF)}
 	if err := walletRun(t, again, nil, submit); err != walletauth.ErrUnknown {
 		t.Error("the second try has not looked for the number", err)
+	}
+	// Nor has one that does not even begin. The lock of the first one is gone.
+	tx := &scriptTx{fakeTx: &fakeTx{t: t}, script: again[:3]}
+	for _, k := range tx.script {
+		tx.steps = append(tx.steps, k.step)
+	}
+	s := authFor(t, tx)
+	s.store = New(beginsOnce{tx})
+	if err := submit(s); err != walletauth.ErrUnknown || tx.begin != 2 {
+		t.Error("the second try has not begun", tx.begin, err)
 	}
 	refusal = kyc.Refusal{Code: kyc.Incomplete, Fields: []string{"ssn"}}
 	if err := walletRun(t, ask, nil, submit); !reflect.DeepEqual(err, refusal) || got.ID != "" {

@@ -1,7 +1,7 @@
-import type { MessageKey, Rail } from "@lpmm/contracts/wallet";
+import { brand, type MessageKey, type Rail } from "@lpmm/contracts/wallet";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Output, refusalOf, type Session } from "./api";
-import { Act, Form, Press, Problem, type Visit } from "./Form";
+import { Act, Form, Press, Problem, useHeading, type Visit } from "./Form";
 import { Missing } from "./Funds";
 import { code, type Field, fundProof } from "./fields";
 import { formatTime } from "./format";
@@ -13,10 +13,44 @@ import type { Own } from "./Settings";
 import { useText } from "./text";
 
 type Saved = Output<"readBeneficiaries">["items"][number];
+/** Takes one of the list, to send funds to. */
+type Pick = (item: Saved) => void;
 
-/** What has to be set up before funds can be sent anywhere. */
-export function Needs({ session, children }: { session: Session; children: ReactNode }) {
+const support = `mailto:${brand.supportEmail}`;
+const closed: readonly string[] = ["SECURITY_COOLDOWN", "OUTSTANDING_DUE"];
+
+/** The end of a pause after a security change, while it lasts. */
+export function Cooldown({ visit, session }: Own) {
+  const { locale, t } = useText();
+  const until = cooling(visit, session);
+  return (
+    until && <p className="notice">{t("account.cooldown", { time: formatTime(until, locale) })}</p>
+  );
+}
+const cooling = ({ desk }: Visit, { cooldownUntil }: Session) =>
+  cooldownUntil && Date.parse(cooldownUntil) > desk.now() ? cooldownUntil : undefined;
+
+/**
+ * What has to be done before funds can be sent anywhere. Nothing is offered while the
+ * server would refuse it again and again.
+ */
+export function Needs({ visit, session, children }: Own & { children: ReactNode }) {
   const { t } = useText();
+  const { issue } = visit.work;
+  if (issue?.kind === "refused" && closed.includes(issue.code))
+    return (
+      <>
+        <Problem visit={visit} />
+        {issue.code === "OUTSTANDING_DUE" && (
+          <p>
+            <a className="wallet-plain" href={support}>
+              {t("withdraw.support")}
+            </a>
+          </p>
+        )}
+      </>
+    );
+  if (cooling(visit, session)) return <Cooldown visit={visit} session={session} />;
   const needs: (readonly [Page, MessageKey, MessageKey])[] = [];
   if (!session.fundPasswordSet)
     needs.push(["fundPassword", "problem.FUND_PASSWORD_REQUIRED", "action.set"]);
@@ -44,11 +78,13 @@ function Row({
   visit,
   item,
   reread,
+  pick,
 }: {
   visit: Visit;
   item: Saved;
   /** The list may have changed. Without it, the list is only there to be read. */
   reread?: (() => void) | undefined;
+  pick?: Pick | undefined;
 }) {
   const { locale, t } = useText();
   const { desk, busy, session } = visit;
@@ -71,6 +107,16 @@ function Row({
         </small>
         {sure && <p role="status">{t("recipients.deleteHint")}</p>}
       </div>
+      {pick && (
+        <button
+          type="button"
+          className="wallet-plain"
+          aria-label={`${t("withdraw.pick")} ${label}`}
+          onClick={() => pick(item)}
+        >
+          {t("withdraw.pick")}
+        </button>
+      )}
       {reread && (
         <div className="kyc-actions">
           <Press
@@ -118,17 +164,19 @@ function Row({
 }
 
 /** One page of the list, and below it the next one. */
-function Rows({
+export function Rows({
   visit,
   cursor,
   reread,
+  pick,
 }: {
   visit: Visit;
   cursor?: string;
   reread?: (() => void) | undefined;
+  pick?: Pick | undefined;
 }) {
   return (
-    <Load visit={visit} name="readBeneficiaries" cursor={cursor}>
+    <Load visit={visit} name="readBeneficiaries" by={cursor ? { cursor } : {}}>
       {(page) =>
         page ? (
           <Listed
@@ -137,6 +185,7 @@ function Rows({
             next={page.nextCursor}
             further={cursor !== undefined}
             reread={reread}
+            pick={pick}
           />
         ) : (
           <Missing />
@@ -152,12 +201,14 @@ function Listed({
   next,
   further,
   reread,
+  pick,
 }: {
   visit: Visit;
   items: readonly Saved[];
   next: string;
   further: boolean;
   reread?: (() => void) | undefined;
+  pick?: Pick | undefined;
 }) {
   const { t } = useText();
   const [more, show] = useState(false);
@@ -171,7 +222,7 @@ function Listed({
     <>
       <ul ref={list} tabIndex={-1} className="wallet-rows">
         {items.map((item) => (
-          <Row key={item.beneficiaryId} visit={visit} item={item} reread={reread} />
+          <Row key={item.beneficiaryId} visit={visit} item={item} reread={reread} pick={pick} />
         ))}
       </ul>
       {next && !more && (
@@ -179,13 +230,13 @@ function Listed({
           {t("recipients.more")}
         </button>
       )}
-      {next && more && <Rows visit={visit} cursor={next} reread={reread} />}
+      {next && more && <Rows visit={visit} cursor={next} reread={reread} pick={pick} />}
     </>
   );
 }
 
 /** What the customer has typed in, to compare it with the letter. */
-function Facts({ wanted }: { wanted: Wanted }) {
+export function Facts({ wanted }: { wanted: Wanted }) {
   const { t } = useText();
   return (
     <dl className="facts">
@@ -193,12 +244,15 @@ function Facts({ wanted }: { wanted: Wanted }) {
         <dt>{t("recipients.rail")}</dt>
         <dd>{t(`rail.${wanted.rail}`)}</dd>
       </div>
-      {fieldsOf(wanted.rail).map(({ name, label }) => (
-        <div key={name}>
-          <dt>{t(label)}</dt>
-          <dd>{wanted.values[name]}</dd>
-        </div>
-      ))}
+      {fieldsOf(wanted.rail).map(
+        ({ name, label }) =>
+          wanted.values[name] && (
+            <div key={name}>
+              <dt>{t(label)}</dt>
+              <dd>{wanted.values[name]}</dd>
+            </div>
+          ),
+      )}
     </dl>
   );
 }
@@ -327,21 +381,13 @@ export function Recipients({ visit, session }: Own) {
   const { recipient } = desk;
   const adding = useSyncExternalStore(recipient.subscribe, recipient.read);
   const [round, again] = useState(0);
-  const heading = useRef<HTMLHeadingElement>(null);
   const step = stepOf(adding);
-  const before = useRef(`${step} ${round}`);
+  const heading = useHeading(`${step} ${round}`);
   useEffect(() => {
     if (!letter) return;
     recipient.receive(letter.token);
     desk.links.drop(letter.id);
   }, [desk, recipient, letter]);
-  useEffect(() => {
-    // What had the focus went away with the step before.
-    const now = `${step} ${round}`;
-    if (before.current !== now && document.activeElement === document.body)
-      heading.current?.focus();
-    before.current = now;
-  }, [step, round]);
   if (letter || adding.asking) return <p role="status">{t("form.loading")}</p>;
   const { wanted } = adding;
   return (
@@ -361,7 +407,7 @@ export function Recipients({ visit, session }: Own) {
           <Rows key={round} visit={visit} reread={() => again((count) => count + 1)} />
         </>
       ) : null}
-      <Needs session={session}>
+      <Needs visit={visit} session={session}>
         {step === "list" && (
           <Press
             type="button"
