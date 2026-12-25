@@ -44,6 +44,7 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	fs.StringVar(&server.WalletOrigin, "wallet-origin", "", "钱包 HTTPS 网页来源")
 	fs.StringVar(&server.WalletFile, "wallet-file", "", "钱包客户密钥、发信服务器、附件存储、扫描器与核验渠道的私有配置文件，仅限 wallet、wallet-documents、wallet-channels、wallet-rekey 与 wallet-review-keys")
 	fs.StringVar(&server.ReviewFile, "review-file", "", "运营端查看开户申请所用密钥的私有文件（绝对路径），仅限 ops、serve；wallet-review-keys 在此新建该文件，已有文件不覆盖")
+	fs.BoolVar(&server.ApproveUnviewed, "approve-unviewed", false, "允许开户初审在没有核对附件时通过，只限合成资料的测试，须与 ops 或 serve 的 --review-file 同用")
 	fs.StringVar(&server.Operator, "operator", "", "换密钥的登记人，仅限 wallet-rekey")
 	fs.StringVar(&server.Reference, "reference", "", "换密钥的工单号，仅限 wallet-rekey")
 	if err := fs.Parse(args); err != nil {

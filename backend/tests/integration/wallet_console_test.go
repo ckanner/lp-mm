@@ -113,8 +113,11 @@ func (s *staff) decision(t *testing.T, action kyc.Action, app string) ops.Wallet
 	t.Helper()
 	at := s.opens(t, app)
 	out := ops.WalletDecision{OperationID: "op-" + strings.ToLower(rand.Text()), ApplicationID: app, Version: at.Version, ExpectedVersion: at.Revision, Action: string(action), ReasonCode: "CHECKED", Reference: "CASE-7", Note: "Synthetic remark."}
-	if action == kyc.Reject {
+	switch action {
+	case kyc.Reject:
 		out.CustomerReason = "Please send it again."
+	case kyc.Approve:
+		out.ReasonCode = ""
 	}
 	return out
 }
@@ -153,6 +156,7 @@ func openDesk(t *testing.T, form string) *deskCase {
 	out.app = draft.ID
 	out.submit(t, "S1")
 	store := d.console(t, 1)
+	store.ApproveUnviewed()
 	out.one, out.two = d.staff(t, store, "compliance-a", id.Operator, id.WalletCompliance), d.staff(t, store, "compliance-b", id.Operator, id.WalletCompliance)
 	out.viewer = d.staff(t, store, "viewer", id.OpsReader, id.WalletCustomers)
 	return out
@@ -303,7 +307,7 @@ func TestWalletConsoleReview(t *testing.T) {
 	}
 	for name, change := range map[string]func(*ops.WalletDecision){
 		"note": func(c *ops.WalletDecision) { c.Note = "Another remark." }, "text": func(c *ops.WalletDecision) { c.CustomerReason = "Call us." }, "word": func(c *ops.WalletDecision) { c.ReasonCode = "OTHER" },
-		"revision": func(c *ops.WalletDecision) { c.ExpectedVersion = "2" }, "action": func(c *ops.WalletDecision) { c.Action, c.CustomerReason = "APPROVE", "" }, "no note": func(c *ops.WalletDecision) { c.Note = "" },
+		"revision": func(c *ops.WalletDecision) { c.ExpectedVersion = "2" }, "action": func(c *ops.WalletDecision) { c.Action, c.ReasonCode, c.CustomerReason = "APPROVE", "", "" }, "no note": func(c *ops.WalletDecision) { c.Note = "" },
 	} {
 		t.Log("another", name)
 		other := c
@@ -368,6 +372,40 @@ func TestWalletConsoleReview(t *testing.T) {
 	if strings.Contains(said.String(), "Synthetic remark.") {
 		t.Error("shows a note that only the application may open")
 	}
+}
+
+// Nobody can look at the documents yet, so nobody approves. Where that is allowed
+// for a test, the application says so for good.
+func TestWalletConsoleApproval(t *testing.T) {
+	d := openDesk(t, "elsewhere")
+	closed := *d.two
+	closed.store = d.console(t, 1)
+	if at := closed.opens(t, d.app); !slices.Equal(at.Actions, []string{"REJECT"}) {
+		t.Fatal("offers it", at.Actions)
+	}
+	c := closed.decision(t, kyc.Approve, d.app)
+	facts := d.facts(t)
+	closed.decides(t, c, kyc.NotOpen)
+	if d.facts(t) != facts {
+		t.Fatal("a refusal left something behind")
+	}
+	got := d.two.decides(t, c, "")
+	if got.Audit.NewValue != "APPROVED_INTERNAL" || got.Audit.Reason != "ATTACHMENTS_NOT_VIEWED CASE-7" {
+		t.Fatalf("%+v", got.Audit)
+	}
+	if again := closed.decides(t, c, ""); !reflect.DeepEqual(again, got) {
+		t.Errorf("%+v", again)
+	}
+	if at := closed.opens(t, d.app); at.Events[1].ReasonCode != "ATTACHMENTS_NOT_VIEWED" {
+		t.Errorf("%+v", at.Events)
+	}
+	expect(t, d.b, "(SELECT reason_code='ATTACHMENTS_NOT_VIEWED' AND actor='compliance-b' FROM kyc_review_events WHERE to_status='APPROVED_INTERNAL')")
+
+	// Whose papers were opened, and who was not allowed to. The list has no such name.
+	d.viewer.asks(t, ops.Request{Query: ops.Query{Resource: "wallet-application", ID: d.app}}, "FORBIDDEN")
+	d.viewer.list(t, ops.Query{})
+	expect(t, d.b, `(SELECT array_agg(DISTINCT principal||':'||outcome ORDER BY principal||':'||outcome)=ARRAY['compliance-b:ADMITTED','compliance-b:OK','viewer:ADMITTED','viewer:REJECTED'] FROM access_events WHERE resource='wallet-application:'||$1)
+ AND NOT EXISTS (SELECT FROM access_events WHERE resource='wallet-application') AND EXISTS (SELECT FROM access_events WHERE resource='wallet-customers' AND outcome='OK')`, d.app)
 }
 
 // Whatever only the server knows about the state decides, not the page.
@@ -466,9 +504,17 @@ func TestWalletConsolePairs(t *testing.T) {
 	if at = d.two.opens(t, d.app); at.Reviews[0].State != "EXPIRED" && at.Reviews[len(at.Reviews)-1].State != "EXPIRED" {
 		t.Errorf("%+v", at.Reviews)
 	}
-	if got = d.two.decides(t, agreed(ask, "op-old", "AGREE"), ""); got.Status != kyc.SecondExpired {
+	late := agreed(ask, "op-old", "AGREE")
+	if got = d.two.decides(t, late, ""); got.Status != kyc.SecondExpired {
 		t.Fatal(got.Status)
 	}
+	// What came too late is not kept, so another note is the same decision here.
+	late.Note = "Something else."
+	if again := d.two.decides(t, late, ""); !reflect.DeepEqual(again, got) {
+		t.Errorf("%+v", again)
+	}
+	late.ReasonCode = "OTHER"
+	d.two.decides(t, late, "OPERATION_MISMATCH")
 	expect(t, d.b, "(SELECT status='SUSPENDED' FROM wallet_accounts)")
 }
 

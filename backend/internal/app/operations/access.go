@@ -84,6 +84,9 @@ func (r Request) Access() (id.Access, error) {
 		if q.Resource == "customer-users" {
 			return id.Access{Action: id.UserAdmin, Account: q.ID}, nil
 		}
+		if q.Resource == "wallet-application" { // Whose papers somebody has opened, or tried to.
+			return id.Access{Action: id.OpsView, Resource: q.Resource + ":" + q.ID}, nil
+		}
 		return id.Access{Action: id.OpsView, Resource: q.Resource}, nil
 	}
 	if q != (Query{}) {

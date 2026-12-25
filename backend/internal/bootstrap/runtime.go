@@ -36,11 +36,13 @@ type Runtime struct {
 	WalletAddr, WalletOrigin, WalletProxy string
 	WalletFile, Operator, Reference       string
 	ReviewFile                            string
+	ApproveUnviewed                       bool
 }
 
 type persistentConfig struct {
 	customers                                        *walletSetup
 	reviewer                                         *postgres.ReviewKeys
+	unviewed                                         bool
 	notices                                          riskListener
 	Market                                           string
 	Sandbox                                          testnetVenue
@@ -138,7 +140,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return nil
 	}
 	run.notices = riskListener{config: cfg.ConnConfig, runtime: r, fingerprint: fingerprint}
-	run.customers, run.reviewer = customers, reviewer
+	run.customers, run.reviewer, run.unviewed = customers, reviewer, r.ApproveUnviewed
 	run.ready = workerSignal(os.Stdout)
 	start := func(ctx context.Context, pin pinGeneration) error {
 		run.Pin = pin
@@ -195,6 +197,9 @@ func (r Runtime) valid(env []string) bool {
 	// and hand on the documents, and the command that replaces the keys.
 	rekey, derive := r.Action == walletRekey, r.Action == walletReviewKeys
 	if r.ReviewFile != "" && !r.console() && !derive || r.WalletFile != "" && r.Action != "wallet" && !r.background() && !rekey && !derive || r.Operator+r.Reference != "" && !rekey {
+		return false
+	}
+	if r.ApproveUnviewed && (!r.console() || r.ReviewFile == "") {
 		return false
 	}
 	dir, err := os.Lstat(r.Root)

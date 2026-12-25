@@ -8601,7 +8601,7 @@
             "type": "string"
           },
           "reasonCode": {
-            "description": "只有通过可以留空",
+            "description": "通过必须留空，由服务端记为 ATTACHMENTS_NOT_VIEWED。其余动作必填",
             "pattern": "^([A-Z][A-Z0-9_]{0,47})?$",
             "type": "string"
           },
@@ -13416,7 +13416,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过",
+        "summary": "开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。尚不能查看附件，默认不开放通过，答 APPROVAL_NOT_OPEN",
         "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     },

@@ -47,12 +47,21 @@ func count(raw string) int64 {
 	return n
 }
 
+// word is why, as the records have it. An approval has no word of its own. The
+// server says there that nobody has seen the documents.
+func (c WalletDecision) word() string {
+	if c.Action == string(kyc.Approve) {
+		return kyc.Unviewed
+	}
+	return c.ReasonCode
+}
+
 // Order is the decision in the words of the applications. What it leaves open
 // the application checks itself.
 func (c WalletDecision) Order(actor string) (kyc.Order, error) {
 	out := kyc.Order{RequestID: c.OperationID, By: actor, Reference: c.Reference, ID: c.ApplicationID, Version: count(c.Version), Revision: count(c.ExpectedVersion), Action: kyc.Action(c.Action),
-		Code: c.ReasonCode, Reason: c.CustomerReason, Note: c.Note, Pair: c.PairID, Refuse: c.Consent == Refuse}
-	if !id.ValidID(c.OperationID) || !id.ValidID(c.Reference) || len(c.ReasonCode) > 48 || (c.PairID == "") != (c.Consent == "") || c.Consent != "" && c.Consent != Agree && c.Consent != Refuse {
+		Code: c.word(), Reason: c.CustomerReason, Note: c.Note, Pair: c.PairID, Refuse: c.Consent == Refuse}
+	if !id.ValidID(c.OperationID) || !id.ValidID(c.Reference) || len(c.ReasonCode) > 48 || out.Action == kyc.Approve && c.ReasonCode != "" || (c.PairID == "") != (c.Consent == "") || c.Consent != "" && c.Consent != Agree && c.Consent != Refuse {
 		return kyc.Order{}, kyc.Refusal{Code: kyc.Invalid}
 	}
 	if err := out.Check(); err != nil {
@@ -66,7 +75,7 @@ func (c WalletDecision) Order(actor string) (kyc.Order, error) {
 func (c WalletDecision) Intent(entity string) WalletIntent {
 	fixed, _ := json.Marshal([]string{entity, c.ApplicationID, c.Version, c.ExpectedVersion, c.Action, c.Consent, c.PairID, c.ReasonCode, c.Reference}) // Strings always fit.
 	sum := sha256.Sum256(fixed)
-	return WalletIntent{c.OperationID, ReviewPrefix + c.Action, strings.TrimSpace(c.ReasonCode + " " + c.Reference), hex.EncodeToString(sum[:])}
+	return WalletIntent{c.OperationID, ReviewPrefix + c.Action, strings.TrimSpace(c.word() + " " + c.Reference), hex.EncodeToString(sum[:])}
 }
 
 // WalletIntent has no texts. A proposal says that it is one, and its reasons

@@ -47,7 +47,13 @@ const (
 	Awaited     = "SECOND_REVIEW_PENDING" // Another review waits for its second person.
 	SamePerson  = "FORBIDDEN"             // Nobody agrees with himself.
 	Unopened    = "KYC_UNREADABLE"        // This process cannot open what has to be read or kept.
+	NotOpen     = "APPROVAL_NOT_OPEN"     // Nobody can look at the documents here yet.
 )
+
+// Unviewed is the word of every approval until the staff can look at the
+// documents. Whoever makes that possible finds them by it, and sends those back
+// that the provider does not have yet.
+const Unviewed = "ATTACHMENTS_NOT_VIEWED"
 
 var moves = map[Action]map[string]string{
 	Approve: {Submitted: ApprovedInternal},

@@ -26,7 +26,7 @@ const reviewForms = `{"version":3,"individual":{"fields":[{"id":"firstName","tie
 "business":{"fields":[{"id":"companyName","tier":"PII"},{"id":"registrationCountry","tier":"BASIC"}],"owners":{"fields":[{"id":"name","tier":"PII"}]}}}`
 
 // reviewDeskFor has the keys that the staff get, not those of the wallet.
-func reviewDeskFor(t *testing.T) reviewDesk {
+func reviewDeskFor(t *testing.T, with ...func(*Store)) reviewDesk {
 	t.Helper()
 	forms, err := kyc.ReadArchive(reviewForms)
 	first, one := ReviewKey(walletSecret(1))
@@ -37,6 +37,9 @@ func reviewDeskFor(t *testing.T) reviewDesk {
 	}
 	s := New(nil)
 	s.ReviewWallet(keys, forms)
+	for _, set := range with {
+		set(s)
+	}
 	return s.reviews
 }
 
@@ -326,6 +329,10 @@ func TestOpsWalletActions(t *testing.T) {
 	step := func(status, code string) []walletStep {
 		return []walletStep{{Step: "OTHER"}, {Step: "KYC_SUBMIT", Status: status, Code: code}}
 	}
+	closed, err := (&Facts{}).walletActions(t.Context(), "issuer", reviewDesk{}, dossier{WalletApplicationRow: db.WalletApplicationRow{Status: "PENDING_INTERNAL"}, content: "SHOWN"}, nil)
+	if err != nil || !slices.Equal(closed, []string{"REJECT"}) {
+		t.Error("approves what nobody has seen", closed, err)
+	}
 	for name, c := range map[string]struct {
 		at    db.WalletApplicationRow
 		state string
@@ -347,7 +354,7 @@ func TestOpsWalletActions(t *testing.T) {
 		"divergent":        {db.WalletApplicationRow{Status: kyc.PendingVendor}, "SHOWN", step("FAILED", kyc.Divergent), []string{"CLOSE"}},
 		"queued":           {db.WalletApplicationRow{Status: kyc.PendingVendor}, "SHOWN", step("QUEUED", ""), []string{"CLOSE"}},
 	} {
-		got, err := (&Facts{}).walletActions(t.Context(), "issuer", reviewDesk{}, dossier{WalletApplicationRow: c.at, content: c.state}, c.steps)
+		got, err := (&Facts{}).walletActions(t.Context(), "issuer", reviewDesk{unviewed: true}, dossier{WalletApplicationRow: c.at, content: c.state}, c.steps)
 		if err != nil || !slices.Equal(got, c.want) {
 			t.Error(name, got, err)
 		}
@@ -420,6 +427,19 @@ func TestOpsWalletDecision(t *testing.T) {
 	desk = reviewDesk{forms: open.forms}
 	deskFail(t, again, write, kyc.Unopened)
 	deskFail(t, slices.Concat(path[:1], shown("PENDING_INTERNAL")), write, kyc.Unopened)
+	// Until somebody can look at the documents, nobody approves. The number of an
+	// approval keeps its answer when that is closed again.
+	c.Action, c.ReasonCode, c.CustomerReason = "APPROVE", "", ""
+	deskFail(t, path[:1], write, kyc.NotOpen)
+	desk = open
+	deskFail(t, path[:1], write, kyc.NotOpen)
+	desk = reviewDeskFor(t, (*Store).ApproveUnviewed)
+	pass := slices.Concat(path[:1], shown("PENDING_INTERNAL"), []sqlStep{held, reviewed("PENDING_INTERNAL", 3, false, false), fresh, alone, countOf("AddKycStep", 1), countOf("MoveKycApplication", 1), rowOf("AddKycReview", stamp(walletAt)), opSave()})
+	runSQL(t, pass, write, nil)
+	if a := got.Audit; a.Kind != "WALLET_KYC_APPROVE" || a.NewValue != "APPROVED_INTERNAL" || a.Reason != "ATTACHMENTS_NOT_VIEWED case-1" {
+		t.Errorf("%+v", got.Audit)
+	}
+	desk, c = reviewDesk{forms: open.forms}, good
 	// To stop an account nobody needs to read anything.
 	c.Action, c.CustomerReason, c.Note = "SUSPEND", "", ""
 	stop := slices.Concat(path[:1], shown("ACTIVE"), []sqlStep{held, reviewed("ACTIVE", 3, false, false), fresh, alone, countOf("SetWalletAccountStatus", 1), countOf("MoveKycApplication", 1), rowOf("AddKycReview", stamp(walletAt)), opSave()})

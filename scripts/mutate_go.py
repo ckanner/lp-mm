@@ -1399,9 +1399,21 @@ def wallet_console():
         (boot, 'review.go', '\tif keys == nil {\n\t\tslog.Warn', '\tif keys != nil {\n\t\tslog.Warn', 'TestReviewKeysReachTheConsole'),
         (boot, 'runtime.go', 'r.ReviewFile != "" && !r.console() && !derive || ', '', 'TestReviewKeyCommand'),
         (boot, 'runtime.go', 'if reviewer, err = readReview(r.ReviewFile); err != nil {', 'if reviewer, err = readReview(r.ReviewFile); false {', 'TestReviewKeysReachTheConsole'),
-        (boot, 'persistent.go', 'openReview(console, cfg.reviewer)', 'openReview(console, nil)', 'TestReviewKeysReachTheConsole'),
+        (boot, 'persistent.go', 'openReview(console, cfg.reviewer,', 'openReview(console, nil,', 'TestReviewKeysReachTheConsole'),
         (boot, 'runtime_database.go', 'err = errors.Join(err, os.Remove(path))', '_ = path', 'TestRuntimeStagedSeed'),
         (boot, 'local_seed.go', 'return string(p.Role) })', 'return p.Principal })', 'TestWalletStaff'),
+        (ops, 'wallet.go', ' || out.Action == kyc.Approve && c.ReasonCode != ""', '', 'TestWalletDecision'),
+        (ops, 'wallet.go', 'Code: c.word(), Reason:', 'Code: c.ReasonCode, Reason:', 'TestWalletDecision'),
+        (ops, 'wallet.go', 'strings.TrimSpace(c.word() +', 'strings.TrimSpace(c.ReasonCode +', 'TestWalletDecision'),
+        (ops, 'access.go', 'q.Resource + ":" + q.ID}', 'q.Resource}', 'TestConsoleAdmission'),
+        (store, 'ops_wallet.go', 'action == kyc.Approve && !d.unviewed || ', '', 'TestOpsWalletActions'),
+        (store, 'ops_wallet.go', 'if in.Action == kyc.Approve && !d.unviewed {', 'if false {', 'TestOpsWalletDecision'),
+        (http, 'ops_console.go', 'kyc.Conflict, kyc.NotOpen:', 'kyc.Conflict:', 'TestOpsListener'),
+        (boot, 'runtime.go', 'r.ApproveUnviewed && (!r.console() || r.ReviewFile == "")', 'r.ApproveUnviewed && !r.console()', 'TestReviewKeyCommand'),
+        (boot, 'runtime.go', 'r.ApproveUnviewed && (!r.console() || r.ReviewFile == "")', 'r.ApproveUnviewed && r.ReviewFile == ""', 'TestReviewKeyCommand'),
+        (boot, 'runtime.go', 'customers, reviewer, r.ApproveUnviewed', 'customers, reviewer, false', 'TestReviewKeysReachTheConsole'),
+        (boot, 'persistent.go', 'cfg.reviewer, cfg.unviewed)', 'cfg.reviewer, true)', 'TestReviewKeysReachTheConsole'),
+        (boot, 'review.go', '\t\tconsole.ApproveUnviewed()\n', '', 'TestReviewKeysReachTheConsole'),
     ]:
         detect(*case)
 

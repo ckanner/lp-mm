@@ -20,8 +20,9 @@ import (
 // reviewDesk is what the operator console has of the wallet. Without keys the
 // list still works, and shows that the names are missing.
 type reviewDesk struct {
-	keys  *Vault
-	forms kyc.Archive
+	keys     *Vault
+	forms    kyc.Archive
+	unviewed bool // Whether somebody approves without having seen the documents.
 }
 
 // ReviewWallet lets the console open applications. Call it before the store
@@ -32,6 +33,11 @@ func (s *Store) ReviewWallet(keys *ReviewKeys, forms kyc.Archive) {
 		s.reviews.keys = keys.vault
 	}
 }
+
+// ApproveUnviewed lets the staff approve although nobody can look at the
+// documents yet. It is for made-up customers only, and ends with that. Call it
+// before the store serves requests.
+func (s *Store) ApproveUnviewed() { s.reviews.unviewed = true }
 
 func opWalletResource(name string) bool {
 	return name == "wallet-customers" || name == "wallet-application"
@@ -239,7 +245,7 @@ func (f *Facts) walletActions(ctx context.Context, entity string, d reviewDesk, 
 	open := slices.ContainsFunc(steps, func(s walletStep) bool { return s.Status == "SENDING" || s.Status == "UNKNOWN" })
 	out := []string{}
 	for _, action := range []kyc.Action{kyc.Approve, kyc.Reject, kyc.Suspend, kyc.Resume, kyc.Close, kyc.Retry, kyc.Release} {
-		if action.From(at.Status) == "" || needsContent(action) && at.content != ops.ContentShown || action == kyc.Release && (!at.RefusalFinal || at.Released) || action == kyc.Close && open ||
+		if action.From(at.Status) == "" || action == kyc.Approve && !d.unviewed || needsContent(action) && at.content != ops.ContentShown || action == kyc.Release && (!at.RefusalFinal || at.Released) || action == kyc.Close && open ||
 			action == kyc.Retry && (sent.Status != "FAILED" || sent.Code == kyc.Lost || sent.Code == kyc.Divergent) {
 			continue
 		}
@@ -272,6 +278,9 @@ func (f *Facts) decideWallet(ctx context.Context, s ops.Operator, d reviewDesk, 
 	}
 	return f.WriteOperations(ctx, s, preparedCommand{protectedIntent: intent,
 		apply: func(ctx context.Context) (opResult, error) {
+			if in.Action == kyc.Approve && !d.unviewed {
+				return opResult{}, opError(kyc.NotOpen)
+			}
 			at, err := f.walletApplication(ctx, s.Entity, d, in.ID, in.Version)
 			if err != nil {
 				return opResult{}, err

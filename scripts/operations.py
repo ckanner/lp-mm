@@ -135,7 +135,7 @@ WRITE = {
     "Followup": ("追加差异跟进记录", "RECON_READ + RECON_FOLLOWUP"),
     "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
     "HedgeResume": ("确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单", "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"),
-    "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。尚不能查看附件，默认不开放通过，答 APPROVAL_NOT_OPEN", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
@@ -496,7 +496,7 @@ def field_type(model, name, go):
             spec.update({
                 "version": {"pattern": "^[1-9][0-9]*$"},
                 "pairId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "答复哪一张两人复核单。留空即发起新单"},
-                "reasonCode": {"pattern": "^([A-Z][A-Z0-9_]{0,47})?$", "description": "只有通过可以留空"},
+                "reasonCode": {"pattern": "^([A-Z][A-Z0-9_]{0,47})?$", "description": "通过必须留空，由服务端记为 ATTACHMENTS_NOT_VIEWED。其余动作必填"},
                 "reference": {"pattern": ID, "description": "依据编号，不填自由文本"},
                 "customerReason": {"maxLength": 500, "description": "只用于拒绝，客户可见"},
                 "note": {"maxLength": 2000, "description": "内部备注，加密保存。两人复核的双方必填。不进回执与日志"},
