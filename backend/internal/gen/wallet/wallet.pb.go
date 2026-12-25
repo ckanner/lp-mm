@@ -67,7 +67,11 @@ type WalletProblem struct {
 	// Field identifiers that need correction. Never echoes a submitted value.
 	Fields []string `protobuf:"bytes,3,rep,name=fields,proto3" json:"fields,omitempty"`
 	// Present only when a later retry of the same action may succeed.
-	RetryAt       *string `protobuf:"bytes,4,opt,name=retry_at,json=retryAt,proto3,oneof" json:"retry_at,omitempty"`
+	RetryAt *string `protobuf:"bytes,4,opt,name=retry_at,json=retryAt,proto3,oneof" json:"retry_at,omitempty"`
+	// The limit that the requested amount broke. Both or neither, and only with
+	// AMOUNT_BELOW_MINIMUM (the minimum) and AMOUNT_ABOVE_MAXIMUM (the maximum).
+	LimitAmount   *string `protobuf:"bytes,5,opt,name=limit_amount,json=limitAmount,proto3,oneof" json:"limit_amount,omitempty"`
+	LimitCurrency *string `protobuf:"bytes,6,opt,name=limit_currency,json=limitCurrency,proto3,oneof" json:"limit_currency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -126,6 +130,20 @@ func (x *WalletProblem) GetFields() []string {
 func (x *WalletProblem) GetRetryAt() string {
 	if x != nil && x.RetryAt != nil {
 		return *x.RetryAt
+	}
+	return ""
+}
+
+func (x *WalletProblem) GetLimitAmount() string {
+	if x != nil && x.LimitAmount != nil {
+		return *x.LimitAmount
+	}
+	return ""
+}
+
+func (x *WalletProblem) GetLimitCurrency() string {
+	if x != nil && x.LimitCurrency != nil {
+		return *x.LimitCurrency
 	}
 	return ""
 }
@@ -3114,7 +3132,7 @@ type WithdrawalPreview struct {
 	RequestedAmount string                 `protobuf:"bytes,3,opt,name=requested_amount,json=requestedAmount,proto3" json:"requested_amount,omitempty"`
 	FeeAmount       string                 `protobuf:"bytes,4,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
 	NetAmount       string                 `protobuf:"bytes,5,opt,name=net_amount,json=netAmount,proto3" json:"net_amount,omitempty"`
-	// Both limits apply to requested_amount.
+	// Both limits apply to requested_amount. A refusal over one of them names it too.
 	Minimum string `protobuf:"bytes,6,opt,name=minimum,proto3" json:"minimum,omitempty"`
 	Maximum string `protobuf:"bytes,7,opt,name=maximum,proto3" json:"maximum,omitempty"`
 	// The submission must repeat this revision. A changed fee needs a new consent.
@@ -3444,7 +3462,8 @@ type Withdrawal struct {
 	FailureReasonCode *string `protobuf:"bytes,14,opt,name=failure_reason_code,json=failureReasonCode,proto3,oneof" json:"failure_reason_code,omitempty"`
 	// Never paid out and returned to the balance.
 	RefundedAmount string `protobuf:"bytes,15,opt,name=refunded_amount,json=refundedAmount,proto3" json:"refunded_amount,omitempty"`
-	// Paid out and later sent back by the bank, credited to the customer again.
+	// Paid out and later sent back by the bank. It is back in the account, but may be held
+	// until it has been checked.
 	// Only BOUNCED_RECORDED (required) and PARTIAL_REFUNDED (optional) carry it.
 	ReturnedAmount string `protobuf:"bytes,16,opt,name=returned_amount,json=returnedAmount,proto3" json:"returned_amount,omitempty"`
 	// Present for USD_SWIFT only.
@@ -4489,14 +4508,18 @@ var File_wallet_proto protoreflect.FileDescriptor
 const file_wallet_proto_rawDesc = "" +
 	"\n" +
 	"\fwallet.proto\x12\x12octoport.wallet.v1\"\t\n" +
-	"\aNothing\"\x87\x01\n" +
+	"\aNothing\"\xff\x01\n" +
 	"\rWalletProblem\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\x12\x16\n" +
 	"\x06fields\x18\x03 \x03(\tR\x06fields\x12\x1e\n" +
-	"\bretry_at\x18\x04 \x01(\tH\x00R\aretryAt\x88\x01\x01B\v\n" +
-	"\t_retry_at\"[\n" +
+	"\bretry_at\x18\x04 \x01(\tH\x00R\aretryAt\x88\x01\x01\x12&\n" +
+	"\flimit_amount\x18\x05 \x01(\tH\x01R\vlimitAmount\x88\x01\x01\x12*\n" +
+	"\x0elimit_currency\x18\x06 \x01(\tH\x02R\rlimitCurrency\x88\x01\x01B\v\n" +
+	"\t_retry_atB\x0f\n" +
+	"\r_limit_amountB\x11\n" +
+	"\x0f_limit_currency\"[\n" +
 	"\x0fRegisterRequest\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\x12\x16\n" +

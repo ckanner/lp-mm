@@ -16,6 +16,8 @@
     "WalletProblem.request_id": {"format":"id"},
     "WalletProblem.fields": {"format":"fieldName"},
     "WalletProblem.retry_at": {"format":"instant"},
+    "WalletProblem.limit_amount": {"format":"money","by":"limit_currency"},
+    "WalletProblem.limit_currency": {"format":"enum","values":"currencies"},
     "RegisterRequest.email": {"format":"email"},
     "RegisterRequest.password": {"format":"secret","max":128},
     "RegisterRequest.locale": {"format":"enum","values":"locales"},
@@ -240,6 +242,10 @@
     "Withdrawal.returned_amount": {"format":"money","by":"currency","allowZero":true}
   },
   "rules": {
+    "WalletProblem": [
+      {"iff":[{"field":"limit_amount","present":true},{"field":"limit_currency","present":true}]},
+      {"if":{"field":"limit_amount","present":true},"then":{"field":"code","in":["AMOUNT_BELOW_MINIMUM","AMOUNT_ABOVE_MAXIMUM"]}}
+    ],
     "BeneficiaryPage": [
       {"field":"items","every":{"field":"deleted_at","present":false}}
     ],
