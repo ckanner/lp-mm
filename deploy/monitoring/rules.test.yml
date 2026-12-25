@@ -26,7 +26,7 @@ tests:
   - name: reconciliation-unsteady
     interval: 1m
     input_series:
-      - {series: lpmm_reconciliation_unconfirmed, values: "7x9 8x9 9x9 10x90"}
+      - {series: lpmm_reconciliation_unconfirmed, values: "7+0x9 8+0x9 9+0x9 10+0x90"}
     alert_rule_test:
       - {eval_time: 29m, alertname: LPReconciliationUnsteady, exp_alerts: []}
       - eval_time: 32m
@@ -35,13 +35,28 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "一小时内有 3 批对账看到差异却没有入库，反复出现又消失或无法复核，按批次查 worker 日志「对账看到差异」"}
       - {eval_time: 75m, alertname: LPReconciliationUnsteady, exp_alerts: []}
+  # One every four hours. The fifth is told, the hourly alert stays silent.
+  - name: reconciliation-recurring
+    interval: 5m
+    input_series:
+      - {series: lpmm_reconciliation_unconfirmed, values: "0+0x47 1+0x47 2+0x47 3+0x47 4+0x47 5+0x330"}
+    alert_rule_test:
+      - {eval_time: 1195m, alertname: LPReconciliationRecurring, exp_alerts: []}
+      - eval_time: 1205m
+        alertname: LPReconciliationRecurring
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "24 小时内有 5 批对账看到差异却没有入库，间隔较长但反复出现，按编号汇总 worker 日志「对账看到差异」"}
+      - {eval_time: 1205m, alertname: LPReconciliationUnsteady, exp_alerts: []}
+      - {eval_time: 1700m, alertname: LPReconciliationRecurring, exp_alerts: []}
   # A new database starts at zero. That is not a step.
   - name: reconciliation-count-restarts
     interval: 1m
     input_series:
-      - {series: lpmm_reconciliation_unconfirmed, values: "9x9 0x20"}
+      - {series: lpmm_reconciliation_unconfirmed, values: "9+0x9 0+0x20"}
     alert_rule_test:
       - {eval_time: 12m, alertname: LPReconciliationUnsteady, exp_alerts: []}
+      - {eval_time: 12m, alertname: LPReconciliationRecurring, exp_alerts: []}
   - name: unknown-is-not-clear
     interval: 5s
     input_series:

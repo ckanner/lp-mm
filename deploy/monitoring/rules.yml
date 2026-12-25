@@ -75,6 +75,12 @@ groups:
         for: 10s
         labels: {severity: warning}
         annotations: {summary: "一小时内有 {{ $value }} 批对账看到差异却没有入库，反复出现又消失或无法复核，按批次查 worker 日志「对账看到差异」"}
+      # A few a day never reach three within an hour. They are told over a day.
+      - alert: LPReconciliationRecurring
+        expr: lpmm_reconciliation_unconfirmed - min_over_time(lpmm_reconciliation_unconfirmed[24h]) >= 5
+        for: 10s
+        labels: {severity: warning}
+        annotations: {summary: "24 小时内有 {{ $value }} 批对账看到差异却没有入库，间隔较长但反复出现，按编号汇总 worker 日志「对账看到差异」"}
       - alert: LPUnallocated
         expr: lpmm_unallocated_accounts > 0
         for: 30s

@@ -48,6 +48,7 @@ class Exporter(unittest.TestCase):
         self.assertIn(b"(SELECT state::bigint FROM lpmm_runtime_signals WHERE name='testnet-recon-unconfirmed'),0)", metrics.QUERY)
         rules = (root / "deploy/monitoring/rules.yml").read_text(encoding="utf-8")
         self.assertIn("expr: lpmm_reconciliation_unconfirmed - min_over_time(lpmm_reconciliation_unconfirmed[1h]) >= 3\n", rules)
+        self.assertIn("expr: lpmm_reconciliation_unconfirmed - min_over_time(lpmm_reconciliation_unconfirmed[24h]) >= 5\n", rules)
         self.assertIn('log.Warn("对账看到差异', source)
         self.assertIn("「对账看到差异」", rules)
 
