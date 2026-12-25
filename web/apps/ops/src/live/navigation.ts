@@ -10,6 +10,7 @@ import { boardAccess } from "./reconChecks";
 import { keyOf, whole } from "./registry";
 import type { Target } from "./ruleTargets";
 import { authorized, type Command, managed } from "./transactions";
+import { readsCustomers, walletCommand, walletTarget } from "./walletWrites";
 
 export const tools = {
   reconboard: "分层对账",
@@ -38,6 +39,8 @@ export const tools = {
   cash: "资金登记与冲正",
   movements: "资金业务登记",
   differences: "对账差异",
+  walletCustomers: "钱包客户",
+  walletRecoveries: "恢复申请",
 };
 export type Tool = keyof typeof tools;
 export type Place =
@@ -139,6 +142,8 @@ export function menu(access: Access) {
   if (authorized(access, "REGISTRY_READ"))
     routes.push({ tool: "dictionaries" }, { tool: "externals" }, { tool: "accounts" });
   if (authorized(access, "BENEFICIARY_READ")) routes.push({ tool: "recipients" });
+  if (readsCustomers(access))
+    routes.push({ tool: "walletCustomers" }, { tool: "walletRecoveries" });
   return routes;
 }
 export const groups = {
@@ -148,6 +153,7 @@ export const groups = {
   rules: "规则和开关",
   reconciliation: "对账",
   trading: "交易运营",
+  wallet: "钱包合规",
   system: "系统",
 } as const;
 export function pageId(place: Place) {
@@ -306,6 +312,16 @@ export const pages: Record<PageId, Info> = {
     label: tools.cash,
     guide: "本页查历史收付与冲正。新业务请在资金业务登记中核对，错账须引用原凭证。",
   },
+  walletCustomers: {
+    group: "wallet",
+    label: tools.walletCustomers,
+    guide: "按审核状态查找钱包客户，核对资料和附件后作出决定。资料默认打码，查看原文会留下记录。",
+  },
+  walletRecoveries: {
+    group: "wallet",
+    label: tools.walletRecoveries,
+    guide: "客户丢失身份验证器或资金密码时，在此比对证件。需要两位合规人员先后同意。",
+  },
   differences: {
     group: "reconciliation",
     label: tools.differences,
@@ -366,6 +382,7 @@ export function destination(
   if (command?.kind === "allocate") target = command.input.obligationId;
   if (command?.kind === "review") target = command.externalId;
   if (command?.kind === "follow") target = command.input.findingId;
+  if (walletCommand(command)) target = walletTarget(command);
   if (command?.kind === "move") target = command.payment.request.operationId;
   return { place, target, pin };
 }

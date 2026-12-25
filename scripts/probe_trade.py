@@ -48,7 +48,7 @@ CASES = [
     ('apps/ops/src/live/selectionFacts.ts', 'setup.subjects.entries()', 'setup.subjects.slice(0,1).entries()', 'apps/ops/test/unit/pairSetup.test.tsx', '获批组合逐主体'),
     ('apps/ops/src/live/selectionFacts.ts', 'fxAction[setup.fxOp]', 'fxAction.DIVIDE', 'apps/ops/test/unit/pairSetup.test.tsx', '无兑换腿、新建关闭行'),
     ('apps/ops/src/live/History.tsx', '(kind !== "PAIR_SETUP" || authorized(access, "REGISTRY_READ"))', 'true', 'apps/ops/test/unit/pairSetup.test.tsx', '首配历史核实'),
-    ('apps/ops/src/live/transactions.ts', 'posting || (command.kind === "rule" && command.row.kind === "PAIR_SETUP")', 'posting', 'apps/ops/test/unit/pairSetup.test.tsx', '首配同名替换'),
+    ('apps/ops/src/live/transactions.ts', '(command.kind === "rule" && command.row.kind === "PAIR_SETUP")', 'false', 'apps/ops/test/unit/pairSetup.test.tsx', '首配同名替换'),
     ('apps/ops/src/live/transactions.ts', 'wire.requireShape(!command.input.resourceId.startsWith("PAIR_SETUP-"));', 'wire.requireShape(true);', 'apps/ops/test/unit/pairSetup.test.tsx', '首配必须核对全法人'),
     ('packages/contracts/src/approvedValues.ts', 'quote === currency &&', '', 'packages/contracts/test/unit/pairSetup.test.ts', '首配仅接受首版'),
     ('packages/contracts/src/approvedValues.ts', 'names.has(scope.party)', 'true', 'packages/contracts/test/unit/pairSetup.test.ts', '首配详情与归档'),

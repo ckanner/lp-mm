@@ -55,6 +55,16 @@ import {
   type ReviewReceipt,
   reviewReader,
 } from "./reviewPages";
+import {
+  neverArrived,
+  prepareWallet,
+  reviewsCustomers,
+  verifyWallet,
+  type WalletCommand,
+  walletCommand,
+  walletPage,
+  walletRefusal,
+} from "./walletWrites";
 
 export const reviewReasons = {
   OVERDUE: "已到履约期限",
@@ -92,6 +102,7 @@ export type Command =
   | { kind: "follow"; batch: string; input: Input<typeof wire.followup> }
   | { kind: "review"; externalId: string; clientId: string; input: Input<typeof wire.review> }
   | ResumeCommand
+  | WalletCommand
   | {
       kind: "allocate";
       sourceAccount: string;
@@ -175,6 +186,7 @@ function prepare(operationId: string, command: Command, access: Access): Dispatc
   if (command.kind === "correct") return prepareCorrection(access, operationId, command);
   if (command.kind === "recipient") return recipientDispatch(access, operationId, command);
   if (command.kind === "registry") return registration(access, operationId, command);
+  if (walletCommand(command)) return prepareWallet(operationId, command);
   if (
     command.kind === "halt" ||
     command.kind === "rule" ||
@@ -477,6 +489,9 @@ function verify(body: string, pointer: Pointer, principal: string, command?: Com
         );
       return { ...result, archive: result };
     }
+    case "walletCustomers":
+    case "walletRecoveries":
+      return verifyWallet(body, page, walletCommand(command) ? command : undefined);
     case "settlement":
       return verifiedAllocation(body, command?.kind === "allocate" ? command : undefined);
     default: {
@@ -539,6 +554,9 @@ export function canInspect(access: Access, pointer: Pointer) {
     case "review":
       if (canResume(access)) return true;
       return writable(access, "EXTERNAL_READ", "EXTERNAL_REVIEW");
+    case "walletCustomers":
+    case "walletRecoveries":
+      return reviewsCustomers(access);
     case "settlement":
       return writable(access, "SETTLEMENT_READ", "SETTLEMENT_ALLOCATE");
     case "cash-reversal":
@@ -556,9 +574,10 @@ export function canInspect(access: Access, pointer: Pointer) {
 }
 // A correction, allocation or first setup may outlive the original form. Keep the
 // expected original in memory for this access only. The stored lookup
-// pointer remains just the operation ID and page. Never replay the POST.
+// pointer remains just the operation ID and page. Never replay the POST, except for a
+// decision about a wallet customer: the server gives the same number its first answer.
 type ExpectedPosting = Pointer & {
-  command: Extract<Command, { kind: "reverse" | "correct" | "allocate" | "rule" }>;
+  command: Extract<Command, { kind: "reverse" | "correct" | "allocate" | "rule" }> | WalletCommand;
 };
 const expectations = new WeakMap<Access, ExpectedPosting>();
 
@@ -569,6 +588,16 @@ export function transactions(
   progress?: Progress,
 ) {
   const record = pending(access.profile, scope);
+  function release(pointer: Pointer) {
+    record.release(pointer.operationId);
+    if (expectations.get(access)?.operationId === pointer.operationId) expectations.delete(access);
+  }
+  function original() {
+    const held = expectations.get(access);
+    return held && held.operationId === record.read()?.operationId && walletCommand(held.command)
+      ? { pointer: { operationId: held.operationId, page: held.page }, command: held.command }
+      : undefined;
+  }
   async function attempt(
     pointer: Pointer,
     request: () => Promise<Reply>,
@@ -606,6 +635,14 @@ export function transactions(
           result.review = await reviews.archive(receipt.archive);
           if (receipt.audit.kind === "HEDGE_RESUME")
             result.message = "已确认恢复。系统会按当前持仓另算新单，原单不会重发。";
+        }
+        if ("walletNote" in receipt) {
+          result = {
+            kind: receipt.walletExpired ? "rejected" : "saved",
+            pointer,
+            message: receipt.walletNote,
+            resource: receipt.audit.resourceId,
+          };
         }
         if ("settlementNote" in receipt) {
           result.resource = receipt.audit.resourceId;
@@ -693,6 +730,16 @@ export function transactions(
         // Only a halt gets this answer without having been tried. It cannot take effect any more.
         const declined =
           command?.kind === "halt" && reply.status === 429 && issue.code === "RATE_LIMITED";
+        // Only a decision about a wallet customer can be given up without its receipt.
+        if (
+          !command &&
+          walletPage(pointer.page) &&
+          reply.status === 404 &&
+          issue.code === "NOT_FOUND"
+        ) {
+          release(pointer);
+          return { kind: "rejected", pointer, message: neverArrived };
+        }
         const message = declined
           ? "本次未受理，请立即重试或联系他人急停。"
           : reply.status === 422 &&
@@ -701,7 +748,9 @@ export function transactions(
               command.row.detail &&
               issue.operationId === pointer.operationId
             ? "变更记录过长，未保存。请精简原因或请审批人核对模板，再重新确认。"
-            : refusals.get(`${reply.status}:${issue.code}`);
+            : walletCommand(command)
+              ? walletRefusal(reply.status, issue.code)
+              : refusals.get(`${reply.status}:${issue.code}`);
         if (
           !command ||
           !message ||
@@ -718,9 +767,7 @@ export function transactions(
         result = { kind: "rejected", pointer, message };
       }
       if (reviews) signal.throwIfAborted();
-      record.release(pointer.operationId);
-      if (expectations.get(access)?.operationId === pointer.operationId)
-        expectations.delete(access);
+      release(pointer);
       return result;
     } catch (issue) {
       if (issue instanceof ReviewReadIssue)
@@ -732,6 +779,16 @@ export function transactions(
   }
   return {
     current: record.read,
+    /** The decision that is still open, as long as this page remembers it. */
+    original: () => original()?.command,
+    resend(signal: AbortSignal) {
+      const held = original();
+      if (!held) throw new Error("原操作内容已不在本页");
+      const { pointer, command } = held;
+      const { path, body, read, grant } = prepare(pointer.operationId, command, access);
+      if (!writable(access, read, grant)) throw new Error("缺少操作授权");
+      return attempt(pointer, () => access.request(path, { body }), command, signal);
+    },
     submit(
       command: Command,
       operationId: string = crypto.randomUUID(),
@@ -756,7 +813,9 @@ export function transactions(
       const posting =
         command.kind === "reverse" || command.kind === "correct" || command.kind === "allocate";
       const snapshot =
-        posting || (command.kind === "rule" && command.row.kind === "PAIR_SETUP")
+        posting ||
+        walletCommand(command) ||
+        (command.kind === "rule" && command.row.kind === "PAIR_SETUP")
           ? structuredClone(command)
           : undefined;
       const earlier = record.read();
