@@ -1348,8 +1348,20 @@ CASES = [
     ('packages/wallet/src/gateway.ts', 'if (problemStatus(code) !== response.status)', 'if (false)', 'packages/wallet/test/unit/gateway.test.ts', '不合契约时不当作登录结果'),
     ('packages/wallet/src/gateway.ts', '...(session ? { "X-CSRF-Token": session.csrf } : {}),', '', 'packages/wallet/test/unit/gateway.test.ts', '只走同源钱包接口'),
     ('packages/wallet/src/WalletApp.tsx', 'onClick={store.check}', 'onClick={unknown ? store.signOut : store.check}', 'packages/wallet/test/unit/walletApp.test.tsx', '退出未确认时只提供核对'),
-    ('packages/wallet/src/WalletApp.tsx', 'hidden={state.kind === "checking"}', 'hidden={false}', 'packages/wallet/test/unit/walletApp.test.tsx', '重新核对期间遮住正文'),
+    ('packages/wallet/src/WalletApp.tsx', 'hidden={checking && !guest}', 'hidden={false}', 'packages/wallet/test/unit/walletApp.test.tsx', '重新核对期间遮住正文'),
     ('packages/wallet/src/text.tsx', 'saved ?? chosen ?? known(account) ?? browser', 'known(account) ?? saved ?? chosen ?? browser', 'packages/wallet/test/unit/walletApp.test.tsx', '中英切换立即生效'),
+    ('packages/wallet/src/WalletApp.tsx', 'hidden={checking && !guest}', 'hidden={checking}', 'packages/wallet/test/unit/walletApp.test.tsx', '未登录时重新核对，正在填写的内容'),
+    ('packages/wallet/src/WalletApp.tsx', 'guest ? "wallet-checking" : undefined', 'undefined', 'packages/wallet/test/unit/walletApp.test.tsx', '未登录时重新核对，正在填写的内容'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (document.activeElement === document.body) heading', 'heading', 'packages/wallet/test/unit/walletApp.test.tsx', '未登录时重新核对，正在填写的内容'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });', '', 'packages/wallet/test/unit/pages.test.tsx', '结果未知只提供核对'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });', '', 'packages/wallet/test/unit/walletApp.test.tsx', '重试后焦点不丢失'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (state.kind !== "ready" && state.kind !== "guest") return;', '', 'packages/wallet/test/unit/walletApp.test.tsx', '核对有结论之前不改写地址'),
+    ('packages/wallet/src/WalletApp.tsx', 'if (state.kind !== "ready" && state.kind !== "guest") return;', 'if (asking) return;', 'packages/wallet/test/unit/walletApp.test.tsx', '核对有结论之前不改写地址'),
+    ('packages/wallet/src/WalletApp.tsx', '[state.kind, page, hash]', '[page, hash]', 'packages/wallet/test/unit/walletApp.test.tsx', '核对有结论之前不改写地址'),
+    ('packages/wallet/src/session.ts', '        ...stay(state),\n      };', '      };', 'packages/wallet/test/unit/walletApp.test.tsx', '未登录时核对失败'),
+    ('packages/wallet/src/session.ts', 'state.kind === "guest" || (state.kind !== "ready" && state.guest === true)', 'state.kind === "guest"', 'packages/wallet/test/unit/session.test.ts', '未登录时重新核对不遮住页面'),
+    ('packages/wallet/src/session.ts', 'state.kind !== "ready" && state.guest === true', 'state.kind === "checking" && state.guest === true', 'packages/wallet/test/unit/session.test.ts', '失败保留服务端代码'),
+    ('packages/wallet/src/session.ts', 'if (pending?.during === "check") cancel();', '', 'packages/wallet/test/unit/session.test.ts', '未登录时重新核对不遮住页面'),
     # OC17: letters, one write at a time, the clock of the server, and secrets in memory.
     ("packages/wallet/src/links.ts", "window.history.replaceState(null, \"\", `${pathname}${search}${path}`);", "", "packages/wallet/test/unit/links.test.ts", "令牌同一步从地址栏抹去"),
     ("packages/wallet/src/links.ts", "token && isToken(token)", "token", "packages/wallet/test/unit/links.test.ts", "不合契约的令牌不采用"),
@@ -1544,7 +1556,7 @@ CASES = [
     ("packages/wallet/src/WalletApp.tsx", "(unsaved && !warned ? warn(true) : desk.signOut())", "desk.signOut()", "packages/wallet/test/unit/onboarding.test.tsx", "刷新、关闭和退出都先提醒"),
     ("packages/wallet/src/WalletApp.tsx", "if (!unsaved) return warn(false);", "if (!unsaved) return;", "packages/wallet/test/unit/onboarding.test.tsx", "已弹出的退出提示随之收起"),
     ("packages/wallet/src/WalletApp.tsx", "    if (!settled) return;\n    application.own(uid);", "    application.own(uid);", "packages/wallet/test/unit/onboarding.test.tsx", "切到后台再回来"),
-    ("packages/wallet/src/WalletApp.tsx", "  }, [page, hash]);", "  }, [page]);", "packages/wallet/test/unit/walletApp.test.tsx", "受限会话各自落点说明原因"),
+    ("packages/wallet/src/WalletApp.tsx", "  }, [state.kind, page, hash]);", "  }, [state.kind, page]);", "packages/wallet/test/unit/walletApp.test.tsx", "受限会话各自落点说明原因"),
     ("packages/wallet/src/desk.ts", "      application.clear();\n", "", "packages/wallet/test/unit/desk.test.ts", "退出先清除输入"),
     ("packages/wallet/src/desk.ts", "page !== left && application.unsaved()", "page !== left", "packages/wallet/test/unit/onboarding.test.tsx", "保存之后不再提醒"),
     ("packages/wallet/src/Papers.tsx", "refused.until !== undefined && !upload?.faults", "refused.until !== undefined", "packages/wallet/test/unit/onboarding.test.tsx", "服务端故障不说成附件较多"),
@@ -1997,7 +2009,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1909
+EXPECTED = 1921
 
 
 def plan(part):

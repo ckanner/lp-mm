@@ -94,7 +94,7 @@ PR #104 第一版的 [web](https://github.com/ckanner/lp-mm/actions/runs/4919329
 | 关闭登录信息保存与自动填写（同一次对照） | 800 | 10 |
 | 关闭表单历史 `browser.formfill.enable`（同一次对照） | 800 | 0 |
 
-前面的步骤提交过同一个邮箱，Firefox 记住后会在再次填写时弹出历史列表，紧接着的按下由列表接走。弹层本身没有截到图，这一步按对照结果推断。[项目配置](../../web/playwright.config.ts)因此只在 Firefox 中关闭表单历史，用例与断言不变，没有加重试或等待。真人使用时会先看到列表，第一次点击是否只用来收起它，由 Firefox 决定，本项目没有验证。
+推断是：前面的步骤提交过同一个邮箱，Firefox 记住后在再次填写时弹出历史列表，紧接着的按下由列表接走。弹层没有截到图。另写的简化脚本只循环退出、填邮箱、点击这几步，不改设置[跑了 1,500 次](https://github.com/ckanner/lp-mm/actions/runs/51804832700)也没有丢，所以完整的触发条件仍不清楚。[项目配置](../../web/playwright.config.ts)因此只在 Firefox 中关闭表单历史，用例与断言不变，没有加重试或等待。真人使用时是否会遇到，没有验证。
 
 ### 怎样复跑
 
@@ -112,4 +112,4 @@ LPMM_E2E_BROWSER="$engine" pnpm run e2e --workers=1 --retries=0
 LPMM_E2E_BROWSER="$engine" python3 -B ../scripts/ci_browser_results.py
 ```
 
-[项目配置](../../web/playwright.config.ts)将引擎与测试项目同名绑定。两站的只读用例另从浏览器对象读取实际引擎名，与作业要求、项目名及 Playwright 的 `browserName` 核对。两个新增作业均使用[报告检查](../../scripts/ci_browser_results.py)，核对唯一项目的名称、编号、解析后的 `use.browserName` 和无额外 `channel`，再逐项核对执行计数、成功状态和文件名与标题的清单摘要。初版只核对项目标签。给 Chromium 报告换上两种项目标签并设单进程，都曾误通过。补充实际配置校验后，两份错标报告均被拒绝。任一用例缺失、重复、跳过、重试、失败或执行引擎不符均中止。只上传固定统计与摘要，按引擎、构建提交及尝试号隔离，保留 14 天。变更用例时须先审查清单差异，再同步数量和摘要。
+[项目配置](../../web/playwright.config.ts)将引擎与测试项目同名绑定。两站的只读用例另从浏览器对象读取实际引擎名，与作业要求、项目名及 Playwright 的 `browserName` 核对。两个新增作业均使用[报告检查](../../scripts/ci_browser_results.py)，核对唯一项目的名称、编号、解析后的 `use.browserName` 和无额外 `channel`，再逐项核对执行计数、成功状态和文件名与标题的清单摘要。初版只核对项目标签。给 Chromium 报告换上两种项目标签并设单进程，都曾误通过。补充实际配置校验后，两份错标报告均被拒绝。任一用例缺失、重复、跳过、重试、失败或执行引擎不符均中止。通过时只上传固定统计与摘要。失败时另上传 `wallet` 开头的钱包用例的页面快照与追踪，内容均为合成数据，其他用例的不上传。`registryLive` 与 `recipientsLive` 仍关闭追踪。两份归档都按引擎、构建提交及尝试号隔离，保留 14 天。变更用例时须先审查清单差异，再同步数量和摘要。

@@ -18,8 +18,8 @@ export default defineConfig({
     ...(!engine && process.platform === "darwin"
       ? { channel: process.env.LPMM_CHROME === "1" ? "chrome" : "chromium" }
       : {}),
-    // Firefox opens the history of a field just after it is filled. That list
-    // swallows the press that follows at once, and the page never sees a click.
+    // With the form history on, a press right after a field is filled is lost now
+    // and then. Most likely the list of the history takes it. See T42-browser.md.
     ...(engine === "firefox"
       ? { launchOptions: { firefoxUserPrefs: { "browser.formfill.enable": false } } }
       : {}),

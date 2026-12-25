@@ -171,10 +171,17 @@ test("登录：结果未知只提供核对，离线时不发送", async () => {
   expect(screen.queryByText(zh("shell.offline"))).toBeNull();
   await press("action.signIn");
   await alarm("form.unknown");
+  // Still nobody: the button is gone, so the focus goes to the heading.
+  await press("form.check");
+  await waitFor(() => expect(screen.queryByText(zh("shell.checking"))).toBeNull());
+  expect(await title("page.signIn")).toHaveFocus();
+  await press("action.signIn");
+  await alarm("form.unknown");
   gateway.read.mockResolvedValueOnce(own);
   await press("form.check");
   await title("page.assets");
-  expect(sentBy(gateway)).toHaveLength(1);
+  // One request for each press.
+  expect(sentBy(gateway)).toHaveLength(2);
 });
 
 test("注册：不透露是否已注册，成功后清掉密码，未知时先看邮箱", async () => {

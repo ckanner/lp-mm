@@ -72,7 +72,15 @@
   box-shadow: inset 0 -3px var(--action);
 }
 .wallet-main {
+  position: relative;
   padding: 20px 0 32px;
+}
+/* In the space above the page of a guest, so that nothing moves while they type. */
+.wallet-checking {
+  position: absolute;
+  top: 0;
+  font-size: 13px;
+  line-height: 20px;
 }
 .wallet-main:focus {
   outline: none;
