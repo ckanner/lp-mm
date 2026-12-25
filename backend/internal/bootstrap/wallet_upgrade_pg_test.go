@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/deposits"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
@@ -163,6 +164,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	testWalletCustomer(t, owner, worker)
 	testWalletReview(t, owner, worker)
 	testWalletPlaces(t, worker)
+	testWalletDeposits(t, owner, worker)
 	for _, change := range []string{
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
@@ -220,6 +222,61 @@ func testWalletPlaces(t *testing.T, worker *pgxpool.Pool) {
 	var ok bool
 	if err := worker.QueryRow(ctx, "SELECT (SELECT amount=6 FROM channel_transfers) AND (SELECT jsonb_array_length(rounds)=1 FROM channel_cases)").Scan(&ok); err != nil || !ok {
 		t.Fatal("the report was not adopted", err)
+	}
+}
+
+// The rights of the service are enough for a deposit from the first report to the
+// credit, for money that nobody claims, and for a case.
+func testWalletDeposits(t *testing.T, owner, worker *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	const receiver, contract = "0x00000000000000000000000000000000000000cd", "0xdac17f958d2ee523a2206206994597c13d831ec7"
+	for _, sql := range []string{
+		`INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope) VALUES
+		 ('places','wallet:w5','CLIENT','w5','wallet_available','USDT','WALLET'),('places','wallet:nobody','CLIENT','unmatched','wallet_compliance_hold','USDT','WALLET')`,
+		`INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,locale,login_revision)
+		 VALUES('places','u5',decode(repeat('00',40),'hex'),1,sha256('mail5'),1,'en-US',1);
+		 INSERT INTO wallet_login_credentials(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash)
+		 VALUES('places','u5',1,'ARGON2ID',19456,2,1,sha256('salt'),sha256('hash'))`,
+		"SET LOCAL session_replication_role=replica; UPDATE wallet_users SET email_verified_at=now() WHERE uid='u5'",
+		"INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('places','w5','u5','party5')",
+		"UPDATE wallet_accounts SET status='ACTIVE' WHERE wallet_account_id='w5'",
+		"INSERT INTO wallet_crypto_addresses(entity_id,wallet_account_id,network,address,provider,provider_reference) VALUES('places','w5','ERC20','" + receiver + "','cobo','x5')",
+	} {
+		checkLocal(t, pgx.BeginFunc(ctx, owner, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }))
+	}
+	vault, err := postgres.NewWalletVault(postgres.VaultKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	books, err := postgres.NewDeposits(postgres.New(worker), "places", vault)
+	checkLocal(t, err)
+	sealer, err := inbox.NewSealer(inbox.SealKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
+	checkLocal(t, err)
+	service, err := deposits.New(books, sealer, func(context.Context, inbox.Incident) {}, inbox.Retry{Limit: 1, First: time.Minute, Max: time.Minute, Lease: time.Minute}, map[string]string{"ERC20": contract})
+	checkLocal(t, err)
+	five, err := amount.Parse("5", 6)
+	checkLocal(t, err)
+	at, x := deposits.Account{Provider: "cobo", Environment: "SIMULATED", Number: "pool"}, ports.Transfer{ID: ports.TransferID{Env: "SIMULATED", ProviderAccount: "pool", Asset: "USDT", Network: "ERC20", ExternalTxID: "d1"},
+		Kind: ports.Deposit, Status: ports.Confirming, Amount: five, Destination: receiver, Contract: contract, At: time.Now()}
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	x.Status, x.Counterparty = ports.Booked, ports.NewSecret("0x00000000000000000000000000000000000000ef")
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	x.Risk = ports.RiskClear
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	stranger, fake := x, x
+	stranger.ID.ExternalTxID, stranger.Destination, stranger.Risk = "d2", "0x00000000000000000000000000000000000000ee", ports.Unscreened
+	checkLocal(t, service.Line(ctx, at, "p1", stranger))
+	stranger.Risk = ports.RiskHigh
+	checkLocal(t, service.Line(ctx, at, "p1", stranger))
+	fake.ID.ExternalTxID, fake.Contract = "d3", ""
+	checkLocal(t, service.Line(ctx, at, "p1", fake))
+	checkLocal(t, service.Line(ctx, at, "p1", fake))
+	_, err = books.Unclaimed(ctx, "", 10)
+	checkLocal(t, err)
+	var state string
+	checkLocal(t, worker.QueryRow(ctx, `SELECT (SELECT string_agg(t.external_tx_id||':'||d.status||':'||d.kyt_result||':'||(d.journal_id IS NOT NULL),' ' ORDER BY t.external_tx_id) FROM wallet_deposits d JOIN channel_transfers t USING(entity_id,transfer_id) WHERE entity_id='places')
+		||' '||(SELECT kind||'*'||seen FROM channel_cases WHERE kind='FAKE_TOKEN')`).Scan(&state))
+	if state != "d1:AVAILABLE:PASSED:true d2:COMPLIANCE_HOLD:HIGH_RISK:true FAKE_TOKEN*2" {
+		t.Fatal("the deposits stand at", state)
 	}
 }
 

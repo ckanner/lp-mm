@@ -12,6 +12,10 @@ import (
 // ErrUnconfigured means that a limit is missing. There is no default for one.
 var ErrUnconfigured = errors.New("deposits are not configured")
 
+// ErrUnregistered means that a report names an account that nobody has registered as
+// ours. The report has to come again once somebody has.
+var ErrUnregistered = errors.New("the account at the provider is not registered")
+
 // Found is what a question about a movement has brought.
 type Found uint8
 

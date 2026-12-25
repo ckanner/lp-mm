@@ -95,6 +95,14 @@ func (l Listener[T]) usable() bool {
 	return storable.MatchString(l.Environment) && len(l.Rules) > 0
 }
 
+// Moved reads the identity of a movement out of its event. A rule gets it only after
+// it has been found complete.
+func Moved(e Event) (ports.TransferID, error) {
+	line, err := strconv.ParseUint(e.Detail["line_index"], 10, 31)
+	return ports.TransferID{Env: e.Detail["env"], ProviderAccount: e.Detail["provider_account"], Asset: e.Detail["asset"], Network: e.Detail["network"],
+		ExternalTxID: e.Detail["external_tx_id"], LineIndex: uint32(line)}, err
+}
+
 // about names the question behind an event. The subject has it at its end. A
 // screening is asked about together with its transfer. A movement needs all of its
 // identity, in this environment, or it cannot be asked for.
@@ -103,9 +111,7 @@ func (l Listener[T]) about(e Event) (Lookup, bool) {
 	number, named := strings.CutPrefix(rest, e.Key.Provider+":")
 	q := Lookup{Provider: e.Key.Provider, Environment: l.Environment, Kind: e.Kind, Reference: number}
 	if e.Kind == ports.EventTransfer || e.Kind == ports.EventScreening {
-		line, err := strconv.ParseUint(e.Detail["line_index"], 10, 31)
-		id := ports.TransferID{Env: e.Detail["env"], ProviderAccount: e.Detail["provider_account"], Asset: e.Detail["asset"], Network: e.Detail["network"],
-			ExternalTxID: e.Detail["external_tx_id"], LineIndex: uint32(line)}
+		id, err := Moved(e)
 		q.Kind, q.Transfer = ports.EventTransfer, id
 		named = named && err == nil && id.Env == l.Environment && id.Valid() && id.Key() == number &&
 			!slices.ContainsFunc([]string{id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID}, func(s string) bool { return !storable.MatchString(s) })

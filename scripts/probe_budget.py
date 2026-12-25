@@ -1338,6 +1338,8 @@ CASES = (
      "TestWalletReviewAccounts/closed_while_the_bank_holds_an_account", "want LP013 bank account is still open"),
     ("00040_wallet_channels", "WHEN (NEW.status = 'CLOSED' AND NEW.purpose = 'OPENING')", "WHEN (NEW.status = 'CLOSED')",
      "TestWalletReviewAccounts", 'want "", got'),
+    ("00040_wallet_channels", "'NATIVE_TO_CUSTOMER', 'UNREGISTERED_ASSET', 'REBOOKED',", "'NATIVE_TO_CUSTOMER', 'REBOOKED',",
+     "TestWalletDepositsOwn", "channel_cases_kind_check"),
 )
 
 

@@ -536,7 +536,7 @@ CREATE TABLE channel_cases (
     provider text NOT NULL,
     environment text NOT NULL,
     provider_account text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('TRANSFER_DIVERGENT', 'SCREENING_DIVERGENT', 'FAKE_TOKEN', 'BAD_LINE', 'MISMATCHED_ANSWER', 'SECOND_SPELLING', 'NATIVE_TO_CUSTOMER', 'REBOOKED',
+    kind text NOT NULL CHECK (kind IN ('TRANSFER_DIVERGENT', 'SCREENING_DIVERGENT', 'FAKE_TOKEN', 'BAD_LINE', 'MISMATCHED_ANSWER', 'SECOND_SPELLING', 'NATIVE_TO_CUSTOMER', 'UNREGISTERED_ASSET', 'REBOOKED',
         'PAYOUT_DISPUTE', 'PAYOUT_RESOLUTION', 'COST_CONFLICT', 'RETURN_CLAIM')),
     subject text NOT NULL CHECK (length(subject) BETWEEN 1 AND 512 AND subject !~ '[[:cntrl:]]'),
     -- The transfer may not be recorded yet, so nothing is referenced.

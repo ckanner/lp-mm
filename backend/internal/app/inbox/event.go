@@ -135,6 +135,12 @@ func Screening(provider string, t ports.Transfer) Evidence {
 	return movement("screening", provider, t, stage(t.Risk != ports.Unscreened, t.Risk != ports.Unscreened), string(t.Risk))
 }
 
+// Subjects are the names under which the facts about a movement are kept: whether it
+// has arrived, and what its screening has found.
+func Subjects(provider, key string) (transfer, screening string) {
+	return subject("transfer", provider, key), subject("screening", provider, key)
+}
+
 func movement(kind, provider string, t ports.Transfer, at Stage, outcome string) Evidence {
 	from := address.Spelling(t.ID.Network, t.Counterparty.Reveal())
 	if t.ID.Asset == "USD" {

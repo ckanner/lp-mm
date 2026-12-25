@@ -620,6 +620,9 @@ func TestSubjects(t *testing.T) {
 			t.Error("the provider is missing from", want)
 		}
 	}
+	if transfer, screening := inbox.Subjects("sim", "T1"); transfer != "transfer:sim:T1" || screening != "screening:sim:T1" {
+		t.Error("other names", transfer, screening)
+	}
 }
 
 // A signed event with a damaged body is filed once for a person, bytes

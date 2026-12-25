@@ -1025,6 +1025,39 @@ def kyc_review(probe):
     probe(store, "kyc_channel.go", "RefusalFinal: state == port.RejectedFinal", "RefusalFinal: false", "TestWalletFinalRefusal")
 
 
+def wallet_deposits(probe):
+    sql, store, app = "internal/gen/db", "internal/adapters/postgres", "internal/app/deposits"
+    probe(app, 'route.go', 'if err := r.tx.Guard(ctx, t.ID.Lock()); err != nil {', 'if err := error(nil); err != nil {', 'TestWalletDepositsTogether')
+    probe(app, 'route.go', 'r.tx.Guard(ctx, t.ID.Lock())', 'r.tx.Guard(ctx, t.ID.Key())', 'TestWalletDepositsTogether')
+    probe(app, 'route.go', 'found := Pending\n\tif !divergent {', 'if known.Listed {\n\t\treturn Settled, nil // It is known already.\n\t}\n\tfound := Pending\n\tif !divergent {', 'TestWalletDepositsWaiting')
+    probe(app, 'route.go', '!known.Payer && t.Counterparty != (ports.Secret{}) || ', '', 'TestWalletDepositsWaiting')
+    probe(app, 'rules.go', 'return inbox.Expected, nil', 'return inbox.Recorded, nil', 'TestWalletDepositsMessages')
+    probe(store, 'wallet_deposits.go', 'Network: d.Network, Owner: owner', 'Network: "TRC20", Owner: owner', 'TestWalletDepositsCredited')
+    probe(store, 'wallet_deposits.go', 'if err == nil && (accounts.Pool == "" || accounts.Owner == "") {', 'if false {', 'TestWalletDepositsRefused')
+    probe(store, 'wallet_deposits.go', 's.store.repeat(ctx, again,', 's.store.repeat(ctx, true,', 'TestWalletDepositsLostCommit')
+    probe(store, 'wallet_deposits.go', 's.store.repeat(ctx, again,', 's.store.repeat(ctx, false,', 'TestWalletDepositsLostCommit')
+    probe(store, 'wallet_deposits.go', 'review := x.vault.review', 'review := x.vault.kyc', 'TestWalletDepositsCredited')
+    probe(store, 'wallet_deposits.go', 'out.Active = who.Status == "ACTIVE"', 'out.Active = who.Status != ""', 'TestWalletDepositsHeld')
+    probe(store, 'wallet_deposits.go', 'out.Active = out.Active && !closed', '_ = closed', 'TestWalletDepositsHeld')
+    probe(store, 'channel_cases.go', 'if row.Decision == "RECHECK" && row.Status == "CLOSED" || ', 'if row.Status == "CLOSED" || ', 'TestWalletDepositsOwn')
+    probe(store, 'channel_cases.go', '|| !hmac.Equal(caseDigest(key.digest, x.entity, c.Kind, c.Subject, text), row.ContentHmac) {', '|| len(key.digest) == 0 || !hmac.Equal(row.ContentHmac, row.ContentHmac) {', 'TestWalletDepositsRefused')
+    probe(sql, 'channel_cases.sql.go', 'seen = seen + 1', 'seen = seen', 'TestWalletDepositsContradicted')
+    probe(sql, 'wallet_deposits.sql.go', 'wallet_account_id = $2 FOR NO KEY UPDATE', 'wallet_account_id = $2', 'TestWalletDepositsMeanwhile')
+    probe(sql, 'wallet_deposits.sql.go', 'o.asset = \'USD\' AND', 'o.asset = \'USDT\' AND', 'TestWalletDepositsContradicted')
+    probe(sql, 'wallet_deposits.sql.go', ')::boolean AS ours', ' AND r.ended_receiver_id IS NULL AND NOT EXISTS (SELECT FROM channel_own_receivers e WHERE e.ended_receiver_id = r.receiver_id))::boolean AS ours', 'TestWalletDepositsOwn')
+    probe(sql, 'wallet_deposits.sql.go', '(own_receiver_id IS NOT NULL OR kind = \'PAYOUT\' AND payout_reference IS NULL)', 'own_receiver_id IS NOT NULL', 'TestWalletDepositsOwn')
+    probe(sql, 'wallet_deposits.sql.go', 'OR kind = \'PAYOUT\' AND payout_reference IS NULL)', 'OR kind = \'PAYOUT\')', 'TestWalletDepositsOwn')
+    probe(sql, 'wallet_deposits.sql.go', '$11::text::numeric,', '$11::text::numeric(38,6),', 'TestWalletDepositsOwn')
+    probe(sql, 'wallet_deposits.sql.go', 'c.kind = \'SCREENING_DIVERGENT\' AND c.status <> \'CLOSED\'', 'c.kind = \'SCREENING_DIVERGENT\' AND false', 'TestWalletDepositsContradicted')
+    probe(sql, 'wallet_deposits.sql.go', 'c.kind = \'TRANSFER_DIVERGENT\' AND c.status <> \'CLOSED\'', 'c.kind = \'TRANSFER_DIVERGENT\' AND false', 'TestWalletDepositsContradicted')
+    probe(sql, 'wallet_deposits.sql.go', 'ORDER BY submitted_at DESC, version DESC LIMIT 1', 'ORDER BY submitted_at, version LIMIT 1', 'TestWalletDepositsHeld')
+    probe(sql, 'wallet_deposits.sql.go', 'AND status IN (\'APPROVED_KYC_VENDOR\',', 'AND status IN (\'REJECTED_KYC_VENDOR\', \'APPROVED_KYC_VENDOR\',', 'TestWalletDepositsHeld')
+    probe(sql, 'wallet_deposits.sql.go', 'ORDER BY version DESC LIMIT 1', 'ORDER BY version LIMIT 1', 'TestWalletDepositsWaiting')
+    probe(sql, 'wallet_deposits.sql.go', 'WHEN d.wallet_account_id IS NULL AND d.journal_id IS NULL THEN', 'WHEN false THEN', 'TestWalletDepositsWaiting')
+    probe(sql, 'wallet_deposits.sql.go', 'trim_scale(d.amount)::text AS amount', 'trim_scale(d.amount + t.deducted)::text AS amount', 'TestWalletDepositsCredited')
+    probe(sql, 'wallet_deposits.sql.go', 'AND l.recorded AND l.ended_at IS NULL)', 'AND l.recorded)', 'TestWalletDepositsOwn')
+
+
 def register(probe):
     wallet_ledger(probe)
     wallet_tables(probe)
@@ -1032,6 +1065,7 @@ def register(probe):
     wallet_security(probe)
     wallet_kyc(probe)
     kyc_review(probe)
+    wallet_deposits(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")
