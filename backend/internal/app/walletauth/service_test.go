@@ -1,6 +1,7 @@
 package walletauth
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,6 +49,7 @@ type desk struct {
 	then      [][]Look
 	redeemed  *Challenge // What Redeem finds instead, and says.
 	refused   error
+	fault     error // What failAt fails with, instead of errStore.
 	reviewed  Review
 }
 
@@ -55,14 +57,20 @@ func (d *desk) step(name string) error {
 	d.calls = append(d.calls, name)
 	if name == d.failAt {
 		if d.passes--; d.passes < 0 {
-			return errStore
+			return cmp.Or(d.fault, errStore)
 		}
 	}
 	return nil
 }
+
+// brief tells whether something may still be given back, and only while the site waits.
+func brief(ctx context.Context) bool {
+	end, limited := ctx.Deadline()
+	return ctx.Err() == nil && limited && time.Until(end) <= time.Second
+}
 func (d *desk) Admit(context.Context, Origin, ports.Secret) error { return d.step("admit") }
 func (d *desk) Dismiss(ctx context.Context, _ Origin, _ ports.Secret) error {
-	d.left = ctx.Err() == nil
+	d.left = brief(ctx)
 	return d.step("dismiss")
 }
 func (d *desk) Register(_ context.Context, _ Origin, u NewUser) (time.Time, error) {
@@ -77,7 +85,7 @@ func (d *desk) Challenge(_ context.Context, _ Origin, _ ports.Secret, device []b
 	return d.challenge, d.step("challenge")
 }
 func (d *desk) Waive(ctx context.Context, _ Origin, _ ports.Secret, _ Challenge) error {
-	d.left = ctx.Err() == nil
+	d.left = brief(ctx)
 	return d.step("waive")
 }
 func (d *desk) Reject(_ context.Context, _ Origin, _ ports.Secret, _, kind, reason string) error {
@@ -222,6 +230,31 @@ func TestSignIn(t *testing.T) {
 	}
 }
 
+// The right password never locks the account. When nothing of the last step is stored,
+// its attempt goes back once, also after the request is gone. Any other answer of that
+// step may have given it back already, and a second time would be a guess for free.
+func TestUnstoredSignIn(t *testing.T) {
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	for _, c := range []struct {
+		fault error
+		calls string
+	}{{ErrUnavailable, "challenge check open waive"}, {ErrUnknown, "challenge check open"}, {ErrCredentials, "challenge check open"}, {ErrCode, "challenge check open"}} {
+		d := &desk{challenge: Challenge{UID: "U1"}, proved: true, failAt: "open", fault: c.fault}
+		pass, err := serviceFor(d, new([]time.Duration)).SignIn(gone, who, SignIn{Email: mailbox, Password: secret})
+		if err != c.fault || strings.Join(d.calls, " ") != c.calls || d.left != (c.fault == ErrUnavailable) || pass.Session.UID != "" {
+			t.Error(c.fault, err, d.calls, d.left)
+		}
+	}
+	// Whoever does not know the password gets nothing back, whatever fails.
+	for _, step := range []string{"reject", "open"} {
+		d := &desk{challenge: Challenge{UID: "U1"}, failAt: step, fault: ErrUnavailable}
+		if _, err := serviceFor(d, new([]time.Duration)).SignIn(t.Context(), who, SignIn{Email: mailbox, Password: secret}); err == nil || slices.Contains(d.calls, "waive") {
+			t.Error("a free guess", step, err, d.calls)
+		}
+	}
+}
+
 // A browser gets its own secret once. A recovery proves too little for that.
 func TestDevices(t *testing.T) {
 	in := SignIn{Email: mailbox, Password: secret}
@@ -262,9 +295,9 @@ func TestSecondFactor(t *testing.T) {
 		"too late":      {at, 102, "", ErrCode, "challenge check examine guess reject"},
 		"too early":     {at, 98, "", ErrCode, "challenge check examine guess reject"},
 		"locked":        {at, 100, "examine", errStore, "challenge check examine waive"},
-		"not pardoned":  {at, 100, "pardon", errStore, "challenge check examine guess pardon"},
+		"not pardoned":  {at, 100, "pardon", errStore, "challenge check examine guess pardon waive"},
 		"no look left":  {at, 100, "guess", errStore, "challenge check examine guess pardon waive"},
-		"not spared":    {at, 100, "spare", errStore, "challenge check examine guess pardon spare"},
+		"not spared":    {at, 100, "spare", errStore, "challenge check examine guess pardon spare waive"},
 		"not logged":    {at, 102, "reject", errStore, "challenge check examine guess reject"},
 		"not a code":    {"abcdef", 100, "", ErrCode, "challenge check examine guess reject"},
 		"another place": {at + "0", 100, "", ErrCode, "challenge check examine guess reject"},
