@@ -14,7 +14,7 @@ def report(engine):
     def case(name, title):
         result = {"status": "passed", "retry": 0, "errors": [], "stdout": ["local-only"]}
         test = {"projectId": engine, "projectName": engine, "expectedStatus": "passed",
-                "status": "expected", "results": [result]}
+                "status": "expected", "annotations": [], "results": [result]}
         return {"id": engine + name, "file": name, "title": title, "ok": True, "tests": [test]}
 
     project = {"name": engine, "id": engine, "retries": 0, "repeatEach": 1}
@@ -46,7 +46,7 @@ class BrowserResults(TestCase):
                     gate.main()
                 self.assertEqual(json.loads(output.getvalue()), {
                     "engine": engine, "passed": 2, "failed": 0, "skipped": 0, "retries": 0,
-                    "workers": 1, "inventorySha256": self.digest,
+                    "lostPresses": 0, "workers": 1, "inventorySha256": self.digest,
                 })
 
     def test_rejects_wrong_project_and_incomplete_or_malformed_reports_without_output(self):
@@ -60,6 +60,17 @@ class BrowserResults(TestCase):
         for engine in (None, "", "chromium"):
             with self.assertRaises(ValueError):
                 gate.summary(report(engine or ""), engine)
+
+    def test_counts_lost_presses_and_rejects_too_many(self):
+        for engine, most in (("firefox", 5), ("webkit", 0)):
+            data = report(engine)
+            notes = [case["tests"][0]["annotations"] for case in gate.specs(data["suites"])]
+            notes[0].append({"type": "issue"})
+            for count in range(most + 1):
+                self.assertEqual(gate.summary(data, engine)["lostPresses"], count)
+                notes[count % 2].append({"type": "lost press"})
+            with self.assertRaises(ValueError):
+                gate.summary(data, engine)
 
     def test_rejects_mutations_even_when_aggregate_counts_still_pass(self):
         data = report("firefox")

@@ -2,6 +2,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page } from "@playwright/test";
 import { type Locale, type MessageKey, translate } from "../../packages/contracts/src/wallet";
 import { fundPassword } from "../../packages/wallet/test/funds";
+import { press } from "./press";
 import { origin, WalletServer } from "./walletServer";
 
 /** What the browser cases of a signed-in customer do again and again. */
@@ -13,7 +14,7 @@ export function reader(page: Page, locale: Locale, width: number) {
     t,
     main,
     button,
-    press: (key: MessageKey) => button(t(key)).click(),
+    press: (key: MessageKey) => press(button(t(key))),
     see: (key: MessageKey, params = {}) =>
       expect(main.getByText(t(key, params), { exact: true }).first()).toBeVisible(),
     notice: (key: MessageKey) =>

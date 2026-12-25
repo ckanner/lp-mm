@@ -2,6 +2,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { type Locale, type MessageKey, translate } from "../../packages/contracts/src/wallet";
 import { buttonTab } from "./buttonTab";
+import { press } from "./press";
 import { customer, origin, password, Refusal, totp, WalletServer } from "./walletServer";
 
 const fund = "fund password";
@@ -23,7 +24,7 @@ function reader(page: Page, locale: Locale, width: number) {
     async fill(values: Partial<Record<MessageKey, string>>) {
       for (const [key, value] of Object.entries(values)) await field(key as MessageKey).fill(value);
     },
-    press: (key: MessageKey) => button(key).click(),
+    press: (key: MessageKey) => press(button(key)),
     /** Fits the screen, is readable by assistive technology, and is on record. */
     async inspect(name: string) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
