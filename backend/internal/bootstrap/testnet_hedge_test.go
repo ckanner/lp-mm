@@ -14,6 +14,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -34,6 +35,7 @@ type testnetFixture struct {
 	pause           time.Duration // asked for by a refusal
 	snapshots       int
 	refuseAt        int // the number of the account call that gets a 429
+	statement       func(context.Context, time.Time) (recon.Sheet, error)
 }
 
 func newFixture() *testnetFixture {
@@ -87,6 +89,12 @@ func (s *testnetFixture) Snapshot(context.Context) (spot.Rules, []venue.Balance,
 		return spot.Rules{}, nil, amount.Decimal{}, errStep
 	}
 	return s.rules, s.wallets, s.fee, nil
+}
+func (s *testnetFixture) Statement(ctx context.Context, opened time.Time) (recon.Sheet, error) {
+	if s.statement == nil {
+		return recon.Sheet{}, venue.ErrUnavailable
+	}
+	return s.statement(ctx, opened)
 }
 func (s *testnetFixture) Validate(_ context.Context, o venue.Order) error {
 	s.validated = append(s.validated, o)

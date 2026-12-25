@@ -16,6 +16,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -160,7 +161,7 @@ func TestTestnetHealthLabels(t *testing.T) {
 		cfg.Testnet = &testnetTerms{FeeRate: "0.0007", UntilUS: time.Now().Add(time.Hour).UnixMicro()}
 		s, err := newPersistentService(cfg, localCluster{})
 		checkLocal(t, err)
-		if reflect.ValueOf(s.ops).Elem().FieldByName("signals").FieldByName("Testnet").Bool() != (mode == "testnet") {
+		if !s.seeded.Equal(cfg.SeedTime) || reflect.ValueOf(s.ops).Elem().FieldByName("signals").FieldByName("Testnet").Bool() != (mode == "testnet") {
 			t.Fatal(mode)
 		}
 	}
@@ -260,7 +261,7 @@ func (d *testnetDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	switch {
 	case strings.Contains(sql, "name: ClaimProbe"):
 		return runtimeScan(func(...any) error { return pgx.ErrNoRows })
-	case strings.Contains(sql, "name: HasOpenProbes"), sql == testnetInventory():
+	case strings.Contains(sql, "name: HasOpenProbes"), sql == testnetInventory(), sql == readVenueBooks:
 		return runtimeScan(func(...any) error { return nil })
 	}
 	return d.persistentDB.QueryRow(context.Background(), sql)
@@ -288,6 +289,11 @@ func TestTestnetWorkerSignals(t *testing.T) {
 		db := &testnetDB{persistentDB: &persistentDB{revision: 19, btc: "1", usdt: "5000"}, saved: map[string]int{}}
 		v := newFixture()
 		v.fee = fixed("0.9")
+		asked := 0
+		v.statement = func(context.Context, time.Time) (recon.Sheet, error) {
+			asked++
+			return recon.Sheet{}, venue.ErrUnavailable
+		}
 		r := persistentService{localSites: testSites(t, &seedTrace{t: t}), db: localCluster{trading: db, control: db, ops: db}, mode: "testnet", sandbox: v}
 		r.trading = postgres.New(db)
 		r.pin = func(context.Context, int64) error { return nil }
@@ -307,8 +313,8 @@ func TestTestnetWorkerSignals(t *testing.T) {
 			}
 		}
 		err := r.runFeed(t.Context(), func(context.Context) error { time.Sleep(6 * time.Second); return errConfig }, read)
-		if !errors.Is(err, errConfig) || db.saved["binance-market"] < 5 || db.saved["binance-trade"] < 2 || db.saved["bitstamp-market"]+db.saved["kraken-market"] != 0 {
-			t.Fatal(err, db.saved)
+		if !errors.Is(err, errConfig) || db.saved["binance-market"] < 5 || db.saved["binance-trade"] < 2 || db.saved["bitstamp-market"]+db.saved["kraken-market"] != 0 || asked != 1 {
+			t.Fatal(err, db.saved, asked)
 		}
 	})
 }

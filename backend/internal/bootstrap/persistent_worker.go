@@ -85,13 +85,17 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	if r.sandbox != nil || r.mode == synthetic {
 		jobs = append(jobs, r.inventoryTask(gate))
 	}
+	reconcile := r.readReconciliation
+	if r.sandbox != nil {
+		reconcile = (&venueRecon{persistentService: r}).read
+	}
 	jobs = append(jobs, []localJob{
 		{period: 5 * time.Second, work: func(c context.Context, at time.Time) error {
 			s, err := r.readSweep(c, at)
 			return errors.Join(err, store(c, "sweep", s))
 		}, monitor: true},
 		{period: time.Minute, work: func(c context.Context, at time.Time) error {
-			s, err := r.readReconciliation(c, at)
+			s, err := reconcile(c, at)
 			return errors.Join(err, store(c, "reconciliation", s))
 		}, monitor: true},
 	}...)

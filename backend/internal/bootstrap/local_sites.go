@@ -176,22 +176,43 @@ func (r *localSites) reconcile(ctx context.Context, now time.Time) error {
 }
 
 func (r *localSites) readReconciliation(ctx context.Context, now time.Time) (ops.Signal, error) {
-	at := now.UTC().Truncate(time.Minute)
-	key := "demo-" + at.Format("20060102T1504Z")
 	err := r.source.change(ctx, func(ctx context.Context, f localFacts) error {
-		meta := recon.Capture{Entity: issuer, Reference: key, Actor: "scheduler", Owner: "finance", Zone: "Asia/Hong_Kong"}
-		cut, err := f.CaptureRecon(ctx, meta)
-		if err != nil {
-			return err
-		}
-		_, err = f.RunRecon(ctx, recon.Request{Entity: meta.Entity, Reference: key, Actor: meta.Actor, Owner: meta.Owner, CutID: cut.ID})
+		_, err := compareCut(ctx, f, scheduledCut(now), nil)
 		return err
 	})
+	return reconSignal(now, err), err
+}
+
+// One batch per minute, whoever reads the evidence for it.
+func scheduledCut(now time.Time) recon.Capture {
+	key := "demo-" + now.UTC().Truncate(time.Minute).Format("20060102T1504Z")
+	return recon.Capture{Entity: issuer, Reference: key, Actor: "scheduler", Owner: "finance", Zone: "Asia/Hong_Kong"}
+}
+
+func reconSignal(now time.Time, err error) ops.Signal {
 	signal := ops.Signal{At: now.UTC(), Until: now.UTC().Add(90 * time.Second), State: "ONLINE"}
 	if err != nil {
 		signal.State = "DISCONNECTED"
 	}
-	return signal, err
+	return signal
+}
+
+// compareCut takes the cut and stores its comparison in one transaction. The
+// evidence, if there is any, is asked for once the cut exists.
+func compareCut(ctx context.Context, f localFacts, meta recon.Capture, evidence func(recon.Cut) (recon.Sheet, error)) (recon.Report, error) {
+	cut, err := f.CaptureRecon(ctx, meta)
+	if err != nil {
+		return recon.Report{}, err
+	}
+	x := recon.Request{Entity: meta.Entity, Reference: meta.Reference, Actor: meta.Actor, Owner: meta.Owner, CutID: cut.ID}
+	if evidence != nil {
+		sheet, err := evidence(cut)
+		if err != nil {
+			return recon.Report{}, err
+		}
+		x.Sheets = []recon.Sheet{sheet}
+	}
+	return f.RunRecon(ctx, x)
 }
 
 // This demo scans for outstanding work but cannot act on it. Mark the
