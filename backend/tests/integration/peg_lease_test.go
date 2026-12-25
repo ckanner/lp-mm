@@ -20,7 +20,7 @@ import (
 // else about these quotes and orders is in order.
 func TestPegLease(t *testing.T) {
 	ctx := t.Context()
-	d, _ := orderSchema(t)
+	d, _ := opsSchema(t) // The lease also asks for confirmed hedges.
 	extendSchema(t, d, "00011_identity")
 	s, _ := configureOrders(t, d)
 	buyer := consoleClient()

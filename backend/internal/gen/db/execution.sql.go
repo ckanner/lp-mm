@@ -49,7 +49,8 @@ INSERT INTO venue_fills (entity_id,order_id,venue,venue_account,pair,trade_id,qu
 SELECT o.entity_id,o.id,o.venue,o.venue_account,o.pair,$1::text,
        $2::text::numeric,$3::text::numeric,$4::timestamptz
 FROM venue_orders o
-WHERE o.entity_id=$5 AND o.id=$6 AND o.state IN ('SENDING','PARTIAL')
+WHERE o.entity_id=$5 AND o.id=$6
+    AND (o.state IN ('SENDING','PARTIAL') OR to_jsonb(o)->>'plan_id' IS NOT NULL AND o.state IN ('CANCELED','REJECTED'))
 ON CONFLICT (entity_id, venue, venue_account, pair, trade_id) DO NOTHING RETURNING id
 `
 
@@ -62,6 +63,8 @@ type ClaimVenueFillParams struct {
 	OrderID    int64
 }
 
+// Only an order that hedges by a plan takes fills after its end. The plan is
+// read through jsonb because the first schemas have no such column.
 func (q *Queries) ClaimVenueFill(ctx context.Context, arg ClaimVenueFillParams) (int64, error) {
 	row := q.db.QueryRow(ctx, claimVenueFill,
 		arg.TradeID,
@@ -115,7 +118,8 @@ const confirmVenueOrder = `-- name: ConfirmVenueOrder :one
 UPDATE venue_orders o SET state=$1::text, filled=$2::text::numeric,
     external_id=NULLIF($3::text,'')
 WHERE o.entity_id=$4 AND o.id=$5
-    AND o.state IN ('SENDING','PARTIAL')
+    AND (o.state IN ('SENDING','PARTIAL')
+        OR to_jsonb(o)->>'plan_id' IS NOT NULL AND o.state IN ('CANCELED','REJECTED') AND o.filled<$2::text::numeric)
     AND (o.state<>$1::text OR o.filled<>$2::text::numeric)
     AND $2::text::numeric=(
         SELECT COALESCE(sum(f.quantity),0) FROM venue_fills f

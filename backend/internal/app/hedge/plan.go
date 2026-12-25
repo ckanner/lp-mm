@@ -167,7 +167,7 @@ func (x Offer) quote(i Intent, d risk.Decision, minQty amount.Decimal, fixed *Pl
 	if fixed != nil {
 		if fixed.PolicyRevision != b.PolicyRevision || fixed.PositionRevision != d.Revision || fixed.ConfigRevision != d.ConfigRevision || fixed.RouteRevision != r.Revision ||
 			fixed.Trading != r.Trading || fixed.Inventory != r.Inventory || fixed.Expense != r.Expense || fixed.FeeRate != r.FeeRate || fixed.FeeBasis != r.FeeBasis ||
-			fixed.Order.Quantity.Cmp(reducible(d)) > 0 {
+			fixed.Mode != d.Mode || fixed.Order.Quantity.Cmp(reducible(d)) > 0 {
 			return Plan{}, false
 		}
 		aligned = fixed.Order.Quantity
@@ -282,7 +282,8 @@ func Pick(i Intent, d risk.Decision, minimum amount.Decimal, offers []Offer) (Pl
 // plan's own pending quantity and restoring its own holds in the input. A dollar
 // limit moves the band with the price, so the quantity due can shrink by a hair
 // between the two steps. The order stands while a reduction on the same side is
-// still due and it cannot carry the position past zero.
+// still due and it cannot carry the position past zero. It answers one risk mode
+// only: a stop sells everything, and what it asked for ends when it is lifted.
 func Recheck(p Plan, d risk.Decision, minimum amount.Decimal, x Offer) bool {
 	if !eligible(p.Intent, d, minimum) {
 		return false

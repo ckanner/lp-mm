@@ -80,7 +80,7 @@ func TestReceiptProofHistory(t *testing.T) {
 	cross := mockReceipt(t, slices.Concat(receiptRead, []string{"OtherTradeOwner", "RecordHedgeReport"})...)
 	cross.values["OtherTradeOwner"] = []any{true}
 	a, err = New(cross).RecordHedgeReport(t.Context(), r)
-	if err != nil || a.Outcome != hedge.Alert || !a.Review || a.Reason != "TRADE_OWNER" || len(cross.steps) != 0 {
+	if err != nil || a.Outcome != hedge.Alert || !a.Review || a.Reason != "TRADE_OWNER" || a.Announced.String() != "0.4" || len(cross.steps) != 0 {
 		t.Fatal(a, err, cross.steps)
 	}
 }

@@ -58,6 +58,26 @@ func (q *Queries) BookedTrades(ctx context.Context, arg BookedTradesParams) ([]B
 	return items, nil
 }
 
+const confirmHedgeEnding = `-- name: ConfirmHedgeEnding :one
+UPDATE hedge_endings e SET command_id=c.id FROM ops_commands c
+WHERE e.entity_id=$1 AND e.order_id=$2 AND e.command_id IS NULL
+ AND c.entity_id=e.entity_id AND c.operation_id=$3 RETURNING e.order_id
+`
+
+type ConfirmHedgeEndingParams struct {
+	EntityID  string
+	OrderID   int64
+	Operation string
+}
+
+// The receipt follows in the same transaction. Commit fails without it.
+func (q *Queries) ConfirmHedgeEnding(ctx context.Context, arg ConfirmHedgeEndingParams) (int64, error) {
+	row := q.db.QueryRow(ctx, confirmHedgeEnding, arg.EntityID, arg.OrderID, arg.Operation)
+	var order_id int64
+	err := row.Scan(&order_id)
+	return order_id, err
+}
+
 const debitHedgeStock = `-- name: DebitHedgeStock :one
 WITH previous AS (
  SELECT h.entity_id, h.plan_id, h.venue, h.venue_account, h.asset, h.stock_revision, h.original, h.held, h.spent FROM hedge_holds h
@@ -106,6 +126,35 @@ func (q *Queries) DebitHedgeStock(ctx context.Context, arg DebitHedgeStockParams
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err
+}
+
+const hedgeResumption = `-- name: HedgeResumption :one
+SELECT (r.outcome IN ('APPLIED','DUPLICATE'))::boolean AS settled,(e.command_id IS NOT NULL)::boolean AS confirmed,
+ ARRAY(SELECT DISTINCT m.actor FROM hedge_reports m
+  WHERE m.entity_id=e.entity_id AND m.order_id=e.order_id AND m.channel='MANUAL')::text[] AS reviewers
+FROM hedge_endings e JOIN hedge_reports r ON r.entity_id=e.entity_id AND r.order_id=e.order_id
+WHERE e.entity_id=$1 AND e.order_id=$2 AND r.id=$3
+`
+
+type HedgeResumptionParams struct {
+	EntityID string
+	OrderID  int64
+	ReportID int64
+}
+
+type HedgeResumptionRow struct {
+	Settled   bool
+	Confirmed bool
+	Reviewers []string
+}
+
+// The caller holds the order lock. No row means that this order never ended
+// short. Everybody who ever entered evidence by hand is a party to it.
+func (q *Queries) HedgeResumption(ctx context.Context, arg HedgeResumptionParams) (HedgeResumptionRow, error) {
+	row := q.db.QueryRow(ctx, hedgeResumption, arg.EntityID, arg.OrderID, arg.ReportID)
+	var i HedgeResumptionRow
+	err := row.Scan(&i.Settled, &i.Confirmed, &i.Reviewers)
+	return i, err
 }
 
 const lockDispatch = `-- name: LockDispatch :one
@@ -258,6 +307,39 @@ func (q *Queries) RecordHedgeReport(ctx context.Context, arg RecordHedgeReportPa
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const restoreHedgeEndings = `-- name: RestoreHedgeEndings :many
+INSERT INTO hedge_endings(entity_id,order_id) SELECT o.entity_id,o.id FROM venue_orders o
+WHERE o.entity_id=$1 AND o.plan_id IS NOT NULL AND (o.state IN ('CANCELED','REJECTED')
+  OR o.state='FILLED' AND EXISTS(SELECT FROM hedge_reports r WHERE r.entity_id=o.entity_id AND r.order_id=o.id
+   AND r.outcome='APPLIED' AND r.applied_state IN ('CANCELED','REJECTED')))
+ AND NOT EXISTS(SELECT FROM hedge_endings e WHERE e.entity_id=o.entity_id AND e.order_id=o.id)
+ORDER BY o.id ON CONFLICT DO NOTHING RETURNING order_id
+`
+
+// Admission only asks whether an unconfirmed row is there. Triggers write and
+// keep those rows, and each start puts back what was removed behind them. This
+// alone reads the whole history. An order that late fills completed did end
+// short before that.
+func (q *Queries) RestoreHedgeEndings(ctx context.Context, entityID string) ([]int64, error) {
+	rows, err := q.db.Query(ctx, restoreHedgeEndings, entityID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var order_id int64
+		if err := rows.Scan(&order_id); err != nil {
+			return nil, err
+		}
+		items = append(items, order_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const wakeHedgePosition = `-- name: WakeHedgePosition :one

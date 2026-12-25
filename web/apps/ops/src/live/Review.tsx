@@ -5,9 +5,9 @@ import { exact, money, ReadTime } from "./Items";
 import type { Desk } from "./navigation";
 import { Confirm, Lookup } from "./Remote";
 import { matchReview, ReviewDetails, summary } from "./ReviewDetails";
+import { canResume, resumeCommand } from "./resume";
 import { reviewAmounts } from "./reviewAmounts";
 import { type Case, ReviewReadIssue, reviewReader } from "./reviewPages";
-
 import { authorized, writable } from "./transactions";
 
 export { checkCase } from "./reviewPages";
@@ -70,6 +70,63 @@ function Load({ desk, id }: { desk: Desk; id: string }) {
   if (typeof value === "string") return <p role="status">正在核对完整记录。{value}</p>;
   return <ReviewPanel desk={desk} item={value} />;
 }
+const ended = { CANCELED: "已撤余", REJECTED: "场所拒绝", FILLED: "补记后全部成交" };
+// Ending an order never closes the exposure it left. Name the original order
+// again before new hedges may be sized from the current position.
+function Resume({
+  desk,
+  item,
+  resume,
+}: {
+  desk: Desk;
+  item: Case;
+  resume: NonNullable<Case["resume"]>;
+}) {
+  const [typed, edit] = useState("");
+  const [base] = item.pair.split("/") as [string];
+  if (resume.status === "CONFIRMED")
+    return <p className="ops-notice">本次终态已确认恢复。后续对冲按当前持仓另算新单。</p>;
+  return (
+    <section aria-label="复核后恢复">
+      <p className="ops-notice" data-warn="true">
+        原单{ended[resume.terminal]}，
+        {resume.terminal === "FILLED" ? "已无未成交" : `还有 ${money(item.released, base)} 未成交`}
+        。报价与对冲已停，等待确认恢复。
+      </p>
+      {canResume(desk.access) ? (
+        <Confirm
+          title="恢复对冲"
+          canSubmit={typed === item.externalId}
+          facts={[
+            ["原外单", item.externalId],
+            ["场所原号", item.clientId],
+            ["版本", item.revision],
+            ["场所 / 账户", `${item.venue} / ${item.account}`],
+            ["终态", ended[resume.terminal]],
+            ["累计成交", money(item.confirmed, base)],
+            ["未成交", money(item.released, base)],
+          ]}
+          commit={(reason, operationId) => desk.submit(resumeCommand(item, reason), operationId)}
+        >
+          <p className="ops-muted">
+            请在场所核对原单终态与逐笔成交。确认后系统按当时持仓重新计算，使用新单号，限价规则不变，原单不会重发。
+          </p>
+          <label>
+            再次输入外单号
+            <input
+              maxLength={64}
+              autoComplete="off"
+              value={typed}
+              onChange={(event) => edit(event.currentTarget.value)}
+            />
+          </label>
+        </Confirm>
+      ) : (
+        <p className="ops-muted">请由有恢复发送权限的交易台负责人确认。</p>
+      )}
+    </section>
+  );
+}
 function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
   const { at } = useBusinessTime();
   const [proof, edit] = useState("");
@@ -77,7 +134,10 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
   const report = useMemo(() => matchReview(item), [item]);
   const amounts = useMemo(() => reviewAmounts(report), [report]);
   const pending = item.state === "UNVERIFIED";
-  const canCheck = pending || (item.state === "OPEN" && exact(item.held, 18) > 0n);
+  // After the end only a statement with more fills than were booked is news.
+  const late =
+    item.resume && item.preview && exact(item.preview.filled, 18) > exact(item.confirmed, 18);
+  const canCheck = pending || late || (item.state === "OPEN" && exact(item.held, 18) > 0n);
   return (
     <section
       className="ops-detail external-review"
@@ -108,8 +168,14 @@ function ReviewPanel({ desk, item }: { desk: Desk; item: Case }) {
         ]}
       />
       <p className="ops-notice" data-warn={pending}>
-        {phase[item.state]}。{item.reason}
+        {item.resume?.terminal === "REJECTED" ? "场所已拒绝" : phase[item.state]}。{item.reason}
       </p>
+      {pending && (
+        <p className="ops-muted">
+          系统按原单号查到一致的结果后会自动更新。仍有冲突或一直查不到时，请由核验人导入场所凭据，再由另一人在本页核查。
+        </p>
+      )}
+      {item.resume && <Resume desk={desk} item={item} resume={item.resume} />}
       <ReviewDetails report={report} />
       {canCheck && item.preview && writable(desk.access, "EXTERNAL_READ", "EXTERNAL_REVIEW") && (
         <Confirm

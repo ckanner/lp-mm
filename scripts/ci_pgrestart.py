@@ -1,6 +1,7 @@
 """Run only disposable PG19 process tests. Never export subprocess output."""
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,16 @@ TESTS = (
 EXPIRY = ("remaining", "flat")
 LATE = ("open", "partial", "canceled", "remainder-canceled", "full", "delayed-full")
 SAMPLE = {"seed": 44, "rounds": 1, "workers": 2, "quotes": 1}
+NAMES = (*TESTS, *(f"TestPressureLateCompanion/{name}" for name in LATE),
+         *(f"TestBandCrashAndExpiry/{name}" for name in EXPIRY), TESTNET, *(f"{TESTNET}/{name}" for name in TRIALS))
+# What a failed run may say about itself. Only these words leave the runner.
+KINDS = (
+    ("DATA_RACE", rb"WARNING: DATA RACE|race detected during execution of test"),
+    ("TEST_TIMEOUT", rb"panic: test timed out after"),
+    ("PANIC", rb"(?m)^\s*(?:panic: (?!test timed out after)|fatal error: )"),
+    ("NO_SPACE", rb"[Nn]o space left on device|SQLSTATE 53100"),
+    ("MISSING_SCHEMA", rb"SQLSTATE 42(?:P01|703|883)\b"),
+)
 CHECK = """
 test "$(id -u)" -ne 0
 test ! -w /var/lib/postgresql
@@ -86,8 +97,7 @@ def docker_args(directory, *, testnet=False):
 
 
 def validate(lines):
-    expected = set(TESTS) | {f"TestPressureLateCompanion/{name}" for name in LATE}
-    expected.update(f"TestBandCrashAndExpiry/{name}" for name in EXPIRY)
+    expected = {name for name in NAMES if name.partition("/")[0] != TESTNET}
     active, passed, samples = set(), set(), set()
     markers, proofs = [], []
     started = ended = False
@@ -162,6 +172,46 @@ def require_testnet(lines):
         raise ValueError("missing isolated testnet workflow")
 
 
+def kinds(output):
+    return [kind for kind, pattern in KINDS if re.search(pattern, output)]
+
+
+def explain(error):
+    """Name the failed cases and the kind of failure. Never quote the output.
+
+    A case is named from the list above, not from the output, since a subtest
+    can carry any text in its name.
+    """
+    output, stderr = error.stdout or b"", error.stderr or b""
+    timed_out = isinstance(error, subprocess.TimeoutExpired)
+    lines = ["Container timed out." if timed_out else f"Container exit code {int(error.returncode)}."]
+    logs, state = {}, {}
+    try:
+        events = subprocess.run(["go", "tool", "test2json"], input=output, check=True, capture_output=True, timeout=30)
+        for line in events.stdout.splitlines():
+            event = json.loads(line)
+            test = event.get("Test")
+            if test is None:
+                continue
+            name = test if test in NAMES else "UNLISTED_TEST"
+            if event["Action"] == "output":
+                logs[name] = logs.get(name, b"") + event["Output"].encode()
+            elif event["Action"] == "run":
+                state.setdefault(name, "UNFINISHED")
+            elif event["Action"] in ("fail", "skip"):
+                state[name] = {"fail": "FAILED", "skip": "SKIPPED"}[event["Action"]]
+            elif event["Action"] == "pass" and state.get(name) == "UNFINISHED":
+                state[name] = "PASSED"
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        lines.append("Test events are unreadable.")
+    for name in (*NAMES, "UNLISTED_TEST"):
+        if state.get(name, "PASSED") != "PASSED":
+            lines.append(" ".join([state[name], name, *(kinds(logs.get(name, b"")) or ["NO_KNOWN_KIND"])]))
+    # The race detector and a crash write to stderr, which names no case.
+    lines.append(" ".join(["PROCESS", *(kinds(output + b"\n" + stderr) or ["NO_KNOWN_KIND"])]))
+    return "\n".join(lines)
+
+
 def run():
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp) / "payload"
@@ -177,7 +227,7 @@ if __name__ == "__main__":
         print(json.dumps(run(), sort_keys=True))
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         if error.cmd[0] == "docker":
-            sys.exit("Isolated PG19 process tests failed or timed out.")
+            sys.exit("Isolated PG19 process tests failed or timed out.\n" + explain(error))
         if error.cmd[1] == "test":
             sys.exit("Compiling the Go race test binary failed or timed out.")
         sys.exit("Converting Go test events failed or timed out.")

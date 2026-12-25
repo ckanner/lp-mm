@@ -21,8 +21,12 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		requireOK(t, err)
 		columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		requireOK(t, err)
+		rows, err = d.a.Query(ctx, "SELECT attname FROM pg_attribute WHERE attrelid=$1::regclass AND attnum>0 AND attname ~ '_(hmac|cipher)$' AND NOT attnotnull", table)
+		requireOK(t, err)
+		optional, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		requireOK(t, err)
 		// With another value and version, and what stays the same.
-		change, keys, rest, digest, sealed := []string{}, []string{}, "to_jsonb(r)", "", ""
+		change, keys, rest, digest, sealed, lead := []string{}, []string{}, "to_jsonb(r)", "", "", ""
 		for _, c := range columns {
 			key, next := c+"_key_version", c+"=sha256("+c+")"
 			if short, ok := strings.CutSuffix(c, "_cipher"); ok {
@@ -33,6 +37,8 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 			} else {
 				digest = c
 			}
+			// The last one speaks for the row: a digest, wherever there is one.
+			lead = key
 			change, keys = append(change, next, key+"="+key+"+1"), append(keys, key)
 			rest += "-'" + c + "'-'" + key + "'"
 		}
@@ -65,14 +71,16 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		}
 		d.run(t, each)
 		before, all := read(), d.facts(t)
-		one := " WHERE ctid=(SELECT min(ctid) FROM " + table + ")"
+		one := " WHERE ctid=(SELECT min(ctid) FROM " + table + " WHERE " + lead + " IS NOT NULL)"
 		bad := map[string]string{
-			"digest without its version": digest + "=sha256(" + digest + ")",
-			"version without its digest": digest + "_key_version=" + digest + "_key_version+1",
-			"version repeated":           strings.Replace(set, digest+"_key_version+1", digest+"_key_version", 1),
-			"version goes back":          strings.Replace(set, digest+"_key_version+1", digest+"_key_version-1", 1),
-			"another customer with it":   set + ",entity_id='other'",
-			"another time with it":       set + "," + clock + "=" + clock + "-interval '1 hour'",
+			"version alone":            lead + "=" + lead + "+1",
+			"version repeated":         strings.Replace(set, lead+"+1", lead, 1),
+			"version goes back":        strings.Replace(set, lead+"+1", lead+"-1", 1),
+			"another customer with it": set + ",entity_id='other'",
+			"another time with it":     set + "," + clock + "=" + clock + "-interval '1 hour'",
+		}
+		if digest != "" {
+			bad["digest without its version"] = digest + "=sha256(" + digest + ")"
 		}
 		if table == "channel_webhook_events" {
 			bad["another customer with it"] = set + ",provider='other'"
@@ -83,12 +91,27 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		if sealed != "" {
 			bad["sealed value under the old key"] = strings.Replace(set, strings.TrimSuffix(sealed, "_cipher")+"_key_version+1", strings.TrimSuffix(sealed, "_cipher")+"_key_version", 1)
 		}
-		if sealed != "" {
+		// Where the row has no digest, this is the change of its key.
+		if sealed != "" && digest != "" {
 			key := strings.TrimSuffix(sealed, "_cipher") + "_key_version"
 			bad["sealed value alone"] = sealed + "=" + sealed + "||'\\x01'," + key + "=" + key + "+1"
 		}
 		for name, sql := range bad {
-			err := d.try(ctx, d.a, "UPDATE "+table+" SET "+sql+one)
+			bad[name] = sql + one
+		}
+		// What a row does not have cannot get another key, and none loses what it has.
+		for _, c := range optional {
+			key := strings.TrimSuffix(c, "_cipher") + "_key_version"
+			rest := strings.TrimPrefix(strings.Replace(","+set, ","+c+"="+c+"||'\\x01',"+key+"="+key+"+1", "", 1), ",")
+			added := c + "=decode(repeat('00',60),'hex')," + key + "=(SELECT max(" + key + ")+1 FROM " + table + ")"
+			empty, full := " WHERE ctid=(SELECT min(ctid) FROM "+table+" WHERE "+c+" IS NULL)", " WHERE ctid=(SELECT min(ctid) FROM "+table+" WHERE "+c+" IS NOT NULL)"
+			bad["new "+c], bad["lost "+c] = added+empty, c+"=NULL,"+key+"=NULL"+full
+			if rest != "" {
+				bad["new "+c+" with another key"], bad["lost "+c+" with another key"] = rest+","+added+empty, rest+","+c+"=NULL,"+key+"=NULL"+full
+			}
+		}
+		for name, sql := range bad {
+			err := d.try(ctx, d.a, "UPDATE "+table+" SET "+sql)
 			var e *pgconn.PgError
 			if !errors.As(err, &e) || e.Code != "LP003" && e.Code != "LP013" {
 				t.Errorf("%s: %s was not refused: %v", table, name, err)
@@ -102,7 +125,7 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		if tag.RowsAffected() == 0 || read() != before {
 			t.Fatal("no row, or more than the key of it, changed in", table)
 		}
-		expect(t, d.b, "(SELECT count(*)=(SELECT count(*) FROM "+table+") AND bool_and((old_versions->>'"+digest+"_key_version')::int+1=(new_versions->>'"+digest+"_key_version')::int AND recorded_at>now()-interval '10 minutes') FROM wallet_rekeys WHERE table_name='"+table+"')"+
+		expect(t, d.b, "(SELECT count(*)=(SELECT count("+lead+") FROM "+table+") AND bool_and((old_versions->>'"+lead+"')::int+1=(new_versions->>'"+lead+"')::int AND recorded_at>now()-interval '10 minutes') FROM wallet_rekeys WHERE table_name='"+table+"')"+
 			" AND NOT EXISTS (SELECT FROM wallet_rekeys k WHERE table_name='"+table+"' AND NOT EXISTS (SELECT FROM "+table+" r WHERE to_jsonb(r)@>k.row_key AND to_jsonb(r)@>k.new_versions))"+
 			" AND NOT EXISTS (SELECT FROM wallet_rekeys k,jsonb_object_keys(old_versions||new_versions) c WHERE c NOT LIKE '%_key_version')"+
 			" AND NOT EXISTS (SELECT FROM wallet_rekeys k WHERE table_name='"+table+"' AND (SELECT count(*) FROM jsonb_object_keys(row_key))<>(SELECT indnkeyatts FROM pg_index WHERE indrelid='"+table+"'::regclass AND indisprimary))")

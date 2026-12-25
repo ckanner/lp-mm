@@ -129,6 +129,9 @@ func TestOpsListener(t *testing.T) {
 			if c, ok := in.Command.(ops.Review); ok && c.ExternalID != "B-301" {
 				t.Fatal(c)
 			}
+			if c, ok := in.Command.(ops.HedgeResume); ok && (c.ExternalID != "B-301" || c.Terminal != "CANCELED" || c.Filled != "0.06" || c.ExpectedVersion != "5") {
+				t.Fatal(c)
+			}
 		}
 	}
 	if calls != len(consoleRoutes) {
@@ -321,7 +324,7 @@ func TestOpsListener(t *testing.T) {
 	if _, err := opsBody("unknown", nil, "", ""); err != id.ErrInvalid {
 		t.Fatal(err)
 	}
-	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "INVALID_CONFIG": 422} {
+	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "ALREADY_RESUMED": 409, "TERMINAL_UNCONFIRMED": 422, "INVALID_CONFIG": 422} {
 		fail = &ops.Failure{Code: code}
 		call("GET", "/ops/v1/risk", "", status)
 	}

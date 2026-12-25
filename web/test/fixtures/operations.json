@@ -852,5 +852,112 @@
     },
     "status": "APPLIED",
     "notice": "BAND_TIGHTENED"
+  },
+  "endedCase": {
+    "revision": "5",
+    "venue": "SPOT-A",
+    "side": "BUY",
+    "requested": "0.10",
+    "confirmed": "0.06",
+    "held": "0.00",
+    "state": "CANCELLED",
+    "lastEvent": "2026-12-12T13:00:00.000Z",
+    "fills": [
+      {
+        "fillId": "E-418",
+        "price": "70000.00",
+        "quantity": "0.04",
+        "at": "2026-12-12T12:59:00.000Z",
+        "proof": "V-417"
+      },
+      {
+        "fillId": "E-419",
+        "price": "69999",
+        "quantity": "0.02",
+        "at": "2026-12-12T12:59:30.000Z",
+        "proof": "V-418"
+      }
+    ],
+    "asOf": "2026-12-12T13:00:00.000Z",
+    "externalId": "H-7016",
+    "account": "A-01",
+    "pair": "BTC/USDT",
+    "released": "0.04",
+    "sendable": null,
+    "checkedAt": null,
+    "proof": "",
+    "reason": "撤余已确认",
+    "clientId": "H-demo-7016",
+    "preview": null,
+    "resume": {
+      "status": "REQUIRED",
+      "terminal": "CANCELED"
+    }
+  },
+  "hedgeResume": {
+    "operationId": "resume-01",
+    "expectedVersion": "5",
+    "terminal": "CANCELED",
+    "filled": "0.06",
+    "reason": "已核对场所原单终态与逐笔成交"
+  },
+  "resumed": {
+    "operationId": "resume-01",
+    "revision": "4",
+    "current": {
+      "revision": "5",
+      "venue": "SPOT-A",
+      "side": "BUY",
+      "requested": "0.10",
+      "confirmed": "0.06",
+      "held": "0.00",
+      "state": "CANCELLED",
+      "lastEvent": "2026-12-12T13:00:00.000Z",
+      "fills": [
+        {
+          "fillId": "E-418",
+          "price": "70000.00",
+          "quantity": "0.04",
+          "at": "2026-12-12T12:59:00.000Z",
+          "proof": "V-417"
+        },
+        {
+          "fillId": "E-419",
+          "price": "69999",
+          "quantity": "0.02",
+          "at": "2026-12-12T12:59:30.000Z",
+          "proof": "V-418"
+        }
+      ],
+      "asOf": "2026-12-12T13:01:00.000Z",
+      "externalId": "H-7016",
+      "account": "A-01",
+      "pair": "BTC/USDT",
+      "released": "0.04",
+      "sendable": null,
+      "checkedAt": null,
+      "proof": "",
+      "reason": "撤余已确认",
+      "clientId": "H-demo-7016",
+      "preview": null,
+      "resume": {
+        "status": "CONFIRMED",
+        "terminal": "CANCELED"
+      }
+    },
+    "audit": {
+      "section": "external",
+      "operationId": "resume-01",
+      "resourceId": "H-7016",
+      "kind": "HEDGE_RESUME",
+      "oldValue": "CANCELED",
+      "newValue": "RESUMED",
+      "currency": "",
+      "version": "5",
+      "actor": "OP-1",
+      "effectiveAt": "2026-12-12T13:01:00.000Z",
+      "reason": "已核对场所原单终态与逐笔成交"
+    },
+    "status": "APPLIED"
   }
 }

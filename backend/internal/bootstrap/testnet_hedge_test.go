@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,10 @@ type testnetFixture struct {
 	past            []venue.Fill // of the orders before it
 	fee             amount.Decimal
 	until           time.Time
+	paused          time.Time
+	pause           time.Duration // asked for by a refusal
+	snapshots       int
+	refuseAt        int // the number of the account call that gets a 429
 }
 
 func newFixture() *testnetFixture {
@@ -48,17 +53,46 @@ func (s *testnetFixture) OrderExpiryUS() int64 {
 	}
 	return time.Now().Add(time.Hour).UnixMicro()
 }
-func (s *testnetFixture) Batch() string       { return s.batch }
-func (s *testnetFixture) OrdersEnabled() bool { return !s.readonly }
+func (s *testnetFixture) Batch() string          { return s.batch }
+func (s *testnetFixture) OrdersEnabled() bool    { return !s.readonly && !time.Now().Before(s.paused) }
+func (s *testnetFixture) PausedUntil() time.Time { return s.paused }
+func (s *testnetFixture) PauseUntil(end time.Time) {
+	if end.After(s.paused) {
+		s.paused = end
+	}
+}
+
+// refused is a 429 to the call of this name.
+func (s *testnetFixture) refused(call string) bool {
+	if s.failure != "throttled "+call {
+		return false
+	}
+	s.PauseUntil(time.Now().Add(s.pause))
+	return true
+}
 func (s *testnetFixture) PreflightOnly() bool { return s.readonly }
 func (s *testnetFixture) Snapshot(context.Context) (spot.Rules, []venue.Balance, amount.Decimal, error) {
-	if s.failure == "snapshot" {
+	s.snapshots++
+	if s.snapshots == s.refuseAt {
+		s.failure = "throttled snapshot"
+		defer func() { s.failure = "" }()
+	}
+	if s.refused("snapshot") {
+		return spot.Rules{}, nil, amount.Decimal{}, venue.ErrUnavailable
+	}
+	if s.failure == "paused snapshot" {
+		s.PauseUntil(time.Now().Add(s.pause)) // the public book was refused meanwhile
+	}
+	if strings.HasSuffix(s.failure, "snapshot") {
 		return spot.Rules{}, nil, amount.Decimal{}, errStep
 	}
 	return s.rules, s.wallets, s.fee, nil
 }
 func (s *testnetFixture) Validate(_ context.Context, o venue.Order) error {
 	s.validated = append(s.validated, o)
+	if s.refused("validate") {
+		return venue.ErrUnavailable
+	}
 	if s.failure == "validate" {
 		return errStep
 	}
@@ -89,8 +123,14 @@ func (s *testnetFixture) SendOnce(_ context.Context, o venue.Order) (venue.Evide
 	s.trade = venue.Fill{Key: o.Key, OrderID: strconv.Itoa(566 + n), TradeID: strconv.Itoa(653 + n), Quantity: o.Quantity, Price: o.Limit, At: time.Now().UTC().Truncate(time.Microsecond)}
 	return venue.Evidence{Order: o}, venue.ErrUnknown
 }
+func (s *testnetFixture) Depth(_ context.Context, session uint64, send func(venue.Book) error) error {
+	return send(venue.Book{Pair: symbol, Session: session})
+}
 func (s *testnetFixture) Lookup(_ context.Context, k venue.Key) (venue.Evidence, error) {
 	s.lookups++
+	if s.refused("lookup") {
+		return venue.Evidence{Order: venue.Order{Key: k}}, venue.ErrUnavailable
+	}
 	if s.failure == "empty" {
 		return venue.Evidence{Order: venue.Order{Key: k}}, nil
 	}
@@ -293,6 +333,16 @@ func TestTestnetWorker(t *testing.T) {
 	if old == d.intent.ClientID() {
 		t.Fatal("cross-reset duplicate")
 	}
+	// The round is part of the ID. A restart inside one round repeats the ID,
+	// so the store answers with the original plan and nothing is sent twice.
+	for round, same := range map[int64]bool{0: true, 1: false} {
+		w, d, v = trialTest(t)
+		d.cut.round = round
+		checkLocal(t, w.step(ctx, time.Now(), false))
+		if (old == d.intent.ClientID()) != same || len(v.sent) != 1 {
+			t.Fatal("round and order ID disagree", round, d.intent)
+		}
+	}
 }
 
 func TestTestnetReadOnly(t *testing.T) {
@@ -317,6 +367,25 @@ func TestTestnetReadOnly(t *testing.T) {
 		if len(v.sent) != 0 || d.open || len(d.queue) != 0 {
 			t.Fatal("preflight dispatched")
 		}
+	}
+}
+
+// A new process does not remember the numbers of the book. After the testnet was
+// emptied its first round still compares the balances with the ledger and ends
+// the worker. An order of the old batch comes first: it is never found again, so
+// the balances are not read, but not renewed either.
+func TestTestnetResetRestart(t *testing.T) {
+	w, d, v := trialTest(t)
+	v.wallets[0].Available = fixed("9")
+	if err := w.step(t.Context(), time.Now(), true); !errors.Is(err, errIsolation) || len(d.stocks) != 0 || len(v.validated) != 0 {
+		t.Fatal("other balances accepted", err, d.stocks)
+	}
+	w, d, v = trialTest(t)
+	checkLocal(t, w.step(t.Context(), time.Now(), false))
+	before := len(d.stocks)
+	v.wallets[0].Available, v.failure = fixed("9"), "empty"
+	if err := w.step(t.Context(), time.Now(), true); err != nil || !d.open || len(d.stocks) != before || len(v.sent) != 1 {
+		t.Fatal("order released, sent again, or balances renewed", err, len(d.stocks))
 	}
 }
 

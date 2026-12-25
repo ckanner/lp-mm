@@ -84,7 +84,7 @@ class ReconLedger(unittest.TestCase):
                          "\"Check\"='RECON-05' AND field='TRADING'",
                          "jsonb_build_object('clientRisk','-0.05','otherPrincipal','0.05')",
                          "s.xmin=c.tx", "b.tx<>c.tx", "'Value',CASE WHEN ord=12 THEN '2.03'",
-                         "'Notional','3503.86','Held','3503.86'", '"Into":"USD","Rate":"1.0001"',
+                         "'Notional','3503.86','Held','3503.86'", '"Into":"USD","Rate":"1.0001","Source":"lpmm-fixture"',
                          "'USD','HOLD','3503.86'", "'USD','DAILY','3503.86'", "'USDT','UNPAID','3503.5'",
                          "'AVAILABLE','2.02'", '"Difference":"0.01"', '"Notes":[]', "s.no_banks",
                          "p.verifier='local-recon'", "x.actor<>p.verifier", "x.journal_id IS NULL",
@@ -163,6 +163,30 @@ class ReconLedger(unittest.TestCase):
         with self.assertRaisesRegex(recon.app.LocalError, "isolated"):
             recon.corrected(state)
         self.assertEqual(state.stage, 4)
+
+    def test_a_rate_that_agrees_with_itself_must_still_be_the_expected_one(self):
+        state = self.start(1)
+        with self.assertRaises(recon.app.LocalError):
+            recon.check_rate(state)
+        state = self.start(2)
+        self.db.reset_mock()
+        good, wrong = record(1), record(1)
+        wrong[2][5] = 0
+        good, wrong = (json.dumps(x).encode() for x in (good, wrong))
+        self.db.side_effect = [good, wrong, wrong, wrong]
+        recon.check_rate(state)
+        for request, (field, value) in zip(self.db.call_args_list, recon._RATES, strict=True):
+            sql = request.args[1]
+            text = json.dumps(value)
+            self.assertIn(f"jsonb_set(b.evidence->'FX','{{{field}}}','{text}'::jsonb) AS fx", sql)
+            self.assertIn(f"jsonb_set(c.material,'{{Trades,0,charge,FX,{field}}}','{text}'::jsonb)-'BankSnapshot'=", sql)
+        self.assertEqual([v for _, v in recon._RATES], ["lpmm-fixture", "another-source", "1.0002", 1])
+        other = record(1)
+        other[2][5], other[2][4] = 0, 0
+        for i, row in ((0, wrong), (1, good), (2, good), (3, good), (1, json.dumps(other).encode()), (0, b"[]"), (0, b"private")):
+            self.db.side_effect = [good, wrong, wrong, wrong][:i] + [row]
+            with self.subTest(i=i, row=row), self.assertRaises(recon.app.LocalError):
+                recon.check_rate(state)
 
     def test_day_boundary_batch_and_line_binding_fail_closed(self):
         self.assertEqual(recon._binding("D-13-1"), BINDING)

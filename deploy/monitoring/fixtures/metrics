@@ -14,6 +14,8 @@ lpmm_unallocated_accounts 0
 lpmm_customer_trades 3
 # TYPE lpmm_venue_fills gauge
 lpmm_venue_fills 4
+# TYPE lpmm_hedge_withdrawals gauge
+lpmm_hedge_withdrawals 5
 # TYPE lpmm_market_up gauge
 lpmm_market_up{venue="binance"} 1
 lpmm_market_up{venue="bitstamp"} 0

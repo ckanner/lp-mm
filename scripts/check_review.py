@@ -87,12 +87,16 @@ def check_signals(root):
                      ('bitstamp',interval '4s','ONLINE'),('kraken',interval '1s','DISCONNECTED')) v(name,age,state)
         CROSS JOIN (VALUES ('-market'),('-market-last-online')) h(suffix)
         WHERE suffix='-market' OR state='ONLINE';
+        INSERT INTO lpmm_runtime_signals(name,observed,state,pending) VALUES('testnet-pause',to_timestamp(4000000000.2),'PAUSED',false);
     """)
     sample = metrics.collect(root)
     for name, value in (("binance", 1), ("bitstamp", 0), ("kraken", 0)):
         require(f'lpmm_market_up{{venue="{name}"}} {value}\n'.encode() in sample, "三路时效串用")
     require(b'lpmm_market_age_seconds{venue="kraken"} -1' in sample, "无有效行情却显示上次在线")
     require(b"lpmm_reconciliation_differences 4" in sample, "合成对账缺口未暴露")
+    require(b"\nlpmm_testnet_paused_until 4000000001\n" in sample, "限流停顿的截止时刻未暴露")
+    local.run(cmd, root, "结束合成停顿失败", payload=b"UPDATE lpmm_runtime_signals SET observed=statement_timestamp() WHERE name='testnet-pause';")
+    require(b"\nlpmm_testnet_paused_until 0\n" in metrics.collect(root), "已结束的停顿仍在显示")
 
 
 def main():

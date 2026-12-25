@@ -85,7 +85,7 @@ python3 -B deploy/seoul/check_nomad.py
   3. 执行 `rpm -q postgresql19 postgresql19-server`，两包须同为 `19.0-1.amzn2023.0.1.x86_64`，不同时停下。
   4. 预览 `dnf install --assumeno postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`。它不安装，以非零退出属正常。**只能有新装，出现任何升级、降级、重装或删除即停下**，尤其是 `docker`、`containerd`、`systemd` 与 `postgresql19`。找不到该版本时也停下，不要加 `--allowerasing`。
   5. 预览无误后执行 `dnf install postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`，再核对 `pg_waldump --version` 为 19.0。
-- [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移文件数。
+- [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移文件数（目前 44，以该提交为准）。
 - [ ] 2. 传到节点并核对摘要：新作业文件、`agent.hcl`、`images.vars`、四个镜像，以及 [install.sql](access/install.sql)（放到 `/opt/octoport/install.sql`，权限 0644）。`images.vars` 填四个带摘要的镜像与 `market = "testnet"`，不设 `ops_backend`，`wallet_enabled` 为 false。
 - [ ] 3. 第 6 条的核对脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。
 - [ ] 4. 核对两套签发者的指纹后执行 W1，得到主库服务证书、钱包 API 与钱包站点的服务证书，以及钱包 API 的客户端证书。
@@ -97,21 +97,21 @@ python3 -B deploy/seoul/check_nomad.py
 
 **窗口之内**
 
-- [ ] 10. 执行 U2 停全部写入，看到「业务进程已全部停止」才继续。执行 U3，看到「没有未决委托」才继续。再执行 U4 停主库。
+- [ ] 10. 执行 U2 停全部写入，看到「业务进程已全部停止」才继续。执行 U3，看到「没有未决委托」才继续，唯一例外见 U3 的负责人裁定。再执行 U4 停主库。
 - [ ] 11. 原主库证书与私钥改名留存，把 W1 的 `pg/crt`、`pg/key` 装到 `/srv/lpmm/postgres.crt`、`/srv/lpmm/postgres.key`，客户端证书签发者（W1 的 `DB_CA/ca`）装到 `/srv/lpmm/clients.crt`，属主 lpmm，权限 0600。
 - [ ] 12. 按[worker 受控出网](#worker-受控出网)第 5、6 步换上只监听节点私网地址的公网入口配置，启动出网服务并核对。公网入口此时仍停着。N1 要经它查询测试网。
-- [ ] 13. 执行 N1 建新库，打印的迁移数须等于第 1 条记下的文件数。再执行 N2 分发密钥并启动。
+- [ ] 13. 执行 N1 建新库，打印的迁移数须等于第 1 条记下的文件数。撤回上限由迁移写入（连续 5 次、2 分钟，待业务确认），法人建账时自动得到一行，不在初始数据里，核对表 `hedge_stall_limits` 有 `issuer` 一行。再执行 N2 分发密钥并启动。
 - [ ] 14. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
 - [ ] 15. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
 - [ ] 16. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。不应出现钱包组。核对后按计划索引发布。
-- [ ] 17. 按[worker 受控出网](#worker-受控出网)第 7 步更新采集。逐组确认：worker 的标准输出有 `LPMM_WORKER_READY`，platform-api 日志的「特性开关」两项为 true，平台 `/v1/session` 未登录为 401，ops-api 与两个站点正常。启动登录与采集服务，用新账号登录并完成一次询价。健康检查不能代替。
+- [ ] 17. 按[worker 受控出网](#worker-受控出网)第 7 步更新采集。逐组确认：worker 的标准输出有 `LPMM_WORKER_READY`，platform-api 日志的「特性开关」两项为 true，平台 `/v1/session` 未登录为 401，ops-api 与两个站点正常。启动登录与采集服务，用新账号登录并询价一次。此时 `allowOrders` 仍为 `false`，应返回 `NO_QUOTE`，盘口照常更新。健康检查不能代替。
 - [ ] 18. 启动公网入口，从 `https://octo-test.example.test/app` 与 `https://octo-ops.example.test/app` 各登录一次。
 
 **允许测试网下单**
 
-- [ ] 19. 核对只读与双向预检。`allowOrders` 为 `false` 时，worker 首轮会核对时钟、账户、余额、规则与费率，并对买卖两侧各做一次不撮合的下单校验，**任一项不通过就退出，不打印 `LPMM_WORKER_READY`**。用 `timeout -k 5 30 nomad alloc logs -namespace=default <分配编号> run` 确认该行已出现，再确认平台显示「币安现货测试网」且盘口在更新、`lpmm_egress_up` 全部为 1、测试网账户没有新增委托。**这条判据只对刚建好的新库成立**：库里已有未决、撤销、被拒或撤回的委托时，程序跳过下单校验而仍会就绪，所以沿用旧库换版以 U3 的结果为准。
-- [ ] 20. 以 `ORDERS=true` 执行 N3，再重启 worker。先用 `timeout -k 5 30 nomad job allocs -namespace=default octoport-test` 查到 worker 的分配编号，执行 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>`。它在原分配内先等旧进程退出再启动新进程，不会同时有两个 worker。旧进程最长 60 秒退出，所以退出 124 不代表失败，用 `timeout -k 5 30 nomad alloc status -namespace=default <分配编号>` 核对已重启一次并在运行。
-- [ ] 21. 做一笔最小金额的客户成交，核对测试网只出现一笔对应委托，金额不超过 100 USDT，订单号、成交、费用与余额逐项一致。有任何不符即以 `ORDERS=false` 执行 N3 并重启 worker，保留原单查证，不补单。委托被拒、撤销或只部分成交后，worker 会停止发出新委托，直到人工核对，这是程序的既定做法。测试阶段核对清楚原单后，换新批次的授权文件重建新库。
+- [ ] 19. 核对只读与双向预检。`allowOrders` 为 `false` 时，worker 首轮会核对时钟、账户、余额、规则与费率，并对买卖两侧各做一次不撮合的下单校验，**任一项不通过就退出，不打印 `LPMM_WORKER_READY`**。用 `timeout -k 5 30 nomad alloc logs -namespace=default <分配编号> run` 确认该行已出现，再确认平台显示「币安现货测试网」且盘口在更新、`lpmm_egress_up` 全部为 1、测试网账户没有新增委托。**这条判据只对刚建好的新库成立**：库里有未决的委托、未处理的预留，或有未经确认的撤销、被拒委托时，程序跳过下单校验而仍会就绪，所以沿用旧库换版以 U3 的结果为准。
+- [ ] 20. 以 `ORDERS=true` 执行 N3，再重启 worker。先用 `timeout -k 5 30 nomad job allocs -namespace=default octoport-test` 查到 worker 的分配编号，执行 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>`。它在原分配内先等旧进程退出再启动新进程，不会同时有两个 worker。旧进程最长 60 秒退出，所以退出 124 不代表失败，用 `timeout -k 5 30 nomad alloc status -namespace=default <分配编号>` 核对已重启一次并在运行。随后以客户账号分别询 0.001 BTC 和不填数量，两次都应报出价格，超过 0.001 BTC 仍为 `NO_QUOTE`。
+- [ ] 21. 做一笔最小金额的客户成交，核对测试网只出现一笔对应委托，金额不超过 100 USDT，订单号、成交、费用与余额逐项一致。有任何不符即以 `ORDERS=false` 执行 N3 并重启 worker，保留原单查证，不补单。委托被拒、撤销或只部分成交后，worker 会停止发出新委托，直到交易台负责人在运营台外单核查页确认原单终态，做法见[复核后恢复](../../docs/delivery/T64-terminal.md)。确认后按当时持仓另算新单，不必重建。系统查不到一致的终态时须靠人工凭据，测试网还没有导入入口，这时才换新批次的授权文件重建新库。
 
 **稳定之后**
 
@@ -128,10 +128,10 @@ python3 -B deploy/seoul/check_nomad.py
 
 - **失败时直接重跑 N1、N2**，不修补半成品，不手工改库。N1 每次都把现有数据改名移到 `/srv/lpmm/old-<时间>`，不删除。磁盘不够时，经批准后按完整路径删除其中不要的目录。
 - **退回旧版本**：以旧 backend 镜像作 `IMAGE` 重跑 U2、U3、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。
-- **重建与换版都必须先通过 U3。** 重建会丢掉订单记录，之后无从核对。U3 失败时不停库、不重建、不换版，先按原订单号到测试网查清。不换号、不重发。重建后以测试网当时的实际余额建立期初。
+- **重建与换版都必须先通过 U3。** 重建会丢掉订单记录，之后无从核对。U3 失败时不停库、不重建、不换版，先按原订单号到测试网查清，唯一例外见 U3 的负责人裁定。不换号、不重发。重建后以测试网当时的实际余额建立期初。
 - **允许过下单的批次不能再用来建库。** 每次重建都先备好新批次的授权文件，`allowOrders` 为 `false`。从未允许下单的批次可以沿用。
 - 重建会更换 `keys.json`，全部会话与测试账号随之作废。新的初始账号在 `/srv/lpmm/users.json`，经受控通道交给使用人，不要打印或入库。
-- 不带迁移的换版执行 U2 停作业、U3 确认没有未决委托、换作业文件与镜像、逐组确认，不必重建。**就绪标志不能代替 U3**：库里有未决、撤销、被拒或撤回的委托时，worker 跳过预检而仍会打印 `LPMM_WORKER_READY`。U3 提示有撤销、被拒或撤回的委托时，要恢复自动下单只能重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
+- 不带迁移的换版执行 U2 停作业、U3 确认没有未决委托、换作业文件与镜像、逐组确认，不必重建。**就绪标志不能代替 U3**：库里有未决的委托、未处理的预留，或有未经确认的撤销、被拒委托时，worker 跳过预检而仍会打印 `LPMM_WORKER_READY`。撤销与被拒的委托在运营台确认后恢复自动下单，撤回的预留不需要确认，都不必重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
 
 ### 命令段的用法
 
@@ -226,9 +226,11 @@ echo "业务进程已全部停止"
 
 **U3 核对未决委托**（root，U2 之后、U4 之前，主库仍在运行）
 
-只读。停作业之后可能还有委托没有结论：已发出而没有最终回报，或已预留、既没有发出也没有撤回。**有任何一笔就不能停库重建，也不能换版**，否则丢掉核对依据，或让新进程带着旧委托启动。本段列出它们的原订单号并失败。处理方法是用原来的镜像重新发布作业，由 worker 按原订单号到测试网查清，再从 U2 重来。不换号、不重发、不手工改库。测试网已查不到原单，或标为「需人工处理」时停下，交负责人裁定。
+只读。停作业之后可能还有委托没有结论：已发出而没有最终回报，或已预留、既没有发出也没有撤回，或终态之后又收到对不上的回报，正在重新查单或须人工核查。**有任何一笔就不能停库重建，也不能换版**，否则丢掉核对依据，或让新进程带着旧委托启动。本段列出它们的原订单号并失败。处理方法是用原来的镜像重新发布作业，由 worker 按原订单号到测试网查清，再从 U2 重来。不换号、不重发、不手工改库。测试网已查不到原单，或标为「需人工处理」时停下，交负责人裁定。
 
-已撤销、被拒或撤回的委托已有结论，只列出数量。**库里有这类记录时，worker 跳过下单校验而仍会打印 `LPMM_WORKER_READY`，并且不再发出新委托**，所以不带迁移的换版以本段的结果为准，就绪标志不能代替。
+负责人裁定后不改库，也不增加跳过本段的开关。先保存本段输出，以及测试网按原订单号查得的委托、成交和账户余额，记入发布登记。只有连接的是测试网、旧库确定不再需要，该委托在测试网已不会再成交，并由项目负责人书面批准放弃旧库时，才可以带着这份登记执行 U4 和 N1 重建。沿用本库换版时没有例外，须等该委托了结。
+
+已撤销、被拒或撤回的委托已有结论，只列出数量。**其中撤销与被拒的，在运营台确认终态之前，worker 跳过下单校验而仍会打印 `LPMM_WORKER_READY`，并且不发出新委托**，所以不带迁移的换版以本段的结果为准，就绪标志不能代替。
 
 `ORDERS_ABSENT` 平时不设。旧库没有这些表时本段退出 1，因为连错库也是同样的结果。只有核对过连接的是本节点的主库，并确认该版本从未有过下单功能时，才以 `ORDERS_ABSENT=confirmed` 重跑。只缺一部分表时一律失败。
 
@@ -243,17 +245,18 @@ sql() {
 left=$(timeout -k 5 15 docker ps --quiet --filter name=^run-) || fail "docker 报错，或 15 秒内没有应答。查 docker.service 后重跑 U3"
 if [ -n "$left" ]; then fail "仍有业务容器，核对结果会变化。先执行 U2"; fi
 tables=$(echo "SELECT count(to_regclass(name)) FROM unnest(ARRAY['public.venue_orders','public.hedge_plans','public.hedge_withdrawals',
-  'public.hedge_dispatches','public.hedge_recovery_queue']) name" | sql) ||
+  'public.hedge_dispatches','public.hedge_recovery_queue','public.hedge_reports']) name" | sql) ||
   fail "读不到主库，或 15 秒内没有应答，不能认定没有未决委托。执行 systemctl start octo-pg.service 后重跑 U3，仍读不到时交负责人"
 if [ "$tables" = 0 ] && [ "$ORDERS_ABSENT" = confirmed ]; then
   echo "库中没有委托相关的表，操作者已确认该版本从未下单"
   exit 0
 fi
-[ "$tables" = 5 ] || fail "库中 5 张委托相关的表只有 $tables 张，不能认定没有未决委托。先核对连接的是本节点的主库。一张都没有，且确认该版本从未下单时，再以 ORDERS_ABSENT=confirmed 重跑 U3。只缺一部分时交负责人"
+[ "$tables" = 6 ] || fail "库中 6 张委托相关的表只有 $tables 张，不能认定没有未决委托。先核对连接的是本节点的主库。一张都没有，且确认该版本从未下单时，再以 ORDERS_ABSENT=confirmed 重跑 U3。只缺一部分时交负责人"
 open=$(sql <<'SQL'
-SELECT o.client_order_id, CASE WHEN q.manual THEN '需人工处理' ELSE '已发出未结束' END, o.state
+SELECT o.client_order_id, CASE WHEN q.manual OR r.review THEN '需人工处理' ELSE '已发出未结束' END, o.state
 FROM venue_orders o LEFT JOIN hedge_recovery_queue q ON (q.entity_id, q.order_id) = (o.entity_id, o.id)
-WHERE NOT q.closed OR o.plan_id IS NOT NULL AND o.state NOT IN ('FILLED', 'CANCELED', 'REJECTED')
+LEFT JOIN LATERAL (SELECT n.review FROM hedge_reports n WHERE (n.entity_id, n.order_id) = (o.entity_id, o.id) ORDER BY n.id DESC LIMIT 1) r ON true
+WHERE NOT q.closed OR r.review OR o.plan_id IS NOT NULL AND o.state NOT IN ('FILLED', 'CANCELED', 'REJECTED')
 UNION ALL
 SELECT p.client_order_id, '已预留未发出', '' FROM hedge_plans p
 WHERE NOT EXISTS (SELECT FROM hedge_withdrawals w WHERE (w.entity_id, w.plan_id) = (p.entity_id, p.id))
@@ -270,7 +273,7 @@ SELECT (SELECT count(*) FROM venue_orders WHERE plan_id IS NOT NULL AND state IN
 SQL
 ) || fail "读不出委托的结果。查 octo-pg.service 后重跑 U3"
 echo "没有未决委托"
-if [ "$ended" != 0 ]; then echo "注意：有 $ended 笔委托已撤销、被拒或撤回。沿用本库换版时，worker 不做下单校验也会就绪，并且不再发出新委托"; fi
+if [ "$ended" != 0 ]; then echo "注意：有 $ended 笔委托已撤销、被拒或撤回。沿用本库换版时，撤销与被拒的须先在运营台确认终态，否则 worker 不做下单校验也会就绪，并且不发出新委托"; fi
 ```
 
 **U4 停主库**（root）
@@ -747,15 +750,18 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 4. 执行 `OCTO_EGRESS_MARKET=testnet haproxy -c -f /etc/octo-egress/haproxy.cfg`，须退出 0。把 `OCTO_EDGE_ADDRESS=<节点私网地址>` 写入 `/etc/octo-edge/address`，地址取自 `ip -4 addr`，在 10.20.10.0/24 内。它不是秘密，但不要写回仓库。
 5. 停 `octo-edge.service`。**现有公网入口监听全部地址的 443，出网服务与它冲突，不能启动。** 换上新的 [Caddyfile](edge/Caddyfile) 与 [octo-edge.service](edge/octo-edge.service)，旧文件另存，执行 `systemctl daemon-reload`，再以同一个 `OCTO_EDGE_ADDRESS` 环境变量运行 `caddy validate --config /etc/octo-edge/Caddyfile --adapter caddyfile`。
 6. 执行 `systemctl enable --now octo-egress.service`。用 `ss -ltnp` 核对它只监听 172.28.22.1:443，`journalctl -u octo-egress` 没有报错。[主机防火墙](#主机防火墙)须已加载，它只放行 172.28.22.23 到 172.28.22.1:443。
-7. 更新 `/opt/octo-monitor/exporter.py` 与 [采集单元](monitor/octo-metrics.service)，后者要用 `haproxy` 用户组，**须先完成第 1 步**，否则采集服务不能启动。监控作业按[私网监控与恢复](#私网监控与恢复)重新渲染发布，以带上新的采集项与告警。
-8. 发布带 `market` 的新作业，worker 打印 `LPMM_WORKER_READY` 后再启动登录、采集与公网入口。两个公网域名各登录一次，`lpmm_egress_up` 全部为 1，平台能看到真实盘口与报价。
+7. 更新 `/opt/octo-monitor/` 下的 `exporter.py`、`metrics.py` 与 [采集单元](monitor/octo-metrics.service)，后者要用 `haproxy` 用户组，**须先完成第 1 步**，否则采集服务不能启动。监控作业按[私网监控与恢复](#私网监控与恢复)重新渲染发布，以带上新的采集项与告警。
+8. 发布带 `market` 的新作业，worker 打印 `LPMM_WORKER_READY` 后再启动登录、采集与公网入口。两个公网域名各登录一次，`lpmm_egress_up` 全部为 1。`allowOrders` 为 `false` 时平台能看到真实盘口，询价返回 `NO_QUOTE`，打开下单权限后才有报价。
 
 ### 中断与恢复
 
-来源中断时 worker 收不到新盘口，已有盘口与汇率数秒内过期，随即停止报价和成交，不会改用别的数据。恢复分两种：
+来源中断时 worker 收不到新盘口，已有盘口与汇率数秒内过期，随即停止报价和成交，不会改用别的数据。按情形恢复：
 
 - **只断行情连接**：worker 进程不退出，自动重连。
-- **查测试网账户、余额或原单失败**：worker 进程退出，首轮与运行中都一样。Nomad 在原分配内重新启动它，始终只有一个实例。每 10 分钟最多重启 3 次，用完后等这 10 分钟结束再继续，**不会永久停止**，所以来源恢复后最迟约 10 分钟自动恢复。其他各组仍是 3 次后停下等人处理。等待期间 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>` 返回 0 却不起作用，急需恢复时按 U2 停作业再重新发布。
+- **测试网限流（429 或 418）**：worker 进程不退出，停报停成，等到对方给出的时刻自动继续，日志有「测试网要求停顿」与截止时刻。重启后仍等到同一时刻，**重启不能缩短等待**。首轮遇到时不打印 `LPMM_WORKER_READY`。对方没有给出可用时长时按 10 分钟处理。`LPTestnetPaused` 告警写明停到何时。停顿期间另有三项告警属正常，停顿结束后自行消失：`LPMarketUnavailable`；约 90 秒后的 `LPReconciliationMissing`，因为账户余额停止更新；有未决外单时的 `LPProbeBacklog`，因为停顿期间不能查单。**未决外单仍须关注**：停顿超过几分钟时，用测试网账户的其他途径按原单号核对，不得换号重发，停顿结束后确认该告警已消失。其他告警照常处理。
+- **告警 `LPTestnetPauseInvalid`，日志为「测试网停顿截止时刻超过 72 小时」**：主库中的该行不是交易所给出的，不会自动继续，重启 worker 不能解除。先核对节点时钟，再以 lpmm 用户执行 `timeout -k 5 15 psql -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -c "DELETE FROM lpmm_runtime_signals WHERE name = 'testnet-pause'"`，worker 随即自动继续。
+- **日志持续为「测试网盘口编号倒退」**：可能是落后的服务器，会自行追上，也可能是测试网已重置。先核对测试网公告与测试账户的委托、余额，确认重置后执行 U2 停发，换新批次的授权文件，按[建新库与换版](#建新库与换版)重建。不能只靠重启：有未决外单时重启后仍会打印 `LPMM_WORKER_READY`，详见[测试网重置](../../docs/delivery/REAL-data.md#测试网重置)。
+- **因其他原因查测试网账户、余额或原单失败**：worker 进程退出，首轮与运行中都一样。Nomad 在原分配内重新启动它，始终只有一个实例。每 10 分钟最多重启 3 次，用完后等这 10 分钟结束再继续，**不会永久停止**，所以来源恢复后最迟约 10 分钟自动恢复。其他各组仍是 3 次后停下等人处理。等待期间 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>` 返回 0 却不起作用，急需恢复时按 U2 停作业再重新发布。
 
 | 情形 | 表现 | 处理 |
 | --- | --- | --- |
@@ -766,7 +772,7 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 | 解析到私网地址 | 该来源被拒绝，日志中 `ip=` 为该地址 | 按安全事件处理，先查 DNS，不要放宽规则 |
 | `market` 两处不一致 | 测试网域名被拒绝，worker 不能就绪 | 改为一致后 `systemctl restart octo-egress.service` |
 
-`lpmm_egress_up` 由出网服务每 10 秒与各来源做一次 TCP 连接得出，只说明网络可达，不代表行情有效，后者看 `lpmm_market_up`。`binance` 是行情，`binance-api` 是测试网的账户与下单接口，只在 `testnet` 模式出现，其余三个供 USDT/USD 汇率。
+`lpmm_egress_up` 由出网服务每 10 秒与各来源做一次 TCP 连接得出，只说明网络可达，不代表行情有效，后者看 `lpmm_market_up`。测试网模式下只有 `venue="binance"` 一路，表示现货测试网盘口，另两路恒为 0。`binance` 是行情，`binance-api` 是测试网的账户与下单接口，只在 `testnet` 模式出现，其余三个供 USDT/USD 汇率。
 
 ### 将来切换正式网
 

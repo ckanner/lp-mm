@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import metrics  # noqa: E402
 
-DATA = b"2|1|1|0|3|4|5\n1|1500000\n1|4000000\n0|-1\n"
+DATA = b"2|1|1|0|3|4|5|6|1798099200\n1|1500000\n1|4000000\n0|-1\n"
 
 
 class Exporter(unittest.TestCase):
@@ -17,12 +17,28 @@ class Exporter(unittest.TestCase):
         text = "\n".join(metrics.lines(DATA))
         for fact in ('market_up{venue="binance"} 1', 'market_up{venue="bitstamp"} 0',
                      'market_age_seconds{venue="kraken"} -1', 'market_age_seconds{venue="binance"} 1.500000',
-                     "manual_probes 1", "sending_halted 1", "open_probes 2", "venue_fills 5"):
+                     "manual_probes 1", "sending_halted 1", "open_probes 2", "venue_fills 5", "hedge_withdrawals 6",
+                     "testnet_paused_until 1798099200"):
             self.assertIn("lpmm_" + fact, text)
         for corrupt in (b"", DATA[:-6], DATA.replace(b"|1|", b"|secret|"), DATA.replace(b"0|-1", b"2|1"),
                         DATA.replace(b"2|1|1", b"-1|1|1")):
             with self.assertRaises(ValueError):
                 list(metrics.lines(corrupt))
+
+    def test_pause_is_shown(self):
+        # The row that the worker writes, only while the pause lasts. The alert names its end.
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "backend/internal/bootstrap/testnet_pause.go").read_text(encoding="utf-8")
+        self.assertIn("lpmm_runtime_signals(name,observed,state,pending) VALUES('testnet-pause',", source)
+        self.assertIn(b"FROM lpmm_runtime_signals\n WHERE name='testnet-pause' AND observed>statement_timestamp()),0)", metrics.QUERY)
+        self.assertIn("|testnet_paused_until)\"", (root / "deploy/monitoring/collector.yml").read_text(encoding="utf-8"))
+        rules = (root / "deploy/monitoring/rules.yml").read_text(encoding="utf-8")
+        # Up to the longest ban of the exchange it ends by itself. Beyond that a person has to act.
+        self.assertIn("expr: lpmm_testnet_paused_until > time() and lpmm_testnet_paused_until <= time() + 259200\n", rules)
+        self.assertIn("expr: lpmm_testnet_paused_until > time() + 259200\n", rules)
+        source = (root / "backend/internal/adapters/cex/testnet.go").read_text(encoding="utf-8")
+        self.assertRegex(source, r"\bTestnetBan\s*= 72 \* time\.Hour")
+        self.assertIn("测试网限流停顿至 {{ $value | humanizeTimestamp }}", rules)
 
     def test_listener(self):
         with tempfile.TemporaryDirectory() as temp:

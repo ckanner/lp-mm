@@ -1032,6 +1032,9 @@
           "requested": {
             "type": "string"
           },
+          "resume": {
+            "$ref": "#/components/schemas/ReviewResume"
+          },
           "revision": {
             "type": "string"
           },
@@ -3542,6 +3545,45 @@
           "asOf",
           "revision",
           "items"
+        ],
+        "type": "object"
+      },
+      "HedgeResume": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedVersion": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "filled": {
+            "description": "查得的累计成交量，未成交填 0。与服务端当前值不同即拒绝",
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "terminal": {
+            "enum": [
+              "CANCELED",
+              "REJECTED",
+              "FILLED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedVersion",
+          "terminal",
+          "filled",
+          "reason"
         ],
         "type": "object"
       },
@@ -6108,6 +6150,9 @@
           "requested": {
             "type": "string"
           },
+          "resume": {
+            "$ref": "#/components/schemas/ReviewResume"
+          },
           "revision": {
             "type": "string"
           },
@@ -6354,6 +6399,31 @@
           "filled",
           "at",
           "fills"
+        ],
+        "type": "object"
+      },
+      "ReviewResume": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "REQUIRED",
+              "CONFIRMED"
+            ],
+            "type": "string"
+          },
+          "terminal": {
+            "enum": [
+              "CANCELED",
+              "REJECTED",
+              "FILLED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "terminal"
         ],
         "type": "object"
       },
@@ -9760,6 +9830,79 @@
         },
         "summary": "创建、改名或停用字典项",
         "x-required-grant": "OPS_CONTEXT + REGISTRY_READ + DICTIONARY_MANAGE"
+      }
+    },
+    "/ops/v1/external-orders/{id}/resume": {
+      "post": {
+        "operationId": "submitHedgeResume",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HedgeResume"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单",
+        "x-required-grant": "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"
       }
     },
     "/ops/v1/external-orders/{id}/review": {

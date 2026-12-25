@@ -86,7 +86,7 @@ func TestRiskWakeJob(t *testing.T) {
 	}
 	close(wake)
 	checkLocal(t, job.periodic(t.Context(), nil))
-	r := persistentService{notices: localListener(t), mode: "testnet", sandbox: newFixture(), localSites: testSites(t, &seedTrace{t: t})}
+	r := persistentService{notices: localListener(t), mode: "testnet", sandbox: newFixture(), localSites: testSites(t, &seedTrace{t: t}), db: localCluster{control: &pauseDB{}}}
 	r.trading = postgres.New(&fakeDatabase{start: errStep})
 	r.wake = make(chan struct{}, 1)
 	j := r.inventoryTask(hedge.NewGate(issuer, worker, r.writer))
@@ -97,10 +97,20 @@ func TestRiskWakeJob(t *testing.T) {
 	if !errors.Is(r.worker(t.Context(), nil), errStep) {
 		t.Fatal("missing recovery guard")
 	}
+	// A worker started within a pause waits before it does anything else.
+	at := time.Now()
+	r.sandbox.PauseUntil(at.Add(80 * time.Millisecond))
+	if !errors.Is(r.worker(t.Context(), nil), errStep) || time.Since(at) < 80*time.Millisecond {
+		t.Fatal("did not wait for the exchange")
+	}
+	r.db.control = &pauseDB{err: errConfig}
+	if !errors.Is(r.worker(t.Context(), nil), errConfig) {
+		t.Fatal("ignored an unreadable pause")
+	}
 }
 
 func TestRiskFastCycle(t *testing.T) {
-	for _, stage := range []string{"send", "lost-notice", "idle", "readonly", "revision", "expired", "stopped", "lost-leader", "cut", "open", "pending", "unsent", "reserved", "bad-book", "invalidated", "late-refresh"} {
+	for _, stage := range []string{"send", "lost-notice", "idle", "readonly", "revision", "round", "expired", "stopped", "lost-leader", "cut", "open", "pending", "unsent", "reserved", "bad-book", "invalidated", "late-refresh"} {
 		t.Run(stage, func(t *testing.T) {
 			w, d, v := trialTest(t)
 			now := time.Now()
@@ -121,6 +131,8 @@ func TestRiskFastCycle(t *testing.T) {
 				v.readonly = true
 			case "revision":
 				d.cut.revision++
+			case "round":
+				d.cut.round++
 			case "expired":
 				d.cut.at = w.next
 			case "stopped":

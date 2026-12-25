@@ -12,18 +12,20 @@
 --   LP014  a reference to another subject or to the wrong kind of record
 --   LP015  the token has expired
 
--- A change of the digest key: every changed digest and sealed value comes with a
--- higher version of its key, at least one of them is a digest, and nothing else
--- changes. The seed of an authenticator has no digest and may change alone. The
--- new value cannot be compared with the old one here.
+-- A change of the key: every changed digest and sealed value comes with a higher
+-- version of its key, and nothing else changes. Where a row has digests, at least
+-- one of them changes as well. A sealed value alone may only change in a row that
+-- has none at all, like the seed of an authenticator or the draft of a customer.
+-- The new value cannot be compared with the old one here. What was empty before
+-- stays empty: a value that appears is no change of a key.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_rotates(was jsonb, now jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-    SELECT coalesce(bool_or(k LIKE '%\_hmac' OR k = 'secret_cipher') AND bool_and(CASE
+    SELECT coalesce((bool_or(k LIKE '%\_hmac') OR NOT EXISTS (SELECT FROM jsonb_object_keys(now) d WHERE d LIKE '%\_hmac')) AND bool_and(coalesce(was ->> k IS NOT NULL AND now ->> k IS NOT NULL AND CASE
         WHEN k LIKE '%\_hmac' THEN (now ->> (k || '_key_version'))::int > (was ->> (k || '_key_version'))::int
         WHEN k LIKE '%\_cipher' THEN (now ->> (left(k, -7) || '_key_version'))::int > (was ->> (left(k, -7) || '_key_version'))::int
         WHEN k LIKE '%\_hmac\_key\_version' THEN now -> left(k, -12) <> was -> left(k, -12)
         WHEN k LIKE '%\_key\_version' THEN now -> (left(k, -12) || '_cipher') <> was -> (left(k, -12) || '_cipher')
-        ELSE false END), false)
+        ELSE false END, false)), false)
     FROM jsonb_object_keys(now) k WHERE now -> k IS DISTINCT FROM was -> k;
 $$;
 -- +goose StatementEnd
@@ -97,7 +99,8 @@ BEGIN
         FROM jsonb_object_keys(to_jsonb(NEW)) k WHERE k LIKE '%\_key\_version' AND to_jsonb(NEW) -> k <> to_jsonb(OLD) -> k;
         RETURN NEW;
     END IF;
-    IF TG_OP = 'DELETE' OR (to_jsonb(NEW) - TG_ARGV::text[]) IS DISTINCT FROM (to_jsonb(OLD) - TG_ARGV::text[]) THEN
+    -- Without arguments TG_ARGV is NULL, and nothing would be compared.
+    IF TG_OP = 'DELETE' OR (to_jsonb(NEW) - coalesce(TG_ARGV::text[], '{}')) IS DISTINCT FROM (to_jsonb(OLD) - coalesce(TG_ARGV::text[], '{}')) THEN
         RAISE EXCEPTION 'recorded % facts cannot change', TG_TABLE_NAME USING ERRCODE = 'LP003';
     END IF;
     RETURN NEW;

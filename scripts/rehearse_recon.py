@@ -27,6 +27,7 @@ def capture(source, state):
     record = trial.receive(source, 25, "未取得场所对账截点")
     proof.cut(state)
     require(record == f"CUT {state.cut_id} {state.cut_us} {state.day}".encode("ascii"), "对账截点不符")
+    proof.check_rate(state)
     trial.command(source, b"SHEET\n")
     record = trial.receive(source, 25, "场所账页未核对")
     proof.captured(state)

@@ -13,6 +13,12 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
         WHERE secret_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_mail_outbox', count(*) FILTER (WHERE status IN ('PENDING', 'SENDING')), count(*) FILTER (WHERE status NOT IN ('PENDING', 'SENDING')) FROM wallet_mail_outbox
         WHERE payload_key_version <> sqlc.arg(key_version)::integer OR payload_hmac_key_version <> sqlc.arg(key_version)::integer
+    -- Documents are kept for years, so no row of an application may need an older key.
+    UNION ALL SELECT 'kyc_drafts', count(*), 0 FROM kyc_drafts WHERE payload_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'kyc_applications', count(*), 0 FROM kyc_applications WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR payload_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'kyc_beneficial_owners', count(*), 0 FROM kyc_beneficial_owners WHERE details_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'kyc_review_events', count(*), 0 FROM kyc_review_events WHERE note_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'kyc_attachments', count(*), 0 FROM kyc_attachments WHERE dek_key_version <> sqlc.arg(key_version)::integer
 ) held WHERE held.table_name = ANY(sqlc.arg(tables)::text[]) ORDER BY array_position(sqlc.arg(tables)::text[], held.table_name);
 
 -- name: OtherWalletKeys :many
@@ -20,12 +26,7 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
 -- and the security log keeps the key it was written with. A test compares this
 -- list with the columns of the database.
 SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
-    SELECT 'kyc_drafts' AS table_name, count(*) AS rows FROM kyc_drafts WHERE payload_key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'kyc_applications', count(*) FROM kyc_applications WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR payload_key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'kyc_beneficial_owners', count(*) FROM kyc_beneficial_owners WHERE details_key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'kyc_attachments', count(*) FROM kyc_attachments WHERE key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'kyc_review_events', count(*) FROM kyc_review_events WHERE note_key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'wallet_virtual_accounts', count(*) FROM wallet_virtual_accounts WHERE details_key_version <> sqlc.arg(key_version)::integer OR account_hmac_key_version <> sqlc.arg(key_version)::integer
+    SELECT 'wallet_virtual_accounts' AS table_name, count(*) AS rows FROM wallet_virtual_accounts WHERE details_key_version <> sqlc.arg(key_version)::integer OR account_hmac_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_beneficiaries', count(*) FROM wallet_beneficiaries WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer OR target_key_version <> sqlc.arg(key_version)::integer OR target_hmac_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer OR evidence_key_version <> sqlc.arg(key_version)::integer OR counterparty_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer
@@ -95,3 +96,53 @@ UPDATE wallet_totp_factors SET secret_cipher = sqlc.arg(secret_cipher), secret_k
 -- name: RekeyWalletMail :exec
 UPDATE wallet_mail_outbox SET payload_hmac = sqlc.arg(payload_hmac), payload_hmac_key_version = sqlc.arg(key_version), payload_cipher = sqlc.arg(payload_cipher), payload_key_version = sqlc.arg(key_version)
 WHERE entity_id = sqlc.arg(entity_id) AND mail_id = sqlc.arg(mail_id);
+
+-- name: NextWalletKycKey :one
+-- All documents of one customer move together. The user comes first, as in every
+-- use case, then the draft, the submitted versions and the documents.
+SELECT u.uid FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid > sqlc.arg(after) AND (
+    EXISTS (SELECT FROM kyc_drafts d WHERE d.entity_id = u.entity_id AND d.uid = u.uid AND d.payload_key_version < sqlc.arg(key_version))
+    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (a.payload_key_version < sqlc.arg(key_version)
+        OR EXISTS (SELECT FROM kyc_beneficial_owners o WHERE o.entity_id = a.entity_id AND o.application_id = a.application_id AND o.version = a.version AND o.details_key_version < sqlc.arg(key_version))
+        OR EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = a.entity_id AND e.application_id = a.application_id AND e.version = a.version AND e.note_key_version < sqlc.arg(key_version))))
+    OR EXISTS (SELECT FROM kyc_attachments t WHERE t.entity_id = u.entity_id AND t.uid = u.uid AND t.dek_key_version < sqlc.arg(key_version)))
+ORDER BY u.uid LIMIT 1 FOR NO KEY UPDATE;
+
+-- name: KycDraftKeys :many
+SELECT application_id, revision, applicant_type, schema_version, payload_cipher, payload_key_version FROM kyc_drafts
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND payload_key_version < sqlc.arg(key_version) FOR NO KEY UPDATE;
+
+-- name: KycApplicationKeys :many
+SELECT application_id, version, applicant_type, schema_version, content_hmac, content_hmac_key_version, payload_cipher, payload_key_version FROM kyc_applications
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND payload_key_version < sqlc.arg(key_version) ORDER BY application_id, version FOR NO KEY UPDATE;
+
+-- name: KycOwnerKeys :many
+SELECT o.application_id, o.version, o.owner_id, o.principal, coalesce(o.ownership_percent::text, '')::text AS percent, o.controls, o.details_cipher, o.details_key_version
+FROM kyc_beneficial_owners o JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE o.entity_id = sqlc.arg(entity_id) AND a.uid = sqlc.arg(uid) AND o.details_key_version < sqlc.arg(key_version) ORDER BY o.application_id, o.version, o.owner_id FOR NO KEY UPDATE OF o;
+
+-- name: KycNoteKeys :many
+SELECT e.event_id, e.application_id, e.version, e.actor, e.source, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.note_cipher, e.note_key_version::integer AS note_key_version
+FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE e.entity_id = sqlc.arg(entity_id) AND a.uid = sqlc.arg(uid) AND e.note_key_version < sqlc.arg(key_version)::integer ORDER BY e.event_id FOR NO KEY UPDATE OF e;
+
+-- name: KycDocumentKeys :many
+SELECT attachment_id, slot, coalesce(owner_id, '')::text AS owner_id, media_type, size_bytes, content_sha256, object_key, dek_cipher, dek_key_version FROM kyc_attachments
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND dek_key_version < sqlc.arg(key_version) ORDER BY attachment_id FOR NO KEY UPDATE;
+
+-- name: RekeyKycDraft :exec
+UPDATE kyc_drafts SET payload_cipher = sqlc.arg(payload_cipher), payload_key_version = sqlc.arg(key_version) WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id);
+
+-- name: RekeyKycApplication :exec
+UPDATE kyc_applications SET content_hmac = sqlc.arg(content_hmac), content_hmac_key_version = sqlc.arg(key_version), payload_cipher = sqlc.arg(payload_cipher), payload_key_version = sqlc.arg(key_version)
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version);
+
+-- name: RekeyKycOwner :exec
+UPDATE kyc_beneficial_owners SET details_cipher = sqlc.arg(details_cipher), details_key_version = sqlc.arg(key_version)
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND owner_id = sqlc.arg(owner_id);
+
+-- name: RekeyKycNote :exec
+UPDATE kyc_review_events SET note_cipher = sqlc.arg(note_cipher), note_key_version = sqlc.arg(key_version)::integer WHERE event_id = sqlc.arg(event_id);
+
+-- name: RekeyKycDocument :exec
+UPDATE kyc_attachments SET dek_cipher = sqlc.arg(dek_cipher), dek_key_version = sqlc.arg(key_version) WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND attachment_id = sqlc.arg(attachment_id);

@@ -39,7 +39,7 @@ func (s *Store) RecordDecline(ctx context.Context, c hedge.Permit, e venue.Evide
 			return err
 		}
 		const actor = "venue-sender"
-		if err = f.applyHedge(ctx, p, id, order, actor, a); err != nil {
+		if err = f.applyHedge(ctx, p, id, order, actor, prior.State, a); err != nil {
 			return err
 		}
 		_, err = f.q.RecordHedgeReport(ctx, db.RecordHedgeReportParams{EntityID: p.Entity, OrderID: order, Actor: actor, Channel: "DIRECT",

@@ -1,9 +1,11 @@
 """Probe scheduling checks use disposable local trees, no package install or Vitest required."""
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
+from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from threading import Barrier
@@ -18,6 +20,106 @@ C = ("price.ts", "three", "changed3", "b.test.ts", "尾档")
 CASES = [A, B, A, C]  # Same source, repeated full case, interleaved test files.
 SOURCE = "one two three"
 MODULE = "packages/trading/src/price.ts"
+
+
+REVISION = "a" * 40
+KNOWN = [
+    ('Dealer.tsx', 'trade.clear();', 2),
+    ('packages/operations/src/queries.ts', 'if (request.signal.aborted) return;', 2),
+    ('apps/ops/src/live/transactions.ts', 'access.profile.role === "operator"', 2),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (signal.aborted) return;', 2),
+    ('apps/ops/src/live/BankResult.tsx', 'remaining > 0', 2),
+    ('apps/ops/src/live/reconChecks.ts', '!row.observed', 4),
+    ('apps/ops/src/live/reconChecks.ts', 'row.difference !== null,', 2),
+    ('apps/ops/src/live/MovementsPanel.tsx', 'reads.push(page.asOf);', 2),
+    ('apps/ops/src/live/transactions.ts', 'audit.resourceId === row.id', 2),
+    ('packages/operations/src/Trace.tsx', 'setByOrder(false);', 2),
+    ('packages/wallet/src/session.ts', 'peers?.postMessage("changed");', 3),
+]
+
+
+class TestWebParts(unittest.TestCase):
+    def test_both_parts_cover_the_list_once_and_keep_test_files_whole(self):
+        lanes = [probes.plan(part) for part in probes.PARTS]
+        self.assertEqual(probes.PARTS, ("first", "second"))
+        self.assertEqual(Counter(case for lane in lanes for case in lane), Counter(probes.CASES))
+        self.assertEqual(sum(map(len, lanes)), probes.EXPECTED)
+        self.assertFalse({case[3] for case in lanes[0]} & {case[3] for case in lanes[1]})
+        self.assertLess(abs(len(lanes[0]) - len(lanes[1])), 60)
+
+    def test_changed_inventory_or_broken_partition_is_refused(self):
+        for cases in (probes.CASES[1:], [*probes.CASES, probes.CASES[0]], []):
+            with patch.object(probes, "CASES", cases), self.assertRaisesRegex(ValueError, "inventory changed"):
+                probes.plan("first")
+        with patch.object(probes, "partition", return_value=[[0], [1]]), self.assertRaisesRegex(ValueError, "incomplete"):
+            probes.plan("first")
+
+    def test_new_code_cannot_move_a_mutation_to_another_place(self):
+        # Only the first match is changed. A second one, added earlier in the
+        # file, would silently test something else. These were reviewed.
+        web, several = Path(__file__).resolve().parents[1] / "web", Counter()
+        for module, old, *_ in probes.CASES:
+            path = web / module if "/" in module else web / "packages/trading/src" / module
+            count = path.read_text(encoding="utf-8").count(old)
+            self.assertGreater(count, 0, (module, old))
+            if count > 1:
+                several[module, old, count] += 1
+        self.assertEqual(several, Counter(KNOWN), "复核反例位置，尽量改成唯一")
+
+    def test_only_complete_parts_satisfy_the_gate(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            base = Path(directory)
+            (base / "node_modules/.bin").mkdir(parents=True)
+            (base / "node_modules/.bin/vitest").touch()
+            out, seen = base / "outputs", []
+
+            def execute(_base, _vitest, cases, _jobs):
+                seen.extend(cases)
+                return [{"rejected": True}]
+
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(out), GITHUB_SHA=REVISION), \
+                    patch.object(Path, "cwd", return_value=base), patch.object(probes, "execute", execute):
+                probes.main([])
+                self.assertFalse(out.exists())
+                self.assertEqual(seen, list(probes.CASES))
+                seen.clear()
+                for part in reversed(probes.PARTS):
+                    probes.main(["--jobs", "2", part])
+                self.assertEqual(Counter(seen), Counter(probes.CASES))
+                receipts = dict(line.split("=") for line in out.read_text().splitlines())
+                self.assertEqual(set(receipts), set(probes.PARTS))
+                with patch.dict(os.environ, {part.upper(): value for part, value in receipts.items()}):
+                    probes.main(["verify"])
+                    for change in ({"SECOND": ""}, {"SECOND": receipts["first"]}, {"GITHUB_SHA": "b" * 40}):
+                        with self.subTest(change=change), patch.dict(os.environ, change), self.assertRaises(ValueError):
+                            probes.main(["verify"])
+                    with patch.object(probes, "CASES", probes.CASES[::-1]), self.assertRaises(ValueError):
+                        probes.main(["verify"])
+                out.unlink()
+                with patch.object(probes, "execute", return_value=[{"rejected": False}]), self.assertRaises(SystemExit):
+                    probes.main(["first"])
+                self.assertFalse(out.exists())
+
+    def test_workflow_requires_both_parts(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/quality.yml").read_text()
+        block = workflow.split("\n  web-probes:\n", 1)[1].split("\n  web-engines:\n", 1)[0]
+        gate, jobs = block.split("\n  web-mutations:\n", 1)
+        for line in ("    needs: web-mutations\n    if: ${{ always() }}", "RESULT: ${{ needs.web-mutations.result }}",
+                     "run: python3 -B scripts/probe_trade.py verify"):
+            self.assertIn(line, gate)
+        for line in ("name: web-probes-${{ matrix.part }}\n", "timeout-minutes: 40", "fail-fast: false",
+                     "part: [" + ", ".join(probes.PARTS) + "]", "PART: ${{ matrix.part }}",
+                     'run: python3 -B ../scripts/probe_trade.py --jobs 2 "$PART"'):
+            self.assertIn(line, jobs)
+        for part in probes.PARTS:
+            self.assertIn(part.upper() + ": ${{ needs.web-mutations.outputs." + part + " }}", gate)
+            self.assertIn(part + ": ${{ steps.verify.outputs." + part + " }}", jobs)
+        self.assertNotIn("continue-on-error", block)
+        self.assertEqual((gate.count("if: "), jobs.count("if: "), jobs.count("if: always()")), (1, 1, 1))
+        command = gate.split("Require both mutation jobs to pass", 1)[1].split("run: ", 1)[1].splitlines()[0]
+        for result in ("success", "failure", "skipped", "cancelled", ""):
+            done = subprocess.run(["sh", "-c", command], env={"RESULT": result}, check=False)
+            self.assertEqual(done.returncode == 0, result == "success", result)
 
 
 class TestTradeProbes(unittest.TestCase):
@@ -157,7 +259,7 @@ class TestTradeProbes(unittest.TestCase):
                          [False, False, True, False])
 
     def test_no_empty_run_invalid_job_count_or_moved_marker(self):
-        for args in (["--jobs", "0"], ["--jobs", "3"]):
+        for args in (["--jobs", "0"], ["--jobs", "3"], ["third"], ["first", "second"]):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as err:
                 probes.main(args)
             self.assertEqual(err.exception.code, 2)

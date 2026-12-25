@@ -685,10 +685,10 @@ def check_wallet_accounts(root, target):
             call("/recovery/mail", {}, auth=rescue)
             _, token = server.letter("recovery")
             secrets.append(token)
-            lost = {"kind": "LOST_TOTP", "loginPassword": later, "mailToken": token, "attachmentId": "check"}
+            lost = {"kind": "LOST_TOTP", "loginPassword": later, "mailToken": token, "attachmentId": "00000000-0000-4000-8000-000000000001"}
             call("/recovery", lost, status=422, code="ATTACHMENT_INVALID", auth=rescue)
-            sql("""INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,key_version)
- SELECT entity_id,'check',uid,'recoveryIdentity','image/png',1,sha256('check'),'check',1 FROM wallet_users;""")
+            sql("""INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version)
+ SELECT entity_id,'00000000-0000-4000-8000-000000000001',uid,'recoveryIdentity','image/png',1,sha256('check'),'check',decode(repeat('00',60),'hex'),1 FROM wallet_users;""")
             call("/recovery", lost, auth=rescue)
             require(call("/recovery", auth=rescue)[1]["status"] == "PENDING_REVIEW", "恢复申请未进入复核")
             call("/recovery", lost, status=409, code="CONFLICT", auth=rescue)

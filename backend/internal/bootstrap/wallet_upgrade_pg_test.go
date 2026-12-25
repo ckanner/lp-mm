@@ -20,6 +20,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
@@ -77,7 +78,8 @@ func testWalletTablesUpgrade(t *testing.T) {
 	rows, err := owner.Query(ctx, `SELECT c.relname,a.attname,
 		 coalesce(position(quote_literal(a.attname) IN pg_get_triggerdef(t.oid))>0
 		  -- With a digest that a later key may replace, and what was sealed beside it.
-		  OR t.oid IS NOT NULL AND a.attname ~ '_(hmac|cipher|key_version)$' AND EXISTS (SELECT FROM pg_attribute h WHERE h.attrelid=c.oid AND h.attname ~ '(_hmac|^secret_cipher)$'),false)
+		  -- The papers of a customer have none, and move to a later key as well.
+		  OR t.oid IS NOT NULL AND a.attname ~ '_(hmac|cipher|key_version)$' AND (c.relname ~ '^kyc_' OR EXISTS (SELECT FROM pg_attribute h WHERE h.attrelid=c.oid AND h.attname ~ '(_hmac|^secret_cipher)$')),false)
 		FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
 		LEFT JOIN pg_trigger t ON t.tgrelid=c.oid AND t.tgfoid='wallet_columns()'::regprocedure
 		WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND c.relname ~ '^(wallet|kyc|channel|withdraw)_'`)
@@ -282,6 +284,16 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	if err != nil || !session.Verified {
 		t.Fatal("not verified", err)
 	}
+	sites := localCluster{trading: worker, control: worker, ops: worker}
+	papers, err := walletApplications(under(2), sites)
+	checkLocal(t, err)
+	me := kyc.Customer{UID: session.UID, Revision: session.Revision, Verified: session.Verified}
+	for base, name := range []string{"First Ltd", "Second Ltd"} {
+		draft, err := papers.SaveDraft(ctx, me, kyc.Change{Base: int64(base), Schema: papers.Matrix.Version, Form: kyc.Form{Type: kyc.Business, Fields: map[string]string{"companyName": name}}})
+		if err != nil || draft.Revision != int64(base+1) {
+			t.Fatal("no draft", err)
+		}
+	}
 	checkLocal(t, service.SignOut(ctx, from, ticket))
 	checkLocal(t, store.Dismiss(ctx, from, email))
 	in = testWalletSecurity(t, worker, service, vault, in)
@@ -290,15 +302,16 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	run := func(want error, first string) {
 		t.Helper()
 		var out bytes.Buffer
-		if err := (Runtime{Root: root, Action: walletRekey, WalletOrigin: walletSite, WalletFile: filepath.Join(root, "wallet.json"), Operator: "owner", Reference: "case-3"}).rekey(ctx, nil, &out, localPool); err != want || !strings.HasPrefix(out.String(), first) || want == errRekeyOther && !strings.Contains(out.String(), "\nkyc_attachments replaced=0 left=1 kept=0\n") {
+		if err := (Runtime{Root: root, Action: walletRekey, WalletOrigin: walletSite, WalletFile: filepath.Join(root, "wallet.json"), Operator: "owner", Reference: "case-3"}).rekey(ctx, nil, &out, localPool); err != want || !strings.HasPrefix(out.String(), first) || want == errRekeyOther && !strings.Contains(out.String(), "\nchannel_webhook_events replaced=0 left=2 kept=0\n") {
 			t.Fatal(out.String(), err)
 		}
 	}
 	under(3)
 	run(errRekeyLeft, "wallet_users replaced=1 left=1 kept=0\n")
-	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE wallet_users SET email_key_version=3,email_hmac_key_version=3 WHERE uid='u1'; COMMIT")
+	// Neither that customer nor the document that was made up here ever opens.
+	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE wallet_users SET email_key_version=3,email_hmac_key_version=3 WHERE uid='u1'; UPDATE kyc_attachments SET dek_key_version=3; COMMIT")
 	checkLocal(t, err)
-	// The tables of the inbox and of the documents have no replacement yet.
+	// The tables of the inbox have no replacement yet.
 	run(errRekeyOther, "wallet_users replaced=0 left=0 kept=0\n")
 	run(errRekeyOther, "wallet_users replaced=0 left=0 kept=0\n")
 	keys = keys[2:]
@@ -306,7 +319,12 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	checkLocal(t, err)
 	_, err = service.SignIn(ctx, from, in)
 	checkLocal(t, err)
-	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=9 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
+	papers, err = walletApplications(under(3), sites)
+	checkLocal(t, err)
+	if draft, err := papers.ReadDraft(ctx, me); err != nil || draft.Form.Fields["companyName"] != "Second Ltd" {
+		t.Fatal("the draft did not move to the next key", err)
+	}
+	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=15 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
 		FROM wallet_key_versions WHERE key_version=3 AND registered_by='owner' AND reference='case-3'`).Scan(&ok))
 	if !ok {
 		t.Fatal("the change of keys left no complete history")
@@ -361,11 +379,14 @@ func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.S
 	pass = enter()
 	_, err = service.SendRecoveryMail(ctx, from, pass.Session)
 	checkLocal(t, err)
-	_, err = worker.Exec(ctx, "INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,key_version) VALUES($1,'recovery-1',$2,'recoveryIdentity','image/png',10,sha256('a'),'recovery-1',1)", issuer, pass.Session.UID)
+	const document = "00000000-0000-4000-8000-000000000001"
+	_, err = worker.Exec(ctx, "INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version) VALUES($1,$3,$2,'recoveryIdentity','image/png',10,sha256('a'),'recovery-1',decode(repeat('00',60),'hex'),1)", issuer, pass.Session.UID, document)
 	checkLocal(t, err)
-	_, err = service.StartRecovery(ctx, from, pass.Session, walletauth.RecoveryRequest{Kind: walletauth.LostTotp, Attachment: "recovery-1", Password: in.Password, Token: link("mail.recovery")})
+	_, err = service.StartRecovery(ctx, from, pass.Session, walletauth.RecoveryRequest{Kind: walletauth.LostTotp, Attachment: document, Password: in.Password, Token: link("mail.recovery")})
 	checkLocal(t, err)
 	asked, err := service.ReadRecovery(ctx, pass.Session)
+	checkLocal(t, err)
+	_, err = worker.Exec(ctx, "UPDATE kyc_attachments SET scan_status='CLEAN',scan_report='test',scanned_at=now() WHERE attachment_id=$1", document)
 	checkLocal(t, err)
 	for _, by := range []string{"ops-1", "ops-2"} {
 		_, err = service.ReviewRecovery(ctx, from, walletauth.Review{ID: asked.ID, By: by, Approve: true, Reason: "documents checked"})

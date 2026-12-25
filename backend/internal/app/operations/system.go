@@ -133,6 +133,8 @@ type sample struct {
 	last time.Time
 }
 type Signals struct {
+	// Testnet is set once, before the first request.
+	Testnet bool
 	mu      sync.RWMutex
 	samples map[string]sample
 }
@@ -150,6 +152,18 @@ var sensors = []struct{ key, name, kind, impact string }{
 	{"reconciliation", "定时对账", "RECONCILIATION", "未取得新批次时不能确认账实一致"},
 	{"sweep", "兜底扫描", "SWEEP", "未决委托或超时风险不能自动跟进"},
 	{"alert", "告警渠道", "ALERT", "值班人可能无法收到通知"},
+}
+
+// On the spot testnet the Binance sensors watch the testnet, and the other
+// venues supply nothing but a USDT/USD rate. Do not let any of them read as
+// if the exchange itself were connected or missing.
+var testnetSensors = map[string]struct{ name, impact, online string }{
+	"binance-market":  {"币安现货测试网行情", "测试网没有其他盘口来源，停止报价和成交", ""},
+	"binance-trade":   {"币安现货测试网交易接口", "无法读取测试网账户、预检或核查委托，库存过期后停止报价", "接口已响应，不代表已允许下单"},
+	"bitstamp-market": {"Bitstamp 行情", "测试网不使用该盘口，不影响报价", ""},
+	"bitstamp-trade":  {"Bitstamp 交易接口", "测试网不使用该接口，不影响对冲", ""},
+	"kraken-market":   {"Kraken 行情", "测试网不使用该盘口，不影响报价", ""},
+	"kraken-trade":    {"Kraken 交易接口", "测试网不使用该接口，不影响对冲", ""},
 }
 var states = map[string]string{"ONLINE": "已响应", "OFFLINE": "服务离线", "UNKNOWN": "未接入或未取到数据", "TIMEOUT": "检测超时", "DISCONNECTED": "连接已断开"}
 
@@ -216,6 +230,12 @@ func (r *Signals) Snapshot(entity string, at time.Time, revision string, detail 
 			}
 		}
 		card := HealthCard{ID: def.key, Name: def.name, Kind: def.kind, Impact: def.impact, State: state, Summary: states[state], LastHealthyAt: last, Diagnostics: []Diagnostic{}}
+		if own, ok := testnetSensors[def.key]; ok && r != nil && r.Testnet {
+			card.Name, card.Impact = own.name, own.impact
+			if state == "ONLINE" && own.online != "" {
+				card.Summary = own.online
+			}
+		}
 		if state == "UNKNOWN" && observed.Pending {
 			card.Summary = "发现待处理事项，需人工核查"
 		}

@@ -314,7 +314,7 @@ func TestPersistentRefresh(t *testing.T) {
 			if !errors.Is(err, errStep) {
 				t.Fatal("health read ignored storage failure")
 			}
-		} else if !errors.Is(err, id.ErrDenied) || db.reads != before+5 {
+		} else if !errors.Is(err, id.ErrDenied) || db.reads != before+6 {
 			t.Fatal("health read bypassed auth")
 		}
 	}
@@ -413,7 +413,8 @@ func TestSimulationHalt(t *testing.T) {
 	for _, sim := range []bool{false, true} {
 		for _, user := range persistentProfiles(sim) {
 			for _, grant := range []string{"HALT", "RESUME_SENDING"} {
-				if !user.Valid() || slices.Contains(user.Grants, grant) != (sim && user.Role == id.Operator && user.TradingLead) {
+				// A lead can always let hedges out again after an order ended short.
+				if !user.Valid() || slices.Contains(user.Grants, grant) != ((sim || grant != "HALT") && user.Role == id.Operator && user.TradingLead) {
 					t.Fatal("wrong simulation scope", user.Role, grant)
 				}
 			}

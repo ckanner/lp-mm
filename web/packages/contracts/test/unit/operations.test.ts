@@ -6,8 +6,10 @@ test("Go 与 TS 使用同一组运营 DTO 样例，逐个字段对照且拒绝�
   const readers: Record<keyof typeof examples, wire.Decoder<unknown>> = {
     ...wire,
     limitLowered: wire.ruleChanged,
+    endedCase: wire.reviewCase,
+    resumed: wire.reviewed,
   };
-  expect(Object.keys(examples)).toHaveLength(26);
+  expect(Object.keys(examples)).toHaveLength(29);
   for (const [name, example] of Object.entries(examples)) {
     const read = readers[name as keyof typeof examples];
     expect(wire.read(read, JSON.stringify(example))).toEqual(example);

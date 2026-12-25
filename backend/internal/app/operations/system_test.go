@@ -1,6 +1,7 @@
 package operations
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -123,6 +124,47 @@ func TestPendingSweepSummary(t *testing.T) {
 	x.At, x.Until, x.Pending = x.Until, x.Until.Add(time.Minute), false
 	if !source.Observe("desk", "sweep", x) || read(x.At).Summary != "未接入或未取到数据" {
 		t.Fatal("unknown status incorrectly claims backlog")
+	}
+}
+
+// Neither the exchange nor a venue the testnet does not use may appear as
+// connected, missing or needed. The names stay unique and complete.
+func TestTestnetSensors(t *testing.T) {
+	at := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	online := Signal{At: at, Until: at.Add(time.Minute), State: "ONLINE"}
+	cards := func(testnet bool, state string) map[string]HealthCard {
+		s := Signals{Testnet: testnet}
+		online.State = state
+		for _, key := range []string{"binance-market", "binance-trade"} {
+			if !s.Observe("desk", key, online) {
+				t.Fatal(key)
+			}
+		}
+		out := map[string]HealthCard{}
+		for _, c := range s.Snapshot("desk", at, "1", false).Items {
+			out[c.ID] = c
+		}
+		return out
+	}
+	own, plain := cards(true, "ONLINE"), cards(false, "ONLINE")
+	if len(own) != 12 || own["binance-market"].Name != "币安现货测试网行情" || own["binance-trade"].Name != "币安现货测试网交易接口" ||
+		own["binance-market"].Summary != "已响应" || own["binance-trade"].Summary != "接口已响应，不代表已允许下单" {
+		t.Fatal(own)
+	}
+	for id, c := range own {
+		p := plain[id]
+		_, replaced := testnetSensors[id]
+		if c.State != p.State || c.Kind != p.Kind || replaced != (c.Impact != p.Impact) || replaced && (c.Name == "" || c.Impact == "" || !strings.Contains(c.Impact, "测试网")) {
+			t.Fatal(id, c, p)
+		}
+	}
+	for _, id := range []string{"bitstamp-market", "bitstamp-trade", "kraken-market", "kraken-trade"} {
+		if own[id].State != "UNKNOWN" || !strings.HasPrefix(own[id].Impact, "测试网不使用") {
+			t.Fatal(own[id])
+		}
+	}
+	if plain["binance-market"].Name != "币安行情" || plain["binance-trade"].Summary != "已响应" || cards(true, "DISCONNECTED")["binance-trade"].Summary != "连接已断开" {
+		t.Fatal(plain)
 	}
 }
 

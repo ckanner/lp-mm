@@ -531,10 +531,21 @@ const preview = object({
   at: timestamp,
   fills: list(observedFill),
 });
-const currentReview = object({ ...reviewFields, clientId: ref, preview: nullable(preview) });
+// Present once a hedge ended short and nothing about that end is still open.
+// Late fills can complete an order after its end. That end is confirmed too.
+const ending = choice("CANCELED", "REJECTED", "FILLED");
+const resumption = object({ status: choice("REQUIRED", "CONFIRMED"), terminal: ending });
+const currentReview = object({
+  ...reviewFields,
+  clientId: ref,
+  preview: nullable(preview),
+  resume: optional(resumption),
+});
 function readCurrentReview(input: unknown, source: Page["source"]) {
   const row = currentReview(input);
   checkSlice(row.page, source, row.fills.length, row.preview?.fills.length);
+  if (row.resume)
+    requireShape(row.state === (row.resume.terminal === "FILLED" ? "FILLED" : "CANCELLED"));
   const verified = row.proof !== "";
   requireShape(verified === (row.preview !== null) && verified === (row.checkedAt !== null));
   if (row.preview)
@@ -703,6 +714,7 @@ export const cashEvent = object({ ...cashFields, ...instruction, eventId: id });
 export const reversal = object({ ...versioned, journalId: id, proof: ref });
 export const followup = object({ ...versioned, findingId: id, proof: ref });
 export const review = object({ ...versioned, proof: ref });
+export const hedgeResume = object({ ...versioned, terminal: ending, filled: amount });
 export const allocation = object({ ...versioned, ...assignment, ...policy, obligationId: id });
 const receipt = { operationId: id, revision: version, status: choice("APPLIED"), audit };
 export const changed = object(receipt);

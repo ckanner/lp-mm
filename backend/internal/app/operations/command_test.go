@@ -11,7 +11,7 @@ func TestOperationsAccess(t *testing.T) {
 	if !s.CanWrite("CASH_REGISTER") || s.CanWrite("USER_ADMIN") {
 		t.Fatal(s)
 	}
-	for _, c := range []Command{Change{OperationID: "op"}, CashEvent{OperationID: "op"}, Reversal{OperationID: "op"}, Followup{OperationID: "op"}, Review{OperationID: "op"}, Allocation{OperationID: "op"}} {
+	for _, c := range []Command{Change{OperationID: "op"}, CashEvent{OperationID: "op"}, Reversal{OperationID: "op"}, Followup{OperationID: "op"}, Review{OperationID: "op"}, Allocation{OperationID: "op"}, HedgeResume{OperationID: "op"}} {
 		if c.CommandID() != "op" {
 			t.Fatal(c)
 		}

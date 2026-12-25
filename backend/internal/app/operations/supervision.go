@@ -175,8 +175,16 @@ type ReviewPage struct {
 	PreviewCount int    `json:"previewCount"`
 	NextCursor   string `json:"nextCursor"`
 }
+
+// ReviewResume is present once a hedge has ended short of its quantity and
+// nothing about that end is still open. Until it is confirmed, quotes stop.
+type ReviewResume struct {
+	Status   string `json:"status"`
+	Terminal string `json:"terminal"`
+}
 type ReviewCase struct {
 	Page       *ReviewPage    `json:"page,omitempty"`
+	Resume     *ReviewResume  `json:"resume,omitempty"`
 	ClientID   string         `json:"clientId"`
 	Preview    *ReviewPreview `json:"preview"`
 	AsOf       string         `json:"asOf"`

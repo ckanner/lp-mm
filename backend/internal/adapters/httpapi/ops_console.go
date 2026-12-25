@@ -91,6 +91,7 @@ var consoleRoutes = []opsRoute{
 	{"POST", "/ops/v1/reversals", "", "", "Reversal", "Receipt"},
 	{"POST", "/ops/v1/reconciliations/:id/findings/:findingId/notes", "", "", "Followup", "Receipt"},
 	{"POST", "/ops/v1/external-orders/:id/review", "", "", "Review", "Receipt"},
+	{"POST", "/ops/v1/external-orders/:id/resume", "", "", "HedgeResume", "Receipt"},
 	{"POST", "/ops/v1/allocations", "", "", "Allocation", "Receipt"},
 }
 
@@ -163,7 +164,7 @@ func opsProblem(c *app.RequestContext, r id.Request, err error) {
 		status = 404
 	case "FORBIDDEN":
 		status = 403
-	case "VERSION_CONFLICT", "OPERATION_MISMATCH", "DUPLICATE_CASH_EVENT", "ALREADY_REVERSED", "EXECUTION_MISMATCH":
+	case "VERSION_CONFLICT", "OPERATION_MISMATCH", "DUPLICATE_CASH_EVENT", "ALREADY_REVERSED", "ALREADY_RESUMED", "EXECUTION_MISMATCH":
 		status = 409
 	}
 	body, _ := json.Marshal(struct {
@@ -378,6 +379,10 @@ func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) 
 		return x, nil
 	case "Review":
 		x, e := decodeOps[ops.Review](raw)
+		x.ExternalID = ref
+		return x, e
+	case "HedgeResume":
+		x, e := decodeOps[ops.HedgeResume](raw)
 		x.ExternalID = ref
 		return x, e
 	}

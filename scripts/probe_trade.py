@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -10,8 +11,30 @@ from contextlib import ExitStack
 from pathlib import Path
 from threading import Event
 
+if __package__:
+    from . import parts
+else:
+    import parts
+
 
 CASES = [
+    ("packages/contracts/src/kyc.ts", "return { must: met, never: !met };", "return { must: met, never: false };", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", ">= hundredths(kycFields[c.atLeast])", "> hundredths(kycFields[c.atLeast])", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "part.padEnd(2, \"0\")", "part", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "rule.none ? met(rule.none)", "rule.none ? false", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "if (blank.test(value)) return must;", "if (value.trim() === \"\") return must;", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "new RegExp(kind.pattern ?? \"\", \"u\").test(value)", "true", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "|| n > 1", "", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "(d.ownerId ?? \"\") === owner", "true", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "never && field.otherwise === undefined", "never", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "value <= today", "value < today", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "[...value].length <= kind.max", "value.length <= kind.max", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "owners.every((o) => ownerIds.test(o.ownerId))", "true", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "form.owners.length > part.own.max || ", "", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "day.toISOString().startsWith(v)", "true", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "=== v.charAt(17)", "!== \"\"", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "|-00-", "", "packages/contracts/test/unit/kyc.test.ts", "双端对同一组样例给出相同的字段"),
+    ("packages/contracts/src/kyc.ts", "Object.hasOwn(parts, type) ? parts[type as ApplicantType] : undefined", "parts[type as ApplicantType]", "packages/contracts/test/unit/kyc.test.ts", "对象自带的名称不当作答案或申请类型"),
     ('apps/platform/src/CustomerSample.tsx', 'useState<ReturnType<typeof sample>>()',
      'useState(() => sample(single))', 'apps/platform/test/unit/review.test.tsx', '首屏被放弃时'),
     ('apps/platform/src/CustomerSample.tsx', 'if (opened.current) return;',
@@ -411,7 +434,8 @@ CASES = [
     ('apps/ops/src/live/transactions.ts', 'result.current.externalId === command.externalId', 'true', 'apps/ops/test/unit/transactions.test.ts', '资金回执'),
     ('apps/ops/src/live/transactions.ts', 'row.id === command.input.obligationId', 'true', 'apps/ops/test/unit/transactions.test.ts', '资金回执'),
     ('apps/ops/src/live/transactions.ts', 'receipt.status === "EXECUTION_MISMATCH"', 'false', 'apps/ops/test/unit/transactions.test.ts', '外单核查冲突'),
-    ('apps/ops/src/live/transactions.ts', '!command ||', 'false ||', 'apps/ops/test/unit/transactions.test.ts', '超时、查空'),
+    ('apps/ops/src/live/transactions.ts', '!command ||\n', 'false ||\n', 'apps/ops/test/unit/transactions.test.ts', '超时、查空'),
+    ('apps/ops/src/live/transactions.ts', '!command || resumed', 'false || resumed', 'apps/ops/test/unit/transactions.test.ts', '同主体恢复只按原操作号和原模块核验每种回执'),
     ('packages/contracts/src/opsFields.ts', 'fields === 0', 'true', 'packages/contracts/test/unit/operations.test.ts', '所有层级拒绝'),
     ('packages/contracts/src/opsFields.ts', 'checked.replace(/[.-]/g, "").length <= 38', 'true', 'packages/contracts/test/unit/operations.test.ts', '资金数量'),
     ('packages/contracts/src/opsFields.ts', 'requireShape(!checked.startsWith("-"));', 'requireShape(true);', 'packages/contracts/test/unit/operations.test.ts', '资金数量'),
@@ -1147,6 +1171,46 @@ CASES = [
     ('apps/ops/src/live/Externals.tsx', '!page.nextCursor &&', 'true &&', 'apps/ops/test/unit/anchorBank.test.tsx', '银行定位拒绝过期目录'),
     ('apps/ops/src/live/Remote.tsx', 'children(data, !cursor)', 'children(data, true)', 'apps/ops/test/unit/anchorBank.test.tsx', '银行定位拒绝过期目录'),
     ('apps/ops/src/live/RegistryPanel.tsx', '!bank && create', 'create', 'apps/ops/test/unit/anchorBank.test.tsx', '批准版未覆盖已有银行户'),
+    # 外单撤余或被拒后，只按已核实的原单终态恢复，不重发原单。
+    ('apps/ops/src/live/resume.ts', 'profile.role === "operator"', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '缺少负责人身份'),
+    ('apps/ops/src/live/resume.ts', 'profile.tradingLead', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '缺少负责人身份'),
+    ('apps/ops/src/live/resume.ts', '"RESUME_SENDING", ', '', 'apps/ops/test/unit/hedgeResume.test.tsx', '缺少负责人身份'),
+    ('apps/ops/src/live/resume.ts', '"EXTERNAL_READ", ', '', 'apps/ops/test/unit/hedgeResume.test.tsx', '缺少负责人身份'),
+    ('apps/ops/src/live/resume.ts', '"OPS_ALL_PARTIES", ', '', 'apps/ops/test/unit/hedgeResume.test.tsx', '缺少负责人身份'),
+    ('apps/ops/src/live/resume.ts', ', "OPS_ALL_ACCOUNTS"', '', 'apps/ops/test/unit/hedgeResume.test.tsx', '缺少负责人身份'),
+    ('apps/ops/src/live/resume.ts', 'item.resume?.status === "REQUIRED"', '!!item.resume', 'apps/ops/test/unit/hedgeResume.test.tsx', '已确认的终态不再给出入口，不需恢复'),
+    ('apps/ops/src/live/resume.ts', 'filled: item.confirmed', 'filled: item.requested', 'apps/ops/test/unit/hedgeResume.test.tsx', '负责人重输原外单号'),
+    ('apps/ops/src/live/resume.ts', 'expectedVersion: item.revision', 'expectedVersion: "1"', 'apps/ops/test/unit/hedgeResume.test.tsx', '负责人重输原外单号'),
+    ('apps/ops/src/live/resume.ts', 'current.resume?.status === "CONFIRMED"', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'status === "APPLIED"', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'audit.section === "external"', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'audit.version === current.revision', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'audit.oldValue === current.resume.terminal', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'audit.newValue === "RESUMED"', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'current.externalId === command.externalId', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'current.clientId === command.clientId', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'current.revision === command.input.expectedVersion', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'current.resume.terminal === command.input.terminal', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/resume.ts', 'current.confirmed === command.input.filled', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复回执须与原单'),
+    ('apps/ops/src/live/Review.tsx', 'typed === item.externalId', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '负责人重输原外单号'),
+    ('apps/ops/src/live/Review.tsx', 'item.resume?.terminal === "REJECTED"', 'false', 'apps/ops/test/unit/hedgeResume.test.tsx', '拒单按场所拒绝提示'),
+    ('apps/ops/src/live/Review.tsx', 'if (resume.status === "CONFIRMED")', 'if (false)', 'apps/ops/test/unit/hedgeResume.test.tsx', '已确认的终态不再给出入口，不需恢复'),
+    ('apps/ops/src/live/Review.tsx', 'canResume(desk.access) ?', 'true ?', 'apps/ops/test/unit/hedgeResume.test.tsx', '缺少负责人身份'),
+    ('apps/ops/src/live/reviewPages.ts', 'exact(row.held, 18) === 0n &&\n        (row.resume.terminal', '(row.resume.terminal', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复状态只能出现在'),
+    ('apps/ops/src/live/reviewPages.ts', '(row.resume.terminal === "FILLED") === (exact(row.released, 18) === 0n)', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复状态只能出现在'),
+    ('apps/ops/src/live/reviewPages.ts', '(row.resume.terminal === "FILLED") === (exact(row.released, 18) === 0n)', '(row.resume.terminal === "FILLED" || exact(row.released, 18) > 0n)', 'apps/ops/test/unit/hedgeResume.test.tsx', '补记后全部成交'),
+    ('apps/ops/src/live/transactions.ts', '!command || resumed === (command.kind === "hedge-resume")', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '核查凭据的提交不能用'),
+    ('apps/ops/src/live/transactions.ts', '(command.kind === "hedge-resume" && !canResume(access)) ||', '', 'apps/ops/test/unit/hedgeResume.test.tsx', '缺少负责人身份'),
+    ('apps/ops/src/live/transactions.ts', 'if (canResume(access)) return true;', '', 'apps/ops/test/unit/hedgeResume.test.tsx', '结果未知只按原操作号'),
+    ('apps/ops/src/live/transactions.ts', 'receipt.audit.kind === "HEDGE_RESUME"', 'false', 'apps/ops/test/unit/hedgeResume.test.tsx', '结果未知只按原操作号'),
+    ('packages/contracts/src/operations.ts', 'row.state === (row.resume.terminal === "FILLED" ? "FILLED" : "CANCELLED")', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复状态只能出现在'),
+    ('packages/contracts/src/operations.ts', 'row.state === (row.resume.terminal === "FILLED" ? "FILLED" : "CANCELLED")', '["FILLED", "CANCELLED"].includes(row.state)', 'apps/ops/test/unit/hedgeResume.test.tsx', '补记后全部成交'),
+    ('apps/ops/src/live/Review.tsx', 'resume.terminal === "FILLED" ?', 'false ?', 'apps/ops/test/unit/hedgeResume.test.tsx', '补记后全部成交'),
+    ('apps/ops/src/live/Review.tsx', '{pending && (', '{!pending && (', 'apps/ops/test/unit/hedgeResume.test.tsx', '未确认的外单说明系统会再查'),
+    ('apps/ops/src/live/Review.tsx', 'pending || late ||', 'pending ||', 'apps/ops/test/unit/hedgeResume.test.tsx', '终态之后的凭据成交更多'),
+    ('apps/ops/src/live/Review.tsx', '18) > exact(item.confirmed, 18)', '18) >= exact(item.confirmed, 18)', 'apps/ops/test/unit/hedgeResume.test.tsx', '终态之后的凭据没有更多成交'),
+    ('apps/ops/src/live/reviewAmounts.ts', 'held || exact(item.released, 18)', 'held', 'apps/ops/test/unit/hedgeResume.test.tsx', '补记数量不得超过'),
+    ('apps/ops/src/live/reviewAmounts.ts', 'held || exact(item.released, 18)', 'held || quantity', 'apps/ops/test/unit/hedgeResume.test.tsx', '补记数量不得超过'),
     # BNF-04 外单确认必须按完整原单的逐笔回报核对新增和费用。
     ('apps/ops/src/live/Review.tsx', '["场所", item.venue]', '["场所", item.account]', 'apps/ops/test/unit/reviewAmounts.test.tsx', '外单复核框锁定'),
     ('apps/ops/src/live/Review.tsx', '["账户", item.account]', '["账户", item.venue]', 'apps/ops/test/unit/reviewAmounts.test.tsx', '外单复核框锁定'),
@@ -1171,8 +1235,8 @@ CASES = [
     ('apps/ops/src/live/reviewAmounts.ts', 'conflict: feeConflict || feeExhaustsFill,', 'conflict: feeConflict,', 'apps/ops/test/unit/reviewAmounts.test.tsx', '买入手续费逐笔判断'),
     ('apps/ops/src/live/reviewAmounts.ts', 'assets.size > 1 ||', 'false ||', 'apps/ops/test/unit/reviewAmounts.test.tsx', '跨币手续费按币种'),
     ('apps/ops/src/live/reviewAmounts.ts', 'item.side === "SELL" ||', 'false ||', 'apps/ops/test/unit/reviewAmounts.test.tsx', '跨币手续费按币种'),
-    ('apps/ops/src/live/reviewAmounts.ts', 'quantity > exact(item.held, 18)', 'false', 'apps/ops/test/unit/reviewAmounts.test.tsx', '冲突、漏报旧号'),
-    ('apps/ops/src/live/reviewAmounts.ts', 'quantity > exact(item.held, 18)', 'quantity >= exact(item.held, 18)', 'apps/ops/test/unit/reviewAmounts.test.tsx', '可新增委托为零'),
+    ('apps/ops/src/live/reviewAmounts.ts', 'quantity > (held || exact(item.released, 18))', 'false', 'apps/ops/test/unit/reviewAmounts.test.tsx', '冲突、漏报旧号'),
+    ('apps/ops/src/live/reviewAmounts.ts', 'quantity > (held || exact(item.released, 18))', 'quantity >= (held || exact(item.released, 18))', 'apps/ops/test/unit/reviewAmounts.test.tsx', '可新增委托为零'),
     ('apps/ops/src/live/reviewAmounts.ts', 'charges.join("、") || "0"', 'charges.join("、") || "未知"', 'apps/ops/test/unit/reviewAmounts.test.tsx', '场所回报全为同号'),
     ('packages/contracts/src/operations.ts', 'net: nullable(signed),', 'net: optional(nullable(signed)),', 'packages/contracts/test/unit/operations.test.ts', '运营按币种净头寸'),
     ('packages/contracts/src/operations.ts', 'net: nullable(signed),', 'net: nullable(text),', 'packages/contracts/test/unit/operations.test.ts', '运营按币种净头寸'),
@@ -1371,6 +1435,21 @@ CASES = [
 ]
 
 
+PARTS = ("first", "second")
+# Update only after reviewing the inventory.
+EXPECTED = 1352
+
+
+def plan(part):
+    """Two CI jobs share the list. A test file and its mutations stay together."""
+    if len(CASES) != EXPECTED:
+        raise ValueError(f"web inventory changed: expected {EXPECTED}, got {len(CASES)}")
+    lanes = partition(CASES, len(PARTS))
+    if sorted(index for lane in lanes for index in lane) != list(range(EXPECTED)):
+        raise ValueError("incomplete web partition")
+    return tuple(CASES[index] for index in lanes[PARTS.index(part)])
+
+
 def run(vitest, root, filename):
     report = root / "artifacts/unit/tests.json"
     report.unlink(missing_ok=True)
@@ -1524,7 +1603,14 @@ def execute(base, vitest, cases, jobs):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, choices=(1, 2), default=1, help="并发工作目录数，默认 1")
+    parser.add_argument("part", nargs="?", choices=(*PARTS, "verify"), help="CI 分段，省略时执行全部")
     args = parser.parse_args(argv)
+    if args.part == "verify":
+        work = {part: (plan(part),) for part in PARTS}
+        parts.check(os.environ["GITHUB_SHA"], parts.collected(work), work)
+        print(f"web verified | {EXPECTED} mutations")
+        return
+    cases = plan(args.part) if args.part else tuple(CASES)
     base = Path.cwd().resolve(strict=True)
     if (base / "web/package.json").is_file():
         base = base / "web"
@@ -1533,11 +1619,13 @@ def main(argv=None):
     vitest = base / "node_modules/.bin/vitest"
     if not vitest.is_file():
         raise SystemExit("请在 web 中安装锁定依赖并配置项目 Node.js 环境")
-    results = execute(base, vitest, tuple(CASES), args.jobs)
+    results = execute(base, vitest, cases, args.jobs)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if not all(item["rejected"] for item in results):
         raise SystemExit("存在未拦截的交易或运营变异")
+    if args.part:
+        parts.emit(args.part, cases)
 
 
 if __name__ == "__main__":

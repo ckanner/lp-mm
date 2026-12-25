@@ -877,10 +877,29 @@ def wallet_security(probe):
     probe(store, "wallet_recovery.go", "s.overdue(ctx, f, who, c.UID)", "error(nil)", "TestWalletRecovery")
     probe(store, "wallet_recovery.go", "Reviewer: by, Reason: in.Reason}", 'Reviewer: by, Reason: "seen"}', "TestWalletRecovery")
     probe(store, "wallet_rekey.go", "if user.EmailKeyVersion < target {", "if true {", "TestWalletNewKeyAfterMove")
-    probe(store, "wallet_rekey.go", "err == nil && len(others) > 0", "false", "TestWalletNewKeyElsewhere")
+    probe(store, "wallet_rekey.go", "case len(others) > 0:", "case false:", "TestWalletNewKeyElsewhere")
+    probe(store, "wallet_rekey.go", "case behind:", "case false:", "TestWalletNewKeyGap")
     probe(store, "wallet_rekey.go", "		if failure != nil {\n			return nil\n		}\n", "", "TestWalletNewKeyRefuses")
     probe(store, "wallet_rekey.go", " || !hmac.Equal(s.content(row.PayloadHmacKeyVersion, row.Template, text), row.PayloadHmac)", "", "TestWalletNewKeyRefuses")
     probe(store, "wallet_rekey.go", "		if c.NewEmailKeyVersion < target {", "		if true {", "TestWalletNewKey")
+
+
+def wallet_kyc(probe):
+    """OC05: the sealed papers of a customer and their next key."""
+    sql, store = "internal/gen/db", "internal/adapters/postgres"
+    probe(store, "inbox_vault.go", '"octoport-kyc/v1"', '"octoport-wallet/v1"', "TestWalletNewKeyPapers")
+    probe(store, "kyc_seals.go", "names = append(names, fmt.Sprint(part))", "_ = part", "TestWalletNewKeyPapers")
+    probe(store, "kyc_seals.go", "!hmac.Equal(kycDigest(old.digest", "false && !hmac.Equal(kycDigest(old.digest", "TestWalletNewKeyPapers")
+    probe(sql, "wallet_rekey.sql.go", "'kyc_attachments', count(*), 0", "'kyc_attachments', 0, count(*)", "TestWalletNewKeyPapers")
+    probe(sql, "wallet_rekey.sql.go", "'kyc_review_events', count(*), 0", "'kyc_review_events', 0, count(*)", "TestWalletNewKeyPapers")
+    probe(sql, "wallet_auth.sql.go", "AND detached_at IS NULL AND scan_status", "AND scan_status", "TestWalletRecovery")
+    probe(sql, "wallet_auth.sql.go", " AND a.scan_status = 'CLEAN'))::boolean AS checked", "))::boolean AS checked", "TestWalletRecovery")
+    probe(sql, "wallet_auth.sql.go", " AND a.uid = r.uid AND a.attachment_id", " AND a.attachment_id", "TestWalletRecovery")
+    probe(store, "wallet_kyc.go", "if err == nil && in.Revision == old.Revision {", "if err == nil && in.Revision == -old.Revision {", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "FROM kyc_applications WHERE entity_id = $1 AND uid = $2", "FROM kyc_applications WHERE entity_id = $1 AND $2::text <> ''", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "'REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR'", "'REJECTED_INTERNAL'", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "slot <> 'recoveryIdentity'", "TestWalletDraft")
+    probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "detached_at IS NULL", "TestWalletDraft")
 
 
 def register(probe):
@@ -888,6 +907,7 @@ def register(probe):
     wallet_tables(probe)
     wallet_signin(probe)
     wallet_security(probe)
+    wallet_kyc(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")
@@ -1274,6 +1294,34 @@ def register(probe):
     probe("internal/gen/db", "ops_system.sql.go", "WHEN c.action='RULE_MANAGE'", "WHEN false", "TestRuleHistory")
     probe("internal/adapters/postgres", "ops_system.go", 'c.Mark != records[0].Mark', 'false', "TestRuleHistoryLateCommit")
     probe("internal/adapters/postgres", "ops_system.go", 'last := records[n-1]', 'last := records[n]', "TestRuleHistoryAuditPages")
+    # One confirmation speaks for one end of one order, until a newer report.
+    # The rules about the receipt itself are mutated in probe_budget.
+    probe('internal/gen/db', 'hedge_reports.sql.go', 'm.order_id=e.order_id AND m.channel=\'MANUAL\'', 'm.order_id=e.order_id AND false', 'TestHedgeResumeSecondReviewer')
+    probe('internal/gen/db', 'hedge_reports.sql.go', 'm.order_id=e.order_id AND m.channel=\'MANUAL\'', 'm.order_id=e.order_id AND m.id=r.id AND m.channel=\'MANUAL\'', 'TestHedgeResumeProbeInFlight')
+    probe('internal/app/hedge', 'report.go', 'prev.Terminal.Terminal() && !e.State.Terminal()', 'false && !e.State.Terminal()', 'TestHedgeResumeProbeInFlight')
+    probe('internal/app/hedge', 'report.go', 'late := r.Channel == Manual && ', 'late := false && ', 'TestHedgeResumeLateFills')
+    probe('internal/app/hedge', 'report.go', 'prev.Announced = seen.Max(e.Filled)', '', 'TestHedgeResumeLateFills')
+    probe('internal/app/hedge', 'report.go', 'if same {', 'if same && prev.Remote != "" {', 'TestHedgeRefusedThenFilled')
+    probe('internal/gen/db', 'hedge_reports.sql.go', 'OR o.state=\'FILLED\' AND EXISTS', 'OR false AND EXISTS', 'TestHedgeEndingRestore/completed_late')
+    probe('internal/gen/db', 'hedge_reports.sql.go', 'r.applied_state IN (\'CANCELED\',\'REJECTED\')', 'r.applied_state<>\'\'', 'TestHedgeEndingRestore/filled')
+    probe('internal/gen/db', 'hedge_reports.sql.go', 'WHERE o.entity_id=$1 AND o.plan_id IS NOT NULL', 'WHERE $1<>\'\' AND o.plan_id IS NOT NULL', 'TestHedgeEndingRestore/canceled')
+    probe('internal/adapters/postgres', 'hedge_reports.go', 'if !prior.Terminal() && (', 'if (', 'TestHedgeResumeLateFills')
+    probe('internal/gen/db', 'execution.sql.go', ' OR to_jsonb(o)->>\'plan_id\' IS NOT NULL AND o.state IN (\'CANCELED\',\'REJECTED\'))\nON CONFLICT', ')\nON CONFLICT', 'TestHedgeResumeLateFills')
+    probe('internal/gen/db', 'execution.sql.go', 'IN (\'CANCELED\',\'REJECTED\') AND o.filled<$2', 'IN (\'CANCELED\') AND o.filled<$2', 'TestHedgeResumeLateFills/refusal')
+    probe('internal/adapters/postgres', 'hedge_resume.go', 'Instrument: x.Instrument}', 'Instrument: x.Side}', 'TestHedgeResume')
+    probe('internal/adapters/postgres', 'market_lease.go', 'q.entity_id=$4 AND NOT q.closed', 'q.entity_id=$4 AND false', 'TestHedgeResumeOrigins')
+    probe('internal/app/hedge', 'plan.go', 'fixed.Mode != d.Mode || ', '', 'TestHedgeStopLiftedBeforeClaim')
+    probe('internal/adapters/postgres', 'market_lease.go', 'FROM hedge_stalled s WHERE', 'FROM hedge_withdrawals s WHERE', 'TestHedgeResumeNeverSent')
+    probe('internal/adapters/postgres', 'market_lease.go', 'FROM hedge_stalled s WHERE s.entity_id=$4', 'FROM hedge_stalled s WHERE s.entity_id=$4 AND false', 'TestHedgeStall')
+    probe('internal/gen/db', 'dispatch.sql.go', 'o.plan_id=p.id)\n ON CONFLICT DO NOTHING RETURNING entity_id,plan_id', 'o.plan_id=-p.id)\n ON CONFLICT DO NOTHING RETURNING entity_id,plan_id', 'TestHedgeResumeNeverSent')
+    probe('internal/adapters/postgres', 'market_lease.go', 'e.entity_id=$4 AND e.command_id IS NULL', 'e.entity_id=$4 AND false', 'TestHedgeResumeOrigins')
+    probe('internal/adapters/postgres', 'market_lease.go', 'e.entity_id=$4 AND e.command_id IS NULL', 'e.entity_id=$4', 'TestHedgeResumeOrigins')
+    probe('internal/adapters/postgres', 'market_lease.go', 'NOT EXISTS(SELECT FROM hedge_endings e WHERE e.entity_id=$4 AND e.command_id IS NULL)', 'NOT EXISTS(SELECT FROM venue_orders o JOIN hedge_endings e ON (e.entity_id,e.order_id)=(o.entity_id,o.id) WHERE o.entity_id=$4 AND e.command_id IS NULL)', 'TestHedgeResumeLongHistory')
+    probe('internal/adapters/postgres', 'market_lease.go', '(h.origin<>\'testnet\' OR h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint)', 'true', 'TestHedgeResumeOrigins')
+    probe('internal/adapters/postgres', 'market_lease.go', '(h.origin=\'` + market.SyntheticOrigin', '(h.origin<>\'` + market.SyntheticOrigin', 'TestHedgeResumeOrigins')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'e.entity_id=$1 AND e.command_id IS NULL', 'e.entity_id=$1', 'TestHedgeResume')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'e.entity_id=$1 AND e.command_id IS NULL', 'e.entity_id=$1 AND false', 'TestHedgeResume')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'FROM hedge_stalled s WHERE', 'FROM hedge_stalls s WHERE', 'TestHedgeStall')
 
 
 if __name__ == "__main__":

@@ -309,7 +309,7 @@ def persistent_observations():
            "open && false || len(due)+len(queued) > 0", "TestSweepObservations")
     detect("internal/bootstrap", "local_sites.go", "errors.Join(e1, e2, e3)",
            "errors.Join(e1, e2); _ = e3", "TestSweepObservations")
-    detect("internal/bootstrap", "market_signals.go", "m.observe(mode, b.At,", "m.observe(mode, b.At.Add(-time.Second),", "TestSignalWatch")
+    detect("internal/bootstrap", "market_signals.go", "m.observe(source, b.At,", "m.observe(source, b.At.Add(-time.Second),", "TestSignalWatch")
     detect("internal/bootstrap", "market_signals.go", "s.LastOnline = at", "s.LastOnline = time.Time{}", "TestSignalWatch")
     detect("internal/bootstrap", "market_signals.go", 'state != "DISCONNECTED"', 'state == "DISCONNECTED"', "TestObservationOrder")
     detect("internal/app/operations", "system.go", "x.LastOnline.After(old.last)", "false", "TestSignalRestore")
@@ -656,7 +656,7 @@ def wallet_signin():
     detect(http, "wallet_accounts.go", "if route != signOutRoute {", "if true {", "TestWalletSession")
     detect(http, "wallet_accounts.go", "; Secure; HttpOnly;", "; Secure;", "TestWalletEntry")
     detect(http, "wallet_accounts.go", "auth.Origin{Address: r.Address,", 'auth.Origin{Address: string(c.GetHeader("X-Lpmm-Client-IP")),', "TestWalletEntry")
-    detect(http, "wallet_accounts.go", "w.refuseUntil(c, r, refusal.Code, refusal.RetryAt)", "w.refuse(c, r, refusal.Code)", "TestWalletRefusals")
+    detect(http, "wallet_accounts.go", "w.explain(c, r, refusal.Code, refusal.RetryAt, nil)", "w.refuse(c, r, refusal.Code)", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", "	case err != nil:\n		w.refuse(c, r, \"RESULT_UNKNOWN\")", "	case err != nil:\n		w.refuse(c, r, \"UNAVAILABLE\")", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", "len(c.URI().QueryString()) != 0 || ", "", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", '!c.IsGet() && string(c.Method()) != "DELETE" && !sentJSON(c)', "false", "TestWalletRefusals")
@@ -746,6 +746,70 @@ def wallet_security():
     detect(store, "wallet_security.go", "	if live != in.Factor {", '	if live != "" && live != in.Factor {', "TestWalletApply")
     detect(store, "wallet_rekey.go", "needed && closed {", "needed && false {", "TestWalletRekey")
     detect(store, "wallet_rekey.go", "if recorded != total {", "if recorded < 0 {", "TestWalletRekey")
+    detect(store, "wallet_rekey.go", "behind = behind || u.Due > 0", "behind = false", "TestWalletRekey")
+
+
+def wallet_kyc():
+    """OC05: which answers an application needs, and papers that do not open."""
+    store, engine, http = "internal/adapters/postgres", "internal/app/kyc", "internal/adapters/httpapi"
+    detect(engine, "draft.go", "\tcase !who.Verified:", "\tcase false:", "TestDraftRefusals")
+    detect(engine, "draft.go", "\tcase c.Schema != s.Matrix.Version:", "\tcase false:", "TestDraftRefusals")
+    detect(engine, "draft.go", "wrong != nil {", "false {", "TestDraftRefusals")
+    detect(engine, "draft.go", "if len(content) > mostContent {", "if false {", "TestDraftRefusals")
+    detect(engine, "draft.go", "s.Matrix.Current(Form{Type: r.Type, Fields: in.Fields, Owners: in.Owners})", "Form{Type: r.Type, Fields: in.Fields, Owners: in.Owners}", "TestDraft")
+    detect(http, "wallet_accounts.go", "time.Time{}, incomplete.Fields)", "time.Time{}, nil)", "TestWalletDraft")
+    detect(http, "wallet_kyc.go", "int32(min(in.SchemaVersion, 1<<31-1))", "int32(in.SchemaVersion)", "TestWalletDraft")
+    detect(store, "wallet_kyc.go", "user.Status != \"ACTIVE\" || ", "", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", " || user.IdentityRevision != who.Revision:", ":", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "\t\tcase !user.Verified:", "\t\tcase false:", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "if err != nil || busy {", "if err != nil || busy && false {", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "if in.Revision != old.Revision+1 {", "if false {", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "\t\t\tin.ID = old.ApplicationID\n", "\t\t\t_ = old.ApplicationID\n", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "if err == nil && in.Revision == old.Revision {", "if err == nil && in.Revision == -old.Revision {", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "if err == nil && in.Revision == old.Revision {", "if in.Revision == old.Revision {", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "last.Type == in.Type && ", "", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "last.Schema == in.Schema && ", "", "TestWalletSaveDraft")
+    detect(store, "wallet_kyc.go", "bytes.Equal(last.Content, in.Content)", "(true || bytes.Equal(last.Content, in.Content))", "TestWalletSaveDraft")
+    detect(store, "wallet_recovery.go", "case !row.Checked:", "case false:", "TestWalletReview")
+    detect(engine, "matrix.go", "\td.DisallowUnknownFields()\n", "", "TestParseRefuses")
+    detect(engine, "matrix.go", "return strict(raw, &n.when)", "return json.Unmarshal(raw, &n.when)", "TestParseRefuses")
+    detect(engine, "matrix.go", "return n.always != nil", "return true", "TestParseRefuses")
+    detect(engine, "matrix.go", "!m.follows(s, &w.When)", "false", "TestParseRefuses")
+    detect(engine, "matrix.go", "if parts++; !m.follows(own.section, c) {", "if parts++; false {", "TestParseRefuses")
+    detect(engine, "matrix.go", "r.When != nil && !m.follows(body, r.When) || ", "", "TestParseRefuses")
+    detect(engine, "matrix.go", "where.kind(r.Reports) == \"\" && (r.Each != nil || r.Reports != \"owners\")", "where.kind(r.Reports) == \"\" && r.Reports == \"\"", "TestParseRefuses")
+    detect(engine, "matrix.go", "a.Slot == \"\" || !m.needed(s, a.Required)", "a.Slot == \"\"", "TestParseRefuses")
+    detect(engine, "matrix.go", "!m.needed(s, f.Required) || ", "", "TestParseRefuses")
+    detect(engine, "matrix.go", "len(c.Any) > 0 && c.Field == \"\" && c.In == nil && c.AtLeast == \"\" && ", "", "TestParseRefuses")
+    detect(engine, "matrix.go", "c.AtLeast == threshold && c.In == nil && name == \"percent\"", "c.In == nil && name == \"percent\"", "TestParseRefuses")
+    detect(engine, "matrix.go", "c.AtLeast == threshold && c.In == nil && name == \"percent\"", "c.AtLeast == threshold && c.In == nil", "TestParseRefuses")
+    detect(engine, "matrix.go", "name != \"\" && len(c.In) > 0 && ", "name != \"\" && ", "TestParseRefuses")
+    detect(engine, "matrix.go", "return !m.valid(m.Types[name], value, \"\")", "return value == \"\"", "TestParseRefuses")
+    detect(engine, "matrix.go", " || k.Scale != 0 && (name != \"percent\" || k.Scale != 2)", "", "TestParseRefuses")
+    detect(engine, "matrix.go", "k.pattern.MatchString(value) && (k.Values", "(k.Max > 0 || k.pattern.MatchString(value)) && (k.Values", "TestSharedSamples")
+    detect(engine, "matrix.go", "return met, !met", "return met, false", "TestSharedSamples")
+    detect(engine, "matrix.go", "case c.Any != nil:\n\t\treturn slices.ContainsFunc(", "case c.Any != nil:\n\t\treturn !slices.ContainsFunc(", "TestSharedSamples")
+    detect(engine, "matrix.go", ">= m.hundredths(m.OwnershipThreshold)", "> m.hundredths(m.OwnershipThreshold)", "TestSharedSamples")
+    detect(engine, "matrix.go", "(part + \"00\")[:2]", "part", "TestSharedSamples")
+    detect(engine, "matrix.go", "r.None != nil && met(r.None):", "false:", "TestSharedSamples")
+    detect(engine, "matrix.go", "case r.AtLeastOne != nil && !met(r.AtLeastOne), ", "case ", "TestSharedSamples")
+    detect(engine, "matrix.go", "never && n > 0 || n > 1", "never && n > 0", "TestSharedSamples")
+    detect(engine, "matrix.go", "d == (Document{a.Slot, owner})", "d.Slot == a.Slot", "TestSharedSamples")
+    detect(engine, "matrix.go", " && f.Otherwise == \"\"", "", "TestSharedSamples")
+    detect(engine, "matrix.go", "(k.NotAfter == \"\" || value <= today)", "(k.NotAfter == \"\" || value < today)", "TestSharedSamples")
+    detect(engine, "matrix.go", "now.UTC().Format", "now.Format", "TestSharedSamples")
+    detect(engine, "matrix.go", "utf8.RuneCountInString(value) <= k.Max", "len(value) <= k.Max", "TestSharedSamples")
+    detect(engine, "matrix.go", "if seen[o.ID] || !m.ids.MatchString(o.ID) {", "if seen[o.ID] {", "TestSharedSamples")
+    detect(engine, "matrix.go", "len(f.Owners) > own.Max || ", "", "TestSharedSamples")
+    detect(engine, "matrix.go", "\tif len(s.keep(values)) != len(values) {", "\tif false {", "TestSharedSamples")
+    detect(engine, "matrix.go", "k.Algorithm != \"\" && algorithms[k.Algorithm] == nil || ", "", "TestParseRefuses")
+    detect(engine, "matrix.go", "kept[i] = Owner{o.ID, own.keep(o.Fields)}", "kept[i] = Owner{o.ID, o.Fields}\n		_ = own", "TestCurrent")
+    detect(engine, "algorithms.go", "== v[17]", "!= 0", "TestSharedSamples")
+    detect(engine, "algorithms.go", "area < \"900\"", "area <= \"900\"", "TestSharedSamples")
+    detect(engine, "algorithms.go", "return err == nil", "return err == nil || true", "TestSharedSamples")
+    detect(store, "kyc_seals.go", "		if done {", "		if done || true {", "TestWalletRekeyPapers")
+    detect(store, "kyc_seals.go", "	if err != nil {\n		return nil, nil, false\n	}\n", "	_ = err\n", "TestWalletRekeyPapers")
+    detect(store, "wallet_auth.go", " || !vault.kyc.usable() {", " {", "TestWalletRekeyPapers")
 
 
 def wallet_codec():
@@ -965,6 +1029,7 @@ def main():
     wallet_codec()
     wallet_signin()
     wallet_security()
+    wallet_kyc()
     wallet_channels()
     position_engine()
     order_contention()
@@ -985,6 +1050,7 @@ def main():
     risk_fx_warnings()
     trace_paging()
     testnet_wake()
+    testnet_book()
     public_routing()
     persistent_observations()
     trusted_receipts()
@@ -1154,7 +1220,20 @@ def main():
         ('report.go', 'f.At.Nanosecond()%1000 != 0 ||', '', 'TestReportEvidenceBoundaries'),
         ('report.go', 'if !known[f.TradeID]', 'if true || !known[f.TradeID]', 'TestConfirmedRemainder'),
         ('report.go', 'left, cap = amount.Decimal{}, amount.Decimal{}', 'left, cap = left, cap', 'TestConfirmedRemainder'),
-        ('report.go', 'a.State = a.Terminal', 'a.State = e.State', 'TestReportEvidenceBoundaries'),
+        ('report.go', 'prev.Terminal.Terminal() && !e.State.Terminal()', 'false && !e.State.Terminal()', 'TestReportEvidenceBoundaries'),
+        ('report.go', 'prev.Terminal.Terminal() && !e.State.Terminal()', 'false && !e.State.Terminal()', 'TestReportAfterTheEnd'),
+        ('report.go', 'if prev.State.Terminal() {', 'if false {', 'TestReportAfterTheEnd'),
+        ('report.go', 'late := r.Channel == Manual && ', 'late := ', 'TestReportAfterTheEnd'),
+        ('report.go', '&& e.State.Terminal() && e.Filled.Cmp(booked) > 0', '&& e.Filled.Cmp(booked) > 0', 'TestReportAfterTheEnd'),
+        ('report.go', 'prev.Remote == "" && !late', 'prev.Remote == ""', 'TestReportAfterTheEnd'),
+        ('report.go', 'prev.Announced = seen.Max(e.Filled)', '', 'TestReportAfterTheEnd'),
+        ('report.go', 'if same {', 'if same && !prev.Review {', 'TestReportAfterTheEnd'),
+        ('report.go', 'if same {', 'if same && prev.Remote != "" {', 'TestReportAfterTheEnd'),
+        ('report.go', 'if same {', 'if e.Order == p.Order {', 'TestReportAfterTheEnd'),
+        ('report.go', 'e.Order == p.Order && spot.ValidStatus(e)', 'spot.ValidStatus(e)', 'TestReportAfterTheEnd'),
+        ('report.go', 'spot.ValidStatus(e) && token.MatchString(e.OrderID)', 'spot.ValidStatus(e)', 'TestReportAfterTheEnd'),
+        ('report.go', 'booked := seen', 'booked := prev.Announced', 'TestReportEvidenceBoundaries'),
+        ('report.go', ' || e.Filled.Cmp(seen) < 0', '', 'TestReportAfterTheEnd'),
         ('report.go', 'r.ExpectedVersion != prev.Version', 'r.ExpectedVersion < prev.Version', 'TestReportEvidenceBoundaries'),
     ]:
         detect("internal/app/hedge", file, before, after, test)
@@ -2074,6 +2153,7 @@ def main():
         ('internal/adapters/postgres', 'policy_apply.go', 'l.Wider(approved[i], long)', 'true', 'TestBoardImportAgainstApproved'),
         ('internal/adapters/postgres', 'policy_apply.go', 'l.Wider(approved[i], long)', 'false', 'TestBoardImportAgainstApproved'),
         # A small move between reserve and claim keeps the reserved order.
+        ('internal/app/hedge', 'plan.go', 'fixed.Mode != d.Mode || ', '', 'TestRecheckNeedsSameMode'),
         ('internal/app/hedge', 'plan.go', 'Cmp(reducible(d)) > 0', 'Cmp(aligned) > 0', 'TestRecheckAfterSmallMove'),
         ('internal/app/hedge', 'plan.go', 'd.Net.Abs().Sub(other)', 'd.Net.Abs().Add(other)', 'TestRecheckAfterSmallMove'),
         ('internal/app/hedge', 'plan.go', 'other = d.Pending.Buy', 'other = d.Pending.Sell', 'TestRecheckAfterSmallMove'),
@@ -2137,8 +2217,146 @@ def main():
         ('internal/bootstrap', 'testnet_hedge.go', 'if rate.Cmp(w.fee) > 0 {', 'if false {', 'TestTestnetWorker'),
         ('internal/bootstrap', 'testnet_hedge.go', 'if rate.Cmp(w.fee) > 0 {', 'if rate.Cmp(w.fee) != 0 {', 'TestTestnetWorker'),
         ('internal/bootstrap', 'runtime_database.go', 'cfg.Market, cfg.Testnet = "testnet", &keys.Testnet', 'cfg.Market = "testnet"', 'TestRuntimeTestnetTerms'),
+        # An ended hedge waits for one operator to confirm that exact end.
+        ('internal/adapters/postgres', 'hedge_resume.go', 'if !s.EntityWide() || !s.TradingLead {', 'if !s.EntityWide() {', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'if !s.EntityWide() || !s.TradingLead {', 'if !s.TradingLead {', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'if action == hedgeResume {', 'if false {', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'expected == 0 || err != nil', 'err != nil', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'case x.Version != expected:', 'case x.Version > expected:', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'case x.Version != expected:', 'case x.Version < expected:', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'case !x.resumption.settled:', 'case false:', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'case x.resumption.confirmed:', 'case false:', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'c.Terminal != x.State || ', '', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'filled.String() != x.Filled', 'filled.Sign() < 0', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'x.resumption.reviewers, s.Actor', 'x.resumption.reviewers[:0], s.Actor', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'x.resumption.reviewers, s.Actor', 'x.resumption.reviewers[:min(1, len(x.resumption.reviewers))], s.Actor', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'row.Settled && !s.Review', 'row.Settled', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'if !venue.State(s.State).Terminal() {', 'if !venue.State(s.State).Terminal() && false {', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'if !identifier.MatchString(entity) {', 'if false {', 'TestRestoreHedgeEndings'),
+        ('internal/adapters/postgres', 'ops_review.go', 'x.Review || x.resumption.ended && !x.resumption.settled', 'x.Review', 'TestHedgeResumeUnsettled'),
+        ('internal/adapters/postgres', 'hedge_reports.go', 'prior.Announced, prior.Review = a.Announced, true', 'prior.Review = true', 'TestReceiptProofHistory'),
+        ('internal/bootstrap', 'persistent.go', 'if cfg.Action != "wallet" {', 'if cfg.Action == "worker" {', 'TestStartRestoresHedgeEndings'),
+        ('internal/bootstrap', 'persistent.go', 'if cfg.Action != "wallet" {', 'if true {', 'TestStartRestoresHedgeEndings'),
+        ('internal/bootstrap', 'persistent.go', 'if len(missing) > 0 {', 'if false {', 'TestStartRestoresHedgeEndings'),
+        ('internal/bootstrap', 'persistent.go', 'if len(missing) > 0 {', 'if true {', 'TestStartRestoresHedgeEndings'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'x.resumption.confirmed = true', '', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'hedge_resume.go', 'Version: c.ExpectedVersion, OldValue: x.State', 'Version: opNumber(x.Version+1), OldValue: x.State', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'ops.go', 's.CanWrite(m.grant)', 's.CanWrite(m.action)', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'ops.go', 's.CanWrite(actionGrant(row.Action))', 's.CanWrite(row.Action)', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'ops.go', 'case hedgeResume:\n\t\tif !s.TradingLead {', 'case hedgeResume:\n\t\tif false {', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'ops.go', 'hedgeResume, "EXTERNAL_READ", x.Reason, x.ExternalID', 'hedgeResume, "EXTERNAL_READ", x.Reason, ""', 'TestHedgeResume'),
+        ('internal/adapters/postgres', 'ops_review_page.go', ' && receipt.Audit.Kind != hedgeResume', '', 'TestReviewDeliveryBounds'),
+        ('internal/adapters/postgres', 'ops_risk.go', '"REJECTED": "被拒"', '"REJECTED": "已撤余"', 'TestEndedHedgeAlert'),
+        ('internal/adapters/postgres', 'ops_risk.go', '"FILLED": "撤余后补记为全部成交"', '"FILLED": "已撤余"', 'TestEndedHedgeAlert'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'strings.ReplaceAll(h.Pair, "/", "-")', 'strings.TrimSpace(h.Pair)', 'TestEndedHedgeAlert'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'for _, h := range summary.Stalled {', 'for _, h := range summary.Stalled[:0] {', 'TestEndedHedgeAlert'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'for _, h := range summary.Ended {', 'for _, h := range summary.Ended[:0] {', 'TestEndedHedgeAlert'),
+        ('internal/app/operations', 'access.go', 'Action: id.RestoreSending, Resource: "HEDGE_RESUME"', 'Action: id.RestoreSending, Resource: string(id.Investigate)', 'TestConsoleAdmission'),
+        ('internal/adapters/httpapi', 'ops_console.go', '"ALREADY_REVERSED", "ALREADY_RESUMED"', '"ALREADY_REVERSED"', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', 'x, e := decodeOps[ops.HedgeResume](raw)\n\t\tx.ExternalID = ref', 'x, e := decodeOps[ops.HedgeResume](raw)', 'TestOpsListener'),
+        ('internal/bootstrap', 'testnet_hedge.go', ' || cut.round != w.round', '', 'TestRiskFastCycle'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'p.Revision, w.round)', 'p.Revision, 0)', 'TestTestnetWorker'),
+        ('internal/bootstrap', 'persistent.go', 'p.Grants = append(p.Grants, "RESUME_SENDING")', '', 'TestSimulationHalt'),
+        ('internal/bootstrap', 'persistent.go', 'p.Grants = append(p.Grants, "RESUME_SENDING")', 'p.Grants = append(p.Grants, "RESUME_SENDING", "HALT")', 'TestSimulationHalt'),
     ]:
         detect(*case)
+
+
+def testnet_book():
+    """A quiet testnet book stays usable only on answers of the exchange."""
+    for package, file, old, new, test in [
+        ('internal/adapters/cex', 'testnet_depth.go', 'testnetFresh = 4 * time.Second', 'testnetFresh = 9 * time.Second', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'testnetQuiet = 1200 * time.Millisecond', 'testnetQuiet = 3900 * time.Millisecond', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'testnetSpacing = time.Second', 'testnetSpacing = 10 * time.Millisecond', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', '!slices.Equal(a.Bids, b.Bids) || ', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', ' || !slices.Equal(a.Asks, b.Asks)', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'if contradicts(h.Book, b) {', 'if false {', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'b.Version < h.Version || ', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'b.At.Before(h.At) || ', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', ' || pushed && b.Version == h.Version', '', 'TestTestnetDepthOrder'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'age < 0 || age >= testnetFresh', 'age >= testnetFresh', 'TestTestnetDepthWriter'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'min(testnetSpacing, time.UnixMicro(t.polled.Load()).Add(testnetSpacing).Sub(now))', 'time.UnixMicro(t.polled.Load()).Add(testnetSpacing).Sub(now)', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'max(wait, testnetQuiet-age)', 'max(wait, 0)', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet_depth.go', 't.polled.Store(t.now().UnixMicro())', '', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', '\t\talive()\n\t\treturn answer(payload)', '\t\treturn answer(payload)', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'return answer(payload)', '_ = answer\n\t\treturn nil', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'book.Version < last.Version || ', '', 'TestTestnetDepthFaults'),
+        ('internal/adapters/cex', 'testnet_depth.go', ' || contradicts(last, book)', '', 'TestTestnetDepthFaults'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'start.UnixMilli() < t.blockedUntil.Load()', 'false', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', 't.throttled(res) || ', '', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'testnet_depth.go', ' || res.StatusCode != http.StatusOK', '', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'len(data) > maxBytes || ', '', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', '!currentPublicObservation(date, at)', 'date.After(at.Add(time.Hour))', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'age != "" && age != "0"', 'age == "stale"', 'TestTestnetDepthOutage'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'Version: raw.LastUpdateID, At: start', 'Version: raw.LastUpdateID, At: at', 'TestTestnetQuietBook'),
+        ('internal/adapters/cex', 'testnet.go', ' && res.StatusCode != http.StatusTeapot', '', 'TestTestnetDepthAllowance'),
+        ('internal/adapters/cex', 'market.go', 'mode != "binance" || ', '', 'TestBinanceReadOnlyDepth'),
+        ('internal/bootstrap', 'binance.go', 'if time.Since(opened) >= testnetHeld {', 'if time.Since(opened) >= 0 {', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'if time.Since(opened) >= testnetHeld {', 'if time.Since(opened) < 0 {', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'min(2*pause, testnetLastPause)', '2 * pause', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'pause = min(2*pause, testnetLastPause)', '', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'rand.N(pause/2)', 'rand.N(time.Duration(1))', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'if r.Market == "testnet" {', 'if false {', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'if r.Market == "testnet" {', 'if true {', 'TestTestnetReconnect'),
+        ('internal/bootstrap', 'binance.go', 'if version++; r.mode == "testnet" {', 'if version++; false {', 'TestTestnetBookVersions'),
+        ('internal/bootstrap', 'binance.go', 'if version++; r.mode == "testnet" {', 'if version++; true {', 'TestLiveWorker'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if mode == "testnet" && r.sandbox != nil {', 'if false {', 'TestTestnetDepthReader'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if mode == "testnet" && r.sandbox != nil {', 'if r.sandbox != nil {', 'TestTestnetDepthReader'),
+        # The health page tells the testnet apart and claims nothing without an answer.
+        ('internal/bootstrap', 'market_signals.go', 'if mode == synthetic {', 'if mode == synthetic || mode == "testnet" {', 'TestTestnetMarketSignal'),
+        ('internal/bootstrap', 'market_signals.go', 'case !m.testnet && (', 'case (', 'TestTestnetMarketSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'if err == nil {', 'if true {', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'w.note(err)\n\treturn rules, wallet, rate, err', 'return rules, wallet, rate, err', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'w.note(err)\n\treturn err', 'return err', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'w.note(err)\n\treturn e, err', 'return e, err', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'w.note(err)\n\treturn fills, err', 'return fills, err', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'testnet_venue.go', 'if us == 0 {', 'if false {', 'TestTestnetTradeSignal'),
+        ('internal/bootstrap', 'persistent_worker.go', 'r.sandbox = trade', '_ = trade', 'TestTestnetWorkerSignals'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if trade != nil {', 'if false {', 'TestTestnetWorkerSignals'),
+        ('internal/bootstrap', 'persistent_worker.go', '{"binance-trade", tradeSignalTTL}}', '}', 'TestPersistentRefresh'),
+        ('internal/bootstrap', 'persistent.go', 'console.LabelTestnet()', '', 'TestTestnetHealthLabels'),
+        ('internal/adapters/postgres', 'store.go', 's.signals.Testnet = true', 's.signals.Testnet = false', 'TestOpsSystemReads'),
+        ('internal/app/operations', 'system.go', ' && r != nil && r.Testnet {', ' && r != nil {', 'TestTestnetSensors'),
+        ('internal/app/operations', 'system.go', 'if state == "ONLINE" && own.online != "" {', 'if own.online != "" {', 'TestTestnetSensors'),
+        # A new connection continues the numbers of the last. Smaller ones never count, also when they grow.
+        ('internal/adapters/cex', 'testnet_depth.go', 'if head.Version == 0 && !t.past.admits(book, t.now()) {', 'if false {', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', 't.past.last = head.Book', '', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'b.Version >= p.last.Version && !contradicts(p.last, b)', 'b.Version >= p.last.Version', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'b.Version >= p.last.Version && ', 'b.Version > p.last.Version && ', 'TestTestnetPastLimits'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'slog.Warn("测试网盘口编号倒退', 'slog.Debug("测试网盘口编号倒退', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', '\t\tp.told = now\n', '', 'TestTestnetDepthBehind'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'age < 0 || age >= testnetRemind', 'age >= testnetRemind', 'TestTestnetPastLimits'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'age >= testnetRemind', 'age > testnetRemind', 'TestTestnetPastLimits'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'testnetRemind = 5 * time.Minute', 'testnetRemind = time.Hour', 'TestTestnetDepthBehind'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if err := checkVenueLedger(ctx, f, rows); err != nil {', 'if err := checkVenueLedger(ctx, f, rows); err != nil && !initial {', 'TestTestnetResetRestart'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open {\n\t\treturn err\n\t}\n\t// Only a', 'if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open && !initial {\n\t\treturn err\n\t}\n\t// Only a', 'TestTestnetResetRestart'),
+        # A 429 or 418 pauses the worker, also after a restart. It never looks ready.
+        ('internal/adapters/cex', 'testnet.go', 'extend(&s.state.blockedUntil, end.UnixMilli())', 's.state.blockedUntil.Store(end.UnixMilli())', 'TestTestnetPausedUntil'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if !w.client.PausedUntil().After(now) {', 'if true {', 'TestTestnetPauseRunning'),
+        ('internal/bootstrap', 'testnet_hedge.go', '!until.After(now) || err != nil && !errors.Is(err, venue.ErrUnavailable)', '!until.After(now) || err != nil', 'TestTestnetPauseRunning'),
+        ('internal/bootstrap', 'testnet_hedge.go', '!until.After(now) || err != nil && !errors.Is(err, venue.ErrUnavailable)', '!until.After(now)', 'TestTestnetPauseLimits'),
+        ('internal/bootstrap', 'testnet_hedge.go', '!until.After(now) || err != nil && !errors.Is(err, venue.ErrUnavailable)', 'err != nil && !errors.Is(err, venue.ErrUnavailable)', 'TestTestnetPauseLimits'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if err := w.keep(ctx, until); err != nil {', 'if err := error(nil); err != nil {', 'TestTestnetPauseRunning'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'return errDepthDisconnected', 'return nil', 'TestTestnetPauseReady'),
+        # Without a usable time the pause is ten minutes, which a restart does not shorten either.
+        ('internal/adapters/cex', 'testnet.go', 'pause == 0 || pause > TestnetBan', 'pause > TestnetBan', 'TestTestnetPausedUntil'),
+        ('internal/adapters/cex', 'testnet.go', 'pause == 0 || pause > TestnetBan', 'pause == 0', 'TestTestnetPausedUntil'),
+        ('internal/adapters/cex', 'testnet.go', 'pause > TestnetBan', 'pause >= TestnetBan', 'TestTestnetPausedUntil'),
+        ('internal/adapters/cex', 'testnet.go', 'len(values) == 1 {\n\t\tseconds, _', 'len(values) > 0 {\n\t\tseconds, _', 'TestTestnetPausedUntil'),
+        ('internal/adapters/cex', 'testnet.go', 'testnetCaution = 10 * time.Minute', 'testnetCaution = 9 * time.Minute', 'TestTestnetPausedUntil'),
+        # A stored time that no exchange named is told apart, once, with the way out.
+        ('internal/bootstrap', 'testnet_pause.go', 'time.Until(stored) <= cex.TestnetBan', 'time.Until(stored) <= 1000*cex.TestnetBan', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'time.Until(stored) <= cex.TestnetBan', 'time.Until(stored) < cex.TestnetBan', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'if !told {', 'if told || !told {', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'slog.Error("主库中的测试网停顿', 'slog.Warn("主库中的测试网停顿', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'r.sandbox.PauseUntil(stored)', '', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'if until.After(kept) {', 'if until.After(kept) || true {', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'gate.Sync(ctx, r.syncSource)', 'error(nil)', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'min(left, pauseCheck)', 'pauseCheck', 'TestTestnetPauseWait'),
+        ('internal/bootstrap', 'testnet_pause.go', 'if errors.Is(err, pgx.ErrNoRows) {', 'if err != nil || errors.Is(err, pgx.ErrNoRows) {', 'TestRiskWakeJob'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if err := r.awaitVenue(ctx); err != nil {', 'if err := error(nil); err != nil {', 'TestRiskWakeJob'),
+    ]:
+        detect(package, file, old, new, test)
 
 
 if __name__ == "__main__":

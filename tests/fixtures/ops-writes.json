@@ -99,6 +99,16 @@
     "sample": "board-commands.json",
     "target": ""
   },
+  "submitHedgeResume": {
+    "action": "RESUME_SENDING",
+    "key": "hedgeResume",
+    "method": "POST",
+    "path": "/ops/v1/external-orders/H-7016/resume",
+    "resource": "HEDGE_RESUME",
+    "route": "/ops/v1/external-orders/{id}/resume",
+    "sample": "operations.json",
+    "target": ""
+  },
   "submitPreviewMovement": {
     "action": "CONFIGURE",
     "key": "exchange",

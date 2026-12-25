@@ -85,13 +85,11 @@ func TestObservationOrder(t *testing.T) {
 	if s := m.latest["kraken"]; s.State != "DISCONNECTED" || s.LastOnline != at {
 		t.Fatal(s)
 	}
-	for _, mode := range []string{"testnet", synthetic} {
-		read, stop := watchPublic(t.Context(), mode, func(context.Context, string, uint64, func(venue.Book) error) error { return errStep }, nil)
-		if read(t.Context(), mode, 7, nil) != errStep {
-			t.Fatal(mode)
-		}
-		stop()
+	read, stop := watchPublic(t.Context(), synthetic, func(context.Context, string, uint64, func(venue.Book) error) error { return errStep }, nil)
+	if read(t.Context(), synthetic, 7, nil) != errStep {
+		t.Fatal("harness feed was observed")
 	}
+	stop()
 	r := persistentService{mode: "binance"}
 	err := r.streamBooks(t.Context(), 42, nil, func(_ context.Context, _ string, id uint64, send func(venue.Book) error) error {
 		return send(venue.Book{Session: id + 1, Pair: symbol})

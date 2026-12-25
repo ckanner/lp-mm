@@ -49,6 +49,16 @@ func (s *scriptTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row 
 	}
 	return typedRow{k.values}
 }
+
+// Query answers with one row for each of the values.
+func (s *scriptTx) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	k := s.next(sql, args)
+	rows := &riskRows{}
+	for _, v := range k.values {
+		rows.data = append(rows.data, v.([]any))
+	}
+	return rows, k.err
+}
 func (s *scriptTx) next(query string, args []any) sqlStep {
 	s.t.Helper()
 	_ = s.take(query, args)

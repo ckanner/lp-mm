@@ -333,7 +333,7 @@ def check_profile_proof(records, count, managed):
     if not managed:
         check(not records, "unexpected managed evidence")
         return
-    expected = dict(kind="managed", migration=43, venue_tables=7, position_tables=2, policy=1,
+    expected = dict(kind="managed", migration=44, venue_tables=7, position_tables=2, policy=1,
                     proofs=2*count, bindings=3, denials=2, account_reads=1)
     check(records == [expected], "missing or unexpected policy verification")
     validate(records[0])  # Reject bool/float values equal to integers under Python equality.
@@ -513,7 +513,7 @@ def report(rows, params, managed=False):
 def summarize(events, code, params, managed=False):
     rows, invalid = collect(events, code, managed)
     result = {"schema": "lpmm.pressure.v1", "scope": "local_pg19_loopback_only", "params": params,
-              "profile":"managed_00043" if managed else "historical_replay",
+              "profile":"managed_00044" if managed else "historical_replay",
               "acceptance": {"C4":"UNSIGNED", "D3":"UNSIGNED", "T43":"NOT_MEASURED", "release":False},
               "clock":"same-process monotonic ns, UTC metadata only",
               "basis":{"F15":"authorized storage call to complete durable ACK proof",

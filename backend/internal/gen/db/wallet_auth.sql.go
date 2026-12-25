@@ -725,7 +725,7 @@ func (q *Queries) LockWalletAddresses(ctx context.Context, entityID string) erro
 
 const lockWalletDocument = `-- name: LockWalletDocument :one
 SELECT attachment_id FROM kyc_attachments WHERE entity_id = $1 AND uid = $2 AND attachment_id = $3 AND slot = 'recoveryIdentity'
-    AND deleted_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE
+    AND detached_at IS NULL AND scan_status <> 'REJECTED' FOR SHARE
 `
 
 type LockWalletDocumentParams struct {
@@ -734,7 +734,7 @@ type LockWalletDocumentParams struct {
 	AttachmentID string
 }
 
-// Its owner sent it for this purpose, and nobody has refused or removed it.
+// Its owner sent it for this purpose, and nobody has refused, replaced or removed it.
 func (q *Queries) LockWalletDocument(ctx context.Context, arg LockWalletDocumentParams) (string, error) {
 	row := q.db.QueryRow(ctx, lockWalletDocument, arg.EntityID, arg.Uid, arg.AttachmentID)
 	var attachment_id string
@@ -853,8 +853,9 @@ func (q *Queries) PrepareWalletGuard(ctx context.Context, arg PrepareWalletGuard
 }
 
 const readWalletRecovery = `-- name: ReadWalletRecovery :one
-SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by FROM wallet_recoveries
-WHERE entity_id = $1 AND recovery_id = $2
+SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by, (attachment_id IS NULL OR EXISTS (
+    SELECT FROM kyc_attachments a WHERE a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id AND a.scan_status = 'CLEAN'))::boolean AS checked
+FROM wallet_recoveries r WHERE r.entity_id = $1 AND r.recovery_id = $2
 `
 
 type ReadWalletRecoveryParams struct {
@@ -868,9 +869,11 @@ type ReadWalletRecoveryRow struct {
 	FundRevision     pgtype.Int8
 	IdentityRevision int64
 	ReviewedBy       string
+	Checked          bool
 }
 
-// Read under the lock of its user, which every change of it takes first.
+// Read under the lock of its user, which every change of it takes first. A
+// document counts once it has passed the scanner.
 func (q *Queries) ReadWalletRecovery(ctx context.Context, arg ReadWalletRecoveryParams) (ReadWalletRecoveryRow, error) {
 	row := q.db.QueryRow(ctx, readWalletRecovery, arg.EntityID, arg.RecoveryID)
 	var i ReadWalletRecoveryRow
@@ -880,6 +883,7 @@ func (q *Queries) ReadWalletRecovery(ctx context.Context, arg ReadWalletRecovery
 		&i.FundRevision,
 		&i.IdentityRevision,
 		&i.ReviewedBy,
+		&i.Checked,
 	)
 	return i, err
 }

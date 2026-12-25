@@ -132,6 +132,8 @@ func (s *WalletAuth) Review(ctx context.Context, from walletauth.Origin, in wall
 			return walletauth.ErrConflict, nil
 		case row.ReviewedBy == in.By:
 			return walletauth.ErrForbidden, nil
+		case !row.Checked:
+			return walletauth.ErrDocument, nil
 		case row.ReviewedBy == "":
 			if err = f.q.ReviewWalletRecovery(ctx, db.ReviewWalletRecoveryParams{EntityID: s.entity, RecoveryID: in.ID, Reviewer: by, Reason: in.Reason}); err == nil {
 				err = s.log(ctx, f, who, uid, kind, "")

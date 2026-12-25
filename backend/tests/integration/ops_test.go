@@ -23,6 +23,10 @@ func opsSchema(t *testing.T) (*database, []string) {
 		requireOK(t, d.migrate(t.Context(), up))
 		downs = append(downs, down)
 	}
+	// It needs the receipts of 00021. Nothing later is involved.
+	up, down := extendSchema(t, d, "00044_hedge_endings")
+	requireOK(t, d.migrate(t.Context(), down))
+	requireOK(t, d.migrate(t.Context(), up))
 	return d, downs
 }
 func opsAdmin() ops.Operator {

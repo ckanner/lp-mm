@@ -228,6 +228,7 @@ func statusBroker(t *testing.T) (*brokerTrial, *registryBench) {
 	d.save(t, registry.ExternalChange{Edit: regEdit("add-broker"), ID: "broker", Kind: "BROKER", Name: "Broker", Provider: "fx", AccountAlias: "paper1", Assets: []string{"EUR", "USD"}})
 	b.submit()
 	extendSchema(t, b.d, "00030_policy_board")
+	extendSchema(t, b.d, "00044_hedge_endings")
 	return b, d
 }
 
@@ -286,6 +287,11 @@ func TestBoardVenueBrokerDeclined(t *testing.T) {
 	if v := statusFor(t, d.database, d.op, "broker"); v.LastHealthyAt != "" {
 		t.Fatal("rejected status refreshed broker activity", v)
 	}
+	// Orders at a broker are not hedges of a customer trade. Their end needs no
+	// confirmation, and nothing can be added to it.
+	expect(t, b.d.a, "(SELECT state='REJECTED' FROM venue_orders) AND NOT EXISTS(SELECT FROM hedge_endings)")
+	_, err := b.d.a.Exec(t.Context(), "UPDATE venue_orders SET state='CANCELED',filled=1")
+	code(t, err, "LP003")
 }
 
 // A retired alias may still deliver an inbound message. It must not update

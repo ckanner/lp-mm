@@ -14,6 +14,11 @@ export function checkCase(row: ArchivedCase, id: string) {
     confirmed = exact(row.confirmed, 18);
   wire.requireShape(confirmed + exact(row.held, 18) + exact(row.released, 18) === requested);
   verifyTotal(row.fills, confirmed);
+  if ("resume" in row && row.resume)
+    wire.requireShape(
+      exact(row.held, 18) === 0n &&
+        (row.resume.terminal === "FILLED") === (exact(row.released, 18) === 0n),
+    );
   if ("preview" in row && row.preview) {
     const snapshot = row.preview;
     const filled = exact(snapshot.filled, 18);

@@ -117,7 +117,14 @@ func TestReportEvidenceBoundaries(t *testing.T) {
 	prior.Progress = a.Progress
 	r.Channel = Query
 	r.Fills = []venue.Fill{f}
+	// Every detail is there, but the venue calls the order open again. Its end
+	// has to be reported once more before anything is booked or released.
 	r.Evidence.State = venue.Partial
+	a = check(Verify, "STATE_REGRESSION")
+	if a.State != "" || a.Terminal != venue.Canceled || a.Announced != f.Quantity {
+		t.Fatal(a)
+	}
+	r.Evidence.State = venue.Canceled
 	a = check(Applied, "CONFIRMED")
 	if a.State != venue.Canceled || a.Usage[0].Held.Sign() != 0 {
 		t.Fatal(a)
@@ -162,4 +169,107 @@ func TestReceiptSellPriceImprovement(t *testing.T) {
 	if a = Assess(p, Prior{}, r); a.Outcome != Applied || len(a.Fresh) != 1 {
 		t.Fatal("exact cap", a)
 	}
+}
+
+// An order that has ended keeps its end until a person proves more fills. What
+// the venue says next is never a repeat just because the quantity is the same.
+func TestReportAfterTheEnd(t *testing.T) {
+	p, r := reportExample(t, "0.2", "102")
+	first := r.Fills[0]
+	second := first
+	second.TradeID, second.Quantity, second.Fee = "trade-2", n("0.04"), n("0.004")
+	ended := func(state venue.State, filled string, fills ...venue.Fill) Prior {
+		return Prior{Progress: Progress{Version: 7, Sequence: 3, Remote: "external-1", Announced: n(filled), Terminal: state}, State: state, Filled: n(filled), Fills: fills}
+	}
+	report := func(channel Channel, state venue.State, filled string, fills ...venue.Fill) Report {
+		x := r
+		x.Channel, x.Sequence, x.Fills = channel, 0, fills
+		x.Evidence.State, x.Evidence.Filled = state, n(filled)
+		if channel == Manual {
+			x.Authorized, x.ExpectedVersion = true, 7
+		}
+		return x
+	}
+	check := func(prev Prior, x Report, want Outcome, reason, state, filled, announced string) Assessment {
+		t.Helper()
+		a := Assess(p, prev, x)
+		if a.Outcome != want || a.Reason != reason || string(a.State) != state || a.Filled != n(filled) || a.Announced != n(announced) || want != Applied && (len(a.Fresh) != 0 || len(a.Usage) != 0) {
+			t.Fatalf("%+v, want %s %s %s %s/%s", a, want, reason, state, filled, announced)
+		}
+		return a
+	}
+	short := ended(venue.Canceled, "0.08", first)
+	check(short, report(Query, venue.Canceled, "0.08", first), Duplicate, "UNCHANGED", "CANCELED", "0.08", "0.08")
+	for _, channel := range []Channel{Query, Manual} {
+		check(short, report(channel, venue.Partial, "0.08", first), Verify, "STATE_REGRESSION", "CANCELED", "0.08", "0.08")
+	}
+	check(ended(venue.Rejected, "0"), report(Query, venue.Accepted, "0"), Verify, "STATE_REGRESSION", "REJECTED", "0", "0")
+	check(short, report(Manual, venue.Partial, "0.12", first, second), Alert, "TERMINAL_CONFLICT", "CANCELED", "0.08", "0.12")
+
+	// The larger total stays on record. From then on the smaller one is refused
+	// from everybody, and only a person can add what is missing.
+	a := check(short, report(Query, venue.Canceled, "0.12", first, second), Alert, "TERMINAL_CONFLICT", "CANCELED", "0.08", "0.12")
+	if !a.Review {
+		t.Fatal("late fills did not stop the order")
+	}
+	short.Progress = a.Progress
+	check(short, report(Manual, venue.Canceled, "0.08", first), Verify, "QUANTITY_REGRESSION", "CANCELED", "0.08", "0.12")
+	check(short, report(Manual, venue.Canceled, "0.12", first), Verify, "MISSING_DETAILS", "CANCELED", "0.08", "0.12")
+	a = check(short, report(Manual, venue.Canceled, "0.12", first, second), Applied, "CONFIRMED", "CANCELED", "0.12", "0.12")
+	if a.Review || len(a.Fresh) != 1 || a.Fresh[0] != second || a.Usage[0].Held.Sign() != 0 || a.Usage[0].Spent != n("12.012") {
+		t.Fatal("late fills were not added exactly once", a)
+	}
+	short = Prior{Progress: a.Progress, State: a.State, Filled: a.Filled, Fills: []venue.Fill{first, second}}
+	check(short, report(Query, venue.Canceled, "0.12", first, second), Duplicate, "UNCHANGED", "CANCELED", "0.12", "0.12")
+
+	// Late fills can complete the order or contradict a refusal, even one that
+	// came without a venue number.
+	rest := second
+	rest.Quantity, rest.Fee = n("0.12"), n("0.012")
+	short = ended(venue.Canceled, "0.08", first)
+	short.Progress = check(short, report(Query, venue.Filled, "0.2", first, rest), Alert, "TERMINAL_CONFLICT", "CANCELED", "0.08", "0.2").Progress
+	if a = check(short, report(Manual, venue.Filled, "0.2", first, rest), Applied, "CONFIRMED", "FILLED", "0.2", "0.2"); a.Terminal != venue.Filled {
+		t.Fatal(a)
+	}
+	direct := ended(venue.Rejected, "0")
+	direct.Remote = ""
+	if a = check(direct, report(Manual, venue.Canceled, "0.08", first), Applied, "CONFIRMED", "CANCELED", "0.08", "0.08"); a.Remote != "external-1" {
+		t.Fatal("the venue number was not kept", a)
+	}
+	// The system may not book on such an order, but the total it read counts.
+	a = check(direct, report(Query, venue.Filled, "0.2", first, rest), Alert, "ORDER_CONFLICT", "REJECTED", "0", "0.2")
+	if direct.Progress = a.Progress; a.Remote != "" || !a.Review {
+		t.Fatal("a refused order took a number that nobody checked", a)
+	}
+	check(direct, report(Manual, venue.Canceled, "0.08", first), Verify, "QUANTITY_REGRESSION", "REJECTED", "0", "0.2")
+	check(direct, report(Manual, venue.Filled, "0.2", first, rest), Applied, "CONFIRMED", "FILLED", "0.2", "0.2")
+
+	// So does a total that arrives while people still look at an earlier one. The
+	// total of another order, or of one that cannot exist, does not.
+	short = ended(venue.Canceled, "0.08", first)
+	short.Review = true
+	check(short, report(Query, venue.Canceled, "0.12", first, second), Alert, "REVIEW_REQUIRED", "CANCELED", "0.08", "0.12")
+	other := report(Query, venue.Canceled, "0.12", first, second)
+	other.Evidence.OrderID = "external-2"
+	impossible := report(Query, venue.Filled, "0.12", first, second)
+	altered := report(Query, venue.Canceled, "0.12", first, second)
+	altered.Evidence.Order.Key.ClientID = "another"
+	unnamed := report(Query, venue.Canceled, "0.12", first, second)
+	unnamed.Evidence.OrderID = "not a number"
+	for _, x := range []Report{other, impossible, altered, unnamed} {
+		short.Review = true
+		check(short, x, Alert, "REVIEW_REQUIRED", "CANCELED", "0.08", "0.08")
+		short.Review = false
+		check(short, x, Alert, "ORDER_CONFLICT", "CANCELED", "0.08", "0.08")
+	}
+	short.Remote = ""
+	check(short, unnamed, Alert, "ORDER_CONFLICT", "CANCELED", "0.08", "0.08")
+
+	// A gap in the pushes hides nothing either.
+	open := Prior{Progress: Progress{Version: 7, Sequence: 1, Remote: "external-1", Announced: n("0.08")}, State: venue.Partial, Filled: n("0.08"), Fills: []venue.Fill{first}}
+	push := report(Push, venue.Partial, "0.12", second)
+	push.Sequence = 5
+	a = check(open, push, Verify, "SEQUENCE_GAP", "PARTIAL", "0.08", "0.12")
+	open.Progress = a.Progress
+	check(open, report(Query, venue.Canceled, "0.08", first), Verify, "QUANTITY_REGRESSION", "PARTIAL", "0.08", "0.12")
 }

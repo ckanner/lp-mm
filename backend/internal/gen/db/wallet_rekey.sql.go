@@ -40,6 +40,267 @@ func (q *Queries) CountWalletRekeys(ctx context.Context, arg CountWalletRekeysPa
 	return count, err
 }
 
+const kycApplicationKeys = `-- name: KycApplicationKeys :many
+SELECT application_id, version, applicant_type, schema_version, content_hmac, content_hmac_key_version, payload_cipher, payload_key_version FROM kyc_applications
+WHERE entity_id = $1 AND uid = $2 AND payload_key_version < $3 ORDER BY application_id, version FOR NO KEY UPDATE
+`
+
+type KycApplicationKeysParams struct {
+	EntityID   string
+	Uid        string
+	KeyVersion int32
+}
+
+type KycApplicationKeysRow struct {
+	ApplicationID         string
+	Version               int64
+	ApplicantType         string
+	SchemaVersion         int32
+	ContentHmac           []byte
+	ContentHmacKeyVersion int32
+	PayloadCipher         []byte
+	PayloadKeyVersion     int32
+}
+
+func (q *Queries) KycApplicationKeys(ctx context.Context, arg KycApplicationKeysParams) ([]KycApplicationKeysRow, error) {
+	rows, err := q.db.Query(ctx, kycApplicationKeys, arg.EntityID, arg.Uid, arg.KeyVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KycApplicationKeysRow
+	for rows.Next() {
+		var i KycApplicationKeysRow
+		if err := rows.Scan(
+			&i.ApplicationID,
+			&i.Version,
+			&i.ApplicantType,
+			&i.SchemaVersion,
+			&i.ContentHmac,
+			&i.ContentHmacKeyVersion,
+			&i.PayloadCipher,
+			&i.PayloadKeyVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const kycDocumentKeys = `-- name: KycDocumentKeys :many
+SELECT attachment_id, slot, coalesce(owner_id, '')::text AS owner_id, media_type, size_bytes, content_sha256, object_key, dek_cipher, dek_key_version FROM kyc_attachments
+WHERE entity_id = $1 AND uid = $2 AND dek_key_version < $3 ORDER BY attachment_id FOR NO KEY UPDATE
+`
+
+type KycDocumentKeysParams struct {
+	EntityID   string
+	Uid        string
+	KeyVersion int32
+}
+
+type KycDocumentKeysRow struct {
+	AttachmentID  string
+	Slot          string
+	OwnerID       string
+	MediaType     string
+	SizeBytes     int32
+	ContentSha256 []byte
+	ObjectKey     string
+	DekCipher     []byte
+	DekKeyVersion int32
+}
+
+func (q *Queries) KycDocumentKeys(ctx context.Context, arg KycDocumentKeysParams) ([]KycDocumentKeysRow, error) {
+	rows, err := q.db.Query(ctx, kycDocumentKeys, arg.EntityID, arg.Uid, arg.KeyVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KycDocumentKeysRow
+	for rows.Next() {
+		var i KycDocumentKeysRow
+		if err := rows.Scan(
+			&i.AttachmentID,
+			&i.Slot,
+			&i.OwnerID,
+			&i.MediaType,
+			&i.SizeBytes,
+			&i.ContentSha256,
+			&i.ObjectKey,
+			&i.DekCipher,
+			&i.DekKeyVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const kycDraftKeys = `-- name: KycDraftKeys :many
+SELECT application_id, revision, applicant_type, schema_version, payload_cipher, payload_key_version FROM kyc_drafts
+WHERE entity_id = $1 AND uid = $2 AND payload_key_version < $3 FOR NO KEY UPDATE
+`
+
+type KycDraftKeysParams struct {
+	EntityID   string
+	Uid        string
+	KeyVersion int32
+}
+
+type KycDraftKeysRow struct {
+	ApplicationID     string
+	Revision          int64
+	ApplicantType     string
+	SchemaVersion     int32
+	PayloadCipher     []byte
+	PayloadKeyVersion int32
+}
+
+func (q *Queries) KycDraftKeys(ctx context.Context, arg KycDraftKeysParams) ([]KycDraftKeysRow, error) {
+	rows, err := q.db.Query(ctx, kycDraftKeys, arg.EntityID, arg.Uid, arg.KeyVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KycDraftKeysRow
+	for rows.Next() {
+		var i KycDraftKeysRow
+		if err := rows.Scan(
+			&i.ApplicationID,
+			&i.Revision,
+			&i.ApplicantType,
+			&i.SchemaVersion,
+			&i.PayloadCipher,
+			&i.PayloadKeyVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const kycNoteKeys = `-- name: KycNoteKeys :many
+SELECT e.event_id, e.application_id, e.version, e.actor, e.source, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.note_cipher, e.note_key_version::integer AS note_key_version
+FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE e.entity_id = $1 AND a.uid = $2 AND e.note_key_version < $3::integer ORDER BY e.event_id FOR NO KEY UPDATE OF e
+`
+
+type KycNoteKeysParams struct {
+	EntityID   string
+	Uid        string
+	KeyVersion int32
+}
+
+type KycNoteKeysRow struct {
+	EventID        int64
+	ApplicationID  string
+	Version        int64
+	Actor          string
+	Source         string
+	FromStatus     string
+	ToStatus       string
+	ReasonCode     string
+	CustomerReason string
+	NoteCipher     []byte
+	NoteKeyVersion int32
+}
+
+func (q *Queries) KycNoteKeys(ctx context.Context, arg KycNoteKeysParams) ([]KycNoteKeysRow, error) {
+	rows, err := q.db.Query(ctx, kycNoteKeys, arg.EntityID, arg.Uid, arg.KeyVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KycNoteKeysRow
+	for rows.Next() {
+		var i KycNoteKeysRow
+		if err := rows.Scan(
+			&i.EventID,
+			&i.ApplicationID,
+			&i.Version,
+			&i.Actor,
+			&i.Source,
+			&i.FromStatus,
+			&i.ToStatus,
+			&i.ReasonCode,
+			&i.CustomerReason,
+			&i.NoteCipher,
+			&i.NoteKeyVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const kycOwnerKeys = `-- name: KycOwnerKeys :many
+SELECT o.application_id, o.version, o.owner_id, o.principal, coalesce(o.ownership_percent::text, '')::text AS percent, o.controls, o.details_cipher, o.details_key_version
+FROM kyc_beneficial_owners o JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE o.entity_id = $1 AND a.uid = $2 AND o.details_key_version < $3 ORDER BY o.application_id, o.version, o.owner_id FOR NO KEY UPDATE OF o
+`
+
+type KycOwnerKeysParams struct {
+	EntityID   string
+	Uid        string
+	KeyVersion int32
+}
+
+type KycOwnerKeysRow struct {
+	ApplicationID     string
+	Version           int64
+	OwnerID           string
+	Principal         bool
+	Percent           string
+	Controls          bool
+	DetailsCipher     []byte
+	DetailsKeyVersion int32
+}
+
+func (q *Queries) KycOwnerKeys(ctx context.Context, arg KycOwnerKeysParams) ([]KycOwnerKeysRow, error) {
+	rows, err := q.db.Query(ctx, kycOwnerKeys, arg.EntityID, arg.Uid, arg.KeyVersion)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KycOwnerKeysRow
+	for rows.Next() {
+		var i KycOwnerKeysRow
+		if err := rows.Scan(
+			&i.ApplicationID,
+			&i.Version,
+			&i.OwnerID,
+			&i.Principal,
+			&i.Percent,
+			&i.Controls,
+			&i.DetailsCipher,
+			&i.DetailsKeyVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextWalletFactorKey = `-- name: NextWalletFactorKey :one
 SELECT factor_id, uid, secret_cipher, secret_key_version FROM wallet_totp_factors
 WHERE entity_id = $1 AND factor_id > $2 AND secret_key_version < $3 ORDER BY factor_id LIMIT 1 FOR NO KEY UPDATE
@@ -68,6 +329,31 @@ func (q *Queries) NextWalletFactorKey(ctx context.Context, arg NextWalletFactorK
 		&i.SecretKeyVersion,
 	)
 	return i, err
+}
+
+const nextWalletKycKey = `-- name: NextWalletKycKey :one
+SELECT u.uid FROM wallet_users u WHERE u.entity_id = $1 AND u.uid > $2 AND (
+    EXISTS (SELECT FROM kyc_drafts d WHERE d.entity_id = u.entity_id AND d.uid = u.uid AND d.payload_key_version < $3)
+    OR EXISTS (SELECT FROM kyc_applications a WHERE a.entity_id = u.entity_id AND a.uid = u.uid AND (a.payload_key_version < $3
+        OR EXISTS (SELECT FROM kyc_beneficial_owners o WHERE o.entity_id = a.entity_id AND o.application_id = a.application_id AND o.version = a.version AND o.details_key_version < $3)
+        OR EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = a.entity_id AND e.application_id = a.application_id AND e.version = a.version AND e.note_key_version < $3)))
+    OR EXISTS (SELECT FROM kyc_attachments t WHERE t.entity_id = u.entity_id AND t.uid = u.uid AND t.dek_key_version < $3))
+ORDER BY u.uid LIMIT 1 FOR NO KEY UPDATE
+`
+
+type NextWalletKycKeyParams struct {
+	EntityID   string
+	After      string
+	KeyVersion int32
+}
+
+// All documents of one customer move together. The user comes first, as in every
+// use case, then the draft, the submitted versions and the documents.
+func (q *Queries) NextWalletKycKey(ctx context.Context, arg NextWalletKycKeyParams) (string, error) {
+	row := q.db.QueryRow(ctx, nextWalletKycKey, arg.EntityID, arg.After, arg.KeyVersion)
+	var uid string
+	err := row.Scan(&uid)
+	return uid, err
 }
 
 const nextWalletMailKey = `-- name: NextWalletMailKey :one
@@ -164,12 +450,7 @@ func (q *Queries) OpenWalletKeys(ctx context.Context, arg OpenWalletKeysParams) 
 
 const otherWalletKeys = `-- name: OtherWalletKeys :many
 SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
-    SELECT 'kyc_drafts' AS table_name, count(*) AS rows FROM kyc_drafts WHERE payload_key_version <> $1::integer
-    UNION ALL SELECT 'kyc_applications', count(*) FROM kyc_applications WHERE content_hmac_key_version <> $1::integer OR payload_key_version <> $1::integer
-    UNION ALL SELECT 'kyc_beneficial_owners', count(*) FROM kyc_beneficial_owners WHERE details_key_version <> $1::integer
-    UNION ALL SELECT 'kyc_attachments', count(*) FROM kyc_attachments WHERE key_version <> $1::integer
-    UNION ALL SELECT 'kyc_review_events', count(*) FROM kyc_review_events WHERE note_key_version <> $1::integer
-    UNION ALL SELECT 'wallet_virtual_accounts', count(*) FROM wallet_virtual_accounts WHERE details_key_version <> $1::integer OR account_hmac_key_version <> $1::integer
+    SELECT 'wallet_virtual_accounts' AS table_name, count(*) AS rows FROM wallet_virtual_accounts WHERE details_key_version <> $1::integer OR account_hmac_key_version <> $1::integer
     UNION ALL SELECT 'wallet_beneficiaries', count(*) FROM wallet_beneficiaries WHERE intent_hmac_key_version <> $1::integer OR target_key_version <> $1::integer OR target_hmac_key_version <> $1::integer
     UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer OR evidence_key_version <> $1::integer OR counterparty_key_version <> $1::integer
     UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer
@@ -229,6 +510,117 @@ func (q *Queries) RegisterWalletKeys(ctx context.Context, arg RegisterWalletKeys
 		arg.RegisteredBy,
 		arg.Reference,
 		arg.Columns,
+	)
+	return err
+}
+
+const rekeyKycApplication = `-- name: RekeyKycApplication :exec
+UPDATE kyc_applications SET content_hmac = $1, content_hmac_key_version = $2, payload_cipher = $3, payload_key_version = $2
+WHERE entity_id = $4 AND application_id = $5 AND version = $6
+`
+
+type RekeyKycApplicationParams struct {
+	ContentHmac   []byte
+	KeyVersion    int32
+	PayloadCipher []byte
+	EntityID      string
+	ApplicationID string
+	Version       int64
+}
+
+func (q *Queries) RekeyKycApplication(ctx context.Context, arg RekeyKycApplicationParams) error {
+	_, err := q.db.Exec(ctx, rekeyKycApplication,
+		arg.ContentHmac,
+		arg.KeyVersion,
+		arg.PayloadCipher,
+		arg.EntityID,
+		arg.ApplicationID,
+		arg.Version,
+	)
+	return err
+}
+
+const rekeyKycDocument = `-- name: RekeyKycDocument :exec
+UPDATE kyc_attachments SET dek_cipher = $1, dek_key_version = $2 WHERE entity_id = $3 AND uid = $4 AND attachment_id = $5
+`
+
+type RekeyKycDocumentParams struct {
+	DekCipher    []byte
+	KeyVersion   int32
+	EntityID     string
+	Uid          string
+	AttachmentID string
+}
+
+func (q *Queries) RekeyKycDocument(ctx context.Context, arg RekeyKycDocumentParams) error {
+	_, err := q.db.Exec(ctx, rekeyKycDocument,
+		arg.DekCipher,
+		arg.KeyVersion,
+		arg.EntityID,
+		arg.Uid,
+		arg.AttachmentID,
+	)
+	return err
+}
+
+const rekeyKycDraft = `-- name: RekeyKycDraft :exec
+UPDATE kyc_drafts SET payload_cipher = $1, payload_key_version = $2 WHERE entity_id = $3 AND application_id = $4
+`
+
+type RekeyKycDraftParams struct {
+	PayloadCipher []byte
+	KeyVersion    int32
+	EntityID      string
+	ApplicationID string
+}
+
+func (q *Queries) RekeyKycDraft(ctx context.Context, arg RekeyKycDraftParams) error {
+	_, err := q.db.Exec(ctx, rekeyKycDraft,
+		arg.PayloadCipher,
+		arg.KeyVersion,
+		arg.EntityID,
+		arg.ApplicationID,
+	)
+	return err
+}
+
+const rekeyKycNote = `-- name: RekeyKycNote :exec
+UPDATE kyc_review_events SET note_cipher = $1, note_key_version = $2::integer WHERE event_id = $3
+`
+
+type RekeyKycNoteParams struct {
+	NoteCipher []byte
+	KeyVersion int32
+	EventID    int64
+}
+
+func (q *Queries) RekeyKycNote(ctx context.Context, arg RekeyKycNoteParams) error {
+	_, err := q.db.Exec(ctx, rekeyKycNote, arg.NoteCipher, arg.KeyVersion, arg.EventID)
+	return err
+}
+
+const rekeyKycOwner = `-- name: RekeyKycOwner :exec
+UPDATE kyc_beneficial_owners SET details_cipher = $1, details_key_version = $2
+WHERE entity_id = $3 AND application_id = $4 AND version = $5 AND owner_id = $6
+`
+
+type RekeyKycOwnerParams struct {
+	DetailsCipher []byte
+	KeyVersion    int32
+	EntityID      string
+	ApplicationID string
+	Version       int64
+	OwnerID       string
+}
+
+func (q *Queries) RekeyKycOwner(ctx context.Context, arg RekeyKycOwnerParams) error {
+	_, err := q.db.Exec(ctx, rekeyKycOwner,
+		arg.DetailsCipher,
+		arg.KeyVersion,
+		arg.EntityID,
+		arg.ApplicationID,
+		arg.Version,
+		arg.OwnerID,
 	)
 	return err
 }
@@ -403,6 +795,12 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
         WHERE secret_key_version <> $1::integer
     UNION ALL SELECT 'wallet_mail_outbox', count(*) FILTER (WHERE status IN ('PENDING', 'SENDING')), count(*) FILTER (WHERE status NOT IN ('PENDING', 'SENDING')) FROM wallet_mail_outbox
         WHERE payload_key_version <> $1::integer OR payload_hmac_key_version <> $1::integer
+    -- Documents are kept for years, so no row of an application may need an older key.
+    UNION ALL SELECT 'kyc_drafts', count(*), 0 FROM kyc_drafts WHERE payload_key_version <> $1::integer
+    UNION ALL SELECT 'kyc_applications', count(*), 0 FROM kyc_applications WHERE content_hmac_key_version <> $1::integer OR payload_key_version <> $1::integer
+    UNION ALL SELECT 'kyc_beneficial_owners', count(*), 0 FROM kyc_beneficial_owners WHERE details_key_version <> $1::integer
+    UNION ALL SELECT 'kyc_review_events', count(*), 0 FROM kyc_review_events WHERE note_key_version <> $1::integer
+    UNION ALL SELECT 'kyc_attachments', count(*), 0 FROM kyc_attachments WHERE dek_key_version <> $1::integer
 ) held WHERE held.table_name = ANY($2::text[]) ORDER BY array_position($2::text[], held.table_name)
 `
 
