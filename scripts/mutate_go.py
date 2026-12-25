@@ -668,6 +668,7 @@ def wallet_signin():
     detect(auth, "service.go", '} else if c.Factor.ID != "" {', "} else if false {", "TestSecondFactor")
     detect(auth, "service.go", "		scope = ScopeRecovery", "		scope = ScopeFull", "TestSignIn")
     detect(auth, "service.go", "	if who.Verified {", "	if false {", "TestSendVerification")
+    detect(auth, "letters.go", 'if !strings.HasPrefix(l.Pages[kind.Purpose], "/") {', "if kind == (Kind{}) {", "TestLetters")
     detect(auth, "letters.go", "Template: kind.Template, To: to,", "Template: kind.Template, To: ports.NewSecret(token),", "TestLetters")
     detect(auth, "courier.go", "keep := context.WithoutCancel(ctx)", "keep := ctx", "TestCourierStops")
     detect(auth, "courier.go", 'out = Outcome{Status: "PENDING", Code: "UNKNOWN",', 'out = Outcome{Status: "FAILED", Code: "UNKNOWN",', "TestCourier")

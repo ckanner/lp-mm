@@ -62,11 +62,13 @@ func walletMessage(t *testing.T, name string) proto.Message {
 		new(pb.DepositInstructions),
 		new(pb.BankTarget),
 		new(pb.ChainTarget),
+		new(pb.BeneficiaryMailRequest),
 		new(pb.BeneficiaryRequest),
 		new(pb.Beneficiary),
 		new(pb.BeneficiaryFilter),
 		new(pb.BeneficiaryPage),
 		new(pb.BeneficiaryLookup),
+		new(pb.ClientBeneficiaryLookup),
 		new(pb.WithdrawalPreviewRequest),
 		new(pb.WithdrawalPreview),
 		new(pb.WithdrawalRequest),
@@ -316,7 +318,7 @@ func TestWalletBoundaries(t *testing.T) {
 	for _, message := range []proto.Message{
 		&pb.MailRequest{Email: "not-an-address"},
 		&pb.MailRequest{Email: string([]byte{0xff})},
-		&pb.DepositInstructions{},
+		&pb.DepositInstructions{Wire: &pb.WireInstructions{}},
 		&pb.TransactionLookup{TransactionId: strings.Repeat("a", maxBytes)},
 	} {
 		if b, err := EncodeWallet(message); !errors.Is(err, ErrWalletMessage) || b != nil {
@@ -486,7 +488,7 @@ func TestWalletFullPage(t *testing.T) {
 			FailureReasonCode: &reason, Rail: "INTERNAL"})
 		saved.Items = append(saved.Items, &pb.Beneficiary{BeneficiaryId: id, Label: wide(64), Currency: "USDT",
 			Rail: "USD_SWIFT", HolderName: wide(200), BankName: wide(200), DisplayTarget: wide(128),
-			Verified: false, CreatedAt: when})
+			Verified: false, CreatedAt: when, ClientBeneficiaryId: id})
 	}
 	for _, page := range []proto.Message{history, saved} {
 		body, err := EncodeWallet(page)

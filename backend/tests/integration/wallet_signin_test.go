@@ -41,7 +41,7 @@ func openCustomers(t *testing.T, c *pgx.Conn, current postgres.VaultKey, others 
 	store, err := postgres.NewWalletAuth(postgres.New(c), "issuer", vault, walletRules())
 	requireOK(t, err)
 	return &customers{store: store, Service: walletauth.Service{Store: store, Hasher: passhash.NewHasher(1, 8, 10*time.Second), Rules: walletRules(),
-		Letters: &walletauth.Letters{Origin: "https://wallet.example.test", Brand: "Sample", Support: "help@example.test", Text: func(_, key string) string { return key + " {link}." }},
+		Letters: &walletauth.Letters{Origin: "https://wallet.example.test", Brand: "Sample", Support: "help@example.test", Pages: map[string]string{"VERIFY_EMAIL": "/verify-email", "RESET_PASSWORD": "/reset-password", "CHANGE_EMAIL": "/change-email", "RECOVERY": "/recovery"}, Text: func(_, key string) string { return key + " {link}." }},
 		Step:    time.Nanosecond, Wait: walletauth.Pause, Now: time.Now}}
 }
 

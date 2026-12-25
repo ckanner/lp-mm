@@ -260,6 +260,11 @@ describe("中英双语文案", () => {
           : expect.arrayContaining(["link", "minutes"]),
       );
     }
+    // The customer compares the destination before opening the link.
+    for (const table of [zhCN, enUS])
+      expect(placeholders(table["mail.verifyBeneficiary.body"])).toEqual(
+        expect.arrayContaining(["label", "target"]),
+      );
   });
 
   test("未知出款只说核查中，登录失败统一答复", () => {
@@ -441,6 +446,7 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
     displayTarget: wide(128),
     verified: false,
     createdAt,
+    clientBeneficiaryId: id,
   };
   const pages: [DescMessage, object][] = [
     [TransactionPageSchema, { items: full(transaction), nextCursor }],

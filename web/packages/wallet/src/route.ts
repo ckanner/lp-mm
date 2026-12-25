@@ -1,5 +1,9 @@
+import { walletValues } from "@lpmm/contracts/wallet";
 import { useSyncExternalStore } from "react";
 import type { Session } from "./api";
+
+// The letters link to these. The service that writes them reads the same table.
+const { letterPages } = walletValues;
 
 // The fragment never leaves the browser, so neither the site nor its logs see
 // where a customer is. It also needs no extra path on the static site.
@@ -7,9 +11,9 @@ const paths = {
   signIn: "/sign-in",
   register: "/register",
   forgotPassword: "/forgot-password",
-  verifyEmail: "/verify-email",
+  verifyEmail: letterPages.VERIFY_EMAIL,
   onboarding: "/onboarding",
-  recovery: "/recovery",
+  recovery: letterPages.RECOVERY,
   suspended: "/suspended",
   assets: "/assets",
   deposit: "/deposit",
@@ -18,9 +22,9 @@ const paths = {
   transactions: "/transactions",
   account: "/account",
   // Opened from the account page or from a letter, never from the menu.
-  resetPassword: "/reset-password",
+  resetPassword: letterPages.RESET_PASSWORD,
   changePassword: "/change-password",
-  changeEmail: "/change-email",
+  changeEmail: letterPages.CHANGE_EMAIL,
   fundPassword: "/fund-password",
   authenticator: "/authenticator",
 } as const;

@@ -66,6 +66,13 @@ export const walletValues = {
     "SUSPENDED",
     "CLOSED"
   ],
+  "letterPages": {
+    "VERIFY_EMAIL": "/verify-email",
+    "RESET_PASSWORD": "/reset-password",
+    "CHANGE_EMAIL": "/change-email",
+    "VERIFY_BENEFICIARY": "/recipients",
+    "RECOVERY": "/recovery"
+  },
   "sessionScopes": [
     "FULL",
     "RECOVERY"
@@ -1130,6 +1137,7 @@ export const walletFormats = {
     "ChainTarget.network": {"format":"enum","values":"networks"},
     "ChainTarget.address": {"format":"address"},
     "BeneficiaryRequest.client_beneficiary_id": {"format":"id"},
+    "BeneficiaryMailRequest.label": {"format":"text","max":64},
     "BeneficiaryRequest.label": {"format":"text","max":64},
     "BeneficiaryRequest.fund_password": {"format":"secret","max":128},
     "BeneficiaryRequest.otp": {"format":"otp"},
@@ -1144,7 +1152,9 @@ export const walletFormats = {
     "Beneficiary.created_at": {"format":"instant"},
     "BeneficiaryFilter.cursor": {"format":"token","min":1},
     "BeneficiaryPage.next_cursor": {"format":"token","min":1,"allowEmpty":true},
+    "Beneficiary.client_beneficiary_id": {"format":"id"},
     "BeneficiaryLookup.beneficiary_id": {"format":"id"},
+    "ClientBeneficiaryLookup.client_beneficiary_id": {"format":"id"},
     "WithdrawalPreviewRequest.rail": {"format":"enum","values":"rails"},
     "WithdrawalPreviewRequest.amount": {"format":"money","byRail":"rail"},
     "WithdrawalPreview.rail": {"format":"enum","values":"rails"},
@@ -1504,7 +1514,7 @@ export const zhCN = {
   "mail.resetPassword.subject": "重置您的 {brand} 登录密码",
   "mail.resetPassword.body": "请在 {minutes} 分钟内打开以下链接重置登录密码：{link}。如非本人操作，请忽略本邮件并联系 {supportEmail}。",
   "mail.verifyBeneficiary.subject": "确认在 {brand} 添加收款方式",
-  "mail.verifyBeneficiary.body": "请在 {minutes} 分钟内打开以下链接确认添加收款方式：{link}。如非本人操作，请立即修改密码并联系 {supportEmail}。",
+  "mail.verifyBeneficiary.body": "您的账户申请添加收款方式“{label}”：{target}。请先核对名称与收款账户或地址，确认无误后，在 {minutes} 分钟内打开以下链接继续：{link}。如有不符或非本人操作，请不要打开链接，立即修改密码并联系 {supportEmail}。",
   "mail.recovery.subject": "{brand} 账户安全恢复验证",
   "mail.recovery.body": "请在 {minutes} 分钟内打开以下链接继续账户安全恢复：{link}。如非本人操作，请立即联系 {supportEmail}。",
   "action.register": "注册",
@@ -2045,7 +2055,7 @@ export const enUS = {
   "mail.resetPassword.subject": "Reset your {brand} password",
   "mail.resetPassword.body": "Open this link within {minutes} minutes to reset your password: {link}. If this was not you, ignore this email and contact {supportEmail}.",
   "mail.verifyBeneficiary.subject": "Confirm a new payout method on {brand}",
-  "mail.verifyBeneficiary.body": "Open this link within {minutes} minutes to confirm the new payout method: {link}. If this was not you, change your password now and contact {supportEmail}.",
+  "mail.verifyBeneficiary.body": "Your account asked to add the payout method “{label}”: {target}. Check the name and the account or address first. If they are right, open this link within {minutes} minutes to continue: {link}. If anything differs or this was not you, do not open the link. Change your password now and contact {supportEmail}.",
   "mail.recovery.subject": "{brand} account security recovery",
   "mail.recovery.body": "Open this link within {minutes} minutes to continue your account recovery: {link}. If this was not you, contact {supportEmail} at once.",
   "action.register": "Sign up",
@@ -2398,6 +2408,7 @@ export const bodyLimits = {
   "POST /wallet/v1/password/forgot": 65536,
   "GET /wallet/v1/beneficiaries": 65536,
   "GET /wallet/v1/transactions": 65536,
+  "GET /wallet/v1/beneficiaries/by-client-id/:clientBeneficiaryId": 65536,
   "GET /wallet/v1/convert/orders/by-client-id/:clientOrderId": 65536,
   "GET /wallet/v1/withdrawals/by-client-id/:clientWithdrawalId": 65536,
   "POST /wallet/v1/withdrawals/preview": 65536,

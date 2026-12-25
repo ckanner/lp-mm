@@ -200,7 +200,7 @@
   "mail.resetPassword.subject": "Reset your {brand} password",
   "mail.resetPassword.body": "Open this link within {minutes} minutes to reset your password: {link}. If this was not you, ignore this email and contact {supportEmail}.",
   "mail.verifyBeneficiary.subject": "Confirm a new payout method on {brand}",
-  "mail.verifyBeneficiary.body": "Open this link within {minutes} minutes to confirm the new payout method: {link}. If this was not you, change your password now and contact {supportEmail}.",
+  "mail.verifyBeneficiary.body": "Your account asked to add the payout method “{label}”: {target}. Check the name and the account or address first. If they are right, open this link within {minutes} minutes to continue: {link}. If anything differs or this was not you, do not open the link. Change your password now and contact {supportEmail}.",
   "mail.recovery.subject": "{brand} account security recovery",
   "mail.recovery.body": "Open this link within {minutes} minutes to continue your account recovery: {link}. If this was not you, contact {supportEmail} at once.",
   "action.register": "Sign up",

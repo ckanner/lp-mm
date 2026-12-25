@@ -59,6 +59,13 @@
     "SUSPENDED",
     "CLOSED"
   ],
+  "letterPages": {
+    "VERIFY_EMAIL": "/verify-email",
+    "RESET_PASSWORD": "/reset-password",
+    "CHANGE_EMAIL": "/change-email",
+    "VERIFY_BENEFICIARY": "/recipients",
+    "RECOVERY": "/recovery"
+  },
   "sessionScopes": [
     "FULL",
     "RECOVERY"
