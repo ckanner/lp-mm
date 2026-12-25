@@ -1,6 +1,8 @@
 package bootstrap
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,7 +14,8 @@ import (
 var (
 	sqlNote    = regexp.MustCompile(`--[^\n]*`)
 	sqlText    = regexp.MustCompile(`'[^']*'`)
-	sqlTarget  = regexp.MustCompile(`(?i)\b(?:UPDATE(?: ONLY)?|INSERT INTO)\s+(?:public\.)?(\w+)(?:\s+(?:AS\s+)?\w+)?\s*(\bSET\b|\()`)
+	sqlTarget  = regexp.MustCompile(`(?i)\b(?:UPDATE(?: ONLY)?|INSERT INTO)\s+(?:public\.)?(\w+)(?:\s+(?:AS\s+)?\w+)??\s*(\bSET\b|\()`)
+	sqlSet     = regexp.MustCompile(`(?i)\bSET\b`)
 	sqlUpdate  = regexp.MustCompile(`(?i)\bDO UPDATE\s+SET\b`)
 	sqlColumns = regexp.MustCompile(`^\s*(?:(\w+)|\(([\w\s,]+)\))\s*=`)
 	sqlNext    = regexp.MustCompile(`(?i)^(?:FROM|WHERE|RETURNING)\b`)
@@ -20,14 +23,18 @@ var (
 	walletName = regexp.MustCompile(`^(?:wallet|kyc|channel|withdraw)_`)
 )
 
-// assigned lists the columns before the equals signs of what follows SET.
-func assigned(sql string) (columns []string) {
+// assigned lists the columns before the equals signs of what follows SET. What it
+// cannot read is an error: nobody would check the rights to that column.
+func assigned(sql string) (columns []string, err error) {
 	depth, start := 0, 0
 	take := func(end int) {
-		if m := sqlColumns.FindStringSubmatch(sql[start:end]); m != nil {
-			for name := range strings.SplitSeq(m[1]+m[2], ",") {
-				columns = append(columns, strings.TrimSpace(name))
-			}
+		m := sqlColumns.FindStringSubmatch(sql[start:end])
+		if m == nil {
+			err = errors.Join(err, fmt.Errorf("unknown assignment %q", sql[start:end]))
+			return
+		}
+		for name := range strings.SplitSeq(m[1]+m[2], ",") {
+			columns = append(columns, strings.TrimSpace(name))
 		}
 		start = end + 1
 	}
@@ -42,19 +49,22 @@ func assigned(sql string) (columns []string) {
 		}
 		if depth < 0 || c == ';' || depth == 0 && i > 0 && strings.ContainsRune(" \n)", rune(sql[i-1])) && sqlNext.MatchString(sql[i:]) {
 			take(i)
-			return columns
+			return columns, err
 		}
 	}
 	take(len(sql))
-	return columns
+	return columns, err
 }
 
-// updates finds the columns that a file of queries changes, by table.
-func updates(sql string) map[string][]string {
+// updates finds the columns that a file of queries changes, by table. Every SET has
+// to belong to a table that it knows.
+func updates(sql string) (map[string][]string, error) {
 	sql = sqlText.ReplaceAllString(sqlNote.ReplaceAllString(sql, ""), "''")
 	found := map[string][]string{}
+	var failed error
 	for statement := range strings.SplitSeq(sql, ";") {
 		targets := sqlTarget.FindAllStringSubmatchIndex(statement, -1)
+		left := len(sqlSet.FindAllString(statement, -1))
 		for i, at := range targets {
 			table, end := statement[at[2]:at[3]], len(statement)
 			if i+1 < len(targets) {
@@ -68,10 +78,15 @@ func updates(sql string) map[string][]string {
 				}
 				from += again[1]
 			}
-			found[table] = append(found[table], assigned(statement[from:])...)
+			columns, err := assigned(statement[from:])
+			found[table], failed = append(found[table], columns...), errors.Join(failed, err)
+			left--
+		}
+		if left != 0 {
+			failed = errors.Join(failed, fmt.Errorf("%d SET without a table in %q", left, statement))
 		}
 	}
-	return found
+	return found, failed
 }
 
 func TestUpdatedColumns(t *testing.T) {
@@ -80,11 +95,28 @@ func TestUpdatedColumns(t *testing.T) {
 		"-- UPDATE wallet_a SET no = 1\nUPDATE wallet_a AS a SET one = $1\nFROM b WHERE a.x = b.x":                                       "one",
 		"WITH u AS (UPDATE wallet_a a SET one = 1, two = 2) SELECT three = 3":                                                            "one two",
 		"INSERT INTO wallet_a (x, y) VALUES (1, 2) ON CONFLICT (x) DO UPDATE SET one = excluded.y, (two, three) = (1, 2) RETURNING four": "one two three",
+		"UPDATE ONLY wallet_a SET (one,two) = (SELECT 1, 2), three = 3 RETURNING four":                                                   "one two three",
 		"INSERT INTO wallet_a (x) VALUES (1); INSERT INTO wallet_a AS o (y) SELECT 1 ON CONFLICT DO NOTHING":                             "",
 		"SELECT 1 FROM wallet_a FOR UPDATE": "",
 	} {
-		if got := strings.Join(updates(sql)["wallet_a"], " "); got != want {
-			t.Errorf("%s: %q", sql, got)
+		found, err := updates(sql)
+		if got := strings.Join(found["wallet_a"], " "); got != want || err != nil {
+			t.Errorf("%s: %q %v", sql, got, err)
+		}
+	}
+	// Each of these would change a column, and nobody would have said so.
+	for _, sql := range []string{
+		`UPDATE wallet_a SET "one" = 1`,
+		"UPDATE wallet_a SET one = 1, two[1] = 2 WHERE three = 3",
+		"UPDATE wallet_a SET a.one = 1",
+		`UPDATE wallet_a SET ("one", two) = (1, 2)`,
+		"INSERT INTO wallet_a (x) VALUES (1) ON CONFLICT (x) DO UPDATE SET (one, two[1]) = (1, 2)",
+		`UPDATE "wallet_a" SET one = 1`,
+		"UPDATE wallet_a * SET one = 1",
+		"MERGE INTO wallet_a USING b ON true WHEN MATCHED THEN UPDATE SET one = 1",
+	} {
+		if found, err := updates(sql); err == nil {
+			t.Errorf("%s: not read and not said %v", sql, found)
 		}
 	}
 }
@@ -108,7 +140,11 @@ func TestServiceMayUpdate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for table, names := range updates(string(sql)) {
+		found, err := updates(string(sql))
+		if err != nil {
+			t.Errorf("%s: %v", filepath.Base(file), err)
+		}
+		for table, names := range found {
 			// The register of keys belongs to the owner alone.
 			if !walletName.MatchString(table) || table == "wallet_key_versions" {
 				continue

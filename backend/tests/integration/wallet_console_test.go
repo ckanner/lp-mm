@@ -616,9 +616,32 @@ func TestWalletConsoleRaces(t *testing.T) {
 	expect(t, d.b, "(SELECT count(*)=1 FROM kyc_review_events WHERE request_id=$1) AND (SELECT count(*)=1 FROM ops_commands WHERE operation_id=$1)", same.OperationID)
 }
 
+// someoneWaits says whether a session waits for this one. The list of locks is as of
+// now, while the list of sessions stays the same within a transaction.
+const someoneWaits = "SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))"
+
+// waitsFor returns once a session waits for a lock, as the query tells.
+func waitsFor(t *testing.T, tx pgx.Tx, query string, args ...any) error {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var waits bool
+		if err := tx.QueryRow(t.Context(), query, args...).Scan(&waits); err != nil || waits {
+			return err
+		}
+		if time.Now().After(end) {
+			return errors.New("nobody waits")
+		}
+	}
+}
+
 // A payment of the customer holds the account and wants the application, while the
 // decision has the application and wants the account. The database ends one of
 // them. The decision comes again, with everything that it has to check.
+//
+// Whoever waits first may look for a circle before there is one, and would not look
+// again. So the decision is stopped before the account until the payment waits. It
+// then closes the circle itself, and it alone looks for one: the payment would take
+// ten minutes. That the payment goes through says who was ended.
 func TestWalletConsoleDeadlock(t *testing.T) {
 	for name, revoked := range map[string]bool{"goes on": false, "without the right": true} {
 		t.Run(name, func(t *testing.T) {
@@ -627,32 +650,37 @@ func TestWalletConsoleDeadlock(t *testing.T) {
 			d.opened(t)
 			c := d.one.decision(t, kyc.Suspend, d.app)
 			before := d.facts(t)
-			result := make(chan error, 1)
+			result, paid := make(chan error, 1), make(chan error, 1)
 			var got any
-			requireOK(t, pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
-				if _, err := tx.Exec(t.Context(), "SELECT 1 FROM wallet_accounts WHERE wallet_account_id='w1' FOR UPDATE"); err != nil {
+			requireOK(t, pgx.BeginFunc(t.Context(), d.a, func(payment pgx.Tx) error {
+				if _, err := payment.Exec(t.Context(), "SET LOCAL deadlock_timeout='10min'; SELECT 1 FROM wallet_accounts WHERE wallet_account_id='w1' FOR UPDATE"); err != nil {
 					return err
 				}
-				go func() {
-					var err error
-					got, err = d.one.send(t, ops.Request{Command: c})
-					result <- err
-				}()
-				for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-					var waits bool
-					if err := tx.QueryRow(t.Context(), "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))").Scan(&waits); err != nil {
+				if err := pgx.BeginFunc(t.Context(), d.b, func(gate pgx.Tx) error {
+					// This stops whoever changes an account, and not who only holds one.
+					if _, err := gate.Exec(t.Context(), "LOCK TABLE wallet_accounts IN SHARE MODE"); err != nil {
 						return err
 					}
-					if waits {
-						break
+					go func() {
+						var err error
+						got, err = d.one.send(t, ops.Request{Command: c})
+						result <- err
+					}()
+					if err := waitsFor(t, gate, someoneWaits); err != nil {
+						return err
 					}
-					if time.Now().After(end) {
-						return errors.New("the decision does not wait")
-					}
+					payer := payment.Conn().PgConn().PID()
+					go func() {
+						_, err := payment.Exec(t.Context(), "SELECT 1 FROM kyc_applications WHERE application_id=$1 FOR UPDATE", d.app)
+						paid <- err
+					}()
+					return waitsFor(t, gate, "SELECT cardinality(pg_blocking_pids($1::integer))>0", int64(payer))
+				}); err != nil {
+					return err
 				}
-				_, err := tx.Exec(t.Context(), "SELECT 1 FROM kyc_applications WHERE application_id=$1 FOR UPDATE", d.app)
+				err := <-paid
 				if err == nil && revoked {
-					_, err = tx.Exec(t.Context(), "DELETE FROM access_sessions WHERE principal='compliance-a'")
+					_, err = payment.Exec(t.Context(), "DELETE FROM access_sessions WHERE principal='compliance-a'")
 				}
 				return err
 			}))
