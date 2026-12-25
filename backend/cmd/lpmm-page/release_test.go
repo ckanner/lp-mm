@@ -4,13 +4,13 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"image"
 	"image/png"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,27 +82,30 @@ func TestRelease(t *testing.T) {
 	// What the other side of the pipe takes for a page: the document as it is stored and
 	// as it was sent, the answer, and the marked picture of a page full of noise, which
 	// is packed twice. The notes for operators quote it.
-	noise := image.NewRGBA(image.Rect(0, 0, pageimage.Side, pageimage.Side))
-	_, _ = rand.Read(noise.Pix)
-	for i := range noise.Pix {
-		if noise.Pix[i] &= 0xf8; i%4 == 3 {
-			noise.Pix[i] = 255
+	before := memory(t, "VmRSS")
+	dice := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // The same noise every time.
+	noise := func(pix []byte, bits uint32) {
+		for i := range pix {
+			if pix[i] = byte(dice.Uint32() & bits); i%4 == 3 {
+				pix[i] = 255
+			}
 		}
 	}
+	drawn := image.NewRGBA(image.Rect(0, 0, pageimage.Side, pageimage.Side))
+	noise(drawn.Pix, 0xf8)
 	var sent bytes.Buffer
-	if err := png.Encode(&sent, noise); err != nil || sent.Len() < 9<<19 || sent.Len() > pageimage.MaxBody {
+	if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&sent, drawn); err != nil || sent.Len() < 9<<19 || sent.Len() > pageimage.MaxBody {
 		t.Fatal(sent.Len(), err)
 	}
-	before := memory(t, "VmRSS")
+	t.Logf("the document has %d bytes", sent.Len())
+	// What it took to make the document is not a part of that.
+	memory(t, "VmHWM")
 	stored := bytes.Clone(sent.Bytes())
 	p, err := c.Page(t.Context(), pageimage.PNG, sent.Bytes(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = rand.Read(p.Image.Pix)
-	for i := 3; i < len(p.Image.Pix); i += 4 {
-		p.Image.Pix[i] = 255
-	}
+	noise(p.Image.Pix, 0xff)
 	shown := pageimage.Mark(p.Image, "compliance-a", time.Now(), "op-12345678")
 	t.Logf("the operations API takes %d MiB more for a page of %d bytes, which becomes %d bytes", memory(t, "VmHWM")-before, len(stored), len(shown))
 
