@@ -85,9 +85,11 @@ const (
 	Pending  State = "PENDING"
 	Approved State = "APPROVED"
 	Rejected State = "REJECTED"
+	// RejectedFinal means that the provider takes no other attempt of this person.
+	RejectedFinal State = "REJECTED_FINAL"
 )
 
-func (s State) Final() bool { return s == Approved || s == Rejected }
+func (s State) Final() bool { return s == Approved || s == Rejected || s == RejectedFinal }
 
 // Decision names the application version it judges, so that a late reply
 // cannot decide a newer version.

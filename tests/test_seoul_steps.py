@@ -124,6 +124,30 @@ class TestBlocks(unittest.TestCase):
         self.assertEqual(sorted(ip.rsplit(".", 1)[0] for ip in gateways), sorted(line[3].rsplit(".", 1)[0] for line in remote))
         self.assertTrue(all(ip.endswith(".1") for ip in gateways))
 
+    def test_the_program_of_the_image_is_checked_before_it_runs(self):
+        call = 'timeout -k 5 90 python3 -B /opt/octoport/release.py image "$IMAGE" || fail '
+
+        def checked(text):
+            order = [text.index(part) for part in ('"$IMAGE" in *@sha256:*', 'docker image inspect "$IMAGE"', call, 'mkdir "$OLD"', "initdb ", "--action migrate")]
+            return order == sorted(order) and text.count(call) == 1
+
+        text = check.blocks()["N1"][1]
+        self.assertTrue(checked(text))
+        # A check that comes after the data has moved, or whose answer nobody reads, is none.
+        line = next(line for line in text.splitlines(keepends=True) if line.startswith(call))
+        for late in (text.replace(line, "") + line, text.replace(line, "").replace("initdb ", line + "initdb ", 1)):
+            self.assertFalse(checked(late))
+        self.assertNotIn(call, text.replace(line, line.replace("|| fail", "|| true ||")))
+        # The limit of the block leaves room for the limits inside, and the file is put there first.
+        source = (ROOT / "deploy/release.py").read_text(encoding="utf-8")
+        body = source.split("def image(name):")[1].split("\ndef ")[0]
+        self.assertLess(sum(map(int, re.findall(r"limit=(\d+)", body))) + 2 * 15, 90)
+        self.assertIn("test -s /opt/octoport/release.py || fail", text)
+        command = "`timeout -k 5 90 python3 -B /opt/octoport/release.py image <引用>`"
+        self.assertIn(command, README.split("- [ ] 2. ")[1].split("\n")[0])
+        # A change without migrations never sees N1.
+        self.assertIn("停作业之前先对新 backend 镜像执行 " + command, README.split("- 不带迁移的换版执行 U2")[1].split("\n")[0])
+
     def test_first_data_takes_the_way_of_the_worker(self):
         text = check.blocks()["N1"][1].replace("\\\n", " ")
         seed = next(line for line in text.splitlines() if "--market testnet" in line)

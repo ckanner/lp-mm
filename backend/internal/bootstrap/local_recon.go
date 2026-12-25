@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -19,13 +21,6 @@ const (
 	reconRef   = "venue-close"
 	reconZone  = "Asia/Hong_Kong"
 )
-
-// The private reader may supply authenticated material. Only a separately
-// authorized operator can explain the discrepancy through the existing API.
-type localReconFacts interface {
-	TrustReconScope(context.Context, board.SignedScope) (postgres.Result, error)
-	TrustReconCorrection(context.Context, board.Correction) (postgres.Result, error)
-}
 
 func reconCommitment(key []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte("lpmm/local/recon/v1\n"), key...)))

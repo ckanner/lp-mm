@@ -903,9 +903,9 @@ def wallet_kyc(probe):
     probe(store, "wallet_papers.go", "terms.Most - 1", "terms.Most", "TestWalletPaperQuota")
     versions = sql, "wallet_kyc.sql.go"
     probe(*versions, "uid = $2 AND client_submission_id = $3", "$2::text <> '' AND client_submission_id = $3", "TestWalletSubmit")
-    probe(*versions, "WHERE entity_id = $1 AND uid = $2 ORDER BY version DESC LIMIT 1", "WHERE entity_id = $1 AND $2::text <> '' ORDER BY version DESC LIMIT 1", "TestWalletSubmit")
+    probe(*versions, "WHERE entity_id = $1 AND uid = $2 AND purpose = 'OPENING' ORDER BY version DESC LIMIT 1", "WHERE entity_id = $1 AND $2::text <> '' AND purpose = 'OPENING' ORDER BY version DESC LIMIT 1", "TestWalletSubmit")
     probe(*versions, "ORDER BY version DESC LIMIT 1", "ORDER BY version LIMIT 1", "TestWalletSubmit")
-    probe(*versions, "AND version = $3 ORDER BY event_id", "AND $3::bigint > 0 ORDER BY event_id", "TestWalletSubmit")
+    probe(*versions, "AND version = $3 AND from_status <> to_status ORDER BY revision", "AND $3::bigint > 0 AND from_status <> to_status ORDER BY revision", "TestWalletSubmit")
     probe(store, "wallet_submit.go", "o.ID, o.Principal, o.Percent, o.Controls)", 'o.ID, o.Principal, "", o.Controls)', "TestWalletSubmitBusiness")
     probe(store, "wallet_submit.go", "number, v.Digest)", 'number, "")', "TestWalletSubmitBusiness")
     papers = sql, "wallet_papers.sql.go"
@@ -922,12 +922,42 @@ def wallet_kyc(probe):
     probe(*papers, "THEN 'REJECTED' ELSE 'CLEAN' END", "THEN 'CLEAN' ELSE 'REJECTED' END", "TestWalletDocuments")
 
 
+def kyc_review(probe):
+    """OC06: what moves an application, who has its request, and what the customer sees of it."""
+    sql, store = "internal/gen/db", "internal/adapters/postgres"
+    probe(sql, "wallet_kyc.sql.go", " OR refusal_final AND released_at IS NULL))::boolean", "))::boolean", "TestWalletFinalRefusal")
+    probe(sql, "wallet_kyc.sql.go", " AND released_at IS NULL))::boolean", "))::boolean", "TestWalletFinalRefusal")
+    probe(sql, "wallet_kyc.sql.go", "AND purpose = 'OPENING' ORDER BY version DESC", "ORDER BY version DESC", "TestWalletRenewal")
+    probe(sql, "wallet_auth.sql.go", " AND k.purpose = 'OPENING'", "", "TestWalletRenewal")
+    probe(sql, "wallet_kyc.sql.go", " AND from_status <> to_status ORDER BY revision", " ORDER BY revision", "TestWalletFinalRefusal")
+    probe(sql, "wallet_review.sql.go", "AND e.request_id = $2::text", "AND e.request_id = $2::text AND false", "TestWalletReviewOrders")
+    probe(sql, "wallet_review.sql.go", "s.provider = $3::text AND s.environment = $4::text", "$3::text <> '' AND s.environment = $4::text", "TestWalletProviderSteps")
+    probe(sql, "wallet_review.sql.go", "s.provider = $3::text AND s.environment = $4::text", "s.provider = $3::text AND $4::text <> ''", "TestWalletProviderSteps")
+    probe(sql, "wallet_review.sql.go", "AND a.applicant_type = ANY ($2::text[])", "AND $2::text[] IS NOT NULL", "TestWalletProviderSteps")
+    probe(sql, "wallet_review.sql.go", "a.status = 'PENDING_KYC_VENDOR' OR a.status = 'APPROVED_INTERNAL' AND s.status = 'PENDING'", "a.status = 'PENDING_KYC_VENDOR' OR s.status = 'PENDING'", "TestWalletProviderSteps")
+    probe(sql, "wallet_review.sql.go", "error_code = '', forgiven = $1,", "error_code = '', forgiven = forgiven + 0 * $1,", "TestWalletProviderLimits")
+    probe(sql, "wallet_review.sql.go", "SET due_at = clock_timestamp()\n", "SET due_at = due_at\n", "TestWalletProviderMessages")
+    probe(sql, "wallet_review.sql.go", "due_at = CASE WHEN status <> 'DONE' THEN due_at END", "due_at = due_at", "TestWalletProviderMessages")
+    probe(sql, "wallet_review.sql.go", " AND s.error_code NOT IN ('REFERENCE_LOST', 'DIVERGENT')", "", "TestWalletProviderLimits")
+    probe(sql, "wallet_review.sql.go", " OR s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED')", " OR s.error_code = 'DIVERGENT')", "TestWalletProviderMessages")
+    probe(sql, "wallet_review.sql.go", "SET status = $1 WHERE entity_id = $2 AND uid = $3", "SET status = $1 WHERE entity_id = $2 AND $3::text <> ''", "TestWalletReviewAccounts")
+    probe(sql, "wallet_review.sql.go", "AND w.uid = $2 AND v.status = 'ACTIVE')", "AND w.uid = $2)", "TestWalletReviewAccounts")
+    probe(store, "wallet_review.go", "if err == nil && n != 1 {", "if err == nil && n != 1 && false {", "TestWalletReviewAccounts")
+    probe(store, "wallet_review.go", "if err != nil || bank && at.Purpose == \"OPENING\" {", "if err != nil || bank {", "TestWalletReviewAccounts")
+    probe(store, "kyc_channel.go", "if err != nil || result.Disposition == inbox.Divergent {", "if err != nil || result.Disposition != inbox.Applied {", "TestWalletProviderMessages")
+    probe(store, "kyc_channel.go", "if err != nil || result.Disposition == inbox.Divergent {", "if err != nil || result.Disposition == \"\" {", "TestWalletProviderMessages")
+    probe(store, "kyc_channel.go", "\tif change.Source.Channel == inbox.Webhook {\n", "\tif change.Source.Channel == inbox.Webhook {\n\t\tif at, wrong := c.auth.application(ctx, x.Facts, id, version); wrong == nil {\n\t\t\t_ = c.decided(ctx, x.Facts, &at, port.State(change.Fact.Outcome), \"\")\n\t\t}\n", "TestWalletProviderMessages")
+    probe(store, "kyc_channel.go", "if err == nil && at.Purpose == \"RENEWAL\" {", "if err == nil && at.Purpose == \"RENEWAL\" && false {", "TestWalletRenewal")
+    probe(store, "kyc_channel.go", "RefusalFinal: state == port.RejectedFinal", "RefusalFinal: false", "TestWalletFinalRefusal")
+
+
 def register(probe):
     wallet_ledger(probe)
     wallet_tables(probe)
     wallet_signin(probe)
     wallet_security(probe)
     wallet_kyc(probe)
+    kyc_review(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")

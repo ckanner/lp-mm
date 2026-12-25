@@ -38,6 +38,10 @@ func kycDocumentPlace(entity, uid, attachment, slot, owner, media string, size i
 	return kycPlace("kyc_attachments", "dek", entity, uid, attachment, slot, owner, media, size, hex.EncodeToString(content), object)
 }
 
+func kycNotePlace(entity, uid string, e db.KycNoteKeysRow) []byte {
+	return kycPlace("kyc_review_events", "note", entity, uid, e.ApplicationID, e.Version, e.Revision, e.Actor, e.Source, e.FromStatus, e.ToStatus, e.ReasonCode, e.CustomerReason, e.RequestID, e.Reference)
+}
+
 // kycContent is what a submitted version seals beside the answers. The digest of
 // the content lies in the text itself, so that another key can sign it again.
 type kycContent struct {
@@ -131,8 +135,7 @@ func (s *WalletAuth) rekeyOwners(ctx context.Context, q *db.Queries, who db.KycD
 func (s *WalletAuth) rekeyNotes(ctx context.Context, q *db.Queries, who db.KycDraftKeysParams) (int64, error) {
 	rows, err := q.KycNoteKeys(ctx, db.KycNoteKeysParams(who))
 	return resealed(rows, err, func(r db.KycNoteKeysRow) (bool, error) {
-		place := kycPlace("kyc_review_events", "note", who.EntityID, who.Uid, r.ApplicationID, r.Version, r.Actor, r.Source, r.FromStatus, r.ToStatus, r.ReasonCode, r.CustomerReason)
-		_, next, ok := s.vault.kyc.again(r.NoteKeyVersion, place, r.NoteCipher)
+		_, next, ok := s.vault.kyc.again(r.NoteKeyVersion, kycNotePlace(who.EntityID, who.Uid, r), r.NoteCipher)
 		if !ok {
 			return false, nil
 		}

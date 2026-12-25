@@ -27,7 +27,7 @@ def snapshot(at=AT, halt=2, sample=8, ack=None, observed=None):
     ack = at - 1000 if ack is None else ack
     observed = at - 250 if observed is None else observed
     return dict(
-        entity="issuer", halt=halt, nodes=["simulation-1"], acks=[["simulation-1", ack]], policy=2,
+        entity="issuer", halt=halt, nodes=["executor-1"], acks=[["executor-1", ack]], policy=2,
         captured_us=at, orders=None, holds=None, brokers=None, reviews=None,
         positions=[dict(entity_id="issuer", instrument="BTC/USDT", revision=0, net=0, average=0,
                         open_cost=0, realized=0, lots=[], stopped=False, route_blocked=False,
@@ -75,9 +75,9 @@ class CutValidation(unittest.TestCase):
         # Every altered cut below receives its own correct SHA256.
         changes = (
             ("entity", "foreign"), ("halt", 4), ("policy", 1), ("captured_us", AT-1),
-            ("acks", None), ("acks", [["simulation-1", AT], ["simulation-1", AT]]),
-            ("acks", [["other", AT]]), ("acks", [["simulation-1", AT-1600]]),
-            ("acks", [["simulation-1", AT+1]]), ("nodes", ["simulation-1", "simulation-2"]),
+            ("acks", None), ("acks", [["executor-1", AT], ["executor-1", AT]]),
+            ("acks", [["other", AT]]), ("acks", [["executor-1", AT-1600]]),
+            ("acks", [["executor-1", AT+1]]), ("nodes", ["executor-1", "executor-2"]),
             ("orders", [["SENDING"]]), ("holds", [["BTC", 1]]), ("reviews", [["alpha", "demo"]]),
             ("brokers", [["stale"]]), ("positions", None), ("positions", []),
             ("accounts", None), ("inventory", []))
@@ -298,7 +298,7 @@ class IssuanceProcess(unittest.TestCase):
                     purpose, proof = next_message()
                     self.assertEqual(purpose, "RESUME_PROOF")
                     self.assertLessEqual(at, proof["VerifiedUS"])
-                    self.assertEqual(proof, dict(Revision=2, CommandID="policy-stop-first", Nodes=["simulation-1"],
+                    self.assertEqual(proof, dict(Revision=2, CommandID="policy-stop-first", Nodes=["executor-1"],
                                              WriterHash=WRITER, Fingerprint=json.loads(cut[4:])["Fingerprint"],
                                              CapturedUS=at, VerifiedUS=proof["VerifiedUS"], UntilUS=at+15_000_000,
                                              Proof="stock-old" if sample == 1 else "stock-new"))

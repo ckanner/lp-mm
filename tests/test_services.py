@@ -221,8 +221,10 @@ class TestServices(unittest.TestCase):
             with patch.object(svc.subprocess, "run", side_effect=compiled) as build:
                 svc.backend(self.root, **({"fixture": True} if fixture else {}))
             args = build.call_args.args[0]
-            self.assertEqual("-ldflags" in args, fixture)
-            self.assertEqual(svc.local.FIXTURE_FLAGS in args, fixture)
+            for part in ("-tags=simulation", "-ldflags", svc.local.FIXTURE_FLAGS):
+                self.assertEqual(part in args, fixture)
+            # Any other build has the settings of a release.
+            self.assertEqual("-trimpath" in args, not fixture)
 
     def test_standalone_website_does_not_start_a_backend(self):
         with patch.object(svc, "build_web") as build, patch.object(svc, "backend") as backend, \

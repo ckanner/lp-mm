@@ -79,8 +79,8 @@ func TestWalletRekey(t *testing.T) {
 		rowOf("KycDraftKeys", []any{"A1", int64(2), "BUSINESS", int32(3), kyc.seal(kycDraftPlace("issuer", "U1", "A1", 2, "BUSINESS", 3), []byte("{}")), int32(1)}), countOf("RekeyKycDraft", 1),
 		rowOf("KycApplicationKeys", []any{"A1", int64(1), "BUSINESS", int32(3), digest, int32(1), kyc.seal(kycPlace("kyc_applications", "payload", "issuer", "U1", "A1", 1, "BUSINESS", 3), []byte(`{"digest":"d1"}`)), int32(1)}), countOf("RekeyKycApplication", 1),
 		rowOf("KycOwnerKeys", []any{"A1", int64(1), "O1", true, "25.5", false, kyc.seal(kycPlace("kyc_beneficial_owners", "details", "issuer", "U1", "A1", 1, "O1", true, "25.5", false), []byte("{}")), int32(1)}), countOf("RekeyKycOwner", 1),
-		rowOf("KycNoteKeys", []any{int64(9), "A1", int64(1), "ops-1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL", "BLURRED", "Send it again.",
-			kyc.seal(kycPlace("kyc_review_events", "note", "issuer", "U1", "A1", 1, "ops-1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL", "BLURRED", "Send it again."), []byte("note")), int32(1)}), countOf("RekeyKycNote", 1),
+		rowOf("KycNoteKeys", []any{int64(9), "A1", int64(1), int64(2), "ops-1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL", "BLURRED", "Send it again.", "R1", "case-1",
+			kyc.seal(kycPlace("kyc_review_events", "note", "issuer", "U1", "A1", 1, 2, "ops-1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL", "BLURRED", "Send it again.", "R1", "case-1"), []byte("note")), int32(1)}), countOf("RekeyKycNote", 1),
 		rowOf("KycDocumentKeys", []any{"D1", "ownerId", "O1", "image/png", int32(10), []byte{1, 2}, "quarantine/x", kyc.seal(kycPlace("kyc_attachments", "dek", "issuer", "U1", "D1", "ownerId", "O1", "image/png", 10, "0102", "quarantine/x"), make([]byte, 32)), int32(1)}), countOf("RekeyKycDocument", 1),
 		gone("NextWalletKycKey"), gone("NextWalletKycKey")}
 	rest := slices.Concat(opened(1, 10, use("wallet_totp_factors", 1, 0)), []sqlStep{factor, countOf("RekeyWalletFactor", 1), gone("NextWalletFactorKey"), gone("NextWalletFactorKey")}, closed(1, use("wallet_totp_factors", 0, 0)),
@@ -170,7 +170,7 @@ func TestWalletRekeyPapers(t *testing.T) {
 			[]any{"A1", int64(1), "BUSINESS", int32(3), digest, int32(7), sealed(version, `{"digest":"d1"}`), int32(1)},
 			[]any{"A1", int64(1), "INDIVIDUAL", int32(3), digest, int32(1), sealed(version, `{"digest":"d1"}`), int32(1)}),
 		rowOf("KycOwnerKeys", []any{"A1", int64(1), "O1", true, "30", false, sealed(kycPlace("kyc_beneficial_owners", "details", "issuer", "U1", "A1", 1, "O1", true, "25.5", false), "{}"), int32(1)}),
-		rowOf("KycNoteKeys", []any{int64(9), "A1", int64(1), "ops-1", "OPERATOR", "A", "B", "C", "D", []byte("sealed"), int32(1)}),
+		rowOf("KycNoteKeys", []any{int64(9), "A1", int64(1), int64(2), "ops-1", "OPERATOR", "A", "B", "C", "D", "R1", "case-1", []byte("sealed"), int32(1)}),
 		rowOf("KycDocumentKeys", []any{"D1", "ownerId", "O2", "image/png", int32(10), []byte{1, 2}, "x", sealed(kycPlace("kyc_attachments", "dek", "issuer", "U1", "D1", "ownerId", "O1", "image/png", 10, "0102", "x"), "key"), int32(1)}),
 	}}
 	for _, k := range tx.script {

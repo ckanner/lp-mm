@@ -271,7 +271,7 @@ _RESULTS = """
  AND (SELECT count(*)=1 FROM daily_limits d WHERE d.entity_id='issuer'
       AND d.consumed=(SELECT sum(held) FROM customers WHERE business_day=d.business_day))
  AND (SELECT count(*)=1 FROM seed WHERE entity_id='issuer' AND NOT halted AND writer<>''
-      AND command_id='initialize' AND actor='local-importer' AND required=ARRAY['simulation-1']),
+      AND command_id='initialize' AND actor='local-importer' AND required=ARRAY['executor-1']),
  (SELECT count(*)=s.n AND count(DISTINCT client_order_id)=s.n FROM sent)
  AND NOT EXISTS(SELECT FROM sent x JOIN sent y ON y.seq=x.seq+1 WHERE y.claimed_us<x.next_us
        OR y.stock_revision<=x.stock_revision OR y.sequence_no<=x.sequence_no OR y.at_us<=x.at_us)

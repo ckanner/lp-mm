@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"net"
 	"reflect"
 	"slices"
 	"strings"
@@ -104,13 +105,27 @@ func TestTestnetBookVersions(t *testing.T) {
 func TestTestnetDepthReader(t *testing.T) {
 	seen := false
 	send := func(b venue.Book) error { seen = b.Session == 5; return errStep }
-	if err := (persistentService{sandbox: newFixture()}).depth(t.Context(), "testnet", 5, send); err != errStep || !seen {
+	var asked []string
+	public := func(_ context.Context, mode string, id uint64, _ func(venue.Book) error) error {
+		asked = append(asked, mode)
+		if id != 6 {
+			t.Error(id)
+		}
+		return errLeader
+	}
+	if err := (persistentService{sandbox: newFixture(), public: public}).depth(t.Context(), "testnet", 5, send); err != errStep || !seen {
 		t.Fatal(err)
 	}
 	// Without its client nothing else may stand in for the testnet, and the
 	// client serves no other mode.
-	if (persistentService{}).depth(t.Context(), "testnet", 5, send) != venue.ErrInvalid || (persistentService{sandbox: newFixture()}).depth(t.Context(), "binance", 0, send) != venue.ErrInvalid {
-		t.Fatal("wrong reader")
+	if (persistentService{public: public}).depth(t.Context(), "testnet", 6, send) != errLeader || (persistentService{sandbox: newFixture(), public: public}).depth(t.Context(), "binance", 6, send) != errLeader || !slices.Equal(asked, []string{"testnet", "binance"}) {
+		t.Fatal("wrong reader", asked)
+	}
+	// The program reads the real books. They refuse the testnet and session zero.
+	s, err := newPersistentService(persistentExample(t), localCluster{})
+	checkLocal(t, err)
+	if s.public == nil || s.depth(t.Context(), "testnet", 5, send) != venue.ErrInvalid || s.depth(t.Context(), "kraken", 0, send) != venue.ErrInvalid {
+		t.Fatal("no public reader")
 	}
 }
 
@@ -260,7 +275,7 @@ type testnetDB struct {
 func (d *testnetDB) BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error) { return d, nil }
 func (d *testnetDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	switch {
-	case strings.Contains(sql, "name: ClaimProbe"):
+	case strings.Contains(sql, "name: ClaimProbe"), sql == readPause:
 		return runtimeScan(func(...any) error { return pgx.ErrNoRows })
 	case strings.Contains(sql, "name: HasOpenProbes"), sql == testnetInventory(), sql == readVenueBooks:
 		return runtimeScan(func(...any) error { return nil })
@@ -328,6 +343,78 @@ func TestTestnetWorkerSignals(t *testing.T) {
 			t.Fatal("waited for the exchange", ready.Sub(start), stop.acked.Sub(stop.at))
 		}
 	})
+}
+
+// The supervisor hears from a worker once, and only when it owns the feed, has
+// finished its first round and is pinned to that generation.
+func TestTestnetWorkerReady(t *testing.T) {
+	for _, stage := range []string{"feed", "job", "pin", "late", "ready"} {
+		synctest.Test(t, func(t *testing.T) {
+			db := &testnetDB{persistentDB: &persistentDB{revision: 19, btc: "1", usdt: "5000"}, saved: map[string]int{}}
+			v, trace := newFixture(), &seedTrace{t: t}
+			v.readonly, v.fee = true, fixed("0.9") // Too dear, so nothing is renewed.
+			v.statement = func(context.Context, time.Time) (recon.Sheet, error) { return recon.Sheet{}, venue.ErrUnavailable }
+			if at := map[string]int{"feed": 1, "job": 2}[stage]; at > 0 {
+				trace.failAt = at
+			}
+			r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, control: db, ops: db}, sandbox: steadyVenue{v}}
+			r.trading = postgres.New(db)
+			r.public = func(_ context.Context, mode string, _ uint64, _ func(venue.Book) error) error {
+				if !slices.Contains(pegSources, mode) {
+					t.Error("a testnet worker reads", mode)
+				}
+				return venue.ErrUnavailable
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			out := &workerReady{cancel: cancel}
+			cfg := persistentExample(t)
+			cfg.Action, cfg.Market, cfg.ready = "worker", "testnet", workerSignal(out)
+			var pinned int64
+			cfg.Pin = func(_ context.Context, generation int64) error {
+				pinned = generation
+				switch stage {
+				case "pin":
+					return errLeader
+				case "late": // Told to end just before it would have been ready.
+					cancel()
+				}
+				return nil
+			}
+			err := r.start(ctx, cfg, func(string, string) (net.Listener, error) { t.Error("a worker listens"); return nil, errStep })
+			want := map[string]error{"feed": errStep, "job": errStep, "pin": errLeader, "late": context.Canceled, "ready": context.Canceled}[stage]
+			if !errors.Is(err, want) || db.closed != (stage != "feed") {
+				t.Fatal(stage, err, trace.order, db.closed)
+			}
+			if stage == "ready" && (cfg.ready() != nil || out.String() != "LPMM_WORKER_READY\n") || stage != "ready" && out.Len() != 0 {
+				t.Fatal(stage, "readiness", out.String())
+			}
+			if (pinned == 42) != (stage != "feed" && stage != "job") {
+				t.Fatal(stage, "pinned", pinned)
+			}
+		})
+	}
+}
+
+// steadyVenue sends one book and keeps the connection.
+type steadyVenue struct{ *testnetFixture }
+
+func (steadyVenue) Depth(ctx context.Context, session uint64, send func(venue.Book) error) error {
+	if err := send(quietBook(session, 9)); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+type workerReady struct {
+	cancel context.CancelFunc
+	strings.Builder
+}
+
+func (w *workerReady) WriteString(line string) (int, error) {
+	defer w.cancel()
+	return w.Builder.WriteString(line)
 }
 
 // stopControl is told to stop after a while and keeps when it was obeyed.

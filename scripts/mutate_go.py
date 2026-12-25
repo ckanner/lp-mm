@@ -2,7 +2,11 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from go_quality import SIMULATION, tagged  # noqa: E402
 
 BASE = Path(__file__).resolve().parents[1] / "backend"
 AMOUNT = [
@@ -18,6 +22,17 @@ AMOUNT = [
 ]
 
 
+def tags(package, file, test, suite=None):
+    """The program that shows the fault. It is the released one unless only the test program has the code or the test."""
+    if suite:
+        return "integration"
+    name = f"func {test.split('/')[0]}("
+    homes = [path for path in (BASE / package).glob("*_test.go") if name in path.read_text()]
+    if not homes:
+        raise ValueError(f"no such test {package} {test}")
+    return SIMULATION if tagged(BASE / package / file) or all(map(tagged, homes)) else ""
+
+
 def detect(package, file, old, new, test, *, suite=None):
     path = BASE / package / file
     original = path.read_text()
@@ -28,8 +43,7 @@ def detect(package, file, old, new, test, *, suite=None):
         edit.write_text(original.replace(old, new))
         overlay = Path(work) / "overlay.json"
         overlay.write_text(json.dumps({"Replace": {str(path): str(edit)}}))
-        flags = ["-tags=integration"] if suite else []
-        process = subprocess.run(["go", "test", "-count=1", *flags, f"-overlay={overlay}",
+        process = subprocess.run(["go", "test", "-count=1", "-tags=" + tags(package, file, test, suite), f"-overlay={overlay}",
                                   "-run", "^" + "$/^".join(test.split("/")) + "$", "./" + (suite or package)],
                                  cwd=BASE, capture_output=True, text=True, timeout=60)
         output = process.stdout + process.stderr
@@ -74,18 +88,18 @@ SURFACES = [
     ("internal/bootstrap", "features.go", 'value != "true" && value != "false"', 'value == ""', "TestFeatureSwitches"),
     ("internal/bootstrap", "features.go", "deskSwitch, f.desk, creditSwitch, f.credit", "deskSwitch, f.desk, creditSwitch, f.desk", "TestFeatureAnnouncement"),
     ("internal/bootstrap", "runtime.go", 'if r.Action == "platform" || r.Action == "serve" {', 'if r.Action == "platform" {', "TestFeatureAnnouncement"),
-    ("internal/bootstrap", "run.go", "		enabled.announce()\n", "", "TestFeatureAnnouncement"),
+    ("internal/bootstrap", "local_start.go", "	enabled.announce()\n", "", "TestDemoFeatures"),
     ("internal/bootstrap", "persistent.go", "enabled:       cfg.enabled,", "enabled:       features{desk: true, credit: true},", "TestProcessOptionsReachTheSites"),
     ("internal/bootstrap", "runtime_database.go", "enabled: deps.enabled}", "enabled: features{desk: true, credit: true}}", "TestProcessOptionsReachTheSites"),
     ("internal/bootstrap", "persistent.go", "id.Wallet: cfg.WalletProxy}", 'id.Wallet: ""}', "TestProcessOptionsReachTheSites"),
     ("internal/bootstrap", "features.go", "x.DepositOnly = !f.credit", "x.DepositOnly = false", "TestCreditMark"),
     ("internal/bootstrap", "persistent.go", "Snapshot: r.enabled.limit(r.marketInputs(ctx))", "Snapshot: r.marketInputs(ctx)", "TestCreditMark"),
-    ("internal/bootstrap", "local_sites.go", "Snapshot: r.enabled.limit(r.snapshot)", "Snapshot: r.snapshot", "TestCreditMark"),
+    ("internal/bootstrap", "local_start_sites.go", "Snapshot: r.enabled.limit(r.view)", "Snapshot: r.view", "TestDemoFeatures"),
     ("internal/bootstrap", "local_sites.go", "if !r.enabled.desk {", "if false {", "TestFeatureCombinations"),
     ("internal/bootstrap", "persistent.go", "	case id.Operations:\n", "	default:\n", "TestUnknownSurface"),
     ("internal/bootstrap", "persistent.go", "	return nil, errSurface\n}\n\nfunc", "	return []surface{platform}, nil\n}\n\nfunc", "TestUnknownSurface"),
     ("internal/bootstrap", "run.go", "enabled, err := readFeatures(os.Environ())\n	if err != nil", "enabled, err := readFeatures(os.Environ())\n	if err != nil && false", "TestFeatureStartup"),
-    ("internal/bootstrap", "local.go", "slices.Contains(featureSwitches, k)", 'slices.Contains(featureSwitches, k) || strings.HasPrefix(k, "LPMM_ENABLE_")', "TestLocalInputOneUse"),
+    ("internal/bootstrap", "local_start.go", "slices.Contains(featureSwitches, k)", 'slices.Contains(featureSwitches, k) || strings.HasPrefix(k, "LPMM_ENABLE_")', "TestLocalInputOneUse"),
     ("internal/adapters/postgres", "orders_gate.go", "s.DepositOnly && b.Policy.Mode == capacity.Credit", "false && b.Policy.Mode == capacity.Credit", "TestCreditSwitchedOff"),
     ("internal/adapters/postgres", "orders_gate.go", "s.DepositOnly && b.Policy.Mode == capacity.Credit", "s.DepositOnly && (b.Policy.Mode == capacity.Credit || true)", "TestCreditSwitchedOff"),
     ("internal/adapters/postgres", "orders_place.go", "s = observe().WithMarket(s)", "s = observe().WithMarket(s)\n			s.DepositOnly = false", "TestCreditSwitchedOff"),
@@ -282,7 +296,7 @@ def venue_clock():
 
 def trusted_receipts():
     detect("internal/bootstrap", "persistent.go", "if simulated {", "if true {", "TestSimulationHalt")
-    detect("internal/bootstrap", "persistent_worker.go", "err != nil || halted", "err != nil || (halted && false)", "TestSimulationHalt")
+    detect("internal/bootstrap", "synthetic.go", "err != nil || halted", "err != nil || (halted && false)", "TestPersistentPublication")
     detect("internal/app/receipts", "verify.go", " && lowerHex(r.TargetRef, sha256.Size) != nil", "", "TestAuthorizedRoutes")
     for old, new, test in [
         ('a.Entity != "issuer" || ', '', 'TestLocalIssuer'),
@@ -412,10 +426,6 @@ def local_wheel():
         ('w.reopen = true', '', "PriceCommitUncertain"),
         ('w.book.Version+1', 'int64(1)', "Continuous"),
         ('if depth.At.After(at) {', 'if false {', "MarketEventClock"),
-        ('wallet.Asset != rows[i].Asset || ', '', "WalletBounds"),
-        ('wallet.Frozen.Sign() != 0 || ', '', "WalletBounds"),
-        (' || wallet.Available.Sign() < 0', '', "WalletBounds"),
-        ('rows[i].Available = wallet.Available', '', "Continuous"),
         ('checkVenueLedger(ctx, f, rows)', 'error(nil)', "Failures"),
         ('w.stockRevision++\n\tw.stockUntil', 'w.stockUntil', "Continuous"),
         ('w.stockRevision++\n\t\t\tw.stockAttempt', 'w.stockAttempt', "StockCommit"),
@@ -425,6 +435,19 @@ def local_wheel():
         ('feed(): w.book.Session', 'feed(): 42', "Recovery"),
     ]:
         detect("internal/bootstrap", "local_wheel_market.go", old, new, "TestWheel" + test)
+    for old, new, test in [
+        ('wallet.Asset != rows[i].Asset || ', '', "WalletBounds"),
+        ('wallet.Frozen.Sign() != 0 || ', '', "WalletBounds"),
+        (' || wallet.Available.Sign() < 0', '', "WalletBounds"),
+        ('rows[i].Available = wallet.Available', '', "WalletBounds"),
+        ('page.Entity != issuer || ', '', "LedgerMatch"),
+        (' || page.NextCursor != ""', '', "LedgerMatch"),
+        ('line.Category != "VENUE" || ', '', "LedgerMatch"),
+        ('line.Amount != s.Available.String()', 'false', "LedgerMatch"),
+        ('if matches != 1 {', 'if matches == 0 {', "LedgerMatch"),
+        ('if matches != 1 {', 'if matches > 1 {', "LedgerMatch"),
+    ]:
+        detect("internal/bootstrap", "venue_account.go", old, new, "TestVenue" + test)
     for condition in [
         "rows[0].Revision != rows[1].Revision", "r.EntityID != x.Entity", "r.Venue != x.Venue",
         "r.VenueAccount != x.Account", "r.LedgerKey != x.LedgerKey", "r.Asset != x.Asset",
@@ -854,6 +877,55 @@ def wallet_submit():
     detect(store, "wallet_submit.go", "!before {", "!before || true {", "TestWalletStanding")
 
 
+def kyc_review():
+    """OC06: which decision applies, what an answer of the provider means, and who may report it."""
+    store, engine, ports = "internal/adapters/postgres", "internal/app/kyc", "internal/ports/kyc"
+    detect(engine, "review.go", "o.Code == \"\" && o.Action == Approve", "o.Code == \"\"", "TestOrders")
+    detect(engine, "review.go", " && (o.Action == Reject || o.Reason == \"\")", "", "TestOrders")
+    detect(engine, "review.go", "(o.Action == Reject) == (strings.TrimSpace(o.Reason) != \"\") && ", "", "TestOrders")
+    detect(engine, "review.go", "{\"by\", number.MatchString(o.By)}", "{\"by\", true}", "TestOrders")
+    detect(engine, "review.go", "{\"reference\", number.MatchString(o.Reference)}", "{\"reference\", true}", "TestOrders")
+    detect(engine, "review.go", "Closed, Opened: Closed,", "Closed, Opened: Closed, Active: Closed,", "TestActions")
+    detect(engine, "review.go", "Suspend: {Active: Suspended,", "Suspend: {Active: Suspended, Suspended: Active,", "TestActions")
+    detect(engine, "review.go", "\treturn texts[\"\"]", "\treturn reason", "TestDeclined")
+    detect(engine, "steps.go", "(c.Environment == \"sandbox\" || c.Environment == \"production\")", "c.Environment != \"\"", "TestChannel")
+    detect(engine, "steps.go", "wrong = wrong || !sent || !named", "wrong = wrong || !named", "TestSettle")
+    detect(engine, "steps.go", "wrong = wrong || sent || r.Reference != \"\" || r.Code != \"\"", "wrong = wrong || r.Reference != \"\" || r.Code != \"\"", "TestSettle")
+    detect(engine, "steps.go", "[]string{NotFound, NotSubmitted, Lost, Divergent}", "[]string{NotFound, NotSubmitted, Divergent}", "TestSettle")
+    detect(engine, "steps.go", "if at.Reference != \"\" && reference != at.Reference {", "if false {", "TestSettle")
+    detect(engine, "steps.go", "case search && at.Since < settled:", "case search && at.Since < 0:", "TestSettle")
+    detect(engine, "steps.go", "case search && reference != \"\":", "case search && false:", "TestSettle")
+    detect(engine, "steps.go", "r.Answer != Refused && plan.Code", "plan.Code", "TestSettle")
+    detect(engine, "steps.go", "plan.Code != Lost && ", "", "TestSettle")
+    detect(engine, "steps.go", " && plan.Code != Divergent && at.Tries", " && at.Tries", "TestSettle")
+    detect(engine, "steps.go", "at.Tries < again.Limit", "at.Tries <= again.Limit", "TestSettle")
+    detect(engine, "steps.go", "\tif at.Code == Divergent {", "\tif false {", "TestSettle")
+    detect(ports, "provider.go", " || s == RejectedFinal", "", "TestSubmissionShape")
+    detect(store, "wallet_review.go", "if at.Revision != in.Revision {", "if false {", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "!at.RefusalFinal", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "at.Released", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "if err != nil || open {", "if err != nil || open && false {", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "if step.ErrorCode == kyc.Lost {", "if false {", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "step.Status != \"FAILED\" || ", "", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", " || step.ErrorCode == kyc.Divergent", "", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "return was == in && ", "return was.RequestID == in.RequestID && ", "TestWalletReviewAgain")
+    detect(store, "wallet_review.go", " && in.Action.From(old.FromStatus) == old.ToStatus", "", "TestWalletReviewAgain")
+    detect(store, "kyc_seals.go", "e.CustomerReason, e.RequestID, e.Reference)", "e.CustomerReason, e.RequestID)", "TestWalletNoteSeals")
+    detect(store, "kyc_seals.go", "e.ApplicationID, e.Version, e.Revision, e.Actor", "e.ApplicationID, e.Version, e.Actor", "TestWalletNoteSeals")
+    detect(store, "kyc_channel.go", "if auth == nil || !channel.Valid() {", "if auth == nil {", "TestKycChannelSetup")
+    detect(store, "kyc_channel.go", "held := at.LeaseOwner == job.Owner", "held := true", "TestKycSettle")
+    detect(store, "kyc_channel.go", "moment(at.DueAt).Equal(job.Due)", "true", "TestKycSettle")
+    detect(store, "kyc_channel.go", "at.Attempts == job.Attempt && ", "", "TestKycSettle")
+    detect(store, "kyc_channel.go", "at.Provider.String == c.channel.Provider && ", "", "TestKycSettle")
+    detect(store, "kyc_channel.go", "int(at.Attempts - at.Forgiven)", "int(at.Attempts)", "TestKycSettle")
+    detect(store, "kyc_channel.go", "if plan.Status == \"FAILED\" && !plan.Resend {", "if false {", "TestKycSettle")
+    detect(store, "kyc_channel.go", " && at.ExternalReference != \"\" && at.ExternalReference != reference {", " && at.ExternalReference == \"?\" {", "TestKycRenew")
+    detect(store, "kyc_channel.go", "err == nil && at.Status != kyc.PendingVendor", "false", "TestKycLearn")
+    detect(store, "kyc_channel.go", "int64(d.Version) != job.Version || ", "", "TestKycLearn")
+    detect(store, "kyc_channel.go", " || step.ExternalReference != d.VendorRef {", " {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "\tif err != nil || id == \"\" {", "\tif err != nil && false || id == \"?\" {", "TestKycHeard")
+
+
 def wallet_papers():
     """OC05: attachments, their store and scanner, and who may send how many."""
     store, engine, http, boot = "internal/adapters/postgres", "internal/app/kyc", "internal/adapters/httpapi", "internal/bootstrap"
@@ -1173,6 +1245,7 @@ def main():
     wallet_signin()
     wallet_security()
     wallet_kyc()
+    kyc_review()
     wallet_submit()
     wallet_papers()
     wallet_channels()
@@ -1894,11 +1967,11 @@ def main():
         ('internal/app/operations', 'system.go', 'state == "UNKNOWN" && observed.Pending', 'observed.Pending', 'TestPendingSweepSummary'),
         ('internal/bootstrap', 'local_sites.go', 'signal.State, signal.Pending = "UNKNOWN", true', 'signal.State = "UNKNOWN"', 'TestDemoSource'),
         ('internal/bootstrap', 'local_sites.go', 'err != nil && !job.monitor && ctx.Err() == nil', 'err != nil && ctx.Err() == nil', 'TestDemoMonitorRecovery'),
-        ('internal/bootstrap', 'local_sites.go', 'work: heartbeat}', 'work: heartbeat, monitor:true}', 'TestDemoMonitorRecovery'),
-        ('internal/bootstrap', 'local_sites.go', 'work: r.publish}', 'work: r.publish, monitor:true}', 'TestDemoMonitorRecovery'),
-        ('internal/bootstrap', 'local_sites.go', 'work: r.sweep, monitor: true', 'work: r.sweep', 'TestDemoMonitorRecovery'),
-        ('internal/bootstrap', 'local_sites.go', 'work: r.reconcile, monitor: true', 'work: r.reconcile', 'TestDemoMonitorRecovery'),
-        ('internal/bootstrap', 'local_sites.go', 'now.UTC().Truncate(time.Minute)', 'now.UTC().Truncate(time.Hour)', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_start_sites.go', 'work: heartbeat}', 'work: heartbeat, monitor:true}', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_start_sites.go', 'work: r.publish}', 'work: r.publish, monitor:true}', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_start_sites.go', 'work: r.sweep, monitor: true', 'work: r.sweep', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_start_sites.go', 'work: r.reconcile, monitor: true', 'work: r.reconcile', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_sites.go', 'now.UTC().Truncate(time.Minute)', 'now.UTC().Truncate(time.Hour)', 'TestScheduledReconciliation'),
         ('internal/bootstrap', 'local_materials.go', 'run != strings.ToLower(run)', 'false', 'TestMaterialBinding'),
         ('internal/bootstrap', 'local_materials.go', 'c.LocalAddr().Network() != "unix"', 'false', 'TestMaterialBinding'),
         ('internal/bootstrap', 'local_materials.go', 'fmt.Sprintf("%x", sha256.Sum256(key)) != p.run', 'false && fmt.Sprintf("%x", sha256.Sum256(key)) != p.run', 'TestMaterialAssembly'),
@@ -1918,19 +1991,19 @@ def main():
         ('internal/adapters/postgres', 'desk.go', 'generation: x.Live[*d.LeasedFeed]', 'generation: 1', 'TestDeskMarketLease'),
         ('internal/adapters/postgres', 'market_lease.go', 'if !alive {', 'if !alive && false {', 'TestDeskMarketLease'),
         ('internal/adapters/postgres', 'store.go', 'if facts.lease != nil {', 'if facts.lease != nil && false {', 'TestDeskMarketLease'),
-        ('internal/bootstrap', 'persistent.go', 'if cfg.Action == "worker" {', 'if cfg.Action == "worker" || cfg.Action == "serve" {', 'TestPersistentWorkerReady'),
-        ('internal/bootstrap', 'persistent.go', 'at := time.UnixMicro(us).UTC()', 'at := time.UnixMicro(us).UTC().Add(-time.Minute)', 'TestPersistentSeedIsExplicit'),
+        ('internal/bootstrap', 'persistent.go', 'if cfg.Action == "worker" {', 'if cfg.Action == "worker" && false {', 'TestTestnetWorkerReady'),
+        ('internal/bootstrap', 'persistent.go', 'at := time.UnixMicro(us).UTC()', 'at := time.UnixMicro(us).UTC().Add(-time.Minute)', 'TestPersistentSeedWithoutMaterials'),
         ('internal/bootstrap', 'persistent.go', 'if p.Role == id.Operator {', 'if p.Role == id.Operator || p.Role == id.OpsReader {', 'TestPersistentSeedIsExplicit'),
         ('internal/bootstrap', 'persistent.go', 'cfg.SeedTime.AddDate(1, 0, 0)', 'cfg.SeedTime.AddDate(10, 0, 0)', 'TestPersistentSeedIsExplicit'),
         ('internal/bootstrap', 'persistent.go', 'if entity != issuer {', 'if entity == "" {', 'TestPersistentRefresh'),
-        ('internal/bootstrap', 'persistent.go', 'r.localScenario.snapshot(generation)', 'r.localScenario.snapshot(1)', 'TestPersistentRefresh'),
-        ('internal/bootstrap', 'persistent_worker.go', 'r.pin(ctx, generation)', 'r.pin(ctx, generation+1)', 'TestPersistentWorkerReady'),
-        ('internal/bootstrap', 'persistent_worker.go', 'observeLocal(c, f, pair, at, revision)', 'observeLocal(c, f, balances(), at, revision)', 'TestPersistentRefresh'),
-        ('internal/bootstrap', 'persistent_worker.go', 'revision+1, at)', 'revision, at)', 'TestPersistentRefresh'),
+        ('internal/bootstrap', 'persistent.go', 'r.snapshot(generation)', 'r.snapshot(1)', 'TestPersistentRefresh'),
+        ('internal/bootstrap', 'persistent_worker.go', 'r.pin(ctx, generation)', 'r.pin(ctx, generation+1)', 'TestTestnetWorkerReady'),
+        ('internal/bootstrap', 'synthetic.go', 'observeLocal(c, f, pair, at, revision)', 'observeLocal(c, f, balances(), at, revision)', 'TestPersistentPublication'),
+        ('internal/bootstrap', 'synthetic.go', 'revision+1, at)', 'revision, at)', 'TestPersistentPublication'),
         ('internal/bootstrap', 'persistent_merchant.go', 'Role: id.CustomerReader', 'Role: id.Customer', 'TestPersistentMerchant'),
         ('internal/bootstrap', 'persistent_merchant.go', 'x.identities[0].Profile.Account != x.identities[1].Profile.Account', 'false', 'TestPersistentMerchant'),
         ('internal/bootstrap', 'local_seed.go', 'if party == "client" {', 'if party == "internal" {', 'TestMaterialSeed'),
-        ('internal/bootstrap', 'local_seed.go', 'if command.Action() == "RECIPIENT_MANAGE"', 'if false && command.Action() == "RECIPIENT_MANAGE"', 'TestMaterialSeed'),
+        ('internal/bootstrap', 'local_seed.go', 'if command.Action() == "RECIPIENT_MANAGE"', 'if false && command.Action() == "RECIPIENT_MANAGE"', 'TestSeedRecipientsLast'),
         ('internal/bootstrap', 'local_materials.go', 'note.Purpose != statementPurpose', 'false', 'TestMaterialStatementRejected'),
         ('internal/bootstrap', 'local_materials.go', 'v != want', 'v.Party != want.Party', 'TestMaterialStatementRejected'),
         ('internal/bootstrap', 'local_materials.go', '!bytes.Equal(raw, []byte(note.Document))', 'false && !bytes.Equal(raw, []byte(note.Document))', 'TestMaterialStatementRejected'),
@@ -2000,7 +2073,7 @@ def main():
         ('internal/bootstrap', 'local_materials.go', 'if r.peer != nil && r.peer.venue != nil {', 'if false {', 'TestVenueRehearsal'),
         ('internal/bootstrap', 'local_venue.go', 'users[i].TradingLead = false', 'users[i].TradingLead = true', 'TestVenueRoles'),
         ('internal/bootstrap', 'local_venue.go', '"EXTERNAL_REVIEW", "AUDIT_READ"', '"EXTERNAL_REVIEW", "AUDIT_READ", "CASH_REGISTER"', 'TestVenueRoles'),
-        ('internal/bootstrap', 'local_sites.go', 'if r.peer != nil && r.peer.venue != nil {\n\t\tv :=', 'if false {\n\t\tv :=', 'TestVenueRoles'),
+        ('internal/bootstrap', 'local_start_sites.go', 'if r.peer != nil && r.peer.venue != nil {\n\t\tv :=', 'if false {\n\t\tv :=', 'TestVenueRoles'),
         ('internal/bootstrap', 'local_venue.go', 'n.Run != r.peer.run', 'false', 'TestVenueScope'),
         ('internal/bootstrap', 'local_venue.go', 'n.Entity != issuer', 'false', 'TestVenueScope'),
         ('internal/bootstrap', 'local_venue.go', 'now.UnixMicro() >= r.approval.UntilUS', 'now.UnixMicro() > r.approval.UntilUS', 'TestVenueScope'),
@@ -2057,8 +2130,6 @@ def main():
         ('internal/bootstrap', 'local_venue_stock.go', 'if s.frozen {', 'if false {', 'TestVenueRehearsal'),
         ('internal/bootstrap', 'local_venue_stock.go', 'w.Available.Add(w.Frozen)', 'w.Available.Add(w.Frozen.Neg())', 'TestVenueRehearsal'),
         ('internal/bootstrap', 'local_venue_stock.go', 'if s.reader != nil {', 'if false {', 'TestVenuePublisherFailure'),
-        ('internal/bootstrap', 'local_venue_stock.go', 'line.Amount != s.Available.String()', 'false', 'TestVenueInventory'),
-        ('internal/bootstrap', 'local_venue_stock.go', 'if matches != 1 {', 'if matches == 0 {', 'TestVenueInventory'),
         ('internal/bootstrap', 'local_venue_stock.go', 's.reader, s.frozen = v.sim, false', 's.reader, s.frozen = nil, false', 'TestVenueRehearsal'),
         ('internal/bootstrap', 'local_venue_stock.go', 'if v.sim.Stats() !=', 'if false && v.sim.Stats() !=', 'TestVenueInventory'),
         ('internal/bootstrap', 'local_venue_stock.go', 'ok = true\n\t\treturn observeLocal(ctx, f, rows, at, s.revision)', 'ok = true\n\t\treturn nil', 'TestVenueRehearsal'),
@@ -2170,12 +2241,42 @@ def main():
         ('internal/bootstrap', 'local_reversal.go', 'if actual != p.target {', 'if actual.JournalID != p.target.JournalID {', 'TestReversalUnderLock'),
         ('internal/bootstrap', 'local_reversal.go', 'if err == errReversalScope {', 'if errors.Is(err, errReversalScope) {', 'TestReversalFailures'),
         ('internal/bootstrap', 'local_reversal.go', 'p.authorized = true', 'p.authorized = false', 'TestReversalSequence'),
-        ('internal/bootstrap', 'local_sites.go', 'r.observe(issuer, "reconciliation", signal)', 'r.observe(issuer, "sweep", signal)', 'TestDemoMonitorRecovery'),
+        ('internal/bootstrap', 'local_start_sites.go', 'r.observe(issuer, "reconciliation", signal)', 'r.observe(issuer, "sweep", signal)', 'TestDemoMonitorRecovery'),
         # REAL-A 行情来源显式、USDT/USD 真实区间与脱锚停报停成
         ('internal/bootstrap', 'runtime.go', 'if publisher || r.TestnetFile != "" {', 'if r.TestnetFile != "" {', 'TestExplicitMarketSource'),
         ('internal/bootstrap', 'runtime.go', '|| !syntheticMode() {', '{', 'TestSyntheticBook'),
-        ('internal/bootstrap', 'run.go', 'if !syntheticMode() {', 'if false {', 'TestSyntheticBook'),
+        ('internal/bootstrap', 'local_start.go', 'if !syntheticMode() {', 'if false {', 'TestSyntheticBook'),
         ('internal/bootstrap', 'synthetic.go', 'syntheticBook != "" && market.SyntheticOrigin != ""', 'syntheticBook != "" || market.SyntheticOrigin != ""', 'TestSyntheticBook'),
+        # Failures that a release used to meet only in the tests of the simulated venue.
+        ('internal/bootstrap', 'local_seed.go', '"RECIPIENT_MANAGE"}\n\t\tif _, err := f.ApplyRegistry(ctx, actor, command); err != nil {', '"RECIPIENT_MANAGE"}\n\t\tif _, err := f.ApplyRegistry(ctx, actor, command); err != nil && false {', 'TestSeedRecipientsLast'),
+        ('internal/bootstrap', 'local_sites.go', 'revision); e != nil {', 'revision); e != nil && false {', 'TestPersistentSeedFailures'),
+        ('internal/bootstrap', 'persistent.go', 'us, err := f.ClockUS(ctx)\n\tif err != nil {', 'us, err := f.ClockUS(ctx)\n\tif err != nil && false {', 'TestPersistentSeedFailures'),
+        ('internal/bootstrap', 'persistent.go', 'if err = x.rehearse(ctx, f, at); err == nil {', 'if err = x.rehearse(ctx, f, at); err != nil {', 'TestPersistentSeedFailures'),
+        ('internal/bootstrap', 'local_sites.go', 'cut, err := f.CaptureRecon(ctx, meta)\n\tif err != nil {', 'cut, err := f.CaptureRecon(ctx, meta)\n\tif err != nil && false {', 'TestScheduledReconciliation'),
+        ('internal/bootstrap', 'local_sites.go', 'error { return fn(ctx, f) })', 'error { _ = fn(ctx, f); return nil })', 'TestLocalStoreTransactions'),
+        ('internal/bootstrap', 'venue_account.go', 'error { return run(f) })', 'error { _ = run(f); return nil })', 'TestLocalStoreTransactions'),
+        ('internal/bootstrap', 'run.go', 'errors.Join(err, platform.Close(), ops.Close())', 'errors.Join(err, platform.Close())', 'TestRoutesRollback'),
+        ('internal/bootstrap', 'persistent_worker.go', 'r.source.OpenFeed(ctx, feed())\n\tif err != nil {', 'r.source.OpenFeed(ctx, feed())\n\tif err != nil && false {', 'TestTestnetWorkerReady'),
+        ('internal/bootstrap', 'persistent_worker.go', 'if err := r.pin(ctx, generation); err != nil {', 'if err := r.pin(ctx, generation); err != nil && false {', 'TestTestnetWorkerReady'),
+        ('internal/bootstrap', 'persistent.go', 'if ctx.Err() != nil {\n\t\t\t\treturn nil', 'if ctx.Err() != nil && false {\n\t\t\t\treturn nil', 'TestTestnetWorkerReady'),
+        ('internal/adapters/postgres', 'market_lease.go', "=nullif('\" + market.SyntheticOrigin + \"',''))\"", "='\" + market.SyntheticOrigin + \"')\"", 'TestMarketOrigin'),
+        # What a release does in the place of the simulated venue. These run without the tag.
+        ('internal/bootstrap', 'release.go', 'syntheticMode() bool       { return false }', 'syntheticMode() bool       { return true }', 'TestReleaseHasNothingSimulated'),
+        ('internal/bootstrap', 'release.go', 'syntheticName() string     { return "" }', 'syntheticName() string     { return "alpha" }', 'TestReleaseHasNothingSimulated'),
+        ('internal/bootstrap', 'release.go', '{ return [2]string{} }', '{ return [2]string{"2", "200000"} }', 'TestReleaseHasNothingSimulated'),
+        ('internal/bootstrap', 'release.go', '{ return market.Snapshot{} }', '{ return market.Snapshot{Source: feed()} }', 'TestReleaseHasNothingSimulated'),
+        ('internal/bootstrap', 'release.go', 'type simulatedSites struct{}', 'type simulatedSites struct{ wheel bool }', 'TestReleaseHasNothingSimulated'),
+        ('internal/bootstrap', 'release.go', 'type simulatedInput struct{}', 'type simulatedInput struct{ rehearsal bool }', 'TestReleaseHasNothingSimulated'),
+        ('internal/bootstrap', 'release.go', 'prepareRehearsal() error { return nil }', 'prepareRehearsal() error { return errSimulation }', 'TestReleaseSeedHasNoRehearsal'),
+        ('internal/bootstrap', 'release.go', 'localFacts, time.Time) error { return nil }', 'localFacts, time.Time) error { return errSimulation }', 'TestReleaseSeedHasNoRehearsal'),
+        ('internal/bootstrap', 'release.go', 'Config, features) error { return errSimulation }', 'Config, features) error { return nil }', 'TestReleaseRefusesSimulation'),
+        ('internal/bootstrap', 'release.go', 'time.Time) error { return errSimulation }}', 'time.Time) error { return errIsolation }}', 'TestReleaseRefusesSimulation'),
+        ('internal/bootstrap', 'runtime.go', 'if r.Market == synthetic && !syntheticMode() {', 'if false {', 'TestReleaseRefusesSimulation'),
+        ('internal/bootstrap', 'runtime.go', '|| !syntheticMode() {', '{', 'TestReleaseRefusesSimulation'),
+        ('internal/domain/market', 'origin_release.go', 'const SyntheticOrigin = ""', 'const SyntheticOrigin = "fixture"', 'TestReleaseHasNoSyntheticOrigin'),
+        ('internal/domain/market', 'origin_release.go', 'return false', 'return true', 'TestReleaseHasNoSyntheticOrigin'),
+        ('internal/domain/market', 'origin.go', 'SyntheticOrigin != "" && origin', 'origin', 'TestSyntheticOrigin'),
+        ('internal/domain/market', 'origin.go', 'origin == SyntheticOrigin', 'true', 'TestSyntheticOrigin'),
         ('internal/bootstrap', 'peg.go', 'age >= limit', 'age >= 9*limit', 'TestPegSelection'),
         ('internal/bootstrap', 'peg.go', 'age >= marketSignalTTL', 'age >= 9*marketSignalTTL', 'TestPegDisagreement'),
         ('internal/bootstrap', 'peg.go', 'age >= marketSignalTTL', 'age >= limit', 'TestPegDisagreement'),
@@ -2199,7 +2300,7 @@ def main():
         ('internal/adapters/postgres', 'market.go', 'if _, ok := knownOrigin(b.Origin); !ok {', 'if _, ok := knownOrigin(b.Origin); false && !ok {', 'TestMarketOrigin'),
         ('internal/adapters/postgres', 'market.go', 'e3 != nil || !known {', 'e3 != nil || false && !known {', 'TestMarketOrigin'),
         ('internal/adapters/postgres', 'market.go', 'return false, false', 'return false, true', 'TestMarketOrigin'),
-        ('internal/adapters/postgres', 'market.go', 'name == brokerOrigin || name == market.SyntheticOrigin', 'true', 'TestMarketOrigin'),
+        ('internal/adapters/postgres', 'market.go', 'name == brokerOrigin || market.Synthetic(name)', 'true', 'TestMarketOrigin'),
         ('internal/adapters/postgres', 'market.go', 'if _, err = levels.peg(); err != nil {', 'if _, err = levels.peg(); false {', 'TestMarketPeg'),
         ('internal/adapters/postgres', 'market.go', 'p.Until.Sub(p.At) > market.PegTTL', 'false', 'TestMarketPeg'),
         ('internal/adapters/postgres', 'market.go', 'e2 != nil || !p.Valid() ||', 'e2 != nil ||', 'TestMarketPeg'),
@@ -2339,12 +2440,12 @@ def main():
         ('internal/bootstrap', 'persistent.go', ' && !x.InventoryUnknown', '', 'TestPersistentRefresh'),
         ('internal/bootstrap', 'persistent_worker.go', 'if r.sandbox != nil || r.mode == synthetic {', 'if true {', 'TestLiveWorker'),
         # Outside the harness the seed makes up no recipient, proof or balance.
-        ('internal/bootstrap', 'persistent.go', 'rehearsal := cfg.Market != "testnet" && syntheticMode()', 'rehearsal := cfg.Market != "testnet"', 'TestPersistentSeedWithoutMaterials'),
-        ('internal/bootstrap', 'persistent.go', 'rehearsal := cfg.Market != "testnet" && syntheticMode()', 'rehearsal := syntheticMode()', 'TestPersistentSeedWithoutMaterials'),
-        ('internal/bootstrap', 'persistent.go', 'if x.rehearsal {', 'if true {', 'TestPersistentSeedWithoutMaterials'),
+        ('internal/bootstrap', 'synthetic.go', 'x.rehearsal = syntheticMode(); !x.rehearsal', 'x.rehearsal = true; !x.rehearsal', 'TestPersistentSeedWithoutMaterials'),
+        ('internal/bootstrap', 'synthetic.go', 'if !x.rehearsal {\n', 'if false {\n', 'TestPersistentSeedWithoutMaterials'),
+        ('internal/bootstrap', 'persistent.go', 'if cfg.Market == "testnet" {\n\t\tx.opening', 'if false {\n\t\tx.opening', 'TestPersistentSeedWithoutMaterials'),
         ('internal/bootstrap', 'persistent.go', 'x.opening = cfg.Testnet.opening', '_ = cfg.Testnet.opening', 'TestPersistentSeedWithoutMaterials'),
         ('internal/bootstrap', 'persistent.go', 'if x.opening[0].Available.Sign() == 0 {', 'if false {', 'TestPersistentSeedWithoutMaterials'),
-        ('internal/bootstrap', 'persistent.go', 'case market == "testnet":', 'case false:', 'TestPersistentSeedWithoutMaterials'),
+        ('internal/bootstrap', 'persistent.go', 'if market == "testnet" {', 'if false {', 'TestPersistentSeedWithoutMaterials'),
         ('internal/bootstrap', 'local_seed.go', 'if asset.Available.Sign() == 0 {', 'if false {', 'TestPersistentSeedWithoutMaterials'),
         # The venue account sets the rate, the end and the size of the testnet authority.
         ('internal/adapters/cex', 'testnet_orders.go', 'fees, buy.Max(sell), rules', 'fees, buy.Min(sell), rules', 'TestTestnetSnapshotTerms'),
@@ -2564,6 +2665,18 @@ def testnet_book():
         ('internal/bootstrap', 'persistent_worker.go', 'reconcile.wake, reconcile.later = first, true', 'reconcile.wake, reconcile.later = first, false', 'TestTestnetWorkerSignals'),
         ('internal/bootstrap', 'persistent_worker.go', '\t\tfirst <- struct{}{}\n', '', 'TestTestnetWorkerSignals'),
         ('internal/bootstrap', 'persistent.go', 'seeded: cfg.SeedTime, ', '', 'TestTestnetHealthLabels'),
+        # Unit tests stay off the network.
+        ('internal/bootstrap', 'persistent.go', 'public: liveDepth, ', '', 'TestTestnetDepthReader'),
+        ('internal/bootstrap', 'persistent_worker.go', 'r.public(ctx, mode, generation, consume)', 'liveDepth(ctx, mode, 0*generation, consume)', 'TestTestnetDepthReader'),
+        ('internal/adapters/cex', 'market.go', 'if ctx.Err() != nil {\n\t\treturn venue.ErrUnavailable // The dialer', 'if ctx.Err() != nil && false {\n\t\treturn venue.ErrUnavailable // The dialer', 'TestCanceledBeforeDial'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'if ctx.Err() != nil {\n\t\treturn venue.ErrUnavailable // The dialer', 'if ctx.Err() != nil && false {\n\t\treturn venue.ErrUnavailable // The dialer', 'TestCanceledBeforeDial'),
+        ('internal/netguard', 'netguard.go', 'panic(report(string(stack[:runtime.Stack(stack, true)])))', '_ = report(string(stack[:runtime.Stack(stack, true)]))\n\treturn nil, errOffline', 'TestRealNameEndsTheProgram'),
+        ('internal/netguard', 'netguard.go', 'Dial: refuse}', 'Dial: offline}', 'TestRealNameEndsTheProgram'),
+        ('internal/netguard', 'netguard.go', 'func init() { install() }', '', 'TestRealNameEndsTheProgram'),
+        ('internal/netguard', 'netguard.go', '\t_, _ = net.DefaultResolver.LookupHost(context.Background(), "netguard.invalid.")\n', '\t_ = context.Background\n', 'TestBubblesShareTheResolver'),
+        ('internal/netguard', 'netguard.go', 'strings.Contains(goroutine, "/lp-mm/backend/")', 'strings.Contains(goroutine, "goroutine")', 'TestReport'),
+        ('internal/netguard', 'netguard.go', 'strings.HasSuffix(found[1], ".TestMain")', 'strings.HasSuffix(found[1], ".TestOther")', 'TestReport'),
+        ('internal/netguard', 'netguard.go', 'slices.Compact(tests)', 'tests', 'TestReport'),
     ]:
         detect(package, file, old, new, test)
 

@@ -10,10 +10,12 @@ import (
 
 func TestLiveControlWindow(t *testing.T) {
 	r := testSites(t, &seedTrace{t: t})
-	all := r.localScenario.snapshot(1).Controls
+	all := r.snapshot(1).Controls
 	at := time.Unix(1000, 0).UTC()
-	b := localBook(1, 4, at)
-	b.Origin = "testnet"
+	configured := all[symbol]
+	configured.USDPerBase, _ = orders.BookMark(pricedBook(1, 1, at))
+	all[symbol] = configured
+	b := pricedBook(1, 4, at)
 	check := func(name string, b market.Snapshot, from, until time.Time) {
 		t.Helper()
 		c, ok := priced(all, b)[symbol]
@@ -24,8 +26,10 @@ func TestLiveControlWindow(t *testing.T) {
 	check("the book ends first", b, at, at.Add(market.BookTTL))
 	b.Peg.At, b.Peg.Until = at.Add(time.Second), at.Add(2*time.Second)
 	check("the range ends first", b, at.Add(time.Second), at.Add(2*time.Second))
-	local := localBook(1, 4, at)
-	check("the injected book is not aged", local, at, at.Add(time.Minute))
+	local := pricedBook(1, 4, at)
+	if local.Origin = market.SyntheticOrigin; local.Origin != "" {
+		check("the injected book is not aged", local, at, at.Add(time.Minute))
+	}
 	req, ok := hedgeInput(all[symbol].Config, local, local.Peg.Until.Add(-time.Microsecond))
 	in, marks := req.Risk, req.Marks
 	if coin := marks[market.StableDollar]; !ok || !req.PricedUntil.Equal(local.Peg.Until) || len(marks) != 2 || marks[symbol] != in.USDPerBase || coin.Long != local.Peg.Bid || coin.Short != local.Peg.Ask || !coin.Valid() {
@@ -38,7 +42,7 @@ func TestLiveControlWindow(t *testing.T) {
 		"no range": func(b *market.Snapshot) { b.Peg = market.Peg{} },
 		"no price": func(b *market.Snapshot) { b.Asks = nil },
 	} {
-		x := localBook(1, 4, at)
+		x := pricedBook(1, 4, at)
 		if spoil(&x); len(priced(all, x)) != 0 {
 			t.Fatal(name, "kept a control")
 		}

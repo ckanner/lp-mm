@@ -1,4 +1,6 @@
 """T43 package boundaries. The plan job needs no compiler, cloud or runtime keys."""
+import ast
+import io
 import json
 import os
 from pathlib import Path
@@ -12,8 +14,17 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "deploy"), str(ROOT / "scripts")]
+import go_quality as quality  # noqa: E402
 import local_demo as demo  # noqa: E402
 import release  # noqa: E402
+
+BUILD = "build\t-buildmode=exe\nbuild\t-compiler=gc\nbuild\t-trimpath=true\n"
+
+
+def lpmm(text="", *, path=release.MODULE + "/cmd/lpmm", build=BUILD, name=release.MODULE + "/internal/bootstrap.Run"):
+    """What the check of a program reads in a real one. scripts/probe_release.py builds those."""
+    info = f"path\t{path}\nmod\t{release.MODULE}\t(devel)\t\ndep\texample.test/a\tv1.0.0\th1:x=\n{build}build\tGOOS=linux\n"
+    return f"ELF {name}\0{info}\n{text}".encode()
 
 
 class ReleaseTest(unittest.TestCase):
@@ -108,6 +119,99 @@ class ReleaseTest(unittest.TestCase):
         tracked = subprocess.run(["git", "grep", "-lF", "-e", demo.FIXTURE_ORIGIN, "--", "backend", "web"],
                                  cwd=ROOT, capture_output=True, text=True).stdout.split()
         self.assertEqual([path for path in tracked if "/test/" not in path], [])
+
+    def test_only_a_plain_build_is_released(self):
+        release.program(lpmm())
+        # The linker writes the same information twice.
+        release.program(lpmm() + lpmm())
+        other = release.MODULE + "/cmd/other"
+        for reason, data in (
+            ("构建标签.* -tags", lpmm(build=BUILD + "build\t-tags=simulation\n")), ("构建标签.* -tags", lpmm(build=BUILD + "build\t-tags=renamed\n")),
+            ("非发布参数 -ldflags", lpmm(build=BUILD + 'build\t-ldflags="-X a=b"\n')), ("非发布参数 -race", lpmm(build=BUILD + "build\t-race=true\n")),
+            ("发布方式", lpmm(build=BUILD.replace("true", "false"))), ("发布方式", lpmm(path=other)),
+            ("唯一", lpmm() + lpmm(path=other)), ("唯一", b"ELF"), ("函数名", lpmm(name="")),
+        ):
+            with self.subTest(reason=reason, data=data), self.assertRaisesRegex(ValueError, reason):
+                release.program(data)
+        for marker in release.SYNTHETIC:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "合成盘口"):
+                release.program(lpmm() + marker)
+
+    def test_the_program_is_read_from_the_finished_image(self):
+        good = lpmm()
+
+        def files(*items):
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w") as archive:
+                for name, kind, data in items:
+                    info = tarfile.TarInfo(name)
+                    info.type, info.size = kind, len(data)
+                    archive.addfile(info, io.BytesIO(data))
+            return raw.getvalue()
+
+        def check(copied, entry=b'["/lpmm","--runtime","/srv/lpmm"]', broken="", slow=""):
+            asked = []
+
+            def docker(cmd, *, capture_output, timeout):
+                asked.append(cmd[1:])
+                self.assertTrue(cmd[0] == "docker" and capture_output and 0 < timeout <= 30)
+                if cmd[1] == slow:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                reply = {"image": entry, "create": b"c0ffee\n", "cp": copied, "rm": b""}[cmd[1]]
+                return subprocess.CompletedProcess(cmd, int(cmd[1] == broken), reply, b"daemon says no")
+
+            with patch.object(release.subprocess, "run", docker):
+                try:
+                    return release.image("local/backend@sha256:1"), asked
+                finally:
+                    # Created and read, never started, and removed whatever was found.
+                    self.assertFalse({"run", "start", "exec"} & {cmd[0] for cmd in asked})
+                    self.assertEqual(["rm", "--force", "c0ffee"] in asked, "cp" in {cmd[0] for cmd in asked})
+
+        plain = files(("lpmm", tarfile.REGTYPE, good))
+        found, asked = check(plain)
+        self.assertEqual(found, release.digest(good))
+        self.assertEqual(asked[1:3], [["create", "--pull=never", "--network=none", "local/backend@sha256:1"], ["cp", "c0ffee:/lpmm", "-"]])
+        for reason, copied, options in (
+            ("构建标签", files(("lpmm", tarfile.REGTYPE, lpmm(build=BUILD + "build\t-tags=simulation\n"))), {}),
+            ("只供测试的包 adapters/simvenue", files(("lpmm", tarfile.REGTYPE, lpmm(release.MODULE + "/internal/adapters/simvenue.New"))), {}),
+            ("普通文件", files(("lpmm", tarfile.SYMTYPE, b"")), {}), ("普通文件", files(("lpmm", tarfile.DIRTYPE, b""), ("lpmm/lpmm", tarfile.REGTYPE, good)), {}),
+            ("入口", plain, {"entry": b'["/other","/lpmm"]'}), ("入口", plain, {"entry": b"null"}),
+            ("docker cp 失败 daemon says no", plain, {"broken": "cp"}), ("docker create 失败", plain, {"broken": "create"}), ("docker image 失败", plain, {"broken": "image"}),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                check(copied, **options)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            check(plain, slow="cp")
+
+    def test_a_node_checks_images_without_newer_modules(self):
+        # The Python of the node is older than the one that builds. Nothing it needs may come from there.
+        code = ast.parse(Path(release.__file__).read_text(encoding="utf-8"), feature_version=(3, 9))
+        needed = {name.name for line in code.body if isinstance(line, ast.Import) for name in line.names} | {line.module for line in code.body if isinstance(line, ast.ImportFrom)}
+        self.assertEqual(needed, {"argparse", "hashlib", "io", "json", "os", "pathlib", "re", "shutil", "subprocess", "tarfile", "tempfile"})
+        with patch.object(sys, "argv", ["release.py", "image", "x"]), patch.object(release, "image", side_effect=ValueError("构建标签")):
+            with self.assertRaisesRegex(SystemExit, "镜像内程序核对失败 构建标签"):
+                release.main()
+
+    def test_stand_ins_are_neither_linked_nor_imported(self):
+        # The same packages that the layer gate keeps out of everything that ships.
+        kept = {"adapters/" + name for name in quality.LOCAL_VENUE | quality.SIMULATED}
+        kits = {name for name in release.STAND_INS if quality.TEST_KIT.match(name)}
+        self.assertEqual(set(release.STAND_INS), kept | kits | {"ports/simkit"})
+        self.assertEqual(len(kits), quality.TEST_KIT.pattern.partition(")")[0].count("|") + 1)
+        clean = release.MODULE + "/internal/bootstrap\n" + release.MODULE + "/internal/adapters/cex\n"
+        release.graph(clean)
+        for name in release.STAND_INS:
+            package = release.MODULE + "/internal/" + name
+            with self.subTest(name=name):
+                for symbol in (package + ".New", package + "/file.go", package + ".(*Sim).Send"):
+                    with self.assertRaisesRegex(ValueError, "只供测试的包 " + name):
+                        release.program(lpmm(symbol))
+                with self.assertRaisesRegex(ValueError, "只供测试的包 .*" + name):
+                    release.graph(clean + package)
+        release.program(lpmm(release.MODULE + "/internal/adapters/simvenuex.New"))
+        with self.assertRaisesRegex(ValueError, "不是 lpmm"):
+            release.graph("fmt\nnet/http\n")
 
     def test_materials_stay_out_of_the_program(self):
         # The harness and its unit tests use one book. No value of it that a
@@ -223,7 +327,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_toolchain_environment(self):
         (self.base / "mise.toml").write_text('[tools]\ngo="1.2.3"\nnode="4.5.6"\npnpm="7.8.9"')
-        versions = ["cache\nmodules", "go1.2.3", "v4.5.6", "7.8.9"]
+        versions = ["cache\nmodules", "go1.2.3", "v4.5.6", "7.8.9", release.MODULE + "/internal/bootstrap"]
         injected = dict(VITE_VALUE="fixture", LPMM_TESTNET_FILE="fixture", NODE_OPTIONS="fixture",
                         GOFLAGS="fixture", AWS_PROFILE="fixture")
         with patch.dict(os.environ, injected), patch.object(release, "snapshot"), \
@@ -233,6 +337,8 @@ class ReleaseTest(unittest.TestCase):
             # No binary will be produced by the mocked compiler.
             release.compile_packages(self.base, self.base, "arm64")
         self.assertEqual(len(run.call_args_list), 4)
+        self.assertEqual(run.call_args_list[-1].args[0],
+                         ["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-o", self.base / "lpmm", "./cmd/lpmm"])
         # The product scan covers exactly the packed sites, before packing.
         self.assertEqual(run.call_args_list[1].args[0][-4:], [release.SCAN, *release.SITES])
         for call in run.call_args_list:

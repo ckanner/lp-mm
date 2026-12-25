@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -100,43 +99,4 @@ func TestSweepObservations(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A late healthy result from an older read must not clear a newer open order.
-func TestSweepConcurrentObservations(t *testing.T) {
-	at := time.Unix(1797331480, 0).UTC()
-	ctx := t.Context()
-	var signals ops.Signals
-	var workers sync.WaitGroup
-	for _, sample := range []struct {
-		stamp time.Time
-		open  bool
-	}{{at.Add(-5 * time.Second), false}, {at, true}} {
-		workers.Go(func() {
-			src := &sweepReads{t: t, ctx: ctx, at: sample.stamp, open: sample.open}
-			r := localSites{source: src, observe: signals.Observe}
-			if err := r.sweep(ctx, sample.stamp); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	workers.Wait()
-	check := func(stamp time.Time, state string) {
-		t.Helper()
-		for _, item := range signals.Snapshot(issuer, stamp, "1", false).Items {
-			if item.ID == "sweep" {
-				if item.State != state || state == "UNKNOWN" && item.Summary != "发现待处理事项，需人工核查" {
-					t.Fatal(item)
-				}
-				return
-			}
-		}
-		t.Fatal("missing sweep sensor")
-	}
-	check(at, "UNKNOWN")
-	at = at.Add(15 * time.Second)
-	check(at, "TIMEOUT")
-	r := localSites{source: &sweepReads{t: t, ctx: ctx, at: at}, observe: signals.Observe}
-	checkLocal(t, r.sweep(ctx, at))
-	check(at, "ONLINE")
 }

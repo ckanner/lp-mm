@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -182,10 +184,7 @@ func wallet() registry.RecipientChange {
 		ID: "wallet", OwnerKind: "CUSTOMER", Party: "client", Currency: "BTC", Channel: "BITCOIN", Network: "BITCOIN",
 		Address: materials().SyntheticWallet}
 }
-func localChannel(code string) registry.DictionaryChange {
-	return registry.DictionaryChange{Edit: registry.Edit{OperationID: "local-" + code, Action: "CREATE", ExpectedVersion: "0", Reason: "初始化渠道", Proof: "local-" + code},
-		Kind: "CHANNEL", Code: code, Name: code, ChannelType: "CHAIN"}
-}
+
 func (x *localScenario) materialSetup(ctx context.Context, users []id.Profile) error {
 	if err := x.peer.authenticate(ctx); err != nil {
 		return err

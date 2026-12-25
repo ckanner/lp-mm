@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 SITES = ("platform", "ops", "wallet")
@@ -35,6 +34,14 @@ for (const site of sites) {
 # and appear nowhere in the source.
 SYNTHETIC = (b'"SyntheticBids"', b"lpmm-fixture", "合成盘口".encode(),
              b"bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3")
+# Neither the simulated venue nor any other stand-in of the tests is part of a release.
+MODULE = "github.com/ckanner/lp-mm/backend"
+STAND_INS = ("adapters/simvenue", "adapters/localdocstore", "adapters/simcobo", "adapters/simkyc", "adapters/simmail",
+             "adapters/simva", "app/inbox/inboxmem", "app/inbox/inboxtest", "netguard", "ports/porttest", "ports/simkit")
+STAND_IN = re.compile(re.escape(MODULE) + "/internal/(?:" + "|".join(STAND_INS) + r")(?![\w-])")
+# What "go version -m" prints. The linker writes it into every program.
+BUILD_INFO = re.compile(rb"path\t([^\n]*)\n(?:mod\t[^\n]*\n)?(?:(?:dep|=>)\t[^\n]*\n)*((?:build\t[^\n]*\n)+)")
+PLAIN = {"-buildmode=exe", "-compiler=gc", "-trimpath=true"}
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----", re.I)
 
 
@@ -89,6 +96,61 @@ def pack(path, files, denied):
             info.mode = 0o755 if name == "lpmm" else 0o644
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
+
+
+def settings(data):
+    """The path and the build settings of a Go program."""
+    found = set(BUILD_INFO.findall(data))
+    require(len(found) == 1, "程序没有唯一的 Go 构建信息")
+    path, lines = found.pop()
+    return path.decode(), [line.removeprefix("build\t") for line in lines.decode().splitlines()]
+
+
+def program(data):
+    """Three independent reasons to refuse a test program: how it was built, what it contains, what was linked in."""
+    path, lines = settings(data)
+    require(path == MODULE + "/cmd/lpmm" and PLAIN <= {*lines}, "程序不是按发布方式构建的 lpmm")
+    extra = [line.split("=")[0] for line in lines if line.startswith("-") and line not in PLAIN]
+    require(not extra, "程序带有构建标签或其他非发布参数 " + " ".join(extra))
+    text = data.decode("latin-1")
+    # Function names survive stripping. Without them the search below would prove nothing.
+    require(MODULE + "/internal/bootstrap.Run" in text, "程序缺少函数名，无法核对所含的包")
+    found = sorted({match.group().removeprefix(MODULE + "/internal/") for match in STAND_IN.finditer(text)})
+    require(not found, "程序含有只供测试的包 " + " ".join(found))
+    require(not any(marker in data for marker in SYNTHETIC), "程序包含合成盘口或合成材料")
+
+
+def image(name):
+    """The same checks for the program inside a finished image, which nothing before its build can vouch for.
+
+    The container is created to read the file and is never started. The first
+    argument of the image has to be this file, so nothing else runs instead.
+    """
+    def docker(*args, limit=15):
+        done = subprocess.run(["docker", *args], capture_output=True, timeout=limit)
+        require(done.returncode == 0, f"docker {args[0]} 失败 " + done.stderr.decode(errors="replace").strip()[-300:])
+        return done.stdout
+
+    entry = json.loads(docker("image", "inspect", "--format", "{{json .Config.Entrypoint}}", name))
+    require(entry and entry[0] == "/lpmm", "镜像的入口不是 /lpmm")
+    container = docker("create", "--pull=never", "--network=none", name).decode().strip()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(docker("cp", container + ":/lpmm", "-", limit=30))) as archive:
+            items = archive.getmembers()
+            require([(item.name, item.type) for item in items] == [("lpmm", tarfile.REGTYPE)], "镜像的 /lpmm 不是普通文件")
+            data = archive.extractfile(items[0]).read()
+    finally:
+        docker("rm", "--force", container)
+    program(data)
+    return digest(data)
+
+
+def graph(packages):
+    """The packages of "go list -deps" for the released program, also those the linker drops."""
+    names = packages.split()
+    require(MODULE + "/internal/bootstrap" in names, "依赖图不是 lpmm 的")
+    found = [name for name in names if STAND_IN.match(name)]
+    require(not found, "发布程序依赖只供测试的包 " + " ".join(found))
 
 
 def checksums(directory):
@@ -151,6 +213,7 @@ def snapshot(work):
 
 
 def compile_packages(work, out, arch):
+    import tomllib  # Not in the Python of a node, which only checks images.
     commit = snapshot(work)
     tools = tomllib.loads((work / "mise.toml").read_text())["tools"]
     web, backend = work / "web", work / "backend"
@@ -173,8 +236,10 @@ def compile_packages(work, out, arch):
     subprocess.run(["node", "scripts/build.mjs"], cwd=web, env=env, check=True)
     subprocess.run(["node", "--input-type=module", "-e", SCAN, *SITES], cwd=web, env=env, check=True)
     subprocess.run(["go", "mod", "verify"], cwd=backend, env=env, check=True)
+    graph(subprocess.check_output(["go", "list", "-mod=readonly", "-deps", "./cmd/lpmm"], cwd=backend, env=env, text=True))
     subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath",
                     "-o", work / "lpmm", "./cmd/lpmm"], cwd=backend, env=env, check=True)
+    program(regular(work / "lpmm"))
     denied = [os.fsencode(path) for path in (work, ROOT, Path.home(), cache, modules)]
     pack(out / f"lpmm-linux-{arch}.tar", {"lpmm": regular(work / "lpmm")}, denied)
     for site in SITES:
@@ -209,7 +274,21 @@ def main():
     check = commands.add_parser("verify")
     check.add_argument("directory", type=Path)
     check.add_argument("--digest", required=True)
+    single = commands.add_parser("program", help="核对单个 lpmm 程序是否可以发布")
+    single.add_argument("file", type=Path)
+    final = commands.add_parser("image", help="核对镜像里的 /lpmm 是否可以发布，只创建容器，不启动")
+    final.add_argument("name")
     args = parser.parse_args()
+    if args.action == "image":
+        try:
+            print(f"镜像内发布程序核对通过 sha256={image(args.name)}")
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            raise SystemExit(f"镜像内程序核对失败 {error}") from None
+        return
+    if args.action == "program":
+        program(regular(args.file))
+        print("发布程序核对通过")
+        return
     if args.action == "build":
         meta, checksum = build(args.directory, args.arch)
     else:

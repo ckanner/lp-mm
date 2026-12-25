@@ -17,7 +17,7 @@ from local_channel import Channel, MAX_LINE, document, exact, now_us, positive, 
 from local_statement import frame
 
 DOMAIN = b"lpmm/local/policy/v1\n"
-NODES = ["simulation-1"]
+NODES = ["executor-1"]
 COMMANDS = {2: "policy-stop-first", 4: "policy-stop-final"}
 PERIOD = 5_000_000
 FRESH = 500_000
