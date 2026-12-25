@@ -214,6 +214,29 @@ export function compareAmounts(left: string, right: string, currency: Currency):
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/** The amounts and the rate of a quote or an order. */
+export type Conversion = Readonly<{
+  fromCurrency: string;
+  toCurrency: string;
+  fromAmount: string;
+  toAmount: string;
+  rate: string;
+  feeAmount: string;
+}>;
+
+/**
+ * Whether a decoded conversion gives what its rate says. The rate is USD for one USDT both
+ * ways. The server rounds down to the last decimal of what is bought, before the fee.
+ */
+export function converts(row: Conversion): boolean {
+  const bought = scaleOf(row.toCurrency);
+  const paid = coefficient(row.fromAmount, scaleOf(row.fromCurrency), false);
+  const got = coefficient(row.toAmount, bought, false) + coefficient(row.feeAmount, bought, true);
+  const rate = coefficient(row.rate, walletFormats.rateScale, false);
+  const one = 10n ** BigInt(walletFormats.rateScale + scaleOf("USDT") - scaleOf("USD"));
+  return got === (row.toCurrency === "USDT" ? (paid * one) / rate : (paid * rate) / one);
+}
+
 export function formatUnits(units: bigint, currency: Currency): string {
   requireField(units >= 0n);
   const scale = scaleOf(currency);

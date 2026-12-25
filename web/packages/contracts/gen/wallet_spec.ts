@@ -1234,6 +1234,11 @@ export const walletFormats = {
     "Withdrawal.failure_reason_code": {"format":"enum","values":"failureReasons"},
     "WithdrawalLookup.withdrawal_id": {"format":"id"},
     "ClientWithdrawalLookup.client_withdrawal_id": {"format":"id"},
+    "ConvertDirection.from_currency": {"format":"enum","values":"currencies"},
+    "ConvertDirection.to_currency": {"format":"enum","values":"currencies"},
+    "ConvertDirection.min_amount": {"format":"money","by":"from_currency"},
+    "ConvertDirection.max_amount": {"format":"money","by":"from_currency"},
+    "ConvertDirection.terms_revision": {"format":"id"},
     "ConvertQuoteRequest.from_currency": {"format":"enum","values":"currencies"},
     "ConvertQuoteRequest.to_currency": {"format":"enum","values":"currencies"},
     "ConvertQuoteRequest.from_amount": {"format":"money","by":"from_currency"},
@@ -1248,6 +1253,7 @@ export const walletFormats = {
     "ConvertQuote.fee_currency": {"format":"enum","values":"currencies"},
     "ConvertQuote.server_time": {"format":"instant"},
     "ConvertQuote.expires_at": {"format":"instant"},
+    "ConvertQuote.terms_revision": {"format":"id"},
     "ConvertRequest.client_order_id": {"format":"id"},
     "ConvertRequest.quote_id": {"format":"id"},
     "ConvertOrder.order_id": {"format":"id"},
@@ -1365,6 +1371,27 @@ export const walletFormats = {
       {"if":{"field":"detail_status","in":["BOUNCED_RECORDED"]},"then":{"field":"returned_amount","positive":true}},
       {"iff":[{"field":"completed_at","present":true},{"field":"display_status","in":["COMPLETED","FAILED"]}]}
     ],
+    "ConvertTerms": [
+      {"not":{"field":"directions","every":{"field":"from_currency","in":["USD"]}}},
+      {"not":{"field":"directions","every":{"field":"from_currency","in":["USDT"]}}}
+    ],
+    "ConvertDirection": [
+      {"not":{"field":"from_currency","same":"to_currency"}},
+      {"iff":[{"field":"open","in":[true]},{"field":"min_amount","present":true}]},
+      {"iff":[{"field":"min_amount","present":true},{"field":"max_amount","present":true}]},
+      {"if":{"field":"max_amount","present":true},"then":{"field":"min_amount","atMost":"max_amount"}}
+    ],
+    "ConvertQuoteRequest": [
+      {"not":{"field":"from_currency","same":"to_currency"}}
+    ],
+    "ConvertQuote": [
+      {"not":{"field":"from_currency","same":"to_currency"}},
+      {"field":"fee_currency","same":"to_currency"}
+    ],
+    "ConvertOrder": [
+      {"not":{"field":"from_currency","same":"to_currency"}},
+      {"field":"fee_currency","same":"to_currency"}
+    ],
     "Transaction": [
       {"iff":[{"field":"actual_amount","present":true},{"field":"actual_currency","present":true}]},
       {"if":{"field":"transaction_type","in":["DEPOSIT"]},"then":{"field":"display_status","statusOf":"detail_status","table":"depositStatuses"}},
@@ -1445,7 +1472,7 @@ export const zhCN = {
   "problem.QUOTE_EXPIRED": "报价已过期，请重新获取",
   "problem.QUOTE_INVALIDATED": "报价已失效，请重新获取",
   "problem.CONVERT_UNAVAILABLE": "暂时无法兑换",
-  "problem.CONVERT_LIMIT": "超过兑换限额",
+  "problem.CONVERT_LIMIT": "当前可兑换的数量不足，请减少金额或稍后再试",
   "kycStatus.UNSUBMITTED": "未提交",
   "kycStatus.PENDING_INTERNAL": "初审中",
   "kycStatus.APPROVED_INTERNAL": "初审通过",
@@ -2144,7 +2171,8 @@ export const zhCN = {
   "transactions.exporting": "正在导出",
   "transactions.exported": "已生成 {name}，请在浏览器的下载记录中查看。",
   "transactions.exportFailed": "导出没有完成，也没有保存文件。请再导出一次。",
-  "transactions.exportStopped": "离开本页时导出已停止，没有保存文件。请再导出一次。"
+  "transactions.exportStopped": "离开本页时导出已停止，没有保存文件。请再导出一次。",
+  "convert.due": "账户有款项待核对，暂时不能兑换，请联系客服"
 } as const;
 export const enUS = {
   "problem.INVALID_REQUEST": "The request is not valid. Please check it and try again.",
@@ -2187,7 +2215,7 @@ export const enUS = {
   "problem.QUOTE_EXPIRED": "The quote has expired. Get a new one.",
   "problem.QUOTE_INVALIDATED": "The quote is no longer valid. Get a new one.",
   "problem.CONVERT_UNAVAILABLE": "Conversion is currently unavailable.",
-  "problem.CONVERT_LIMIT": "The amount exceeds the conversion limit.",
+  "problem.CONVERT_LIMIT": "There is not enough to convert this amount right now. Reduce it or try again later.",
   "kycStatus.UNSUBMITTED": "Not submitted",
   "kycStatus.PENDING_INTERNAL": "Initial review in progress",
   "kycStatus.APPROVED_INTERNAL": "Initial review passed",
@@ -2886,7 +2914,8 @@ export const enUS = {
   "transactions.exporting": "Exporting",
   "transactions.exported": "{name} is ready. Look in the downloads of your browser.",
   "transactions.exportFailed": "The export did not finish, and no file was saved. Export again.",
-  "transactions.exportStopped": "The export stopped when you left this page, and no file was saved. Export again."
+  "transactions.exportStopped": "The export stopped when you left this page, and no file was saved. Export again.",
+  "convert.due": "Some funds on your account are still being checked, so you cannot convert for now. Please contact support."
 } as const;
 export const bodyLimits = {
   "POST /wallet/v1/beneficiaries": 65536,
@@ -2908,6 +2937,7 @@ export const bodyLimits = {
   "POST /wallet/v1/withdrawals/preview": 65536,
   "POST /wallet/v1/convert/quotes": 65536,
   "GET /wallet/v1/assets": 65536,
+  "GET /wallet/v1/convert/terms": 65536,
   "GET /wallet/v1/deposits/instructions": 65536,
   "GET /wallet/v1/email/change": 65536,
   "GET /wallet/v1/kyc": 65536,

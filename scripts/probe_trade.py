@@ -1555,6 +1555,11 @@ CASES = [
     ("packages/contracts/src/wallet.ts", "(value as Json[]).every(", "(value as Json[]).some(", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · C 列表项带 deletedAt"),
     ("packages/contracts/src/wallet.ts", "zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){1,2})$/", "zone: /^(UTC|[A-Za-z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){1,2})$/", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · 历史 导出时区写法不对 5"),
     ("packages/contracts/src/wallet.ts", "zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){1,2})$/", "zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){0,2})$/", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · 历史 导出时区写法不对 1"),
+    ("packages/contracts/src/wallet.ts", "row.toCurrency === \"USDT\" ? (paid * one)", "row.toCurrency === \"USD\" ? (paid * one)", "packages/contracts/test/unit/wallet.test.ts", "兑换舍入 · 买入 USDT 除不尽时舍去余数"),
+    ("packages/contracts/src/wallet.ts", "(paid * one) / rate :", "(paid * one + rate - 1n) / rate :", "packages/contracts/test/unit/wallet.test.ts", "兑换舍入 · 买入 USDT 多给一个最小单位"),
+    ("packages/contracts/src/wallet.ts", "(paid * rate) / one)", "(paid * rate + one - 1n) / one)", "packages/contracts/test/unit/wallet.test.ts", "兑换舍入 · 卖出 USDT 多给一个最小单位"),
+    ("packages/contracts/src/wallet.ts", "(paid * one) / rate :", "BigInt(Math.floor(Number(paid * one) / Number(rate))) :", "packages/contracts/test/unit/wallet.test.ts", "兑换舍入 · 买入 USDT 浮点数会算错的大额"),
+    ("packages/contracts/src/wallet.ts", "coefficient(row.toAmount, bought, false) + coefficient(row.feeAmount, bought, true)", "coefficient(row.toAmount, bought, false)", "packages/contracts/test/unit/wallet.test.ts", "兑换舍入 · 卖出 USDT 手续费没有扣除"),
     ("packages/contracts/src/wallet.ts", "text.normalize(\"NFC\")", "text.normalize(\"NFKC\")", "packages/contracts/test/unit/wallet.test.ts", "收款目标规范化 · 全角字母不变"),
     ("packages/contracts/src/wallet.ts", "joined.replace(/[a-z]/g, (letter) => letter.toUpperCase())", "joined.toUpperCase()", "packages/contracts/test/unit/wallet.test.ts", "收款目标规范化 · 账号的非拉丁字母不转成拉丁字母"),
     ("packages/contracts/src/checksum.ts", ">= 8;", ">= 9;", "packages/contracts/test/unit/checksum.test.ts", "ERC-55 公布的样例"),
@@ -1807,7 +1812,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1721
+EXPECTED = 1726
 
 
 def plan(part):

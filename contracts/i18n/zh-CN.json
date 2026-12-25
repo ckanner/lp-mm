@@ -39,7 +39,7 @@
   "problem.QUOTE_EXPIRED": "报价已过期，请重新获取",
   "problem.QUOTE_INVALIDATED": "报价已失效，请重新获取",
   "problem.CONVERT_UNAVAILABLE": "暂时无法兑换",
-  "problem.CONVERT_LIMIT": "超过兑换限额",
+  "problem.CONVERT_LIMIT": "当前可兑换的数量不足，请减少金额或稍后再试",
   "kycStatus.UNSUBMITTED": "未提交",
   "kycStatus.PENDING_INTERNAL": "初审中",
   "kycStatus.APPROVED_INTERNAL": "初审通过",
@@ -738,5 +738,6 @@
   "transactions.exporting": "正在导出",
   "transactions.exported": "已生成 {name}，请在浏览器的下载记录中查看。",
   "transactions.exportFailed": "导出没有完成，也没有保存文件。请再导出一次。",
-  "transactions.exportStopped": "离开本页时导出已停止，没有保存文件。请再导出一次。"
+  "transactions.exportStopped": "离开本页时导出已停止，没有保存文件。请再导出一次。",
+  "convert.due": "账户有款项待核对，暂时不能兑换，请联系客服"
 }

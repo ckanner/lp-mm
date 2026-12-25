@@ -39,7 +39,7 @@
   "problem.QUOTE_EXPIRED": "The quote has expired. Get a new one.",
   "problem.QUOTE_INVALIDATED": "The quote is no longer valid. Get a new one.",
   "problem.CONVERT_UNAVAILABLE": "Conversion is currently unavailable.",
-  "problem.CONVERT_LIMIT": "The amount exceeds the conversion limit.",
+  "problem.CONVERT_LIMIT": "There is not enough to convert this amount right now. Reduce it or try again later.",
   "kycStatus.UNSUBMITTED": "Not submitted",
   "kycStatus.PENDING_INTERNAL": "Initial review in progress",
   "kycStatus.APPROVED_INTERNAL": "Initial review passed",
@@ -738,5 +738,6 @@
   "transactions.exporting": "Exporting",
   "transactions.exported": "{name} is ready. Look in the downloads of your browser.",
   "transactions.exportFailed": "The export did not finish, and no file was saved. Export again.",
-  "transactions.exportStopped": "The export stopped when you left this page, and no file was saved. Export again."
+  "transactions.exportStopped": "The export stopped when you left this page, and no file was saved. Export again.",
+  "convert.due": "Some funds on your account are still being checked, so you cannot convert for now. Please contact support."
 }

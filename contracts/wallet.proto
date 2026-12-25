@@ -481,11 +481,34 @@ message ClientWithdrawalLookup {
 
 // ---- Conversion -------------------------------------------------------------
 
+// Both directions, each once. Reading this looks at the session and does not renew its idle
+// time. It has a rate limit of its own and takes nothing from the one of quotes and orders.
+message ConvertTerms {
+  repeated ConvertDirection directions = 1;
+}
+message ConvertDirection {
+  string from_currency = 1;
+  string to_currency = 2;
+  // Whether it can be quoted right now. False says no more than that: neither the reason nor
+  // when it ends. No price is ever given here, so that nobody takes one for a quote.
+  bool open = 3;
+  // For one conversion, in from_currency. Both while open, neither otherwise.
+  optional string min_amount = 4;
+  optional string max_amount = 5;
+  // Opaque. It is another one as soon as the quotes taken before are refused, whatever the
+  // reason, and does not come back when the reason is gone.
+  string terms_revision = 6;
+}
+// An amount outside the limits is AMOUNT_BELOW_MINIMUM or AMOUNT_ABOVE_MAXIMUM with the limit,
+// always in from_currency. CONVERT_LIMIT says that there is not enough to convert that much at
+// the moment, and never how much there is.
 message ConvertQuoteRequest {
   string from_currency = 1;
   string to_currency = 2;
   oneof size {
     string from_amount = 3;
+    // Net of the fee. Quoted is the smallest payment that yields at least this much, so the
+    // quote may name a little more. A server without it answers INVALID_REQUEST.
     string to_amount = 4;
   }
 }
@@ -494,22 +517,35 @@ message ConvertQuote {
   string from_currency = 2;
   string to_currency = 3;
   string from_amount = 4;
-  // Net of the fee.
+  // Net of the fee. Together with the fee it is what from_amount gives at the rate, rounded
+  // down to the last decimal of to_currency. The fee is rounded up.
   string to_amount = 5;
   // USD for one USDT, before the fee, whichever of the two is bought. Buying USDT divides by
-  // it, selling USDT multiplies. Without trailing zeros. One with more than 12 decimals is
-  // not quoted, never cut.
+  // it, selling USDT multiplies. Without trailing zeros. Never cut: terms that could give one
+  // with more than 12 decimals are refused when they are published.
   string rate = 6;
   string fee_amount = 7;
   // The currency of to_amount; the fee is already deducted from it.
   string fee_currency = 8;
+  // Both by the clock of the database that decides on the order, server_time read last before
+  // the answer. To the millisecond, server_time up and expires_at down, so what is left is
+  // never overstated. The time between them is configured, and ends early with the price.
+  // With less than 3 seconds of it there is no quote but CONVERT_UNAVAILABLE.
   string server_time = 9;
   string expires_at = 10;
+  // That of the direction in ConvertTerms. Another one there means that this quote is refused.
+  string terms_revision = 11;
 }
+// A number makes one order at most. If it has one, that is the answer before anything else is
+// looked at, however late: for the same quote the order, for another quote CONFLICT. A quote
+// that does not exist, belongs to somebody else or was used under another number is
+// QUOTE_INVALIDATED each time. Until it is certain that there is no order, a failure is
+// RESULT_UNKNOWN.
 message ConvertRequest {
   string client_order_id = 1;
   string quote_id = 2;
 }
+// Amounts and rate are those of the quote.
 message ConvertOrder {
   string order_id = 1;
   string client_order_id = 2;
@@ -524,6 +560,8 @@ message ConvertOrder {
   string fee_currency = 10;
   string filled_at = 11;
 }
+// As in ClientWithdrawalLookup, NOT_FOUND is no proof that nothing was accepted. Read from the
+// primary. It looks at the session and does not renew its idle time.
 message ClientOrderLookup {
   string client_order_id = 1;
 }
@@ -594,6 +632,7 @@ message Transaction {
   string created_at = 9;
   // Present exactly when it has ended, that is, not PROCESSING. Withdrawal: as in Withdrawal.
   // Deposit: the moment of the event that brought it to this detail_status from another one.
+  // Conversion: filled_at.
   optional string completed_at = 10;
   string display_status = 11;
   string detail_status = 12;

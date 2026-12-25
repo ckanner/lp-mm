@@ -6,8 +6,10 @@ import {
   amountUnits,
   BeneficiaryPageSchema,
   brand,
+  type Conversion,
   type Currency,
   compareAmounts,
+  converts,
   countryCodes,
   countryNames,
   decodeWallet,
@@ -75,6 +77,36 @@ for (const row of samples) {
     expect(decodeWallet(schema, new TextEncoder().encode(body as string))).toStrictEqual(decoded);
   });
 }
+
+// The integration tests put the same rows to the rounding rule of the table itself.
+const conversions: (Conversion & { name: string; valid: boolean })[] = JSON.parse(
+  readFileSync("../contracts/examples/convert.json", "utf8"),
+);
+for (const row of conversions) {
+  test(`兑换舍入 · ${row.name}`, () => {
+    expect(converts(row)).toBe(row.valid);
+  });
+}
+
+test("共享样例里每一笔兑换的金额都与汇率相符", () => {
+  const amounts = samples
+    .filter((row) => row.valid && /^(ConvertQuote|ConvertOrder|Transaction)$/.test(row.message))
+    .map((row) => JSON.parse(row.body as string))
+    .filter((row) => row.transactionType === undefined || row.transactionType === "CONVERT")
+    .map((row) =>
+      row.transactionType === undefined
+        ? row
+        : {
+            ...row,
+            fromCurrency: row.requestedCurrency,
+            fromAmount: row.requestedAmount,
+            toCurrency: row.actualCurrency,
+            toAmount: row.actualAmount,
+          },
+    );
+  expect(amounts.length).toBeGreaterThan(8);
+  expect(amounts.filter((row) => !converts(row))).toEqual([]);
+});
 
 type Part = Parameters<typeof tidyTarget>[0];
 const targets: { name: string; part: string; typed: string; sent: string }[] = JSON.parse(

@@ -75,6 +75,8 @@ func walletMessage(t *testing.T, name string) proto.Message {
 		new(pb.Withdrawal),
 		new(pb.WithdrawalLookup),
 		new(pb.ClientWithdrawalLookup),
+		new(pb.ConvertTerms),
+		new(pb.ConvertDirection),
 		new(pb.ConvertQuoteRequest),
 		new(pb.ConvertQuote),
 		new(pb.ConvertRequest),
