@@ -49,6 +49,9 @@ function follows(initial: Snapshot, next: Snapshot) {
     throw new Error("控制状态与已有回执冲突");
 }
 
+/** The site had no room for this halt. It cannot take effect any more. */
+export class Declined extends Error {}
+
 export function control(access: Access) {
   const record = pending(access.profile, "controls");
   let confirmed: Snapshot | undefined;
@@ -99,9 +102,17 @@ export function control(access: Access) {
   }
   async function halt(commandId: string, signal: AbortSignal) {
     const body = encodeHalt(commandId);
+    const earlier = record.read()?.operationId;
     record.reserve(commandId, "halt");
     command = commandId;
-    const ack = verify(await access.request("/trader/halt", { body }), commandId);
+    const reply = await access.request("/trader/halt", { body });
+    if (reply.status === 429) {
+      // The one before it, maybe of the same number, is still open and must be found again.
+      if (earlier) record.reserve(earlier, "halt");
+      else record.release(commandId);
+      throw new Declined();
+    }
+    const ack = verify(reply, commandId);
     return latest(signal, ack);
   }
   const positions: RiskGateway = async (signal) =>

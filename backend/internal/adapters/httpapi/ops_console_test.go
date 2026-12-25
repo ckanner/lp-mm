@@ -15,49 +15,9 @@ import (
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
 
-func TestOpsListener(t *testing.T) {
-	b := browserFor(id.Operations)
-	h := Operations(inertListener{})
-	o := OpsConsole{Browser: b}
-	if o.Bind(h) != id.ErrInvalid {
-		t.Fatal("missing runner")
-	}
-	tk := authn.Issue()
-	var in ops.Request
-	var calls int
-	var fail error
-	var response any = ops.Receipt{OperationID: "op"}
-	o.Run = func(_ context.Context, r id.Request, rules id.Rules, k authn.Ticket, i ops.Request) (any, error) {
-		calls++
-		if r.Surface != id.Operations || k.Cookie() != tk.Cookie() || r.Organization != b.Organization || rules != b.Rules {
-			t.Fatal("wrong boundary")
-		}
-		in = i
-		return response, fail
-	}
-	other := o
-	other.Site = id.Platform
-	if other.Bind(Operations(inertListener{})) != id.ErrInvalid {
-		t.Fatal("wrong browser surface")
-	}
-	if o.Bind(Platform(inertListener{})) != id.ErrInvalid || o.Bind(server.New()) != id.ErrInvalid {
-		t.Fatal("platform route accepted")
-	}
-	if e := o.Bind(h); e != nil {
-		t.Fatal(e)
-	}
-	cookie := b.cookie() + "=" + tk.Cookie()
-	call := func(method, path, body string, status int, extra ...string) {
-		t.Helper()
-		headers := append([]string{"Cookie", cookie, "X-CSRF-Token", tk.CSRF()}, extra...)
-		out := browserCall(h, b, method, path, body, headers...)
-		if out.Code != status {
-			t.Fatalf("%s %s expected %d, got %d %s", method, path, status, out.Code, out.Body.String())
-		}
-		if out.Code != 404 && string(out.Result().Header.Peek("Cache-Control")) != "no-store" {
-			t.Fatal("cacheable")
-		}
-	}
+// opsExamples holds a command for every route that takes one.
+func opsExamples(t *testing.T) map[string]json.RawMessage {
+	t.Helper()
 	raw, e := os.ReadFile("../../../../web/test/fixtures/operations.json")
 	if e != nil {
 		t.Fatal(e)
@@ -101,24 +61,79 @@ func TestOpsListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return examples
+}
+
+func opsSample(t *testing.T, route opsRoute, examples map[string]json.RawMessage) (path, body string) {
+	t.Helper()
+	path = strings.ReplaceAll(route.path, ":id", "B-301")
+	path = strings.ReplaceAll(path, ":findingId", stringValue(t, examples["followup"], "findingId"))
+	for _, pair := range [][2]string{{"role!", "role=FEE&owner=issuer&subaccount=maker&currency=USD"}, {"scope!", "scope=operations"}, {"tab!", "tab=balances"}, {"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}, {"reference!", "reference=trade.7%3Aside%2Fpart"}} {
+		if strings.Contains(route.parameters, pair[0]) {
+			path += "?" + pair[1]
+		}
+	}
+	if route.resource == "rule-history" {
+		path += "&actor=finance&resourceId=rule"
+	}
+	if route.method == "POST" {
+		body = string(examples[strings.ToLower(route.body[:1])+route.body[1:]])
+	}
+	return path, body
+}
+
+func TestOpsListener(t *testing.T) {
+	b := browserFor(id.Operations)
+	h := Operations(inertListener{})
+	o := OpsConsole{Browser: b}
+	if o.Bind(h) != id.ErrInvalid {
+		t.Fatal("missing runner")
+	}
+	tk := authn.Issue()
+	var in ops.Request
+	var calls int
+	var fail error
+	var response any = ops.Receipt{OperationID: "op"}
+	o.Run = func(_ context.Context, r id.Request, rules id.Rules, k authn.Ticket, i ops.Request) (any, error) {
+		calls++
+		if r.Surface != id.Operations || k.Cookie() != tk.Cookie() || r.Organization != b.Organization || rules != b.Rules {
+			t.Fatal("wrong boundary")
+		}
+		in = i
+		return response, fail
+	}
+	other := o
+	other.Site = id.Platform
+	if other.Bind(Operations(inertListener{})) != id.ErrInvalid {
+		t.Fatal("wrong browser surface")
+	}
+	if o.Bind(Platform(inertListener{})) != id.ErrInvalid || o.Bind(server.New()) != id.ErrInvalid {
+		t.Fatal("platform route accepted")
+	}
+	if e := o.Bind(h); e != nil {
+		t.Fatal(e)
+	}
+	cookie := b.cookie() + "=" + tk.Cookie()
+	call := func(method, path, body string, status int, extra ...string) {
+		t.Helper()
+		headers := append([]string{"Cookie", cookie, "X-CSRF-Token", tk.CSRF()}, extra...)
+		out := browserCall(h, b, method, path, body, headers...)
+		if out.Code != status {
+			t.Fatalf("%s %s expected %d, got %d %s", method, path, status, out.Code, out.Body.String())
+		}
+		if out.Code != 404 && string(out.Result().Header.Peek("Cache-Control")) != "no-store" {
+			t.Fatal("cacheable")
+		}
+	}
+	examples := opsExamples(t)
 	for _, route := range consoleRoutes {
-		path := strings.ReplaceAll(route.path, ":id", "B-301")
-		path = strings.ReplaceAll(path, ":findingId", stringValue(t, examples["followup"], "findingId"))
-		for _, pair := range [][2]string{{"role!", "role=FEE&owner=issuer&subaccount=maker&currency=USD"}, {"scope!", "scope=operations"}, {"tab!", "tab=balances"}, {"section!", "section=risk"}, {"party!", "party=client"}, {"operationId!", "operationId=op"}, {"reference!", "reference=trade.7%3Aside%2Fpart"}} {
-			if strings.Contains(route.parameters, pair[0]) {
-				path += "?" + pair[1]
-			}
-		}
-		if route.resource == "rule-history" {
-			path += "&actor=finance&resourceId=rule"
-		}
+		path, body := opsSample(t, route, examples)
 		if route.method == "GET" {
 			call("GET", path, "", 200)
 			if in.Query.Resource != route.resource || in.Command != nil {
 				t.Fatal(in)
 			}
 		} else {
-			body := string(examples[strings.ToLower(route.body[:1])+route.body[1:]])
 			call("POST", path, body, 200)
 			if in.Command == nil || in.Command.CommandID() == "" {
 				t.Fatal(in)

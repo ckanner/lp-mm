@@ -40,6 +40,10 @@ CREATE TABLE access_sessions (
     site text NOT NULL CHECK(site IN ('platform','ops')),
     idle_until bigint NOT NULL,
     deadline bigint NOT NULL CHECK(deadline>=idle_until),
+    -- Renewal replaces the ticket. A halt that arrived under the old one still counts.
+    previous bytea UNIQUE CHECK(octet_length(previous)=32),
+    renewed_ms bigint,
+    CHECK((previous IS NULL)=(renewed_ms IS NULL)),
     FOREIGN KEY(entity_id,principal,revision) REFERENCES access_revisions
 );
 CREATE INDEX access_sessions_principal ON access_sessions(entity_id,principal);
@@ -66,11 +70,16 @@ CREATE TABLE access_events (
     action text NOT NULL,
     target text NOT NULL,
     resource text NOT NULL,
-    outcome text NOT NULL CHECK(outcome IN ('OK','ADMITTED','DENIED','REJECTED','FAILED','LIMITED','LOCKED','EXPIRED')),
-    alert boolean GENERATED ALWAYS AS (outcome='LOCKED') STORED
+    outcome text NOT NULL CHECK(outcome IN ('OK','ADMITTED','DENIED','REJECTED','FAILED','LIMITED','LOCKED','EXPIRED','LOST')),
+    -- When a halt reached the process. It is stored later while the database is silent,
+    -- and one that was never carried out is LOST.
+    arrived_at timestamptz CHECK(arrived_at IS NULL OR action='HALT'),
+    alert boolean GENERATED ALWAYS AS (outcome='LOCKED') STORED,
+    CHECK(outcome<>'LOST' OR arrived_at IS NOT NULL)
 );
 CREATE INDEX access_events_request ON access_events(entity_id,request_id);
 CREATE INDEX access_events_alert ON access_events(id) WHERE alert;
+CREATE INDEX access_events_halts ON access_events(entity_id,occurred_at) WHERE arrived_at IS NOT NULL;
 CREATE TRIGGER access_events_immutable BEFORE UPDATE OR DELETE ON access_events
 FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 

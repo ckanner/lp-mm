@@ -28,6 +28,8 @@ function Station({ access, children }: Props) {
   const [busy, lock] = useState(false),
     [editing, edit] = useState(false);
   const inFlight = useRef<AbortController | null>(null);
+  // Only for sending it again. It is part of the original and is not stored in the browser.
+  const said = useRef<{ id: string; reason: string } | null>(null);
   useEffect(() => () => inFlight.current?.abort(), []);
   const permitted = lead(access, "HALT");
   async function request(reason?: string, id?: string) {
@@ -41,6 +43,8 @@ function Station({ access, children }: Props) {
         ? service.submit({ kind: "halt", input: { reason } }, id)
         : service.inspect(controller.signal));
       if (controller.signal.aborted) return;
+      // Whatever was refused leaves the one before it, which can still be sent again.
+      if (reason && result.pointer.operationId === id) said.current = { id, reason };
       if (result.kind === "saved" && result.controlVersion) stamp(result.controlVersion);
       show(result);
     } catch {
@@ -51,6 +55,7 @@ function Station({ access, children }: Props) {
     }
   }
   const unknown = outcome !== "damaged" && outcome?.kind === "unknown";
+  const original = said.current;
   const blocked = busy || outcome === "damaged" || unknown;
   return (
     <Interlock value={{ blocked, minimum }}>
@@ -60,20 +65,19 @@ function Station({ access, children }: Props) {
             <p role="status">正在核实停发指令，发送端状态待确认。</p>
           ) : outcome === "damaged" ? (
             <p role="alert">无法核实停发原指令，请立即通过独立渠道核实发送端和授权记录。</p>
-          ) : unknown ? (
-            <div className="ops-heading">
-              <p role="alert">
-                停发结果未知，发送端状态待确认。原申请 {outcome.pointer.operationId}
-              </p>
-              <button type="button" className="ops-secondary" onClick={() => request()}>
-                查原停发指令
-              </button>
-            </div>
           ) : (
             <>
               <div className="ops-heading">
-                {outcome ? (
-                  <p role="status">
+                {unknown ? (
+                  <p role="alert">
+                    停发结果未知，发出后 60 秒内仍可能生效，发送端状态待确认。原申请{" "}
+                    {outcome.pointer.operationId}
+                    {outcome.note && `　${outcome.note}`}
+                    {outcome.declined &&
+                      `请立即${original ? "以原编号重发" : "查原停发指令"}或联系他人急停。`}
+                  </p>
+                ) : outcome ? (
+                  <p role={outcome.kind === "saved" ? "status" : "alert"}>
                     {outcome.kind === "saved"
                       ? `停发指令已记入控制版本 ${minimum}，请逐个核实发送端。`
                       : outcome.message}
@@ -82,9 +86,23 @@ function Station({ access, children }: Props) {
                 ) : (
                   <p>紧急停发会阻止新的外部发送，原外单仍须逐笔核实。</p>
                 )}
+                {unknown && (
+                  <button type="button" className="ops-secondary" onClick={() => request()}>
+                    查原停发指令
+                  </button>
+                )}
+                {unknown && permitted && original && (
+                  <button
+                    type="button"
+                    className="ops-secondary"
+                    onClick={() => request(original.reason, original.id)}
+                  >
+                    以原编号重发
+                  </button>
+                )}
                 {permitted && (
                   <button type="button" className="policy-danger" onClick={() => edit(!editing)}>
-                    {editing ? "取消停发操作" : "紧急停发"}
+                    {editing ? "取消停发操作" : unknown ? "重新急停" : "紧急停发"}
                   </button>
                 )}
               </div>

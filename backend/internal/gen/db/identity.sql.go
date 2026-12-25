@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const auditAccess = `-- name: AuditAccess :exec
@@ -82,6 +84,75 @@ func (q *Queries) AuditActiveAccess(ctx context.Context, arg AuditActiveAccessPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const auditHalt = `-- name: AuditHalt :exec
+INSERT INTO access_events(entity_id,request_id,site,peer,principal,revision,action,target,resource,outcome,arrived_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,clock_timestamp()-$11::bigint*interval '1 microsecond')
+`
+
+type AuditHaltParams struct {
+	EntityID  string
+	RequestID string
+	Site      string
+	Peer      string
+	Principal string
+	Revision  int64
+	Action    string
+	Target    string
+	Resource  string
+	Outcome   string
+	WaitedUs  int64
+}
+
+func (q *Queries) AuditHalt(ctx context.Context, arg AuditHaltParams) error {
+	_, err := q.db.Exec(ctx, auditHalt,
+		arg.EntityID,
+		arg.RequestID,
+		arg.Site,
+		arg.Peer,
+		arg.Principal,
+		arg.Revision,
+		arg.Action,
+		arg.Target,
+		arg.Resource,
+		arg.Outcome,
+		arg.WaitedUs,
+	)
+	return err
+}
+
+const auditLostHalt = `-- name: AuditLostHalt :exec
+INSERT INTO access_events(entity_id,request_id,site,peer,principal,revision,action,target,resource,outcome,arrived_at)
+SELECT $1::text,$2::text,$3::text,$4::text,
+       coalesce(s.principal,''),coalesce(s.revision,0),'HALT','',$5::text,'LOST',
+       clock_timestamp()-$6::bigint*interval '1 microsecond'
+FROM (VALUES(1)) AS once LEFT JOIN access_sessions s
+  ON (s.digest=$7::bytea OR s.previous=$7::bytea) AND s.entity_id=$1::text
+`
+
+type AuditLostHaltParams struct {
+	EntityID  string
+	RequestID string
+	Site      string
+	Peer      string
+	Command   string
+	WaitedUs  int64
+	Digest    []byte
+}
+
+// Nobody was admitted, so the ticket alone may name who asked.
+func (q *Queries) AuditLostHalt(ctx context.Context, arg AuditLostHaltParams) error {
+	_, err := q.db.Exec(ctx, auditLostHalt,
+		arg.EntityID,
+		arg.RequestID,
+		arg.Site,
+		arg.Peer,
+		arg.Command,
+		arg.WaitedUs,
+		arg.Digest,
+	)
+	return err
 }
 
 const changeIdentity = `-- name: ChangeIdentity :one
@@ -163,8 +234,8 @@ func (q *Queries) CreateIdentity(ctx context.Context, arg CreateIdentityParams) 
 }
 
 const createSession = `-- name: CreateSession :exec
-INSERT INTO access_sessions(digest,entity_id,principal,revision,site,idle_until,deadline)
-VALUES ($1,$2,$3,$4,$5,$6,$7)
+INSERT INTO access_sessions(digest,entity_id,principal,revision,site,idle_until,deadline,previous,renewed_ms)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 `
 
 type CreateSessionParams struct {
@@ -175,6 +246,8 @@ type CreateSessionParams struct {
 	Site      string
 	IdleUntil int64
 	Deadline  int64
+	Previous  []byte
+	RenewedMs pgtype.Int8
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
@@ -186,6 +259,8 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.Site,
 		arg.IdleUntil,
 		arg.Deadline,
+		arg.Previous,
+		arg.RenewedMs,
 	)
 	return err
 }
@@ -211,6 +286,52 @@ DELETE FROM access_sessions WHERE digest=$1
 func (q *Queries) DropSession(ctx context.Context, digest []byte) error {
 	_, err := q.db.Exec(ctx, dropSession, digest)
 	return err
+}
+
+const haltSession = `-- name: HaltSession :one
+WITH locked_session AS MATERIALIZED (
+    SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline,
+           CASE WHEN s.digest=$1 THEN 0 ELSE s.renewed_ms END AS renewed
+    FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
+    WHERE (s.digest=$1 OR s.previous=$1) AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
+    FOR SHARE OF a,s
+)
+SELECT principal,revision,profile,idle_until,deadline,coalesce(renewed,0)::bigint AS renewed_ms,
+       floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms
+FROM locked_session
+`
+
+type HaltSessionParams struct {
+	Digest   []byte
+	EntityID string
+	Site     string
+}
+
+type HaltSessionRow struct {
+	Principal string
+	Revision  int64
+	Profile   []byte
+	IdleUntil int64
+	Deadline  int64
+	RenewedMs int64
+	AtMs      int64
+}
+
+// A halt may have waited for the database. The ticket it came with may have been
+// renewed since, which is no revocation. Every other end of a session removes it.
+func (q *Queries) HaltSession(ctx context.Context, arg HaltSessionParams) (HaltSessionRow, error) {
+	row := q.db.QueryRow(ctx, haltSession, arg.Digest, arg.EntityID, arg.Site)
+	var i HaltSessionRow
+	err := row.Scan(
+		&i.Principal,
+		&i.Revision,
+		&i.Profile,
+		&i.IdleUntil,
+		&i.Deadline,
+		&i.RenewedMs,
+		&i.AtMs,
+	)
+	return i, err
 }
 
 const identityTime = `-- name: IdentityTime :one
