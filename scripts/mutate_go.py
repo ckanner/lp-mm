@@ -762,7 +762,7 @@ def wallet_signin():
     detect(http, "wallet_accounts.go", "auth.Origin{Address: r.Address,", 'auth.Origin{Address: string(c.GetHeader("X-Lpmm-Client-IP")),', "TestWalletEntry")
     detect(http, "wallet_accounts.go", "w.explain(c, r, refusal.Code, refusal.RetryAt, nil)", "w.refuse(c, r, refusal.Code)", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", "	case err != nil:\n		w.refuse(c, r, \"RESULT_UNKNOWN\")", "	case err != nil:\n		w.refuse(c, r, \"UNAVAILABLE\")", "TestWalletRefusals")
-    detect(http, "wallet_accounts.go", "len(c.URI().QueryString()) != 0 || ", "", "TestWalletRefusals")
+    detect(http, "wallet_accounts.go", "len(c.URI().QueryString()) != 0 && routes.Queries[route] == nil || ", "", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", '!c.IsGet() && string(c.Method()) != "DELETE" && !sentJSON(c)', "false", "TestWalletRefusals")
     detect(auth, "service.go", "	if !strong(in.Password, in.Email) {", "	if false {", "TestRegister")
     detect(auth, "service.go", "	defer s.even(ctx, s.Now())\n	if err := s.Store.Admit", "	if err := s.Store.Admit", "TestRegister")
@@ -970,7 +970,7 @@ def wallet_submit():
     detect(store, "wallet_submit.go", "if !user.Verified {", "if false {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "	first := false\n", "	first := true\n", "TestWalletSubmit")
     detect(store, "wallet_auth.go", "		*first = before\n", "		_ = before\n", "TestWalletSubmit")
-    detect(http, "wallet_accounts.go", "var numbered = []string{submitRoute}", "var numbered = []string{progressRoute}", "TestWalletSameNumberWhileFrozen")
+    detect(http, "wallet_accounts.go", "var numbered = []string{submitRoute, addPayeeRoute}", "var numbered = []string{progressRoute, addPayeeRoute}", "TestWalletSameNumberWhileFrozen")
     detect(http, "wallet_accounts.go", "errors.Is(err, auth.ErrUnavailable) && slices.Contains(numbered, route) {", "errors.Is(err, auth.ErrUnavailable) {", "TestWalletSameNumberWhileFrozen")
     detect(store, "wallet_submit.go", "if first = errors.Is(err, pgx.ErrNoRows); !first {", "if !errors.Is(err, pgx.ErrNoRows) {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "if err != nil || busy {", "if err != nil || busy && false {", "TestWalletSubmit")
@@ -3450,6 +3450,76 @@ def testnet_book():
         ("internal/app/inbox", "event.go", "from := address.Spelling(t.ID.Network, t.Counterparty.Reveal())", "from := t.Counterparty.Reveal()", "TestMissingIsNotDifferent"),
         ("internal/app/inbox", "event.go", "to, token := address.Spelling(t.ID.Network, t.Destination), address", "to, token := t.Destination, address", "TestMissingIsNotDifferent"),
         ("internal/app/inbox", "event.go", "address.Spelling(t.ID.Network, t.Contract)", "t.Contract", "TestMissingIsNotDifferent"),
+    ]:
+        detect(package, file, old, new, test)
+    # OC09: payout targets. Whatever is not known yet is never called free.
+    for package, file, old, new, test in [
+        ("internal/app/payees", "service.go", "\tif err != nil || found {\n\t\treturn p, err", "\tif err != nil {\n\t\treturn p, err", "TestAdd"),
+        ("internal/app/payees", "service.go", "\tif leave == nil {\n\t\treturn Payee{}, walletauth.ErrUnknown", "\tif leave == nil {\n\t\treturn Payee{}, walletauth.ErrUnavailable", "TestAdd"),
+        ("internal/app/payees", "service.go", "in.Code)\n\tif err != nil {\n\t\treturn Payee{}, walletauth.ErrUnknown", "in.Code)\n\tif err != nil {\n\t\treturn Payee{}, walletauth.ErrUnavailable", "TestAdd"),
+        ("internal/app/payees", "service.go", "\tdefer leave()\n", "\t_ = leave\n", "TestAdd"),
+        ("internal/app/payees", "service.go", "\tif found {\n\t\ts.Funds.Excuse", "\tif false && found {\n\t\ts.Funds.Excuse", "TestAdd"),
+        ("internal/app/payees", "service.go", "\tif found {\n\t\ts.Funds.Excuse", "\tif true {\n\t\ts.Funds.Excuse", "TestAdd"),
+        ("internal/app/payees", "service.go", "Place: place}, Wrong: s.Checks.pass(t)}, nil", "Place: place}, Wrong: s.Checks.pass(t)}, s.Checks.pass(t)", "TestAdd"),
+        ("internal/app/payees", "service.go", "Last4: t.last4()}", "Last4: t.Number}", "TestMail"),
+        ("internal/app/payees", "service.go", "after, limit+1)", "after, limit)", "TestLists"),
+        ("internal/app/payees", "service.go", "items[limit-1].ID", "items[limit].ID", "TestLists"),
+        ("internal/app/payees", "service.go", " || limit > s.Page {", " {", "TestLists"),
+        ("internal/app/payees", "service.go", " || !s.Checks.Valid()", "", "TestReady"),
+        ("internal/app/payees", "service.go", " || s.Gate == nil", "", "TestReady"),
+        ("internal/app/payees", "target.go", "\t\tif !address.ABA(t.Code) {", "\t\tif t.Code == \"\" {", "TestChecks"),
+        ("internal/app/payees", "target.go", " || !c.Country(t.Code[4:6])", "", "TestChecks"),
+        ("internal/app/payees", "target.go", "\t\tif !address.ValidWallet(\"USDT\", t.Rail, t.Number) {", "\t\tif t.Number == \"\" {", "TestChecks"),
+        ("internal/app/payees", "target.go", "\t\tif contract == \"\" {", "\t\tif false {", "TestChecks"),
+        ("internal/app/payees", "target.go", "\t\tif address.Spelling(t.Rail, t.Number) == address.Spelling(t.Rail, contract) {", "\t\tif false {", "TestChecks"),
+        ("internal/app/payees", "target.go", "\t\tif !address.ValidWallet(\"USDT\", network, contract) {", "\t\tif network == contract {", "TestChecks"),
+        ("internal/app/payees", "target.go", "\t\treturn \"****\" + t.last4()\n\t}\n\treturn t.Number\n", "\t\treturn \"****\" + t.last4()\n\t}\n\treturn address.Spelling(t.Rail, t.Number)\n", "TestShown"),
+        ("internal/app/payees", "target.go", "\t\treturn \"****\" + t.last4()\n", "\t\treturn \"XXXX\" + t.last4()\n", "TestShown"),
+        ("internal/domain/address", "bank.go", "{3, 7, 1, 3, 7, 1, 3, 7, 1}", "{3, 7, 1, 3, 7, 1, 3, 1, 7}", "TestABA"),
+        ("internal/domain/address", "bank.go", " || strings.Trim(routing, \"0\") == \"\"", "", "TestABA"),
+        ("internal/app/walletauth", "funds.go", " || c.Identity != who.Revision", "", "TestProveFunds"),
+        ("internal/app/walletauth", "funds.go", "\t\tif right {\n\t\t\tout.Refusal", "\t\tif true {\n\t\t\tout.Refusal", "TestProveFunds"),
+        ("internal/app/walletauth", "funds.go", "\tif wrong == nil {", "\tif true {", "TestProveFunds"),
+        ("internal/app/walletauth", "funds.go", "each(append(wrong, pardon)...)", "each(wrong...)", "TestProveFunds"),
+        ("internal/app/walletauth", "funds.go", "; ok && !refusal.RetryAt.IsZero() {", "; ok {", "TestProveFunds"),
+        ("internal/app/walletauth", "funds.go", "s.Store.Guess(ctx, from, c, AtFund, AtCode); err != nil {\n\t\treturn limited(s.unjudged(ctx, pardon, err))", "s.Store.Guess(ctx, from, c, AtFund, AtCode); err != nil {\n\t\treturn limited(err)", "TestProveFunds"),
+        ("internal/app/walletauth", "funds.go", "g.busy[uid] || ", "", "TestGate"),
+        ("internal/app/walletauth", "funds.go", " || len(g.busy) >= g.room", "", "TestGate"),
+        ("internal/app/walletauth", "funds.go", "\t\tdelete(g.busy, uid)\n", "\t\tg.busy[uid] = false\n", "TestGate"),
+        ("internal/app/walletauth", "letters.go", "SaveRecipient, life, \"{label}\", r.Label, \"{target}\", target)", "SaveRecipient, life, \"{label}\", r.Label, \"{target}\", strings.ReplaceAll(target, \"{brand}\", l.Brand))", "TestConfirmLetter"),
+        ("internal/app/walletauth", "letters.go", "\tif r.Address != \"\" {\n\t\tpart", "\tif false {\n\t\tpart", "TestConfirmLetter"),
+        ("internal/adapters/httpapi", "wallet_accounts.go", "{submitRoute, addPayeeRoute}", "{submitRoute}", "TestWalletPayeesUnknown"),
+        ("internal/adapters/httpapi", "wallet_accounts.go", " && routes.Queries[route] == nil ||", " && false ||", "TestWalletPayees"),
+        ("internal/adapters/httpapi", "wallet_payees.go", "\t\tif len(values) != 1 {", "\t\tif len(values) == 0 {", "TestWalletPayees"),
+        ("internal/adapters/httpapi", "wallet_payees.go", "bank.GetRoutingNumber() + bank.GetSwiftCode()", "bank.GetSwiftCode()", "TestWalletPayees"),
+        ("internal/adapters/httpapi", "wallet_payees.go", ", DeletedAt: known(instant(p.DeletedAt))}", "}", "TestWalletPayees"),
+        ("internal/adapters/httpapi", "wallet.go", " || w.Payees == nil", "", "TestWalletAccountsBinding"),
+        ("internal/bootstrap", "wallet.go", " || !out.payouts.Valid() {", " {", "TestWalletFile"),
+        ("internal/bootstrap", "wallet.go", "\tplace, err = wire.Destination(bank, chain)", "\tplace, err = full, nil", "TestCompareTarget"),
+        ("internal/bootstrap", "wallet.go", "walletauth.NewGate(walletPayouts)", "walletauth.NewGate(walletPayouts + 1)", "TestWalletPayees"),
+        ("internal/bootstrap", "wallet.go", "const walletPayouts = 3", "const walletPayouts = 4", "TestWalletPayees"),
+        ("internal/bootstrap", "wallet.go", "Checks: in.payouts, ", "Checks: payees.Checks{Country: wire.Country}, ", "TestWalletPayees"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\tout, found, refusal, err := s.replay(ctx, f, from, who.UID, e)\n", "\t*free = true\n\tout, found, refusal, err := s.replay(ctx, f, from, who.UID, e)\n", "TestWalletPayeeNumber"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\t*free = true\n", "\t_ = free\n", "TestWalletPayeeNumber"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\tif !locked.IsZero() {\n\t\treturn out, true, walletauth.Limited(locked)", "\tif false {\n\t\treturn out, true, walletauth.Limited(locked)", "TestWalletPayeeNumber"),
+        ("internal/adapters/postgres", "wallet_payees.go", "walletauth.ErrUnknown, s.log(ctx, f, from, uid, payeeAdded, noKey)", "walletauth.ErrConflict, s.log(ctx, f, from, uid, payeeAdded, noKey)", "TestWalletPayeeNumber"),
+        ("internal/adapters/postgres", "wallet_payees.go", "walletauth.ErrUnknown, s.log(ctx, f, from, uid, payeeAdded, noKey)", "walletauth.ErrUnavailable, s.log(ctx, f, from, uid, payeeAdded, noKey)", "TestWalletPayeeNumber"),
+        ("internal/adapters/postgres", "wallet_payees.go", "s.payer(ctx, f, user, who, true)", "s.payer(ctx, f, user, who, false)", "TestWalletPayeeNumber"),
+        ("internal/adapters/postgres", "wallet_payees.go", "s.payer(ctx, f, user, who, false)", "s.payer(ctx, f, user, who, true)", "TestWalletPayeeMail"),
+        ("internal/adapters/postgres", "wallet_payees.go", "err != nil || found || refusal != granted {", "err != nil || refusal != granted {", "TestWalletPayeeAdd"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\t\t\tfree = false // Somebody", "\t\t\t_ = free // Somebody", "TestWalletPayeeAdd"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\t\terr = withdrawn{walletauth.ErrCode}", "\t\terr = walletauth.ErrCode", "TestWalletPayeeAdd"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\t\terr = withdrawn{walletauth.ErrToken}", "\t\terr = walletauth.ErrToken", "TestWalletPayeeAdd"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\t\t_ = s.decide(late,", "\t\terr = s.decide(late,", "TestWalletPayeeAdd"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\t\tif missing != nil {\n", "\t\tif false && missing != nil {\n", "TestWalletPayeeAdd"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\tcase row.Unreadable != 0:", "\tcase row.Unreadable < 0:", "TestWalletPayeeAdd"),
+        ("internal/adapters/postgres", "wallet_payees.go", "slog.ErrorContext(ctx, \"收款方式", "slog.DebugContext(ctx, \"收款方式", "TestWalletPayeeReads"),
+        ("internal/adapters/postgres", "wallet_payees.go", "keyed(key, \"payee link\", entity, account, c.Full.Reveal())", "keyed(key, \"payee link\", entity, c.Full.Reveal())", "TestWalletPayeeDigests"),
+        ("internal/adapters/postgres", "wallet_payees.go", "keyed(key, \"payee place\", entity, account, c.Place.Reveal())", "keyed(key, \"payee place\", entity, account, c.Full.Reveal())", "TestWalletPayeeDigests"),
+        ("internal/adapters/postgres", "wallet_payees.go", "entity, account, c.Label, c.Full.Reveal())", "entity, account, c.Full.Reveal())", "TestWalletPayeeDigests"),
+        ("internal/adapters/postgres", "wallet_payees.go", " || !s.matches(row.TargetHmacKeyVersion,", " || false && !s.matches(row.TargetHmacKeyVersion,", "TestWalletRekeyPayees"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\t\tif !s.matches(row.IntentHmacKeyVersion,", "\t\tif false && !s.matches(row.IntentHmacKeyVersion,", "TestWalletRekeyPayees"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\tif row.IntentHmac != nil {", "\tif true {", "TestWalletRekeyPayees"),
     ]:
         detect(package, file, old, new, test)
 
