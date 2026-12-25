@@ -85,15 +85,26 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	if r.sandbox != nil || r.mode == synthetic {
 		jobs = append(jobs, r.inventoryTask(gate))
 	}
+	reconcile := localJob{period: time.Minute, monitor: true}
+	compare := r.readReconciliation
+	if r.sandbox != nil {
+		// The exchange may take its time. Readiness, hedging and the answer to
+		// a stop order never wait for it.
+		compare = venueRecon{r}.read
+		first := make(chan struct{}, 1)
+		first <- struct{}{}
+		reconcile.wake, reconcile.later = first, true
+	}
+	reconcile.work = func(c context.Context, at time.Time) error {
+		s, err := compare(c, at)
+		return errors.Join(err, store(c, "reconciliation", s))
+	}
 	jobs = append(jobs, []localJob{
 		{period: 5 * time.Second, work: func(c context.Context, at time.Time) error {
 			s, err := r.readSweep(c, at)
 			return errors.Join(err, store(c, "sweep", s))
 		}, monitor: true},
-		{period: time.Minute, work: func(c context.Context, at time.Time) error {
-			s, err := r.readReconciliation(c, at)
-			return errors.Join(err, store(c, "reconciliation", s))
-		}, monitor: true},
+		reconcile,
 	}...)
 	if trade != nil {
 		jobs = append(jobs, localJob{period: 5 * time.Second, work: func(c context.Context, _ time.Time) error { return trade.save(c, store) }, monitor: true})
