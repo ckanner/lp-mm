@@ -582,8 +582,15 @@ test("导出途中改了筛选：请求中止，答复再到也不保存，说�
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   expect(gateway.history.mock.lastCall?.[0]).toMatchObject({ type: "DEPOSIT" });
   expect(screen.queryByRole("alert")).toBeNull();
+  const [, name] = vi.mocked(save).mock.lastCall ?? [];
+  expect(await see("transactions.exported", { name })).toBeVisible();
+  await press("transactions.apply");
+  await settled(deposits.length);
+  expect(await see("transactions.exported", { name })).toBeVisible();
+  // That file is not one of all records.
   await press("transactions.clear");
   await settled(everyRow.length);
+  expect(screen.queryByText(zh("transactions.exported", { name }))).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 

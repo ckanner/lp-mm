@@ -39,7 +39,10 @@ function useOnce({ desk, work }: Visit) {
   const request = useRef<AbortController>(undefined);
   const [busy, wait] = useState(false);
   const [reason, tell] = useState(() => desk.draft(view, halted) as Reason | "");
+  // The name of the last file, for as long as the page still shows what is in it.
+  const [saved, name] = useState<string>();
   function stop(why: Reason) {
+    name(undefined);
     if (!request.current) return;
     request.current.abort();
     finish();
@@ -58,7 +61,7 @@ function useOnce({ desk, work }: Visit) {
     request.current = undefined;
     wait(false);
   }
-  return { busy, reason, begin, finish, stop };
+  return { busy, reason, saved, name, begin, finish, stop };
 }
 
 function Ask({
@@ -72,8 +75,7 @@ function Ask({
   const zone = zoneOf();
   const [flaw, tell] = useState<ReturnType<typeof flawOf>>();
   const [issue, blame] = useState<Issue>();
-  const [saved, name] = useState<string>();
-  const { busy } = once;
+  const { busy, saved, name } = once;
   const until = issue?.kind === "refused" ? issue.until : undefined;
   const left = useLeft(desk, until);
   const blocked = busy || left > 0;
