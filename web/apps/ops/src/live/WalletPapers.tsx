@@ -2,7 +2,7 @@ import type { WalletOwner, WalletPaper } from "@lpmm/contracts/walletreview";
 import type { Access } from "@lpmm/session/identity";
 import { grouped } from "@lpmm/ui/Amount";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { mediaName, paperStates, slots } from "./walletLabels";
 import { lookPaper, type PaperRequest, useLook } from "./walletLooks";
 
@@ -17,7 +17,7 @@ type Shared = {
   owners?: readonly WalletOwner[];
   /** Whether this person has to go through the documents before a decision. */
   required: boolean;
-  /** The last page that was missing has been looked at. */
+  /** Another page of something that is not complete yet has been looked at. */
   seen: () => void;
 };
 
@@ -53,12 +53,11 @@ function Paper({
   // The page that was asked for last. A failure or the end of the two minutes leads back to it.
   const [wanted, want] = useState(1);
   const [total, count] = useState(0);
-  const pages = useRef(new Set<number>());
   const missing = unseen.includes(paper.attachmentId);
   const { look, retry, close, value, busy, notice, open } = useLook(access, lookPaper, (image) => {
     count(image.pages);
-    pages.current.add(image.page);
-    if (missing && (image.page === image.pages || pages.current.size === image.pages)) seen();
+    // Earlier looks count as well, and only the server knows them all.
+    if (missing) seen();
   });
   const holder = owners.findIndex((owner) => owner.ownerId === paper.ownerId);
   const name = `${slots[paper.slot] ?? paper.slot}${holder < 0 ? "" : `（受益人 ${holder + 1}）`}`;
@@ -69,6 +68,13 @@ function Paper({
     look({ ...source, attachmentId: paper.attachmentId, page: String(page), reference });
   }
   const allowed = clean && ready && !!reference;
+  const label = value
+    ? `隐藏第 ${value.page} 页`
+    : open
+      ? `用原编号重试第 ${wanted} 页`
+      : `打开第 ${wanted} 页`;
+  // The same words as on the button, and then which document it is.
+  const named = (text: string) => `${text}，${name}`;
   return (
     <li>
       <section className="wallet-paper" aria-labelledby={heading}>
@@ -88,13 +94,19 @@ function Paper({
         )}
         {value && (
           <figure className="wallet-page" data-large={large}>
-            <div className="wallet-sheet" tabIndex={large ? 0 : undefined}>
+            {/* It scrolls, enlarged or not, so the keyboard has to reach it. */}
+            <section
+              className="wallet-sheet"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region
+              tabIndex={0}
+              aria-label={`${name}第 ${value.page} 页图像`}
+            >
               <img
                 src={value.address}
                 alt={`${name}，第 ${value.page} 页，共 ${value.pages} 页`}
                 draggable={false}
               />
-            </div>
+            </section>
           </figure>
         )}
         {value?.plain && (
@@ -109,23 +121,24 @@ function Paper({
               ? `正在显示第 ${value.page} 页，共 ${value.pages} 页。两分钟后自动清除。`
               : notice}
         </p>
-        {allowed && (
+        {(value || allowed) && (
           <div className="ops-actions">
+            {/* What is open can always be hidden, whatever has become of the reference. */}
             <button
               type="button"
               className="ops-secondary"
-              aria-label={value ? `隐藏${name}` : `${open ? "重试打开" : "打开"}${name}`}
+              aria-label={named(label)}
               aria-disabled={!!busy}
               onClick={() => (value ? close() : open ? retry(open) : show(wanted))}
             >
-              {value ? "隐藏" : open ? "用原编号重试" : `打开第 ${wanted} 页`}
+              {label}
             </button>
-            {total > 0 && (
+            {allowed && total > 0 && (
               <>
                 <button
                   type="button"
                   className="ops-secondary"
-                  aria-label={`${name}上一页`}
+                  aria-label={named("上一页")}
                   aria-disabled={!!busy || wanted === 1}
                   onClick={() => wanted > 1 && show(wanted - 1)}
                 >
@@ -134,21 +147,23 @@ function Paper({
                 <button
                   type="button"
                   className="ops-secondary"
-                  aria-label={`${name}下一页`}
+                  aria-label={named("下一页")}
                   aria-disabled={!!busy || wanted === total}
                   onClick={() => wanted < total && show(wanted + 1)}
                 >
                   下一页
                 </button>
-                <button
-                  type="button"
-                  className="ops-secondary"
-                  aria-label={`${large ? "缩小" : "放大"}${name}`}
-                  onClick={() => enlarge(!large)}
-                >
-                  {large ? "缩小" : "放大"}
-                </button>
               </>
+            )}
+            {value && (
+              <button
+                type="button"
+                className="ops-secondary"
+                aria-label={named(large ? "缩小" : "放大")}
+                onClick={() => enlarge(!large)}
+              >
+                {large ? "缩小" : "放大"}
+              </button>
             )}
           </div>
         )}

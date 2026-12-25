@@ -1,4 +1,4 @@
-import type { WalletApplication } from "@lpmm/contracts/walletreview";
+import type { WalletApplication, WalletPair } from "@lpmm/contracts/walletreview";
 import type { Access } from "@lpmm/session/identity";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
@@ -43,6 +43,9 @@ export function WalletProgress({ row }: { row: WalletApplication }) {
     </section>
   );
 }
+
+/** Whoever has started a review can end it. That is not a second opinion. */
+const withdrawn = (item: WalletPair) => item.decidedBy === item.proposedBy;
 
 /** What people have decided, and why. The reasons are opened like any other original. */
 export function WalletHistory({
@@ -127,7 +130,8 @@ export function WalletHistory({
               <li key={item.pairId}>
                 <p>
                   <strong>
-                    {actionNames[item.action]}　{pairStates[item.state]}
+                    {actionNames[item.action]}
+                    {`　${withdrawn(item) ? "已撤回" : pairStates[item.state]}`}
                   </strong>
                 </p>
                 <p className="wallet-line">
@@ -139,7 +143,8 @@ export function WalletHistory({
                 {note(`REVIEW:${item.pairId}:REASON`)}
                 {item.decidedAt && (
                   <p className="wallet-line">
-                    第二位 {person(item.decidedBy)}，决定于 {clock.at(item.decidedAt)}
+                    {withdrawn(item) ? "发起人撤回" : "第二位"} {person(item.decidedBy)}，决定于{" "}
+                    {clock.at(item.decidedAt)}
                     {item.decisionCode && `，原因 ${item.decisionCode}`}
                     {item.decisionReference && `，依据 ${item.decisionReference}`}
                   </p>

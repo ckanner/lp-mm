@@ -56,7 +56,7 @@ import {
   reviewReader,
 } from "./reviewPages";
 import {
-  neverArrived,
+  notFound,
   prepareWallet,
   reviewsCustomers,
   verifyWallet,
@@ -119,7 +119,8 @@ type Dispatch = Readonly<{
   body: string;
 }>;
 export type Outcome =
-  | { kind: "unknown"; pointer: Pointer; note?: string; declined?: boolean }
+  /** Absent: the server has no record of it so far. */
+  | { kind: "unknown"; pointer: Pointer; note?: string; declined?: boolean; absent?: boolean }
   | {
       kind: "saved" | "rejected";
       pointer: Pointer;
@@ -730,16 +731,14 @@ export function transactions(
         // Only a halt gets this answer without having been tried. It cannot take effect any more.
         const declined =
           command?.kind === "halt" && reply.status === 429 && issue.code === "RATE_LIMITED";
-        // Only a decision about a wallet customer can be given up without its receipt.
+        // It may still arrive. Only a person can give up a decision about a wallet customer.
         if (
           !command &&
           walletPage(pointer.page) &&
           reply.status === 404 &&
           issue.code === "NOT_FOUND"
-        ) {
-          release(pointer);
-          return { kind: "rejected", pointer, message: neverArrived };
-        }
+        )
+          return { kind: "unknown", pointer, note: notFound, absent: true };
         const message = declined
           ? "本次未受理，请立即重试或联系他人急停。"
           : reply.status === 422 &&
@@ -781,6 +780,8 @@ export function transactions(
     current: record.read,
     /** The decision that is still open, as long as this page remembers it. */
     original: () => original()?.command,
+    /** Forgets a number that the server does not know, because a person has said so. */
+    abandon: release,
     resend(signal: AbortSignal) {
       const held = original();
       if (!held) throw new Error("原操作内容已不在本页");

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { PendingWrite } from "../../src/live/Remote";
 import { WalletCase } from "../../src/live/WalletCase";
@@ -95,6 +95,7 @@ test("换一项决定从空白表单开始，前一项填写的内容不带过�
 
 test.each([
   ["SUSPEND", "暂停账户", "ACTIVE", /恢复须两人复核/],
+  ["SUSPEND", "暂停账户", "VA_OPENED", /转为「开通待人工处理」.*不能恢复/],
   ["CLOSE", "终止开户", "ACTIVE", /没有未决请求/],
   ["RETRY", "重新送核", "PROVISIONING_REVIEW", /不会产生第二份申请/],
 ] as const)("%s 写明后果，填原因与依据后提交", async (action, name, status, text) => {
@@ -184,6 +185,49 @@ test("有复核单等待时仍可办理其他决定，不能办理时不给按�
   expect(box().getByText(/「已暂停」的申请现在没有您可以作出的决定/)).toBeVisible();
 });
 
+test("机构结论矛盾时写明原因，第二位只能不同意，第一位可以撤回", async () => {
+  const locked = { actions: [], disputed: true };
+  const reason = /结论互相矛盾，不能恢复账户/;
+  const closing = async (name: string, principal?: string) => {
+    const { submit, unmount } = await suspended(locked, principal);
+    expect(box().getByText(reason)).toBeVisible();
+    expect(box().queryByText(/现在没有您可以作出的决定/)).toBeNull();
+    click(principal ? "撤回这张复核单" : "办理这张复核单");
+    expect(box().queryByRole("radio")).toBeNull();
+    enter(/原因代码/, "PROVIDER_CONFLICT");
+    enter("决定的依据编号", "CASE-7");
+    enter("内部备注（必填）", "机构结论矛盾");
+    click(`下一步：核对${name}`);
+    click(`确认${name}`);
+    expect(submit.mock.calls[0]?.[0].input).toMatchObject({
+      action: "RESUME",
+      consent: "REFUSE",
+      pairId: waiting?.pairId,
+    });
+    unmount();
+  };
+  await closing("不同意恢复账户");
+  await closing("撤回复核单", "compliance-a");
+  // Without a review there is only the reason.
+  await suspended({ ...locked, reviews: [refused] });
+  expect(box().getByText(reason)).toBeVisible();
+  expect(box().queryByRole("button")).toBeNull();
+});
+
+test("刷新后已不可选的决定作废，填写的内容不能提交", async () => {
+  const rows = [sample.application, { ...sample.application, actions: ["REJECT"] }];
+  const client = serve(reviewer(), {
+    [`GET /wallet/applications/${first}`]: () => reply(rows.shift()),
+  });
+  render(<WalletCase id={first} desk={desk(client)} back={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "通过初审" }));
+  expect(button("下一步：核对通过初审")).toBeVisible();
+  click("刷新");
+  await waitFor(() => expect(button("刷新")).toHaveAttribute("aria-disabled", "false"));
+  expect(screen.queryByRole("button", { name: /通过初审/ })).toBeNull();
+  expect(button("拒绝申请")).toHaveAttribute("aria-pressed", "false");
+});
+
 test("原操作待核实时只能查阅，没有任何决定按钮", async () => {
   const client = serve(reviewer(), {
     [`GET /wallet/applications/${first}`]: () => reply(sample.application),
@@ -222,6 +266,7 @@ test("进度、处理记录与复核单逐项显示，最终拒绝与未送核�
     reviews: [
       waiting,
       refused,
+      { ...refused, pairId: "wallet-resume-w", decidedBy: refused?.proposedBy },
       {
         ...refused,
         pairId: "wallet-resume-x",
@@ -243,6 +288,8 @@ test("进度、处理记录与复核单逐项显示，最终拒绝与未送核�
     "客户看到的说明：请补交地址证明",
     /原因 SANCTIONS_CHECK 依据 CASE-7 清单第 1 版，确认 1 项 有内部备注/,
     /第二位 系统，决定于/,
+    /恢复账户 已撤回/,
+    /发起人撤回 compliance-b，决定于/,
     /第二位 compliance-a，决定于 .*，原因 MORE_EVIDENCE，依据 CASE-7/,
   ])
     expect(screen.getByText(text)).toBeVisible();

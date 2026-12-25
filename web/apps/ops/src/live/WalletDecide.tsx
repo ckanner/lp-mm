@@ -10,7 +10,7 @@ import { Facts } from "@lpmm/ui/Desk";
 import { type ReactNode, useContext, useState } from "react";
 import { PendingWrite } from "./Remote";
 import { focusOn } from "./walletFocus";
-import { actionNames, contents, effects, statuses } from "./walletLabels";
+import { actionNames, contents, effect, statuses } from "./walletLabels";
 import type { WalletCommand } from "./walletWrites";
 
 type Input = Extract<WalletCommand, { kind: "wallet-decide" }>["input"];
@@ -28,6 +28,10 @@ export function obstacles(row: WalletApplication) {
   const found: string[] = [];
   if (row.content !== "SHOWN")
     found.push(`${contents[row.content]}看不到资料时，不能通过、拒绝、恢复或解除。`);
+  if (row.disputed)
+    found.push(
+      "身份核验机构对这位客户的结论互相矛盾，不能恢复账户。请先向机构核实。已发起的恢复复核单仍可不同意或撤回。",
+    );
   if (row.status !== "PENDING_INTERNAL") return found;
   if (row.preview === "UNAVAILABLE")
     found.push("本机暂时不能预览附件，不能通过。请联系运维恢复，拒绝不受影响。");
@@ -60,7 +64,11 @@ export function WalletDecide({
     );
   // A review that waits comes first. Another one of the kind would only be refused.
   const free = row.actions.filter((name) => name !== waiting?.action);
-  const current = action && row.actions.includes(action) ? action : undefined;
+  // A contradiction of the provider keeps an account from coming back. It does not keep
+  // the review of that from being closed.
+  const refusing = row.disputed && waiting?.action === "RESUME";
+  const open = refusing ? [...free, waiting.action] : row.actions;
+  const current = action && open.includes(action) ? action : undefined;
   return (
     <Frame>
       {blocked.map((text) => (
@@ -70,7 +78,7 @@ export function WalletDecide({
       ))}
       {waiting && (
         <Waiting pair={waiting} own={waiting.proposedBy === principal}>
-          {row.actions.includes(waiting.action) && (
+          {open.includes(waiting.action) && (
             <button
               type="button"
               className="ops-secondary"
@@ -98,7 +106,7 @@ export function WalletDecide({
           ))}
         </fieldset>
       )}
-      {!row.actions.length && (
+      {!open.length && (
         <p className="ops-muted">「{statuses[row.status]}」的申请现在没有您可以作出的决定。</p>
       )}
       {current && (
@@ -108,6 +116,7 @@ export function WalletDecide({
           action={current}
           pair={waiting?.action === current ? waiting : undefined}
           own={waiting?.proposedBy === principal}
+          refusing={refusing}
           reference={reference}
           cite={cite}
           submit={submit}
@@ -148,6 +157,7 @@ function Form({
   action,
   pair,
   own,
+  refusing,
   reference,
   cite,
   submit,
@@ -156,12 +166,14 @@ function Form({
   action: WalletAction;
   pair: WalletPair | undefined;
   own: boolean;
+  /** Nobody can agree to it at present. */
+  refusing: boolean;
   reference: string;
   cite: (value: string) => void;
   submit: (command: WalletCommand, operationId: string) => void;
 }) {
   const [draft, edit] = useState(blankDraft);
-  const [consent, agree] = useState<Consent>(pair && own ? "REFUSE" : "");
+  const [consent, agree] = useState<Consent>(pair && (own || refusing) ? "REFUSE" : "");
   const [operationId, review] = useState("");
   const [returned, back] = useState(false);
   function edited() {
@@ -244,8 +256,8 @@ function Form({
         if (ready) review(crypto.randomUUID());
       }}
     >
-      <p className="ops-muted">{effects[action]}</p>
-      {pair && !own && (
+      <p className="ops-muted">{effect(action, row.status)}</p>
+      {pair && !own && !refusing && (
         <fieldset className="wallet-choice">
           <legend>您的决定</legend>
           {(["AGREE", "REFUSE"] as const).map((value) => (

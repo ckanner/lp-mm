@@ -66,6 +66,8 @@ test("看不到内容、未看完附件或不能预览时，服务端给出的�
   ).toBe("LOCKED");
   const paired = sample.suspended;
   refused(wire.walletApplication, but(paired, { content: "LOCKED", fields: [], actions: [] }));
+  expect(wire.walletApplication(but(paired, { actions: [], disputed: true })).disputed).toBe(true);
+  refused(wire.walletApplication, but(paired, { disputed: true }));
   refused(wire.walletApplication, but(paired, { owners: [...paired.owners, ...paired.owners] }));
   refused(wire.walletApplication, but(paired, { reviews: [paired.reviews[0], paired.reviews[0]] }));
 });
@@ -85,7 +87,7 @@ test("恢复申请被拦住或证件未看完时不得给出同意", () => {
   for (const patch of [
     { actions: ["AGREE", "REFUSE"] },
     { actions: ["AGREE"], blocked: "" },
-    { actions: ["AGREE"], unseen: [], blocked: "FORBIDDEN" },
+    { actions: ["AGREE"], unseen: [], blocked: "SAME_PERSON" },
     { actions: ["REFUSE", "REFUSE"] },
     { unseen: ["other"] },
     { enrolled: row.papers },
@@ -131,6 +133,8 @@ test("决定按动作核对必填与多余的内容，不合规的不出页面",
   expect(wire.pairs("CLOSE")).toBe(false);
   expect(wire.recoveryDecision(sample.agreement)).toEqual(sample.agreement);
   expect(wire.recoveryDecision(sample.refusal)).toEqual(sample.refusal);
+  refused(wire.recoveryDecision, but(sample.agreement, { expectedVersion: "0" }));
+  refused(wire.recoveryDecision, but(sample.agreement, { expectedVersion: undefined }));
   refused(wire.recoveryDecision, but(sample.agreement, { reason: " " }));
   refused(wire.recoveryDecision, but(sample.agreement, { reason: "长".repeat(501) }));
 });

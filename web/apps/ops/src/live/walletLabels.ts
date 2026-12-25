@@ -51,7 +51,7 @@ export const actionNames: Record<WalletAction, string> = {
   RETRY: "重新送核",
   RELEASE: "允许重新申请",
 };
-export const effects: Record<WalletAction, string> = {
+const effects: Record<WalletAction, string> = {
   APPROVE: "通过后进入身份核验。请逐项确认清单，附件须由您本人看完每一页。",
   REJECT: "客户会看到您填写的说明，并可修改资料后重新提交。",
   SUSPEND: "暂停后，客户不能使用资金功能。恢复须两人复核。",
@@ -61,6 +61,12 @@ export const effects: Record<WalletAction, string> = {
   RELEASE:
     "身份核验已作最终拒绝。解除后，客户可以重新提交。需要两位合规人员先后同意，第二位须在七天内决定。",
 };
+/** What a decision leads to. Before an account is active, suspending it stops the opening. */
+export function effect(action: WalletAction, status: KycStatus) {
+  return action === "SUSPEND" && status !== "ACTIVE"
+    ? "暂停后，申请转为「开通待人工处理」，不再继续开通。该状态下目前只能终止开户，不能恢复。"
+    : effects[action];
+}
 export const pairStates: Record<WalletPair["state"], string> = {
   PENDING: "等待第二位决定",
   APPROVED: "已同意",

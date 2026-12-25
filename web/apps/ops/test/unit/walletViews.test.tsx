@@ -57,15 +57,15 @@ const page = (pages = "3", plain = "false") => ({
 
 test("没有依据编号时不能查看原文与附件，填写后按组打开并可隐藏", async () => {
   const { client } = await open({ [`POST ${fieldPath}`]: shownFields });
-  expect(button("查看姓名与出生信息原文")).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "打开护照资料页" })).toBeNull();
+  expect(button("查看原文，姓名与出生信息")).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "打开第 1 页，护照资料页" })).toBeNull();
   enter("查看的依据编号", "工单 8");
-  expect(button("查看姓名与出生信息原文")).toBeDisabled();
+  expect(button("查看原文，姓名与出生信息")).toBeDisabled();
   cite();
   expect(nameGroup().getByText("J***")).toBeVisible();
   // What is not a secret has no button of its own.
-  expect(screen.queryByRole("button", { name: /基本资料原文/ })).toBeNull();
-  click("查看姓名与出生信息原文");
+  expect(screen.queryByRole("button", { name: /原文，基本资料/ })).toBeNull();
+  click("查看原文，姓名与出生信息");
   expect(await nameGroup().findByText("SYNTHETIC")).toBeVisible();
   expect(nameGroup().queryByText("J***")).toBeNull();
   expect(nameGroup().getByRole("status")).toHaveTextContent("两分钟后自动清除");
@@ -79,7 +79,7 @@ test("没有依据编号时不能查看原文与附件，填写后按组打开�
       reference: "CASE-8",
     },
   ]);
-  click("隐藏姓名与出生信息原文");
+  click("隐藏原文，姓名与出生信息");
   expect(nameGroup().getByText("J***")).toBeVisible();
   expect(screen.queryByText("SYNTHETIC")).toBeNull();
   expect(sent(client, fieldPath)).toHaveLength(1);
@@ -88,24 +88,26 @@ test("没有依据编号时不能查看原文与附件，填写后按组打开�
 test("附件逐页打开，可放大与翻页，到头时不再请求", async () => {
   const { client, container } = await open(page());
   cite();
-  click("打开护照资料页");
+  click("打开第 1 页，护照资料页");
   expect(await screen.findByAltText("护照资料页，第 1 页，共 3 页")).toHaveAttribute(
     "src",
     image("1").body,
   );
-  expect(button("护照资料页上一页")).toHaveAttribute("aria-disabled", "true");
-  click("护照资料页上一页");
-  click("放大护照资料页");
+  expect(button("上一页，护照资料页")).toHaveAttribute("aria-disabled", "true");
+  click("上一页，护照资料页");
+  // The sheet scrolls, enlarged or not, so the keyboard has to reach it.
+  const sheet = screen.getByRole("region", { name: "护照资料页第 1 页图像" });
+  expect(sheet).toHaveAttribute("tabindex", "0");
+  click("放大，护照资料页");
   expect(container.querySelector(".wallet-page")).toHaveAttribute("data-large", "true");
-  // The large sheet scrolls, so the keyboard has to reach it.
-  expect(container.querySelector(".wallet-sheet")).toHaveAttribute("tabindex", "0");
-  click("缩小护照资料页");
+  expect(sheet).toHaveAttribute("tabindex", "0");
+  click("缩小，护照资料页");
   for (const number of ["2", "3"]) {
-    click("护照资料页下一页");
+    click("下一页，护照资料页");
     await screen.findByAltText(`护照资料页，第 ${number} 页，共 3 页`);
   }
-  click("护照资料页下一页");
-  click("护照资料页上一页");
+  click("下一页，护照资料页");
+  click("上一页，护照资料页");
   await screen.findByAltText("护照资料页，第 2 页，共 3 页");
   expect(sent(client, pagePath).map((body) => body.page)).toEqual(["1", "2", "3", "2"]);
   expect(new Set(sent(client, pagePath).map((body) => body.operationId)).size).toBe(4);
@@ -116,13 +118,13 @@ test("附件逐页打开，可放大与翻页，到头时不再请求", async ()
     attachmentId: paper,
     reference: "CASE-8",
   });
-  click("隐藏护照资料页");
+  click("隐藏第 2 页，护照资料页");
   expect(screen.queryByRole("img")).toBeNull();
   // The next look starts where the last one ended.
-  expect(button("打开护照资料页")).toHaveTextContent("打开第 2 页");
+  expect(button("打开第 2 页，护照资料页")).toHaveTextContent("打开第 2 页");
 });
 
-test("看完最后一页后重读申请，未看完的提示随服务端结果变化", async () => {
+test("没看完时每看一页都重读申请，是否看完以服务端结论为准", async () => {
   let seen = false;
   const { client } = await open({
     [`GET ${detail}`]: () =>
@@ -133,45 +135,69 @@ test("看完最后一页后重读申请，未看完的提示随服务端结果�
       }),
     [`POST ${pagePath}`]: (body) => {
       if (body["page"] === "2") seen = true;
-      return image(String(body["page"]), "2");
+      return image(String(body["page"]), "3");
     },
   });
   cite();
   expect(paperBox().getByText("您还没有看完每一页")).toBeVisible();
   expect(screen.getByText(/还有 1 份附件您没有看完每一页/)).toBeVisible();
+  click("打开第 1 页，护照资料页");
+  await screen.findByAltText("护照资料页，第 1 页，共 3 页");
+  await waitFor(() => expect(reads(client, detail)).toBe(2));
   expect(screen.queryByRole("button", { name: "通过初审" })).toBeNull();
-  click("打开护照资料页");
-  await screen.findByAltText("护照资料页，第 1 页，共 2 页");
-  expect(reads(client, detail)).toBe(1);
-  click("护照资料页下一页");
+  // The third page was seen another day. This page does not know that, and the server does.
+  click("下一页，护照资料页");
   await screen.findByRole("button", { name: "通过初审" });
   // The page that is being looked at stays while the record is read again.
-  expect(screen.getByAltText("护照资料页，第 2 页，共 2 页")).toBeVisible();
+  expect(screen.getByAltText("护照资料页，第 2 页，共 3 页")).toBeVisible();
   expect(paperBox().getByText("您已看完每一页")).toBeVisible();
-  click("护照资料页上一页");
-  await screen.findByAltText("护照资料页，第 1 页，共 2 页");
-  expect(reads(client, detail)).toBe(2);
+  expect(reads(client, detail)).toBe(3);
+  click("下一页，护照资料页");
+  await screen.findByAltText("护照资料页，第 3 页，共 3 页");
+  expect(reads(client, detail)).toBe(3);
 });
 
-test("从后往前看完每一页同样重读申请", async () => {
-  const { client } = await open(page("2"), { actions: ["REJECT"], unseen: [paper] });
+test("清空依据编号后仍可隐藏已打开的原文和附件，不能再打开别的", async () => {
+  const { client } = await open({ [`POST ${fieldPath}`]: shownFields, ...page() });
   cite();
-  click("打开护照资料页");
-  await screen.findByAltText("护照资料页，第 1 页，共 2 页");
-  click("护照资料页下一页");
-  await screen.findByAltText("护照资料页，第 2 页，共 2 页");
-  await waitFor(() => expect(reads(client, detail)).toBe(2));
-  await waitFor(() => expect(button("刷新")).toHaveAttribute("aria-disabled", "false"));
-  // The server still misses a page. Having seen all of them is told once more.
-  click("护照资料页上一页");
-  await screen.findByAltText("护照资料页，第 1 页，共 2 页");
-  await waitFor(() => expect(reads(client, detail)).toBe(3));
+  click("查看原文，姓名与出生信息");
+  click("打开第 1 页，护照资料页");
+  await screen.findByText("SYNTHETIC");
+  await screen.findByRole("img");
+  enter("查看的依据编号", "");
+  expect(paperBox().queryByRole("button", { name: /^[上下]一页/ })).toBeNull();
+  click("隐藏第 1 页，护照资料页");
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(paperBox().queryByRole("button")).toBeNull();
+  click("隐藏原文，姓名与出生信息");
+  expect(screen.queryByText("SYNTHETIC")).toBeNull();
+  expect(button("查看原文，姓名与出生信息")).toBeDisabled();
+  expect(sent(client, pagePath)).toHaveLength(1);
+});
+
+test("按钮的读屏名称以可见文字开头，并写明是哪一页、哪一份", async () => {
+  await open({ [`POST ${fieldPath}`]: shownFields, ...page() });
+  cite();
+  const same = () => {
+    const all = [...paperBox().getAllByRole("button"), ...nameGroup().getAllByRole("button")];
+    for (const item of all)
+      expect(item.getAttribute("aria-label")).toMatch(
+        new RegExp(`^${item.textContent}，(?:护照资料页|姓名与出生信息)$`),
+      );
+    return all.map((item) => item.textContent);
+  };
+  expect(same()).toEqual(["打开第 1 页", "查看原文"]);
+  click("查看原文，姓名与出生信息");
+  click("打开第 1 页，护照资料页");
+  await screen.findByText("SYNTHETIC");
+  await screen.findByRole("img");
+  expect(same()).toEqual(["隐藏第 1 页", "上一页", "下一页", "放大", "隐藏原文"]);
 });
 
 test("几乎同色的页面明显提示，不自动替人拒绝", async () => {
   await open(page("1", "true"));
   cite();
-  click("打开护照资料页");
+  click("打开第 1 页，护照资料页");
   expect(await screen.findByRole("alert")).toHaveTextContent("可能是空白页");
   expect(screen.getByRole("alert")).toHaveTextContent("有空白页就要求客户重新提交");
   expect(button("通过初审")).toBeEnabled();
@@ -184,8 +210,8 @@ test.each([
 ])("%s时立即清除已打开的原文与图像，并说明原因", async (_, go) => {
   const { client } = await open({ [`POST ${fieldPath}`]: shownFields, ...page() });
   cite();
-  click("查看姓名与出生信息原文");
-  click("打开护照资料页");
+  click("查看原文，姓名与出生信息");
+  click("打开第 1 页，护照资料页");
   await screen.findByText("SYNTHETIC");
   await screen.findByRole("img");
   // Another window beside this one is needed to compare, and hides nothing.
@@ -198,7 +224,7 @@ test.each([
   expect(nameGroup().getByRole("status")).toHaveTextContent("内容已清除");
   expect(paperBox().getByRole("status")).toHaveTextContent("内容已清除");
   // Coming back does not bring it back, and in the background nothing is opened.
-  click("查看姓名与出生信息原文");
+  click("查看原文，姓名与出生信息");
   expect(sent(client, fieldPath)).toHaveLength(document.hidden ? 1 : 2);
 });
 
@@ -214,9 +240,9 @@ test("切到后台时未完成的查看作废，晚到的原文不显示", async
     },
   });
   cite();
-  click("查看姓名与出生信息原文");
+  click("查看原文，姓名与出生信息");
   expect(nameGroup().getByRole("status")).toHaveTextContent("正在记录并打开原文");
-  expect(button("查看姓名与出生信息原文")).toHaveAttribute("aria-disabled", "true");
+  expect(button("查看原文，姓名与出生信息")).toHaveAttribute("aria-disabled", "true");
   act(() => leave());
   await act(async () => answer(shownFields(body)));
   expect(screen.queryByText("SYNTHETIC")).toBeNull();
@@ -236,12 +262,12 @@ test("离开时请求随之中止，中止不当作结果不明，也不改动�
     });
   });
   cite();
-  click("查看姓名与出生信息原文");
+  click("查看原文，姓名与出生信息");
   await act(async () => leave());
   expect(nameGroup().getByRole("status")).toHaveTextContent("内容已清除");
-  expect(button("查看姓名与出生信息原文")).toHaveTextContent("查看原文");
+  expect(button("查看原文，姓名与出生信息")).toHaveTextContent("查看原文");
   leave(false);
-  click("打开护照资料页");
+  click("打开第 1 页，护照资料页");
   // A page and the whole record are on their way when the page is left for good.
   client.request.mockImplementation((_, options) => {
     if (options?.signal) signals.push(options.signal);
@@ -307,11 +333,11 @@ test("没有备注时不给查看按钮，未填写与不认识的名称照原�
   for (const text of ["男", "未填写", "newQuestion", "LOCKED"])
     expect(screen.getByText(text)).toBeVisible();
   cite();
-  click("查看LATER原文");
+  click("查看原文，LATER");
   expect(await screen.findByText(/已达到查看次数上限/)).toBeVisible();
   // One look at a time, however often the button is pressed.
-  click("打开newPaper");
-  click("打开newPaper");
+  click("打开第 1 页，newPaper");
+  click("打开第 1 页，newPaper");
   expect(screen.getByText("正在打开第 1 页…")).toBeVisible();
 });
 
@@ -319,7 +345,7 @@ test("满两分钟自动清除，从发出请求时起算", async () => {
   await open({ [`POST ${fieldPath}`]: shownFields });
   cite();
   vi.useFakeTimers();
-  click("查看姓名与出生信息原文");
+  click("查看原文，姓名与出生信息");
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
@@ -346,15 +372,15 @@ test("没有收到结果时只能用原编号重试，不会重新计次", async
       turn++ < 3 ? problem(500, "INTERNAL") : image(String(body["page"])),
   });
   cite();
-  click("查看姓名与出生信息原文");
+  click("查看原文，姓名与出生信息");
   expect(await nameGroup().findByText(/用原编号重试，不会重复计次/)).toBeVisible();
   // Even a changed case leaves the first look as it was.
   enter("查看的依据编号", "CASE-9");
-  click("重试查看姓名与出生信息原文");
+  click("用原编号重试，姓名与出生信息");
   await screen.findByText("SYNTHETIC");
-  click("打开护照资料页");
+  click("打开第 1 页，护照资料页");
   await paperBox().findByText(/用原编号重试，不会/);
-  click("重试打开护照资料页");
+  click("用原编号重试第 1 页，护照资料页");
   await screen.findByRole("img");
   for (const path of [fieldPath, pagePath]) {
     const [before, after] = sent(client, path);
@@ -373,11 +399,11 @@ test("重发只得到收据时说明已登记但没有送达，不显示内容",
       reply(again(body, { kind: "WALLET_VIEW_PAPER", newValue: `${paper}:1` })),
   });
   cite();
-  click("查看姓名与出生信息原文");
+  click("查看原文，姓名与出生信息");
   expect(await nameGroup().findByText(/没有送达本页/)).toBeVisible();
-  click("打开护照资料页");
+  click("打开第 1 页，护照资料页");
   expect(await paperBox().findByText(/没有送达本页/)).toBeVisible();
-  expect(button("查看姓名与出生信息原文")).toBeEnabled();
+  expect(button("查看原文，姓名与出生信息")).toBeEnabled();
 });
 
 test("收据的人员、编号、对象或内容与请求不符时不显示原文", async () => {
@@ -410,7 +436,7 @@ test("收据的人员、编号、对象或内容与请求不符时不显示原�
   for (const [name, make] of Object.entries(wrong)) {
     const { unmount } = await open({ [`POST ${fieldPath}`]: (body) => reply(make(body)) });
     cite();
-    click("查看姓名与出生信息原文");
+    click("查看原文，姓名与出生信息");
     expect(await nameGroup().findByText(/没有收到结果/), name).toBeVisible();
     expect(screen.queryByText("SYNTHETIC")).toBeNull();
     unmount();
@@ -420,16 +446,16 @@ test("收据的人员、编号、对象或内容与请求不符时不显示原�
     [`POST ${pagePath}`]: (body) => image(String(body["page"]), body["page"] === "1" ? "2" : "1"),
   });
   cite();
-  click("打开护照资料页");
+  click("打开第 1 页，护照资料页");
   await screen.findByRole("img");
-  click("护照资料页下一页");
+  click("下一页，护照资料页");
   expect(await paperBox().findByText(/没有收到结果/)).toBeVisible();
   expect(screen.queryByRole("img")).toBeNull();
 });
 
 test.each([
   [429, "VIEW_LIMITED", "已达到查看次数上限"],
-  [429, "PREVIEW_BUSY", "正在处理另一份附件"],
+  [429, "PREVIEW_BUSY", "正在处理另一份附件.*只在一分钟内占用一次查看次数"],
   [409, "PREVIEW_UNAVAILABLE", "暂时不能预览附件"],
   [409, "DOCUMENT_UNAVAILABLE", "与登记的不符"],
   [422, "DOCUMENT_ENCRYPTED", "加了密码"],
@@ -437,9 +463,9 @@ test.each([
 ])("附件查看答 %i %s 时说明原因与去向，不提供原编号重试", async (status, code, text) => {
   await open({ [`POST ${pagePath}`]: () => problem(status, code) });
   cite();
-  click("打开护照资料页");
+  click("打开第 1 页，护照资料页");
   expect(await paperBox().findByText(new RegExp(text))).toBeVisible();
-  expect(button("打开护照资料页")).toBeEnabled();
+  expect(button("打开第 1 页，护照资料页")).toBeEnabled();
   expect(screen.queryByRole("img")).toBeNull();
 });
 
@@ -490,7 +516,7 @@ test("企业申请按受益人分组查看，附件标出属于哪一位", async
   // A look at a decided application is not part of a first review.
   expect(screen.queryByText("您已看完每一页")).toBeNull();
   cite();
-  click("查看受益人 2身份信息原文");
+  click("查看原文，受益人 2身份信息");
   expect(await screen.findByText("SYNTHETIC OWNER")).toBeVisible();
   expect(sent(client, fieldPath)[0]).toMatchObject({ ownerId: proof, section: "OWNER" });
 });
@@ -541,8 +567,8 @@ test("原文与图像不写进网址、标题、本地存储或缓存，关闭�
   vi.stubGlobal("caches", { open: stored });
   const { unmount } = await open({ [`POST ${fieldPath}`]: shownFields, ...page() });
   cite();
-  click("查看姓名与出生信息原文");
-  click("打开护照资料页");
+  click("查看原文，姓名与出生信息");
+  click("打开第 1 页，护照资料页");
   await screen.findByText("SYNTHETIC");
   await screen.findByRole("img");
   const outside = () =>

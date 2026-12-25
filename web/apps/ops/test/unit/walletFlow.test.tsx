@@ -4,7 +4,8 @@ import { afterEach, expect, test } from "vitest";
 import Operations from "../../src/live/Operations";
 import { transactions } from "../../src/live/transactions";
 import {
-  neverArrived,
+  givenUp,
+  notFound,
   prepareWallet,
   verifyWallet,
   type WalletCommand,
@@ -18,6 +19,7 @@ import {
   lost,
   problem,
   type Routes,
+  reads,
   receipt,
   reply,
   reviewer,
@@ -125,34 +127,178 @@ test("待核实期间可查阅名单，但不能作其他决定", async () => {
   expect(screen.queryByRole("button", { name: "通过初审" })).toBeNull();
 });
 
-test("查询原操作：已生效时采用原结果，查无此号时放开并说明未生效", async () => {
-  for (const found of [true, false]) {
-    let id = "";
-    const { client, unmount } = await decide({
-      [`POST ${target}`]: (body) => {
-        id = String(body["operationId"]);
-        throw new Error("断线");
-      },
-    });
-    await screen.findByText("操作结果待核实");
-    const old = client.request.getMockImplementation();
-    client.request.mockImplementation(async (path, options) =>
-      path.includes(id)
-        ? found
-          ? reply(receipt(id, me, {}))
-          : problem(404, "NOT_FOUND")
-        : (old?.(path, options) as never),
-    );
-    click("查询原操作");
-    expect(
-      await screen.findByText(found ? /已拒绝申请/ : new RegExp(neverArrived.slice(0, 20))),
-    ).toBeVisible();
-    // Either way the page with that application is up again.
-    expect(await screen.findByRole("heading", { name: `申请 ${first}` })).toBeVisible();
-    expect(sent(client, target)).toHaveLength(1);
-    expect(sessionStorage).toHaveLength(0);
-    unmount();
-  }
+type Client = Awaited<ReturnType<typeof decide>>["client"];
+/** From now on the server gives this answer when it is asked about that number. */
+function looksUp(client: Client, answer: (id: string) => ReturnType<typeof reply>) {
+  const usual = client.request.getMockImplementation();
+  client.request.mockImplementation(async (path, options) => {
+    const [, id] = /^\/operations\/(.+)$/.exec(path) ?? [];
+    return id ? answer(id) : (usual?.(path, options) as never);
+  });
+}
+const cutOff = () => {
+  throw new Error("断线");
+};
+
+test("查询原操作：已生效时采用原结果", async () => {
+  const { client } = await decide({ [`POST ${target}`]: cutOff });
+  await screen.findByText("操作结果待核实");
+  looksUp(client, (id) => reply(receipt(id, me, {})));
+  click("查询原操作");
+  expect(await screen.findByText(/已拒绝申请/)).toBeVisible();
+  expect(await screen.findByRole("heading", { name: `申请 ${first}` })).toBeVisible();
+  expect(sent(client, target)).toHaveLength(1);
+  expect(sessionStorage).toHaveLength(0);
+});
+
+test("查无此号时保留原操作号并写明仍可能生效，仍可用原号重新提交", async () => {
+  let turn = 0;
+  const { client } = await decide({
+    [`POST ${target}`]: (body) => (turn++ ? accepted(body) : cutOff()),
+  });
+  await screen.findByText("操作结果待核实");
+  const [body] = sent(client, target);
+  // Nobody can give up what the server has not been asked about.
+  expect(screen.queryByRole("button", { name: "放弃这次操作" })).toBeNull();
+  looksUp(client, () => problem(404, "NOT_FOUND"));
+  click("查询原操作");
+  expect(await screen.findByText(notFound)).toBeVisible();
+  expect(notFound).toBe("暂未查到，先前请求仍可能生效，请刷新核对。");
+  expect(screen.queryByText(/未生效/)).toBeNull();
+  expect(screen.getByText(new RegExp(`原操作号.*${body.operationId}`))).toBeVisible();
+  expect(pending(client.profile, "operations").read()?.operationId).toBe(body.operationId);
+  expect(button("放弃这次操作")).toBeVisible();
+  click("用原操作号重新提交");
+  expect(await screen.findByText(/已拒绝申请/)).toBeVisible();
+  expect(sent(client, target)).toEqual([body, body]);
+  expect(sessionStorage).toHaveLength(0);
+});
+
+test("404 的错误码不是查无此号时不提供放弃", async () => {
+  const { client } = await decide({ [`POST ${target}`]: cutOff });
+  await screen.findByText("操作结果待核实");
+  looksUp(client, () => problem(404, "NO_ROUTE"));
+  click("查询原操作");
+  expect(await screen.findByText("操作结果待核实")).toBeVisible();
+  expect(screen.queryByText(notFound)).toBeNull();
+  expect(screen.queryByRole("button", { name: "放弃这次操作" })).toBeNull();
+  expect(sessionStorage).not.toHaveLength(0);
+});
+
+test("放弃后重读申请，晚到的原请求生效时显示其结果", async () => {
+  let read = 0,
+    arrived = false;
+  const { client } = await decide({
+    [`POST ${target}`]: cutOff,
+    [detail]: () => {
+      read += 1;
+      return reply(
+        arrived
+          ? { ...sample.application, revision: "2", status: "REJECTED_INTERNAL", actions: [] }
+          : sample.application,
+      );
+    },
+  });
+  await screen.findByText("操作结果待核实");
+  looksUp(client, () => problem(404, "NOT_FOUND"));
+  click("查询原操作");
+  await screen.findByText(notFound);
+  // The same application is on the page while nobody knows, and gets out of date there.
+  click("钱包客户");
+  fireEvent.click(await screen.findByRole("button", { name: `打开申请 ${first}` }));
+  await screen.findByText("原申请待核实，暂时只能查阅。");
+  const before = read;
+  arrived = true;
+  click("放弃这次操作");
+  const notice = await screen.findByText(new RegExp(givenUp));
+  expect(notice).toHaveAttribute("data-warn", "true");
+  expect(notice).toHaveTextContent(sent(client, target)[0].operationId);
+  expect(await screen.findByText("初审未通过")).toBeVisible();
+  expect(read).toBe(before + 1);
+  expect(screen.queryByText("操作结果待核实")).toBeNull();
+  expect(sent(client, target)).toHaveLength(1);
+  expect(sessionStorage).toHaveLength(0);
+});
+
+test("刷新页面后查无此号，也须由人放弃，放弃后回到名单", async () => {
+  const { unmount } = await decide({ [`POST ${target}`]: cutOff });
+  await screen.findByText("操作结果待核实");
+  unmount();
+  const client = serve(reviewer(me), {
+    [list]: () => reply(sample.customers),
+    [detail]: () => reply(sample.application),
+  });
+  looksUp(client, () => problem(404, "NOT_FOUND"));
+  render(<Operations access={client} />);
+  fireEvent.click(await screen.findByRole("button", { name: "查询原操作" }));
+  await screen.findByText(notFound);
+  // The page no longer knows which application it was. One that is open is out of date too.
+  click("钱包客户");
+  fireEvent.click(await screen.findByRole("button", { name: `打开申请 ${first}` }));
+  await screen.findByText("原申请待核实，暂时只能查阅。");
+  expect(reads(client, "/wallet/customers")).toBe(1);
+  click("放弃这次操作");
+  expect(await screen.findByText(new RegExp(givenUp))).toBeVisible();
+  expect(await screen.findByText("J*** R***")).toBeVisible();
+  expect(screen.queryByRole("heading", { name: `申请 ${first}` })).toBeNull();
+  expect(reads(client, "/wallet/customers")).toBe(2);
+  expect(sessionStorage).toHaveLength(0);
+});
+
+test("恢复申请：放弃后按最新同意情况另行决定，旧状态的同意被拒并重读", async () => {
+  const item = `/wallet/recoveries/${lost}`;
+  let row: object = { revision: "1", agreedBy: "", agreedAt: null };
+  const answers = [
+    cutOff,
+    () => problem(409, "RECOVERY_STALE"),
+    (body: Record<string, string>) =>
+      reply(
+        receipt(String(body["operationId"]), me, {
+          ...sample.agreed.audit,
+          resourceId: lost,
+          operationId: String(body["operationId"]),
+          actor: me,
+        }),
+      ),
+  ];
+  const client = serve(reviewer(me), {
+    [list]: () => reply(sample.customers),
+    "GET /wallet/recoveries": () => reply(sample.recoveries),
+    [`GET ${item}`]: () =>
+      reply({
+        ...sample.recovery,
+        actions: ["AGREE", "REFUSE"],
+        blocked: "",
+        unseen: [],
+        ...row,
+      }),
+    [`POST ${item}/decisions`]: (body) => answers.shift()?.(body),
+  });
+  looksUp(client, () => problem(404, "NOT_FOUND"));
+  const consents = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "同意恢复" }));
+    enter("内部理由（必填）", "证件与开户资料一致");
+    click("下一步：核对同意恢复");
+    click("确认同意恢复");
+  };
+  render(<Operations access={client} />);
+  await screen.findByText("J*** R***");
+  click("恢复申请");
+  fireEvent.click(await screen.findByRole("button", { name: `打开恢复申请 ${lost}` }));
+  await consents();
+  fireEvent.click(await screen.findByRole("button", { name: "查询原操作" }));
+  fireEvent.click(await screen.findByRole("button", { name: "放弃这次操作" }));
+  // Nobody has agreed yet. Somebody else does so before this person decides again.
+  expect(await screen.findByText(/目前还没有人同意/)).toBeVisible();
+  row = {};
+  await consents();
+  expect(await screen.findByText(/同意情况已变化，本次没有提交/)).toBeVisible();
+  expect(await screen.findByText(/已有一人同意，您再同意将立即生效/)).toBeVisible();
+  await consents();
+  expect(await screen.findByText(/已通过恢复申请/)).toBeVisible();
+  const bodies = sent(client, `${item}/decisions`);
+  expect(bodies.map((body) => body.expectedVersion)).toEqual(["1", "1", "2"]);
+  expect(new Set(bodies.map((body) => body.operationId)).size).toBe(3);
 });
 
 test("刷新页面后只剩操作号，可以查询但不能凭空重发；换人登录看不到上一人的操作", async () => {
@@ -202,6 +348,8 @@ test.each([
   ["CONFLICT", /申请已由他人处理/],
   ["SECOND_REVIEW_PENDING", /请先处理那一张/],
   ["KYC_REVIEW_INCOMPLETE", /本次没有通过/],
+  ["FIRST_REVIEW_LAPSED", /先对原复核单选「不同意」，再重新发起/],
+  ["SAME_PERSON", /同一人不能再次同意/],
 ])("服务端答 %s 时说明去向，回到申请的最新内容，原编号作废", async (code, text) => {
   let read = 0;
   const { client } = await decide({

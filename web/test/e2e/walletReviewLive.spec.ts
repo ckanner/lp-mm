@@ -148,6 +148,9 @@ for (const width of [360, 375, 390, 768, 1280]) {
             }),
           };
         }
+        // Asked at once, the server does not know the number yet.
+        if (path.startsWith("/ops/v1/operations/") && !body)
+          return { status: 404, json: { code: "NOT_FOUND", requestId: "R" } };
         return undefined;
       },
     );
@@ -156,28 +159,30 @@ for (const width of [360, 375, 390, 768, 1280]) {
     await checkpoint("OC07-customers");
     await button(`打开申请 ${first}`).press("Enter");
     await expect(page.getByRole("heading", { name: `申请 ${first}` })).toBeFocused();
-    await expect(button("查看证件号码原文")).toBeDisabled();
+    await expect(button("查看原文，证件号码")).toBeDisabled();
     await expect(button("通过初审")).toHaveCount(0);
     await page.getByLabel("查看的依据编号").fill("CASE-8");
-    await button("查看证件号码原文").press("Enter");
+    await button("查看原文，证件号码").press("Enter");
     await expect(page.getByText(secret)).toBeVisible();
-    await button("打开护照资料页").press("Enter");
+    await button("打开第 1 页，护照资料页").press("Enter");
     const picture = page.getByRole("img", { name: "护照资料页，第 1 页，共 2 页" });
     await expect(picture).toBeVisible();
     expect(
       await picture.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.src.slice(0, 22)]),
     ).toEqual([1131, "data:image/png;base64,"]);
     await checkpoint("OC07-case");
-    // The large page scrolls in its own box, and the arrow keys reach it.
-    await button("放大护照资料页").press("Enter");
-    const box = page.locator(".wallet-sheet");
+    // The page scrolls in its own box, and the keyboard reaches it in either size.
+    const box = page.getByRole("region", { name: "护照资料页第 1 页图像" });
+    await box.focus();
+    await expect(box).toBeFocused();
+    await button("放大，护照资料页").press("Enter");
     await box.focus();
     await page.keyboard.press("ArrowDown");
     await expect.poll(() => box.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
-    await button("护照资料页下一页").press("Enter");
+    await button("下一页，护照资料页").press("Enter");
     await expect(page.getByRole("img", { name: "护照资料页，第 2 页，共 2 页" })).toBeVisible();
     await expect(page.getByText("您已看完每一页")).toBeVisible();
     for (const text of [secret, "data:image", "CASE-8"])
@@ -206,6 +211,10 @@ for (const width of [360, 375, 390, 768, 1280]) {
     expect(writes).toEqual([]);
     await button("确认通过初审").press("Enter");
     await expect(page.getByRole("heading", { name: "操作结果待核实" })).toBeVisible();
+    await expect(button("放弃这次操作")).toHaveCount(0);
+    await button("查询原操作").press("Enter");
+    await expect(page.getByText("暂未查到，先前请求仍可能生效，请刷新核对。")).toBeVisible();
+    await expect(button("放弃这次操作")).toBeVisible();
     await checkpoint("OC07-unknown");
     await button("用原操作号重新提交").press("Enter");
     await expect(page.getByText(/已通过初审。申请状态为「初审通过，等待送核」/)).toBeVisible();
@@ -266,8 +275,8 @@ for (const width of [375, 1280]) {
     await button(`打开恢复申请 ${lost}`).press("Enter");
     await page.getByLabel("查看的依据编号").fill("CASE-9");
     await expect(button("同意恢复")).toHaveCount(0);
-    await button("打开本次恢复提交的身份证明").press("Enter");
-    await button("打开护照资料页").press("Enter");
+    await button("打开第 1 页，本次恢复提交的身份证明").press("Enter");
+    await button("打开第 1 页，护照资料页").press("Enter");
     await expect(page.getByRole("img")).toHaveCount(2);
     await expect(button("同意恢复")).toBeVisible();
     await checkpoint("OC07-recovery");

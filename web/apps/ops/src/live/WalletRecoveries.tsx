@@ -140,7 +140,7 @@ function Row({
 
 const blocks: Record<Exclude<WalletRecovery["blocked"], "">, string> = {
   CONFLICT: "客户的登录资料已变化或账号已停用，这份申请不能再同意。请拒绝，并请客户重新提交。",
-  FORBIDDEN: "您已经同意过，须由另一位合规人员复核。您仍可以改为拒绝。",
+  SAME_PERSON: "您已经同意过，须由另一位合规人员复核。您仍可以改为拒绝。",
   ATTACHMENT_NOT_READY: "身份证明还没有通过安全检测，或已被删除，暂时不能同意。",
   NO_ENROLLED_DOCUMENT: "没有可比对的开户证件，不能同意。请拒绝，并通过其他渠道核实身份。",
   DOCUMENTS_NOT_VIEWED: "还有证件您没有看完每一页，看完后才能同意。",
@@ -238,7 +238,7 @@ function Recovery({ id, desk, back }: { id: string; desk: Desk; back: () => void
             <p className="ops-notice">重设资金密码不需要比对证件，客户在提交时已验证登录身份。</p>
           )}
           {!failed && data.status === "PENDING_REVIEW" && (
-            <Decide key={[data.agreedBy, data.agreedAt].join()} row={data} submit={desk.submit} />
+            <Decide key={data.revision} row={data} submit={desk.submit} />
           )}
         </>
       )}
@@ -259,6 +259,7 @@ function Decide({
   const [operationId, review] = useState("");
   const [returned, back] = useState(false);
   const reason = text.trim();
+  const input = { expectedVersion: row.revision, reason };
   const current = consent && row.actions.includes(consent) ? consent : undefined;
   if (useContext(PendingWrite))
     return (
@@ -278,6 +279,14 @@ function Decide({
             ["客户", row.uid],
             ["办理事项", recoveryKinds[row.kind]],
             ["您的身份", row.agreedBy && current === "AGREE" ? "第二位复核人" : "决定人"],
+            [
+              "生效方式",
+              current === "REFUSE"
+                ? "立即关闭申请"
+                : row.agreedBy
+                  ? "已有一人同意，将立即生效"
+                  : "目前无人同意，还需另一位同意",
+            ],
             ["内部理由", reason],
             ["操作号", operationId],
           ]}
@@ -291,7 +300,7 @@ function Decide({
                 {
                   kind: "wallet-recover",
                   recoveryId: row.recoveryId,
-                  input: { consent: current, reason },
+                  input: { ...input, consent: current },
                 },
                 operationId,
               )
@@ -312,7 +321,7 @@ function Decide({
         </div>
       </section>
     );
-  const ready = !!current && valid(current, reason);
+  const ready = !!current && valid({ ...input, consent: current });
   return (
     <section className="ops-detail wallet-block" aria-labelledby="wallet-consent">
       <h3 id="wallet-consent">作出决定</h3>
@@ -344,8 +353,9 @@ function Decide({
         </fieldset>
         <p className="ops-muted">
           {row.agreedBy
-            ? "同意后立即生效，客户可以重新绑定。拒绝后申请关闭，客户需重新提交。"
-            : "第一位同意后，还需另一位在到期前同意才生效。拒绝后申请关闭，客户需重新提交。"}
+            ? "已有一人同意，您再同意将立即生效，客户可以重新绑定。"
+            : "目前还没有人同意，您同意后还需另一位在到期前同意才生效。提交时如已有一人同意，本次不会受理，须重新核对。"}
+          拒绝后申请关闭，客户需重新提交。
         </p>
         <label>
           内部理由（必填）
@@ -370,9 +380,9 @@ function Decide({
     </section>
   );
 }
-function valid(consent: Consent, reason: string) {
+function valid(input: Extract<WalletCommand, { kind: "wallet-recover" }>["input"]) {
   try {
-    recoveryDecision({ operationId: "draft", consent, reason });
+    recoveryDecision({ ...input, operationId: "draft" });
     return true;
   } catch {
     return false;

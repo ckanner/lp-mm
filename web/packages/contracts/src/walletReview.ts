@@ -200,6 +200,8 @@ const application = object({
     lastCheckAt: nullable(timestamp),
   }),
   actions: list(decided),
+  /** The provider contradicts itself, so nobody can resume. */
+  disputed: boolean,
   checklist: object({
     version,
     confirmed: boolean,
@@ -225,6 +227,7 @@ export function walletApplication(value: unknown) {
         !row.owners.length &&
         !row.actions.some((name) => /^(?:APPROVE|REJECT|RESUME|RELEASE)$/.test(name))),
   );
+  requireShape(!row.disputed || !row.actions.includes("RESUME"));
   requireShape(row.unseen.every((name) => papers.includes(name)));
   requireShape(!row.actions.includes("APPROVE") || (row.preview === "READY" && !row.unseen.length));
   // The reasons of the first person reach the second one only after the decision.
@@ -265,6 +268,8 @@ const recovery = object({
   userStatus: text,
   kind: recoveryKind,
   status: recoveryStatus,
+  /** How far the agreement has got. A decision names the one that its person has seen. */
+  revision: version,
   submittedAt: timestamp,
   dueAt: timestamp,
   papers: list(paper),
@@ -284,7 +289,7 @@ const recovery = object({
   blocked: blank(
     choice(
       "CONFLICT",
-      "FORBIDDEN",
+      "SAME_PERSON",
       "ATTACHMENT_NOT_READY",
       "NO_ENROLLED_DOCUMENT",
       "DOCUMENTS_NOT_VIEWED",
@@ -348,7 +353,7 @@ export function pairs(action: string) {
   return action === "RESUME" || action === "RELEASE";
 }
 export function recoveryDecision(value: unknown) {
-  const row = object({ operationId: id, consent, reason: prose })(value);
+  const row = object({ operationId: id, expectedVersion: version, consent, reason: prose })(value);
   requireShape(!!row.reason.trim() && [...row.reason].length <= 500);
   return row;
 }

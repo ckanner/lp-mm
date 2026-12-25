@@ -99,10 +99,10 @@ test("本次证件与开户证件并排，各自看完后重读，恢复申请�
   expect(screen.getByText("您还没有看完每一页")).toBeVisible();
   expect(screen.getByText("您已看完每一页")).toBeVisible();
   enter("查看的依据编号", "CASE-9");
-  click("打开本次恢复提交的身份证明");
+  click("打开第 1 页，本次恢复提交的身份证明");
   await screen.findByAltText("本次恢复提交的身份证明，第 1 页，共 1 页");
   await waitFor(() => expect(reads(client, detail)).toBe(2));
-  click("打开护照资料页");
+  click("打开第 1 页，护照资料页");
   await screen.findByAltText("护照资料页，第 1 页，共 1 页");
   expect(sent(client, "/wallet/attachment-views")).toEqual([
     { ...sample.proofView, operationId: expect.any(String) },
@@ -119,7 +119,7 @@ test("第二位同意须写理由并核对，第一位的理由此前不显示",
   expect(screen.getByText("compliance-a")).toBeVisible();
   expect(screen.getByText(/第一位的理由在您决定之后才显示/)).toBeVisible();
   expect(screen.queryByText("同意理由")).toBeNull();
-  expect(decide().getByText(/同意后立即生效/)).toBeVisible();
+  expect(decide().getByText(/已有一人同意，您再同意将立即生效/)).toBeVisible();
   expect(button("下一步：核对决定")).toBeDisabled();
   click("同意恢复");
   expect(button("下一步：核对同意恢复")).toBeDisabled();
@@ -129,6 +129,7 @@ test("第二位同意须写理由并核对，第一位的理由此前不显示",
   click("下一步：核对同意恢复");
   expect(screen.getByRole("heading", { name: "请核对：同意恢复" })).toHaveFocus();
   expect(decide().getByText("第二位复核人")).toBeVisible();
+  expect(decide().getByText("已有一人同意，将立即生效")).toBeVisible();
   const before = decide().getByText(/^[0-9a-f-]{36}$/).textContent;
   click("返回修改");
   expect(button("下一步：核对同意恢复")).toHaveFocus();
@@ -136,28 +137,43 @@ test("第二位同意须写理由并核对，第一位的理由此前不显示",
   click("确认同意恢复");
   const { operationId: _, ...input } = sample.agreement;
   expect(place.submit).toHaveBeenCalledExactlyOnceWith(
-    { kind: "wallet-recover", recoveryId: lost, input },
+    {
+      kind: "wallet-recover",
+      recoveryId: lost,
+      input: { ...input, expectedVersion: sample.recovery.revision },
+    },
     expect.not.stringMatching(String(before)),
   );
 });
 
 test("第一位同意写明还需另一位，拒绝则直接关闭", async () => {
-  const { place } = await open({ ...ready, agreedBy: "", agreedAt: null, agreementLapsed: true });
+  const { place } = await open({
+    ...ready,
+    revision: "3",
+    agreedBy: "",
+    agreedAt: null,
+    agreementLapsed: true,
+  });
   expect(screen.getByText("尚无")).toBeVisible();
   expect(screen.getByText(/先前的同意已失效/)).toBeVisible();
   expect(decide().getByText(/还需另一位在到期前同意才生效/)).toBeVisible();
-  click("拒绝恢复");
+  click("同意恢复");
   enter("内部理由（必填）", "证件照片不清晰");
+  click("下一步：核对同意恢复");
+  expect(decide().getByText("目前无人同意，还需另一位同意")).toBeVisible();
+  click("返回修改");
+  click("拒绝恢复");
   click("下一步：核对拒绝恢复");
   expect(decide().getByText("决定人")).toBeVisible();
+  expect(decide().getByText("立即关闭申请")).toBeVisible();
   click("确认拒绝恢复");
   const { operationId: _, ...input } = sample.refusal;
-  expect(place.submit.mock.calls[0]?.[0].input).toEqual(input);
+  expect(place.submit.mock.calls[0]?.[0].input).toEqual({ ...input, expectedVersion: "3" });
 });
 
 test.each([
   ["CONFLICT", /登录资料已变化或账号已停用/],
-  ["FORBIDDEN", /须由另一位合规人员复核/],
+  ["SAME_PERSON", /须由另一位合规人员复核/],
   ["ATTACHMENT_NOT_READY", /还没有通过安全检测/],
   ["NO_ENROLLED_DOCUMENT", /没有可比对的开户证件，不能同意/],
   ["PREVIEW_UNAVAILABLE", /暂时不能预览附件，不能同意/],
@@ -191,6 +207,67 @@ test("重设资金密码不要求比对证件，已决定的申请显示两人�
   });
   for (const text of ["系统", "未填写", "没有提交证件。", "没有可比对的开户证件。"])
     expect(screen.getByText(text)).toBeVisible();
+  enter("查看的依据编号", "CASE-9");
+  expect(screen.queryByRole("button", { name: /^打开/ })).toBeNull();
+});
+
+/** Gets as far as the last page before an agreement, and then reads the record again. */
+async function agreeing(...answers: object[]) {
+  const rows = [{ ...sample.recovery, ...ready }, ...answers];
+  const client = serve(reviewer(), {
+    [`GET ${detail}`]: () => {
+      const row = rows.shift();
+      return row && ("status" in row ? reply(row) : undefined);
+    },
+  });
+  const place = desk(client, { target: lost });
+  render(<WalletRecoveries desk={place} />);
+  fireEvent.click(await screen.findByRole("button", { name: "同意恢复" }));
+  enter("内部理由（必填）", "证件与开户资料一致");
+  click("下一步：核对同意恢复");
+  expect(button("确认同意恢复")).toBeVisible();
+  click("刷新");
+  await waitFor(() => expect(button("刷新")).toHaveAttribute("aria-disabled", "false"));
+  expect(screen.queryByRole("button", { name: "确认同意恢复" })).toBeNull();
+  return place;
+}
+
+test("刷新没有成功时停用决定，读到最新内容后才能再办", async () => {
+  await agreeing({}, { ...sample.recovery, ...ready });
+  expect(screen.getByRole("alert")).toHaveTextContent("请重新刷新后再作决定");
+  expect(screen.queryByRole("region", { name: "作出决定" })).toBeNull();
+  click("刷新");
+  expect(await screen.findByRole("button", { name: "同意恢复" })).toBeVisible();
+});
+
+test("同意情况变化后，已填的决定作废，从空白表单按新情况开始", async () => {
+  const place = await agreeing({
+    ...sample.recovery,
+    ...ready,
+    revision: "3",
+    agreedBy: "",
+    agreedAt: null,
+  });
+  expect(screen.getByLabelText("内部理由（必填）")).toHaveValue("");
+  expect(button("同意恢复")).toHaveAttribute("aria-pressed", "false");
+  expect(decide().getByText(/目前还没有人同意/)).toBeVisible();
+  expect(place.submit).not.toHaveBeenCalled();
+});
+
+test("刷新后已不能同意时，正在核对的同意作废", async () => {
+  const place = await agreeing({
+    ...sample.recovery,
+    actions: ["REFUSE"],
+    blocked: "CONFLICT",
+    unseen: [],
+  });
+  expect(screen.queryByRole("button", { name: "同意恢复" })).toBeNull();
+  expect(button("下一步：核对决定")).toBeDisabled();
+  expect(place.submit).not.toHaveBeenCalled();
+});
+
+test("本机不能预览时没有打开附件的按钮", async () => {
+  await open({ preview: "UNAVAILABLE", blocked: "PREVIEW_UNAVAILABLE" });
   enter("查看的依据编号", "CASE-9");
   expect(screen.queryByRole("button", { name: /^打开/ })).toBeNull();
 });

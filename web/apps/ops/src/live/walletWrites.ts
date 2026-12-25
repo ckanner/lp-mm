@@ -101,7 +101,12 @@ const refusals = new Map([
   ["409:REFERENCE_LOST", "身份核验机构查不到原编号，不能重新送核。请先向机构核实。"],
   ["409:PREVIEW_UNAVAILABLE", "本机暂时不能预览附件，不能通过。请联系运维恢复预览后再审。"],
   ["409:KYC_REVIEW_INCOMPLETE", "清单没有逐项确认，或还有附件没有看完每一页，本次没有通过。"],
-  ["409:FIRST_REVIEW_LAPSED", "第一位的同意已失效，本次没有生效。请重新发起复核。"],
+  [
+    "409:FIRST_REVIEW_LAPSED",
+    "第一位的同意已失效，本次没有生效。请先对原复核单选「不同意」，再重新发起。",
+  ],
+  ["409:SAME_PERSON", "您已是第一位，同一人不能再次同意。须由另一位合规人员决定。"],
+  ["409:RECOVERY_STALE", "这份恢复申请的同意情况已变化，本次没有提交。请按下方最新内容重新核对。"],
   ["409:ATTACHMENT_NOT_READY", "身份证明还没有通过安全检测，或已被删除，暂时不能同意。"],
   ["409:NO_ENROLLED_DOCUMENT", "没有可比对的开户证件，不能同意。请拒绝申请，并通过其他渠道核实。"],
   ["409:DOCUMENTS_NOT_VIEWED", "还有证件没有看完每一页，本次没有同意。"],
@@ -111,7 +116,9 @@ const refusals = new Map([
 ]);
 export const walletRefusal = (status: number, code: string) => refusals.get(`${status}:${code}`);
 /**
- * Nothing is on record under that number. If the first request still arrives, the
- * version it names or the rule for two people lets only one of the two take effect.
+ * Nothing is on record under that number yet. The request can still arrive, and it takes
+ * effect if the state that it names is still the current one. So the number stays until
+ * whoever has sent it gives it up.
  */
-export const neverArrived = "服务端没有这个操作号的记录，本次未生效。请核对现状后重新办理。";
+export const notFound = "暂未查到，先前请求仍可能生效，请刷新核对。";
+export const givenUp = "已放弃原操作号，先前请求仍可能生效。请按下方最新内容核对后再办理。";

@@ -63,6 +63,7 @@ function Group({
 }: Place & { section: string; ownerId: string; title: string; fields: readonly WalletField[] }) {
   const heading = useId();
   const { look, retry, close, value, busy, notice, open } = useLook(access, lookFields);
+  const label = value ? "隐藏原文" : open ? "用原编号重试" : "查看原文";
   const plain = value && new Map(value.map((item) => [item.field, item.value]));
   return (
     <section className="wallet-group" aria-labelledby={heading} data-open={!!value}>
@@ -72,7 +73,7 @@ function Group({
           <button
             type="button"
             className="ops-secondary"
-            aria-label={value ? `隐藏${title}原文` : `${open ? "重试查看" : "查看"}${title}原文`}
+            aria-label={`${label}，${title}`}
             disabled={!reference && !value}
             aria-disabled={!!busy || undefined}
             onClick={() =>
@@ -89,7 +90,7 @@ function Group({
                     })
             }
           >
-            {value ? "隐藏原文" : open ? "用原编号重试" : "查看原文"}
+            {label}
           </button>
         )}
       </div>
