@@ -14,7 +14,7 @@ import (
 type Proof struct {
 	ports.Redacted
 	Refusal Refusal
-	Reason  string // For the security log.
+	Reason  string // For the security log. A lock that runs has none: its start is there.
 	Factor  string
 	Step    int64 // The window of the code, for the store to spend.
 	back    func(context.Context) error
@@ -79,7 +79,7 @@ func (s Service) Excuse(ctx context.Context, p Proof) {
 // limited keeps a limit for later, like a wrong secret. Anything else is an error.
 func limited(err error) (Proof, error) {
 	if refusal, ok := errors.AsType[Refusal](err); ok && !refusal.RetryAt.IsZero() {
-		return Proof{Refusal: refusal, Reason: "LOCKED"}, nil
+		return Proof{Refusal: refusal}, nil
 	}
 	return Proof{}, err
 }

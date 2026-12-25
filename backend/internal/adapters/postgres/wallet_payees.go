@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
@@ -59,10 +60,30 @@ func (s *WalletAuth) mistakes(uid, kind string) []counter {
 	return []counter{{d, kind, s.rules.Numbers.Window, s.rules.Window}, {d, kind + daily, s.rules.Numbers.Day, walletauth.Day}}
 }
 
-// keyless leaves a trace of a key that was taken away too early. Nobody but the
-// operators can help.
-func (s *WalletAuth) keyless(ctx context.Context, what string, version int32) {
-	slog.ErrorContext(ctx, "收款方式所用的密钥版本读不到", "what", what, "version", version)
+// mistake counts one more. The last one that is allowed starts the lock, and only it says
+// so in the log: whatever the lock refuses from then on is not counted.
+func (s *WalletAuth) mistake(ctx context.Context, f *Facts, from subject, uid string, all []counter) error {
+	for _, c := range all {
+		_, row, err := s.tally(ctx, f, from, c)
+		if err == nil && int(row.Failures) == c.allowed {
+			err = s.log(ctx, f, from, uid, "LOCK", c.kind)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unread leaves a trace of what cannot be read, for nobody but the operators can help.
+// A key that was taken away too early can be put back. A text that does not open under
+// its key was changed or moved. A link and a comparison name no record.
+func (s *WalletAuth) unread(ctx context.Context, what, record string, version int32, err error) {
+	message := "收款方式的密文打不开"
+	if errors.Is(err, inbox.ErrIncomparable) {
+		message = "收款方式所用的密钥版本读不到"
+	}
+	slog.ErrorContext(ctx, message, "what", what, "record", record, "version", version)
 }
 
 type payeeRow struct {
@@ -74,14 +95,19 @@ type payeeRow struct {
 	created, deleted         pgtype.Timestamptz
 }
 
-func (s *WalletAuth) payee(r payeeRow) (payees.Payee, error) {
+// payee reads one record for the use that is named in the log if that fails.
+func (s *WalletAuth) payee(ctx context.Context, what string, r payeeRow) (payees.Payee, error) {
+	var c payees.Content
 	raw, err := s.vault.unseal(r.version, payeePlace(s.entity, r.account, r.id, r.rail, r.shown), r.content)
+	if err == nil {
+		c, err = payees.ReadContent(raw)
+	}
 	if err != nil {
+		s.unread(ctx, what, r.id, r.version, err)
 		return payees.Payee{}, err
 	}
-	c, err := payees.ReadContent(raw)
 	return payees.Payee{ID: r.id, Number: r.number.String, Label: c.Label, Rail: r.rail, Currency: c.Target.Currency(), Holder: c.Target.Holder, Bank: c.Target.Bank, Shown: r.shown,
-		Verified: r.verified, CreatedAt: moment(r.created), DeletedAt: moment(r.deleted)}, err
+		Verified: r.verified, CreatedAt: moment(r.created), DeletedAt: moment(r.deleted)}, nil
 }
 
 // replay answers for a number that has a record: with the record, or with one of
@@ -102,20 +128,20 @@ func (s *WalletAuth) replay(ctx context.Context, f *Facts, from subject, uid str
 		return out, true, granted, err
 	}
 	if !locked.IsZero() {
-		return out, true, walletauth.Limited(locked), s.log(ctx, f, from, uid, payeeAdded, "NUMBER_LOCKED")
+		return out, true, walletauth.Limited(locked), nil // The log has the start of the lock.
 	}
 	key, err := s.vault.key(row.IntentHmacKeyVersion)
 	if err != nil {
-		s.keyless(ctx, "number", row.IntentHmacKeyVersion)
+		s.unread(ctx, "number", row.BeneficiaryID, row.IntentHmacKeyVersion, err)
 		return out, true, walletauth.ErrUnknown, s.log(ctx, f, from, uid, payeeAdded, noKey)
 	}
 	if !hmac.Equal(payeeIntent(key.digest, s.entity, row.WalletAccountID, e.Content), row.IntentHmac) {
-		if _, err = s.countAll(ctx, f, from, wrong); err != nil {
+		if err = s.mistake(ctx, f, from, uid, wrong); err != nil {
 			return out, true, granted, err
 		}
 		return out, true, walletauth.ErrConflict, s.log(ctx, f, from, uid, payeeAdded, "NUMBER_REUSED")
 	}
-	out, err = s.payee(payeeRow{row.WalletAccountID, row.BeneficiaryID, row.Rail, row.DisplayTarget, row.ClientBeneficiaryID, row.TargetCipher, row.TargetKeyVersion, row.Verified, row.CreatedAt, row.DeletedAt})
+	out, err = s.payee(ctx, "number", payeeRow{row.WalletAccountID, row.BeneficiaryID, row.Rail, row.DisplayTarget, row.ClientBeneficiaryID, row.TargetCipher, row.TargetKeyVersion, row.Verified, row.CreatedAt, row.DeletedAt})
 	return out, true, granted, err
 }
 
@@ -196,6 +222,9 @@ func (s *WalletAuth) AddPayee(ctx context.Context, from walletauth.Origin, who w
 			return granted, err
 		}
 		if refusal != granted {
+			if about == "" {
+				return refusal, nil // A lock that runs. The log has its start.
+			}
 			return refusal, s.log(ctx, f, by, who.UID, payeeAdded, about)
 		}
 		out, err = s.savePayee(ctx, f, by, who, account, e, token, about, proof)
@@ -221,7 +250,7 @@ func (s *WalletAuth) AddPayee(ctx context.Context, from walletauth.Origin, who w
 
 // judge asks about the secrets first. Nobody who lacks one of them learns from here
 // whether a target is saved. It returns the subject of the link, or the reason of the
-// refusal for the security log.
+// refusal for the security log, which is empty while a lock runs.
 func (s *WalletAuth) judge(ctx context.Context, f *Facts, from subject, who walletauth.Session, account string, e payees.Entry, token []byte, proof walletauth.Proof) (string, walletauth.Refusal, error) {
 	if proof.Refusal != granted {
 		return proof.Reason, proof.Refusal, nil
@@ -248,7 +277,8 @@ func (s *WalletAuth) judge(ctx context.Context, f *Facts, from subject, who wall
 	case row.Saved:
 		return "SAVED_BEFORE", payees.ErrSaved, nil
 	case row.Unreadable != 0:
-		s.keyless(ctx, "saved targets", row.Unreadable)
+		_, err = s.vault.key(row.Unreadable)
+		s.unread(ctx, "saved targets", "", row.Unreadable, err)
 		return noKey, walletauth.ErrUnavailable, nil
 	}
 	return about, granted, nil
@@ -263,7 +293,7 @@ func (s *WalletAuth) confirmed(ctx context.Context, f *Facts, from subject, who 
 		return "", granted, err
 	}
 	if !locked.IsZero() {
-		return "TOKEN_LOCKED", walletauth.Limited(locked), nil
+		return "", walletauth.Limited(locked), nil
 	}
 	about, err := f.q.WalletTargetToken(ctx, db.WalletTargetTokenParams{EntityID: s.entity, Uid: who.UID, TokenHash: token, IdentityRevision: who.Revision})
 	if err != nil {
@@ -273,15 +303,14 @@ func (s *WalletAuth) confirmed(ctx context.Context, f *Facts, from subject, who 
 		number, _ := strconv.ParseInt(version, 10, 32) // Written by linkFor. No key has the number 0.
 		key, missing := s.vault.key(int32(number))
 		if missing != nil {
-			s.keyless(ctx, "link", int32(number))
+			s.unread(ctx, "link", "", int32(number), missing)
 			return noKey, walletauth.ErrToken, nil
 		}
 		if hmac.Equal([]byte(payeeLink(key.digest, s.entity, account, e.Content)), []byte(digest)) {
 			return about, granted, nil
 		}
 	}
-	_, err = s.countAll(ctx, f, from, wrong)
-	return "BAD_TOKEN", walletauth.ErrToken, err
+	return "BAD_TOKEN", walletauth.ErrToken, s.mistake(ctx, f, from, who.UID, wrong)
 }
 
 func (s *WalletAuth) linkFor(version int32, account string, c payees.Content) string {
@@ -366,9 +395,8 @@ func (s *WalletAuth) Payees(ctx context.Context, uid, after string, most int) (o
 			return granted, err
 		}
 		for _, r := range rows {
-			p, err := s.payee(payeeRow{r.WalletAccountID, r.BeneficiaryID, r.Rail, r.DisplayTarget, r.ClientBeneficiaryID, r.TargetCipher, r.TargetKeyVersion, r.Verified, r.CreatedAt, pgtype.Timestamptz{}})
+			p, err := s.payee(ctx, "list", payeeRow{r.WalletAccountID, r.BeneficiaryID, r.Rail, r.DisplayTarget, r.ClientBeneficiaryID, r.TargetCipher, r.TargetKeyVersion, r.Verified, r.CreatedAt, pgtype.Timestamptz{}})
 			if err != nil {
-				s.keyless(ctx, "list", r.TargetKeyVersion)
 				return granted, err
 			}
 			out = append(out, p)
@@ -390,9 +418,7 @@ func (s *WalletAuth) PayeeByNumber(ctx context.Context, uid, number string) (out
 		if err != nil {
 			return granted, err
 		}
-		if out, err = s.payee(payeeRow{r.WalletAccountID, r.BeneficiaryID, r.Rail, r.DisplayTarget, r.ClientBeneficiaryID, r.TargetCipher, r.TargetKeyVersion, r.Verified, r.CreatedAt, r.DeletedAt}); err != nil {
-			s.keyless(ctx, "lookup", r.TargetKeyVersion)
-		}
+		out, err = s.payee(ctx, "lookup", payeeRow{r.WalletAccountID, r.BeneficiaryID, r.Rail, r.DisplayTarget, r.ClientBeneficiaryID, r.TargetCipher, r.TargetKeyVersion, r.Verified, r.CreatedAt, r.DeletedAt})
 		return granted, err
 	})
 	return out, err

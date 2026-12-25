@@ -47,23 +47,23 @@ func TestChecks(t *testing.T) {
 	}
 	// Nobody can tell a customer from a contract that nobody has named.
 	delete(c.Contracts, "SOL")
-	if got := c.pass(Target{Rail: "SOL", Number: sampleSol}); got != walletauth.ErrUnavailable || !c.Valid() {
+	if got := c.pass(Target{Rail: "SOL", Number: sampleSol}); got != walletauth.ErrUnavailable || c.Stray() != "" {
 		t.Error("no contract", got)
 	}
-	for name, contracts := range map[string]map[string]string{"another network": {"SOL": usdt}, "no network": {"BTC": usdt}, "nothing": {"ERC20": ""}} {
-		if (Checks{Country: c.Country, Contracts: contracts}).Valid() {
-			t.Error("accepted a contract of", name)
+	for want, contracts := range map[string]map[string]string{
+		"": nil, "SOL": {"ERC20": usdt, "SOL": usdt}, "BTC": {"BTC": usdt, "ERC20": usdt, "TRC20": ""}, "TRC20": {"TRC20": ""}, "ERC20": {"ERC20": strings.ToLower(usdt)},
+	} {
+		if got := (Checks{Contracts: contracts}).Stray(); got != want {
+			t.Error("a contract of", want, got)
 		}
-	}
-	if !(Checks{Country: c.Country}).Valid() || (Checks{}).Valid() {
-		t.Error("wrong checks")
 	}
 }
 
-// The page finds its record by the last characters, exactly as they were typed.
+// The page finds its record by the last characters, exactly as they were typed. Of a
+// number below eight characters only two are shown.
 func TestShown(t *testing.T) {
 	for want, in := range map[string]Target{
-		"****6789": bank, "****F00d": {Rail: bySWIFT, Number: "DE00F00d"}, "****12": {Rail: byABA, Number: "12"},
+		"****6789": bank, "****F00d": {Rail: bySWIFT, Number: "DE00F00d"}, "****5678": {Rail: byABA, Number: "12345678"}, "****67": {Rail: byABA, Number: "1234567"}, "****34": {Rail: bySWIFT, Number: "1234"}, "****1": {Rail: byABA, Number: "1"},
 		mixed: {Rail: "ERC20", Number: mixed}, sampleTron: {Rail: "TRC20", Number: sampleTron}, sampleSol: {Rail: "SOL", Number: sampleSol},
 	} {
 		if got := in.shown(); got != want {

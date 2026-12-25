@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"net"
@@ -100,15 +101,24 @@ func TestWalletFile(t *testing.T) {
 		"store without TLS": files("endpoint", "http://documents.example.test"), "no secret": files("secretKey", ""), "store with another authority": files("authorityFile", empty),
 		"unknown store field": files("skipScan", true), "scanner without a port": scanner("address", "scanner.example.test"), "scanner with another authority": scanner("authorityFile", empty),
 		"unknown scanner field": scanner("optional", true),
-		// The contract of one network says nothing about another.
-		"contract of another network": func(s map[string]any) {
-			s["tokenContracts"] = map[string]any{"TRC20": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"}
-		}, "no contract": func(s map[string]any) { s["tokenContracts"] = map[string]any{"ERC20": ""} },
 	} {
 		changed := maps.Clone(settings)
 		change(changed)
 		if got, err := readWallet(walletSettingsFile(t, dir, changed), walletSite); got != nil || err != errConfig {
 			t.Error("accepted", name, err)
+		}
+	}
+	// The contract of one network says nothing about another. Whoever starts the program
+	// reads which one is wrong.
+	contract := "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+	for name, contracts := range map[string]map[string]any{
+		"TRC20": {"ERC20": contract, "TRC20": contract}, "ERC20": {"ERC20": strings.ToLower(contract), "SOL": ""}, "SOL": {"ERC20": contract, "SOL": "", "TRC20": contract}, "BTC": {"BTC": contract},
+	} {
+		changed := maps.Clone(settings)
+		changed["tokenContracts"] = contracts
+		got, err := readWallet(walletSettingsFile(t, dir, changed), walletSite)
+		if got != nil || !errors.Is(err, errConfig) || !strings.Contains(err.Error(), "tokenContracts."+name+" ") || strings.Contains(err.Error(), "0x") {
+			t.Error("contract of", name, err)
 		}
 	}
 	path := walletSettingsFile(t, dir, settings)

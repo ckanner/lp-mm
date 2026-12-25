@@ -104,11 +104,14 @@ func TestWalletPayeeNumber(t *testing.T) {
 	}
 	isPayee(t, "again", got, true, true)
 	event := countOf("AddWalletEvent", 1)
-	locked := append(slices.Clone(stored), further(notLocked), further(soon), event)
+	locked := append(slices.Clone(stored), further(notLocked), further(soon)) // Its start is in the log.
 	numberedPath(t, "locked", len(locked), locked, walletauth.Limited(soon.Time), find)
 	e.Content.Label = "another"
 	clash := slices.Concat(open, counted(notLocked, false), counted(notLocked, false), []sqlStep{event})
 	numberedPath(t, "another content", len(clash), clash, walletauth.ErrConflict, find)
+	// The fifth of a quarter of an hour, which is also the tenth of the day, starts both locks.
+	last := slices.Concat(open, tallied(notLocked, false, 5), []sqlStep{event}, tallied(notLocked, false, 10), []sqlStep{event, event})
+	numberedPath(t, "the last one", len(last), last, walletauth.ErrConflict, find)
 	// The limit goes first, so that an old number tells nothing any more.
 	if err := walletRun(t, locked, nil, find); err != walletauth.Limited(soon.Time) || found {
 		t.Error("locked for another content", err)
@@ -118,15 +121,15 @@ func TestWalletPayeeNumber(t *testing.T) {
 	out := textLog(t)
 	unread := append([]sqlStep{live, rowOf("WalletPayeeByNumber", gone...)}, further(notLocked), further(notLocked), event)
 	numberedPath(t, "no key", len(unread), unread, walletauth.ErrUnknown, find)
-	if !strings.Contains(out.String(), "version=9") || !strings.Contains(out.String(), "what=number") {
-		t.Error("nobody hears of the key", out)
+	if text := out.String(); !strings.Contains(text, "密钥版本读不到 what=number record=B1 version=9\n") {
+		t.Error("nobody hears of the key", text)
 	}
 	// What does not open exists all the same.
 	e = payeeEntry
 	broken := slices.Clone(row)
 	broken[4] = make([]byte, 40)
-	if err := walletRun(t, append([]sqlStep{live, rowOf("WalletPayeeByNumber", broken...)}, further(notLocked), further(notLocked)), nil, find); err != walletauth.ErrUnknown {
-		t.Error("does not open", err)
+	if err := walletRun(t, append([]sqlStep{live, rowOf("WalletPayeeByNumber", broken...)}, further(notLocked), further(notLocked)), nil, find); err != walletauth.ErrUnknown || !strings.Contains(out.String(), "密文打不开 what=number record=B1 version=1\n") {
+		t.Error("does not open", err, out)
 	}
 }
 
@@ -162,7 +165,7 @@ func TestWalletPayeeAdd(t *testing.T) {
 	}
 	row, _ := storedPayee(t, 1, noTime)
 	again := append([]sqlStep{before[0], rowOf("WalletPayeeByNumber", row...)}, further(notLocked), further(notLocked))
-	proof.Refusal = walletauth.ErrCode // The same code a second time.
+	proof.Refusal, proof.Reason = walletauth.ErrCode, "BAD_CODE" // The same code a second time.
 	numberedPath(t, "again", len(again), again, nil, add)
 	if err := walletRun(t, again, nil, add); err != nil || !found {
 		t.Error("again", found, err)
@@ -177,8 +180,12 @@ func TestWalletPayeeAdd(t *testing.T) {
 	refused("wrong code", before[:3], walletauth.ErrCode)
 	proof = payeeProof
 	refused("used code", append(slices.Clone(before[:3]), rowOf("WalletCodeFresh", false)), walletauth.ErrCode)
+	// While a lock runs nothing is added to the log, which has its start.
 	soon := stamp(walletAt.Add(time.Hour))
-	refused("no looks at links left", append(slices.Clone(before[:4]), further(soon), further(notLocked)), walletauth.Limited(soon.Time))
+	numberedPath(t, "no looks at links left", 2, append(slices.Clone(before[:4]), further(soon), further(notLocked)), walletauth.Limited(soon.Time), add)
+	proof = walletauth.Proof{Refusal: walletauth.Limited(soon.Time)}
+	numberedPath(t, "no looks at secrets left", 2, before[:3], walletauth.Limited(soon.Time), add)
+	proof = payeeProof
 	link := func(subject string) []sqlStep {
 		return append(slices.Clone(before[:6]), rowOf("WalletTargetToken", subject))
 	}
@@ -190,12 +197,12 @@ func TestWalletPayeeAdd(t *testing.T) {
 	refused("the link of another account", append(link(authFor(t, nil).linkFor(1, "W2", payeeContent)), wrong...), walletauth.ErrToken)
 	out := textLog(t)
 	refused("a link without its key", link("9:00"), walletauth.ErrToken)
-	if !strings.Contains(out.String(), "version=9") || !strings.Contains(out.String(), "what=link") {
-		t.Error("nobody hears of the key", out)
+	if text := out.String(); !strings.Contains(text, "密钥版本读不到 what=link record=\"\" version=9\n") {
+		t.Error("nobody hears of the key", text)
 	}
 	refused("saved", append(slices.Clone(before[:7]), rowOf("WalletPayeeSaved", true, int32(9))), payees.ErrSaved)
 	refused("saved under a key that is gone", append(slices.Clone(before[:7]), rowOf("WalletPayeeSaved", false, int32(9))), walletauth.ErrUnavailable)
-	if !strings.Contains(out.String(), "what=\"saved targets\"") {
+	if !strings.Contains(out.String(), "密钥版本读不到 what=\"saved targets\" record=\"\" version=9\n") {
 		t.Error("nobody hears of the key", out)
 	}
 	e.Wrong = walletauth.Refusal{Code: "TARGET_INVALID"}
@@ -274,13 +281,18 @@ func TestWalletPayeeReads(t *testing.T) {
 	}
 	// One that does not open is not a missing one.
 	number, listed = storedPayee(t, 9, noTime)
-	out := textLog(t)
-	for name, c := range map[string]struct {
+	torn, bent := storedPayee(t, 1, noTime)
+	torn[4], bent[4] = make([]byte, 40), make([]byte, 40)
+	for want, c := range map[string]struct {
 		step sqlStep
 		call func(*WalletAuth) error
-	}{"what=list version=9": {rowOf("WalletPayees", listed), list}, "what=lookup version=9": {rowOf("WalletPayeeByNumber", number...), look}} {
-		if err := walletRun(t, []sqlStep{c.step}, nil, c.call); err != walletauth.ErrUnavailable || !strings.Contains(out.String(), name) {
-			t.Error(name, err, out)
+	}{
+		"收款方式所用的密钥版本读不到 what=list record=B1 version=9\n": {rowOf("WalletPayees", listed), list}, "收款方式所用的密钥版本读不到 what=lookup record=B1 version=9\n": {rowOf("WalletPayeeByNumber", number...), look},
+		"收款方式的密文打不开 what=list record=B1 version=1\n": {rowOf("WalletPayees", bent), list}, "收款方式的密文打不开 what=lookup record=B1 version=1\n": {rowOf("WalletPayeeByNumber", torn...), look},
+	} {
+		out := textLog(t)
+		if err := walletRun(t, []sqlStep{c.step}, nil, c.call); err != walletauth.ErrUnavailable || !strings.Contains(out.String(), want) || strings.Contains(out.String(), "6789") {
+			t.Error(want, err, out)
 		}
 	}
 }

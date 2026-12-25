@@ -578,7 +578,7 @@ CREATE TABLE wallet_withdrawals (
     entity_id text NOT NULL,
     withdrawal_id text NOT NULL CHECK (withdrawal_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     wallet_account_id text NOT NULL,
-    client_withdrawal_id text NOT NULL CHECK (client_withdrawal_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    client_withdrawal_id text NOT NULL CHECK (client_withdrawal_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'),
     -- Keyed digest of the whole request. The same number with other content is a
     -- conflict and never a second withdrawal.
     intent_hmac bytea NOT NULL CHECK (octet_length(intent_hmac) = 32),

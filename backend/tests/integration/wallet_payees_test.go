@@ -346,6 +346,12 @@ func TestWalletPayeeNumbers(t *testing.T) {
 		_, err = desk.Add(ctx, from(1), mine, k)
 		answered(t, err, "RATE_LIMITED")
 	}
+	// The log says when a lock has begun, and nothing for each request that it stops.
+	began := func(reused, tokens, locks int) {
+		t.Helper()
+		expect(t, d.a, fmt.Sprintf("(SELECT (count(*) FILTER (WHERE reason_code='NUMBER_REUSED'),count(*) FILTER (WHERE reason_code='BAD_TOKEN'),count(*) FILTER (WHERE kind='LOCK' AND uid IS NOT NULL AND reason_code IN ('NUMBER','TARGET_TOKEN')),count(*) FILTER (WHERE reason_code LIKE '%%LOCKED'))=(%d,%d,%d,0) FROM wallet_security_events)", reused, tokens, locks))
+	}
+	began(5, 0, 1)
 	if again, err := desk.Lookup(ctx, mine, "N1"); err != nil || again != first {
 		t.Error("the lookup is limited", err)
 	}
@@ -360,6 +366,7 @@ func TestWalletPayeeNumbers(t *testing.T) {
 		answered(t, err, map[bool]string{true: "TOKEN_INVALID", false: "RATE_LIMITED"}[i < 5])
 	}
 	counters("NUMBER5 NUMBER_DAY5 TARGET_TOKEN5 TARGET_TOKEN_DAY5")
+	began(5, 5, 2)
 	d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '16 minutes',locked_until=NULL WHERE kind IN ('NUMBER','TARGET_TOKEN')")
 	if again, err := desk.Add(ctx, from(1), mine, payees.Request{Number: "N1", Label: "mine", Target: payeeACH}); err != nil || again != first {
 		t.Error("the lock does not end", err)
@@ -398,7 +405,7 @@ func TestWalletPayeeMail(t *testing.T) {
 	for locale, k := range map[string]struct {
 		to    payees.Target
 		wants []string
-	}{"zh-CN": {payeeWire, []string{"您的账户申请添加收款方式", "：Ann Example\n", "：Example Bank\n", "账号后四位：F00D\n"}}, "en-US": {payeeChain("ERC20", payeeEther), []string{"Your account asked to add a payout method", "Wallet address: " + payeeEther + "\n"}}} {
+	}{"zh-CN": {payeeWire, []string{"您的账户申请添加收款方式", "：Ann Example\n", "：Example Bank\n", "账号尾号：F00D\n"}}, "en-US": {payeeChain("ERC20", payeeEther), []string{"Your account asked to add a payout method", "Wallet address: " + payeeEther + "\n"}}} {
 		d.past(t, "UPDATE wallet_login_guards SET window_from=window_from-interval '61 seconds' WHERE kind='TARGET_MAIL'")
 		two.pass.Session.Locale = locale
 		mail(two, k.to, "")

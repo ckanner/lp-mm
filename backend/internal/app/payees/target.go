@@ -6,6 +6,8 @@ package payees
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/domain/address"
@@ -42,15 +44,23 @@ func (t Target) Currency() string {
 }
 
 // shown ends with the characters that the customer has typed, in the same case: the
-// page finds its record by them. A bank account shows four of them.
+// page finds its record by them. Of a bank account it is the tail only.
 func (t Target) shown() string {
 	if t.bank() {
-		return "****" + t.last4()
+		return "****" + t.tail()
 	}
 	return t.Number
 }
 
-func (t Target) last4() string { return t.Number[max(len(t.Number)-4, 0):] }
+// tail is the end of an account number, for the record, the page and the letter alike.
+// Of a short number four characters would be most of it.
+func (t Target) tail() string {
+	most := 4
+	if len(t.Number) < 8 {
+		most = 2
+	}
+	return t.Number[max(len(t.Number)-most, 0):]
+}
 
 // Checks are what a target has to pass besides the contract.
 type Checks struct {
@@ -87,14 +97,15 @@ func (c Checks) pass(t Target) error {
 	return nil
 }
 
-// Valid tells whether these contracts can be told apart from customers.
-func (c Checks) Valid() bool {
-	for network, contract := range c.Contracts {
-		if !address.ValidWallet("USDT", network, contract) {
-			return false
+// Stray names the first network whose contract is none of its addresses, or returns
+// nothing. Such a contract could not be told apart from a customer.
+func (c Checks) Stray() string {
+	for _, network := range slices.Sorted(maps.Keys(c.Contracts)) {
+		if !address.ValidWallet("USDT", network, c.Contracts[network]) {
+			return network
 		}
 	}
-	return c.Country != nil
+	return ""
 }
 
 // Content is what is stored under encryption. It repeats the two texts that the

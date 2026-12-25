@@ -97,7 +97,7 @@ func serviceFor(s *shelf) Service {
 			return ports.NewSecret("full " + t.Number), ports.NewSecret("place " + t.Number), nil
 		},
 		Letters: &walletauth.Letters{Origin: "https://wallet.example.test", Pages: map[string]string{"VERIFY_BENEFICIARY": "/recipients"}, Text: func(_, key string) string {
-			return map[string]string{"mail.target.bank": "{holder}/{bank}/{last4}", "mail.target.chain": "{address}"}[key] + map[bool]string{true: "{label} {target} {minutes}"}[strings.HasSuffix(key, ".body")]
+			return map[string]string{"mail.target.bank": "{holder}/{bank}/{tail}", "mail.target.chain": "{address}"}[key] + map[bool]string{true: "{label} {target} {minutes}"}[strings.HasSuffix(key, ".body")]
 		}},
 		Life: 30 * time.Minute, Gate: walletauth.NewGate(1), Page: 3}
 }
@@ -218,7 +218,7 @@ func TestReady(t *testing.T) {
 	}
 	for name, change := range map[string]func(*Service){
 		"store": func(s *Service) { s.Store = nil }, "secrets": func(s *Service) { s.Funds = nil }, "rules": func(s *Service) { s.Compare = nil }, "gate": func(s *Service) { s.Gate = nil },
-		"countries": func(s *Service) { s.Checks.Country = nil }, "page": func(s *Service) { s.Page = 0 }, "life": func(s *Service) { s.Life = 0 },
+		"countries": func(s *Service) { s.Checks.Country = nil }, "contracts": func(s *Service) { s.Checks.Contracts = map[string]string{"SOL": usdt} }, "page": func(s *Service) { s.Page = 0 }, "life": func(s *Service) { s.Life = 0 },
 	} {
 		s := serviceFor(&shelf{})
 		if change(&s); s.Ready() == nil {

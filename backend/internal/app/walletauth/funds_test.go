@@ -31,11 +31,11 @@ func TestProveFunds(t *testing.T) {
 		"both wrong":     {password: text(loginText), code: text(bound.code(98)), want: Proof{Refusal: ErrFundPassword, Reason: "BAD_FUND_PASSWORD", Factor: bound.ID}, calls: "examine guess guess check", excused: []Look{AtFund, AtCode}},
 		"disabled":       {know: func(c *Challenge) { c.Disabled = true }, want: Proof{Refusal: ErrUnauthenticated, Reason: "CHANGED"}, calls: "examine pardon"},
 		"changed since":  {know: func(c *Challenge) { c.Identity = 4 }, want: Proof{Refusal: ErrUnauthenticated, Reason: "CHANGED"}, calls: "examine pardon"},
-		"locked":         {failAt: "examine", fault: limit, want: Proof{Refusal: limit, Reason: "LOCKED"}, calls: "examine"},
+		"locked":         {failAt: "examine", fault: limit, want: Proof{Refusal: limit}, calls: "examine"},
 		"no store":       {failAt: "examine", err: errStore, calls: "examine"},
 		"unavailable":    {failAt: "examine", fault: ErrUnavailable, err: ErrUnavailable, calls: "examine"},
-		"no look left":   {failAt: "guess", fault: limit, want: Proof{Refusal: limit, Reason: "LOCKED"}, calls: "examine guess pardon"},
-		"no code left":   {failAt: "guess", passes: 1, fault: limit, want: Proof{Refusal: limit, Reason: "LOCKED"}, calls: "examine guess guess pardon spare", spared: []Look{AtFund}},
+		"no look left":   {failAt: "guess", fault: limit, want: Proof{Refusal: limit}, calls: "examine guess pardon"},
+		"no code left":   {failAt: "guess", passes: 1, fault: limit, want: Proof{Refusal: limit}, calls: "examine guess guess pardon spare", spared: []Look{AtFund}},
 		"busy hasher":    {failAt: "check", err: errStore, calls: "examine guess guess check pardon spare spare", spared: []Look{AtFund, AtCode}},
 		// What cannot be given back counts too much, never too little.
 		"not given back":   {failAt: "spare", want: Proof{Factor: bound.ID, Step: 100}, calls: "examine guess guess check spare", spared: []Look{AtFund}},
@@ -96,7 +96,7 @@ func TestGate(t *testing.T) {
 func TestConfirmLetter(t *testing.T) {
 	l := sample()
 	l.Text = func(locale, key string) string {
-		return map[string]string{"mail.saveRecipient.subject": "{brand}", "mail.target.bank": "{rail}|{holder}|{bank}|{last4}", "mail.target.chain": "{rail}|{address}"}[key] + map[string]string{"rail.USD_ABA": "ACH", "rail.SOL": "Solana"}[key]
+		return map[string]string{"mail.saveRecipient.subject": "{brand}", "mail.target.bank": "{rail}|{holder}|{bank}|{tail}", "mail.target.chain": "{rail}|{address}"}[key] + map[string]string{"rail.USD_ABA": "ACH", "rail.SOL": "Solana"}[key]
 	}
 	body := l.Text
 	l.Text = func(locale, key string) string {
@@ -106,7 +106,7 @@ func TestConfirmLetter(t *testing.T) {
 		return body(locale, key)
 	}
 	for want, r := range map[string]Recipient{
-		"en-US {link} [ACH|{brand}|the bank|6789] 30 ": {Label: "{link}", Rail: "USD_ABA", Holder: "{brand}", Bank: "the bank", Last4: "6789"},
+		"en-US {link} [ACH|{brand}|the bank|6789] 30 ": {Label: "{link}", Rail: "USD_ABA", Holder: "{brand}", Bank: "the bank", Tail: "6789"},
 		"en-US mine [Solana|So1ana] 30 ":               {Label: "mine", Rail: "SOL", Address: "So1ana"},
 	} {
 		link := l.Confirm(mailbox, "en-US", 30*time.Minute, r)

@@ -2497,8 +2497,8 @@ func (x *ChainTarget) GetAddress() string {
 
 // Asks for the letter that confirms one destination. The letter carries the label on a
 // line of its own, as typed by whoever asked, and "mail.target.bank" or
-// "mail.target.chain": a full chain address, or the rail, holder, bank and last four
-// characters. All placeholders are filled in one pass. The link opens the page of
+// "mail.target.chain": a full chain address, or the rail, holder, bank and the end of
+// the account number. All placeholders are filled in one pass. The link opens the page of
 // VERIFY_BENEFICIARY in "letterPages" (wallet-values.json). The token fits this
 // customer, rail and normalized destination only, both here and on a withdrawal that
 // saves its destination. Any other use is TOKEN_INVALID, does not tell what differed
@@ -2748,7 +2748,8 @@ type Beneficiary struct {
 	BankName   string `protobuf:"bytes,6,opt,name=bank_name,json=bankName,proto3" json:"bank_name,omitempty"`
 	// Ends with the last characters of the account number or address, as they were
 	// given and in the same case: the page tells by them whether a record is the one
-	// it asked for. Bank accounts show the last four characters only.
+	// it asked for. Bank accounts show the last four characters only, and the last two
+	// when the number has fewer than eight.
 	DisplayTarget string `protobuf:"bytes,7,opt,name=display_target,json=displayTarget,proto3" json:"display_target,omitempty"`
 	Verified      bool   `protobuf:"varint,8,opt,name=verified,proto3" json:"verified,omitempty"`
 	CreatedAt     string `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
