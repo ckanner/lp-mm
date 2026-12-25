@@ -228,5 +228,15 @@
     "route": "/ops/v1/reconciliations/{id}/verifications",
     "sample": "finance-commands.json",
     "target": ""
+  },
+  "submitWalletDecision": {
+    "action": "CONFIGURE",
+    "key": "decision",
+    "method": "POST",
+    "path": "/ops/v1/wallet/applications/B-301/decisions",
+    "resource": "WALLET_COMPLIANCE",
+    "route": "/ops/v1/wallet/applications/{id}/decisions",
+    "sample": "wallet-review.json",
+    "target": ""
   }
 }

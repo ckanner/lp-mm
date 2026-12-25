@@ -55,7 +55,10 @@ func (c WalletDecision) Order(actor string) (kyc.Order, error) {
 	if !id.ValidID(c.OperationID) || !id.ValidID(c.Reference) || len(c.ReasonCode) > 48 || (c.PairID == "") != (c.Consent == "") || c.Consent != "" && c.Consent != Agree && c.Consent != Refuse {
 		return kyc.Order{}, kyc.Refusal{Code: kyc.Invalid}
 	}
-	return out, out.Check()
+	if err := out.Check(); err != nil {
+		return kyc.Order{}, err
+	}
+	return out, nil
 }
 
 // Intent is the decision as the common records know it. They get neither what

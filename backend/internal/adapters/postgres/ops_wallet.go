@@ -203,7 +203,7 @@ func (f *Facts) walletDetail(ctx context.Context, entity string, d reviewDesk, a
 	out := ops.WalletApplication{AsOf: opStamp(at.NowUs), UID: at.Uid, ApplicationID: at.id, Version: opNumber(at.Version), LatestVersion: opNumber(at.Latest), SchemaVersion: opNumber(int64(at.SchemaVersion)),
 		Kind: at.ApplicantType, Purpose: at.Purpose, Status: at.Status, Group: kyc.Group(at.Status), Revision: opNumber(at.Revision), SubmittedAt: opStamp(at.SubmittedUs), StatusAt: opStamp(at.StatusUs),
 		RegisteredAt: opStamp(at.RegisteredUs), Email: at.EmailMasked, UserStatus: at.UserStatus, AccountStatus: at.AccountStatus, FinalRefusal: at.RefusalFinal, Released: at.Released, Content: at.content,
-		Fields: slices.Concat([]ops.WalletField{}, at.fields), Owners: slices.Concat([]ops.WalletOwner{}, at.owners), Papers: []ops.WalletPaper{}, Events: []ops.WalletEvent{}, Reviews: []ops.WalletReview{}, Steps: []ops.WalletStep{},
+		Fields: append([]ops.WalletField{}, at.fields...), Owners: append([]ops.WalletOwner{}, at.owners...), Papers: []ops.WalletPaper{}, Events: []ops.WalletEvent{}, Reviews: []ops.WalletReview{}, Steps: []ops.WalletStep{},
 		// Nobody has looked yet where no provider was ever set up.
 		Channel: ops.WalletChannel{Status: cmp.Or(look.Status, "UNKNOWN"), Code: look.ErrorCode, LastCheckAt: opOptionalTime(look.CheckedAt.Time.UnixMicro())}}
 	for _, p := range papers {

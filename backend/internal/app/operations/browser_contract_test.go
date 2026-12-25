@@ -52,6 +52,14 @@ func TestOperationsBrowserContract(t *testing.T) {
 	for k, body := range history {
 		examples["record."+k] = body
 	}
+	var customers map[string]json.RawMessage
+	customersRaw, err := os.ReadFile("../../../../web/test/fixtures/wallet-review.json")
+	if err != nil || json.Unmarshal(customersRaw, &customers) != nil {
+		t.Fatal("wallet fixtures")
+	}
+	for k, body := range customers {
+		examples["wallet."+k] = body
+	}
 	check, err := os.ReadFile("../../../../web/test/fixtures/checkup.json")
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +75,14 @@ func TestOperationsBrowserContract(t *testing.T) {
 		delete(examples, k)
 	}
 	models := map[string]any{
+		"wallet.customers":          &WalletCustomerPage{},
+		"wallet.application":        &WalletApplication{},
+		"wallet.suspended":          &WalletApplication{},
+		"wallet.decision":           &WalletDecision{},
+		"wallet.proposal":           &WalletDecision{},
+		"wallet.consent":            &WalletDecision{},
+		"wallet.decided":            &Receipt{},
+		"wallet.proposed":           &Receipt{},
 		"setup.change":              &board.Change{},
 		"setup.receipt":             &Receipt{},
 		"setup.page":                &board.Page{Items: &[]board.Rule{}},
