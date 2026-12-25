@@ -860,6 +860,7 @@ def wallet_papers():
     detect(http, "wallet_papers.go", "Prefix(64)", "Prefix(128)", "TestSource")
     detect(http, "wallet_papers.go", "|| len(values) != 1 || values[0] == \"\":", "|| values[0] == \"\":", "TestWalletUpload")
     detect(http, "wallet_papers.go", "!slices.Contains(names, name) || ", "!slices.Contains(names, name) && false || ", "TestWalletUpload")
+    detect(http, "wallet_papers.go", 'case name == "ownerId":', "case true:", "TestWalletUpload")
     detect(http, "wallet_papers.go", "Proof: route == uploadProofRoute", "Proof: false", "TestWalletUpload")
     detect(http, "wallet_papers.go", "w.Applications.Expects(who, in); err != nil {", "w.Applications.Expects(who, in); false {", "TestWalletUpload")
     detect(http, "wallet_papers.go", "case size > limit:", "case size > limit && false:", "TestWalletChunkedUpload")

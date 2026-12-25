@@ -238,6 +238,33 @@ test("提交结果未知时同一版本沿用同一编号，改过内容才换�
   expect(sent[3]?.clientSubmissionId).not.toBe(sent[2]?.clientSubmissionId);
 });
 
+test("被拒后的新尝试换新编号，答复丢失时才沿用；没有核对到原请求的拒绝不算答复", async () => {
+  const { app, gateway } = start(draftOf("elsewhere"));
+  app.write("declaration", "true");
+  await app.save(account);
+  const sent: string[] = [];
+  const answers: Error[] = [
+    new WalletFailure("ATTACHMENT_PENDING"),
+    new WalletFailure("RATE_LIMITED"),
+    lost,
+    new WalletFailure("RATE_LIMITED"),
+    new WalletFailure("KYC_INCOMPLETE", undefined, ["city"]),
+  ];
+  const call = gateway.call.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
+  gateway.call.mockImplementation(async (name, ...rest) => {
+    if (name !== "submitKyc") return call(name, ...rest);
+    sent.push((rest[0] as Input<"submitKyc">).clientSubmissionId);
+    const answer = answers.shift();
+    if (answer) throw answer;
+    return call(name, ...rest);
+  });
+  for (let n = 0; n < 5; n += 1) await app.submit(account).catch(() => undefined);
+  expect(await app.submit(account)).toBe("changed");
+  const [pending, limited, open, again, refused, last] = sent;
+  expect([again, refused]).toEqual([open, open]);
+  expect(new Set([pending, limited, open, last]).size).toBe(4);
+});
+
 test("提交被拒时标出服务端指出的项目，版本已旧则重新读取", async () => {
   const { app, gateway, server } = start(draftOf("elsewhere"));
   app.write("declaration", "true");
@@ -506,6 +533,32 @@ test("传输中断按同一编号重传，登录失效则重新核对会话", as
   app.attach("passport", "", image());
   expect(app.read().uploads).toHaveLength(1);
   expect(app.read().uploads[0]?.attachmentId).not.toBe(first);
+});
+
+test("服务端存不下时同一编号逐次多等，名额已满则照它给的时刻", async () => {
+  const { app, gateway, pump } = start(draftOf("elsewhere"));
+  vi.spyOn(gateway, "now").mockReturnValue(1000000);
+  const waits: unknown[] = [];
+  app.attach("passport", "", image());
+  const full = new WalletFailure("UNAVAILABLE", new Date(1010000).toISOString());
+  const broken = new WalletFailure("UNAVAILABLE");
+  for (const answer of [broken, broken, broken, full, broken, ...Array(8).fill(broken)]) {
+    gateway.upload.mockRejectedValueOnce(answer);
+    await pump();
+    await flush();
+    const [row] = app.read().uploads as [Upload];
+    waits.push([row.issue?.kind === "refused" && (row.issue.until ?? 0) - 1000000, row.faults]);
+    app.retry(row);
+  }
+  expect(waits.slice(0, 5)).toEqual([
+    [5000, 1],
+    [10000, 2],
+    [20000, 3],
+    [10000, 0],
+    [5000, 1],
+  ]);
+  expect(waits.at(-1)).toEqual([320000, 9]);
+  expect(new Set(gateway.upload.mock.calls.map(([purpose]) => purpose.attachmentId)).size).toBe(1);
 });
 
 test("离线时不尝试上传，全部标为可重传", async () => {

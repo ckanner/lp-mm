@@ -17,6 +17,12 @@ variable "account_id" {
   }
 }
 
+variable "smtp_egress" {
+  type        = bool
+  default     = false
+  description = "允许节点发起 TCP 465，只在钱包接入发信服务器时另行批准后打开。"
+}
+
 provider "aws" {
   region              = "ap-northeast-2"
   profile             = "octoport"

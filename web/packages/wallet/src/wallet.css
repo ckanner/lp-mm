@@ -256,6 +256,11 @@
 .kyc-form .kyc-lock {
   display: contents;
 }
+.kyc-lock:disabled :is(input, select, textarea) {
+  background-color: #eef3f3;
+  color: inherit;
+  cursor: not-allowed;
+}
 .kyc-form .kyc-person {
   padding: 16px;
   border: 1px solid var(--line);

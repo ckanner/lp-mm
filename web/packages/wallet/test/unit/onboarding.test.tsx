@@ -385,8 +385,9 @@ test("服务端故障不说成附件较多：没有给出时间的拒绝只说�
   await press(`${t("kyc.paper.replace")} ${slot}`);
   expect(await screen.findByText(t("problem.UNAVAILABLE"))).toBeVisible();
   expect(screen.queryByText(t("kyc.paper.busy"))).toBeNull();
+  expect(button(`${t("kyc.paper.retry")} ${slot}`)).toHaveAttribute("aria-disabled", "true");
   gateway.upload.mockRejectedValueOnce(new TypeError("unexpected reply type"));
-  await press(`${t("kyc.paper.retry")} ${slot}`);
+  await press(`${t("kyc.paper.replace")} ${slot}`);
   expect(await screen.findByText(t("kyc.paper.unknown"))).toBeVisible();
   expect(screen.queryByText(t("kyc.paper.busy"))).toBeNull();
 });
@@ -395,7 +396,7 @@ test("冲突未解决时不能重传", async () => {
   const waiting = paperOf(9, "addressProof", { scanStatus: "QUARANTINED" });
   const { server, gateway } = open([draftOf("elsewhere", { attachments: [waiting] })]);
   await form();
-  gateway.upload.mockRejectedValueOnce(new WalletFailure("UNAVAILABLE"));
+  gateway.upload.mockRejectedValueOnce(new TypeError("lost"));
   const slot = t("kyc.slot.passport");
   await press(`${t("kyc.paper.choose")} ${slot}`);
   const again = await screen.findByRole("button", { name: `${t("kyc.paper.retry")} ${slot}` });

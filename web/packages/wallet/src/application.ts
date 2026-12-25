@@ -26,6 +26,8 @@ export type Upload = Readonly<{
   file: File;
   state: "waiting" | "sending" | "failed";
   issue?: Issue;
+  /** How often in a row the server had nowhere to put it. */
+  faults?: number;
 }>;
 
 export type ApplicationState = Readonly<{
@@ -130,8 +132,9 @@ export function createApplication(gateway: Gateway, check: () => void) {
   let customer: string | undefined;
   // The save whose outcome is open. The very same one may be sent again.
   let pending: Input<"saveKycDraft"> | undefined;
-  // One number for one revision, so that a repeated submission is the same one.
+  // Sent again only while its answer is missing. Every other attempt is a new one.
   let submission: Input<"submitKyc"> | undefined;
+  let unanswered = false;
   let life = new AbortController();
   // A file dialog may outlive the page behind it, and so has to be held here.
   let dialog: HTMLInputElement | undefined;
@@ -352,8 +355,15 @@ export function createApplication(gateway: Gateway, check: () => void) {
       if (turn !== life) return;
       moving = false;
       const issue = issueOf(error);
-      fail([row], issue);
-      if (issue.kind === "refused" && issue.code === "UNAUTHENTICATED") check();
+      const code = issue.kind === "refused" && issue.code;
+      // Without a time of the server nothing is full there, but broken.
+      if (issue.kind === "refused" && code === "UNAVAILABLE" && issue.until === undefined) {
+        const faults = (row.faults ?? 0) + 1;
+        const until = gateway.now() + 5000 * 2 ** Math.min(faults - 1, 6);
+        return fail([{ ...row, faults }], { ...issue, until });
+      }
+      fail([{ ...row, faults: 0 }], issue);
+      if (code === "UNAUTHENTICATED") check();
     }
   }
 
@@ -367,13 +377,21 @@ export function createApplication(gateway: Gateway, check: () => void) {
     }
     const draft = state.draft as Draft;
     const { applicationId, revision } = draft;
-    if (submission?.applicationId !== applicationId || submission.revision !== revision)
+    if (submission?.applicationId !== applicationId || submission.revision !== revision) {
       submission = { clientSubmissionId: crypto.randomUUID(), applicationId, revision };
+      unanswered = false;
+    }
     try {
       await gateway.call("submitKyc", submission, session);
     } catch (error) {
       const refusal = refusalOf(error);
-      if (turn !== life || !refusal) throw error;
+      if (turn !== life) throw error;
+      if (!refusal) {
+        unanswered = true;
+        throw error;
+      }
+      // Refused before anybody looked for the one whose answer is missing.
+      if (!unanswered || !early.has(refusal.code)) submission = undefined;
       const { code, fields } = refusal;
       const older = code === "KYC_STALE";
       if (older) await catchUp(session);
@@ -539,4 +557,5 @@ export function createApplication(gateway: Gateway, check: () => void) {
     },
   };
 }
+const early = new Set<string>(["UNAUTHENTICATED", "FORBIDDEN", "RATE_LIMITED", "UNAVAILABLE"]);
 const wrongForm: Issue = { kind: "refused", code: "INVALID_REQUEST" };

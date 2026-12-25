@@ -67,3 +67,42 @@ run "deny_extra_rule" {
   }
   expect_failures = [aws_instance.node]
 }
+run "allow_mail_rule" {
+  command = plan
+  override_data {
+    target = data.aws_vpc_security_group_rules.node
+    values = { ids = ["sgr-0123456789abcdef0", "sgr-0123456789abcdef1"] }
+  }
+  override_data {
+    target = data.aws_vpc_security_group_rule.node["sgr-0123456789abcdef0"]
+    values = { is_egress = true, ip_protocol = "tcp", from_port = 443, to_port = 443, cidr_ipv4 = "0.0.0.0/0" }
+  }
+  override_data {
+    target = data.aws_vpc_security_group_rule.node["sgr-0123456789abcdef1"]
+    values = { is_egress = true, ip_protocol = "tcp", from_port = 465, to_port = 465, cidr_ipv4 = "0.0.0.0/0" }
+  }
+}
+run "deny_other_port" {
+  command = plan
+  override_data {
+    target = data.aws_vpc_security_group_rules.node
+    values = { ids = ["sgr-0123456789abcdef0", "sgr-0123456789abcdef1"] }
+  }
+  override_data {
+    target = data.aws_vpc_security_group_rule.node["sgr-0123456789abcdef0"]
+    values = { is_egress = true, ip_protocol = "tcp", from_port = 443, to_port = 443, cidr_ipv4 = "0.0.0.0/0" }
+  }
+  override_data {
+    target = data.aws_vpc_security_group_rule.node["sgr-0123456789abcdef1"]
+    values = { is_egress = true, ip_protocol = "tcp", from_port = 25, to_port = 25, cidr_ipv4 = "0.0.0.0/0" }
+  }
+  expect_failures = [aws_instance.node]
+}
+run "deny_mail_alone" {
+  command = plan
+  override_data {
+    target = data.aws_vpc_security_group_rule.node["sgr-0123456789abcdef0"]
+    values = { is_egress = true, ip_protocol = "tcp", from_port = 465, to_port = 465, cidr_ipv4 = "0.0.0.0/0" }
+  }
+  expect_failures = [aws_instance.node]
+}

@@ -239,9 +239,13 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
   -- 已撤下、对象却还没有删掉的件。
   SELECT uid, attachment_id, slot, object_key, deleted_at FROM kyc_attachments
   WHERE deleted_at IS NOT NULL AND purged_at IS NULL ORDER BY deleted_at;
+  -- 检出病毒、对象还留在隔离区的件。7 天内属正常，已提交的会一直保留。
+  -- 其余超过 7 天仍在的，就是删除失败的那些。
+  SELECT uid, attachment_id, slot, object_key, scanned_at FROM kyc_attachments
+  WHERE scan_status = 'REJECTED' AND purged_at IS NULL ORDER BY scanned_at;
   ```
 
-  `object_key` 就是对象在 `quarantine/` 或 `clean/` 下的名字，据此到存储端查看该对象的权限与是否存在。两个查询都为空时，告警来自没有登记的对象，须在存储端按写入时间查找满 24 小时的对象。
+  `object_key` 就是对象在 `quarantine/` 或 `clean/` 下的名字，据此到存储端查看该对象的权限与是否存在。以上都查不出异常时，告警来自没有登记的对象，须在存储端按写入时间查找满 24 小时的对象。
 - 对象在写入前已由程序加密，存储方看不到明文。扫描器收到的是明文，须视同证件库管理：不落日志、不留样本。
 - 自动删除的只有对象，登记行保留：客户撤下或替换的附件随即删除，检出病毒的件 7 天后删除，没有登记的对象满 24 小时后删除。**已提交的资料一律不自动删除，检出病毒的也不删。**
 
@@ -304,7 +308,11 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
 5. 先启动 `wallet-documents`。首尔用 `-var wallet_enabled=true -var wallet_documents_enabled=true`，计划只应新增 `wallet-documents`。
 6. 钱包 API 的文件加入 `documents` 后重启。用合成的 PDF 与 EICAR 测试文件各传一份，核对前者变为 `CLEAN`、后者变为 `REJECTED`。
 7. 更换访问密钥时，先发新密钥并重启对应进程，确认日志没有 `DOCUMENT_STORE_DENIED`，再停用旧密钥。
-8. 停用时从钱包 API 的文件移除 `documents` 并重启，已存附件不受影响。
+8. **数据库客户端证书按 90 天签发，到期前更换。** 首尔的 W1 与 W8 只管钱包 API 与站点，不含 `wallet-documents`，须单独更换：
+   - 在隔离端用签发主库客户端证书的同一套 CA 签发新的 `client.crt` 与 `client.key`，CN 仍为 `lpmm_app`，用途仅为客户端认证。先以该目录的 `ca` 核对新证书，并核对它与私钥配对。
+   - 在 `/etc/octoport/wallet-documents` 中各写成 `.new` 文件，属主 65532，权限 0600，再依次改名替换。`wallet.json`、`db` 与 `ca` 不动，不要移走或重建目录，里面有客户资料的密钥。
+   - 只重启 `wallet-documents`，确认它连上主库且没有报错。运行中的进程继续用旧证书，中断时先补齐两个文件再重启。更换期间新附件停在隔离区，不会放行。
+9. 停用时从钱包 API 的文件移除 `documents` 并重启，已存附件不受影响。
 
 ### 网页
 

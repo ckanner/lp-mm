@@ -107,6 +107,12 @@ func TestWalletUpload(t *testing.T) {
 			t.Error("asked for", query)
 		}
 	}
+	// A parameter that the contract gains later is not taken for the owner.
+	if d, err := purpose("slot=passport&page=2", []string{"slot", "ownerId", "page"}); err != auth.ErrInvalid {
+		t.Error("an unknown parameter", d, err)
+	}
+	// The proof of a recovery describes nobody else, so that route takes no owner.
+	c.expect("owner of a proof", send("PUT", proof+"?slot=recoveryIdentity&ownerId="+ownerNo, "a file"), 400, "INVALID_REQUEST")
 	// Neither a session of a recovery nor a stranger gets further than the headers.
 	k.scope = "RECOVERY"
 	c.expect("recovery on the application", send("PUT", paper+"?slot=passport", "a file"), 403, "FORBIDDEN")

@@ -1,0 +1,3 @@
+# The one mail server of the wallet, for example OCTO_EGRESS_SMTP_HOST=smtp.example.test
+# Empty means none: octo-egress-mail.service does not listen and octo-firewall.service opens no port.
+OCTO_EGRESS_SMTP_HOST=

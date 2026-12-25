@@ -10,7 +10,7 @@ receivers:
             - targets: ["${env:LPMM_METRICS}"]
           metric_relabel_configs:
             - source_labels: [__name__]
-              regex: "lpmm_(egress_up|firewall_up|market_up|market_age_seconds|open_probes|manual_probes|database_up|sending_halted|reconciliation_differences|unallocated_accounts|customer_trades|venue_fills|hedge_withdrawals|testnet_paused_until)"
+              regex: "lpmm_(egress_up|firewall_up|wallet_up|market_up|market_age_seconds|open_probes|manual_probes|database_up|sending_halted|reconciliation_differences|unallocated_accounts|customer_trades|venue_fills|hedge_withdrawals|testnet_paused_until)"
               action: keep
             - regex: "__name__|venue|job|instance"
               action: labelkeep

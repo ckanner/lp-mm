@@ -1450,11 +1450,11 @@ CASES = [
     ("packages/wallet/src/application.ts", " || epoch !== state.epoch) return true;", ") return true;", "packages/wallet/test/unit/application.test.ts", "须重新声明才能提交"),
     ("packages/wallet/src/application.ts", "    const wrong = review();\n    if (wrong.length) {", "    const wrong = review();\n    if (false) {", "packages/wallet/test/unit/application.test.ts", "须重新声明才能提交"),
     ("packages/wallet/src/application.ts", "const wrong = checkKycDraft({ ...content, documents: [] } satisfies KycForm);", "const wrong: string[] = [];", "packages/wallet/test/unit/application.test.ts", "草稿里过长的项目不送出"),
-    ("packages/wallet/src/application.ts", "if (submission?.applicationId !== applicationId || submission.revision !== revision)\n", "", "packages/wallet/test/unit/application.test.ts", "同一版本沿用同一编号"),
+    ("packages/wallet/src/application.ts", "if (submission?.applicationId !== applicationId || submission.revision !== revision) {", "if (true) {", "packages/wallet/test/unit/application.test.ts", "同一版本沿用同一编号"),
     ("packages/wallet/src/application.ts", " || submission.revision !== revision)", ")", "packages/wallet/test/unit/application.test.ts", "改过内容才换编号"),
     ("packages/wallet/src/application.ts", "        publish({ scanning: true });\n        return \"same\" as const;", "        publish({ scanning: true });", "packages/wallet/test/unit/application.test.ts", "附件仍在检查时服务端不收"),
     ("packages/wallet/src/application.ts", "code === \"ATTACHMENT_PENDING\"", "false", "packages/wallet/test/unit/application.test.ts", "附件仍在检查时服务端不收"),
-    ("packages/wallet/src/application.ts", "if (turn !== life || !refusal) throw error;\n      const { code", "if (!refusal) throw error;\n      const { code", "packages/wallet/test/unit/application.test.ts", "提交途中退出登录"),
+    ("packages/wallet/src/application.ts", "      if (turn !== life) throw error;\n      if (!refusal) {", "      if (!refusal) {", "packages/wallet/test/unit/application.test.ts", "提交途中退出登录"),
     ("packages/wallet/src/application.ts", "if (turn === life) accept(found);", "accept(found);", "packages/wallet/test/unit/application.test.ts", "提交途中退出登录"),
     ("packages/wallet/src/application.ts", "older && settled() ? review() : fields", "fields", "packages/wallet/test/unit/application.test.ts", "提交被拒时标出服务端指出的项目"),
     ("packages/wallet/src/application.ts", "(older && state.flaws.length)", "older", "packages/wallet/test/unit/application.test.ts", "如实说明没有提交"),
@@ -1470,7 +1470,7 @@ CASES = [
     ("packages/wallet/src/application.ts", "if (refusalOf(error)?.code !== \"NOT_FOUND\") throw error;\n      }\n      const papers", "throw error;\n      }\n      const papers", "packages/wallet/test/unit/application.test.ts", "删除已不在的附件算作完成"),
     ("packages/wallet/src/application.ts", "      if (turn !== life) return;\n      moving = false;\n      replaceUpload(attachmentId);", "      moving = false;\n      replaceUpload(attachmentId);", "packages/wallet/test/unit/application.test.ts", "晚到的答复不落到下一位"),
     ("packages/wallet/src/application.ts", "      if (turn !== life) return;\n      pending = undefined;\n      publish({ draft,", "      pending = undefined;\n      publish({ draft,", "packages/wallet/test/unit/application.test.ts", "晚到的答复不落到下一位"),
-    ("packages/wallet/src/application.ts", "issue.code === \"UNAUTHENTICATED\") check();", "false) check();", "packages/wallet/test/unit/application.test.ts", "登录失效则重新核对会话"),
+    ("packages/wallet/src/application.ts", "if (code === \"UNAUTHENTICATED\") check();", "", "packages/wallet/test/unit/application.test.ts", "登录失效则重新核对会话"),
     ("packages/wallet/src/Onboarding.tsx", "const again = progress?.canResubmit ?? false;", "const again = status.startsWith(\"REJECTED_\");", "packages/wallet/test/unit/onboarding.test.tsx", "能否重提只看服务端答复"),
     ("packages/wallet/src/Onboarding.tsx", "bankingOpen ? \"kyc.next.banking\" : \"kyc.next.APPROVED_KYC_VENDOR\"", "\"kyc.next.APPROVED_KYC_VENDOR\"", "packages/wallet/test/unit/onboarding.test.tsx", "停留处按实说明"),
     ("packages/wallet/src/Onboarding.tsx", "bankingOpen ? \"kyc.next.banking\" : \"kyc.next.APPROVED_KYC_VENDOR\"", "\"kyc.next.banking\"", "packages/wallet/test/unit/onboarding.test.tsx", "停留处按实说明"),
@@ -1522,7 +1522,7 @@ CASES = [
     ("packages/wallet/src/WalletApp.tsx", "  }, [page, hash]);", "  }, [page]);", "packages/wallet/test/unit/walletApp.test.tsx", "受限会话各自落点说明原因"),
     ("packages/wallet/src/desk.ts", "      application.clear();\n", "", "packages/wallet/test/unit/desk.test.ts", "退出先清除输入"),
     ("packages/wallet/src/desk.ts", "page !== left && application.unsaved()", "page !== left", "packages/wallet/test/unit/onboarding.test.tsx", "保存之后不再提醒"),
-    ("packages/wallet/src/Papers.tsx", "refused?.code === \"UNAVAILABLE\" && refused.until !== undefined", "refused?.code === \"UNAVAILABLE\"", "packages/wallet/test/unit/onboarding.test.tsx", "服务端故障不说成附件较多"),
+    ("packages/wallet/src/Papers.tsx", "refused?.code === \"UNAVAILABLE\" && !upload?.faults", "refused?.code === \"UNAVAILABLE\"", "packages/wallet/test/unit/onboarding.test.tsx", "服务端故障不说成附件较多"),
     ("packages/wallet/src/application.ts", "else if (older && settled() && state.draft === draft) await renew(draft, session, turn);", "", "packages/wallet/test/unit/application.test.ts", "旧草稿重新保存一次但不带声明"),
     ("packages/wallet/src/application.ts", " && state.draft === draft) await renew", ") await renew", "packages/wallet/test/unit/application.test.ts", "如实说明没有提交"),
     ("packages/wallet/src/application.ts", "!declarations.some((row) => row.id === id)", "true", "packages/wallet/test/unit/application.test.ts", "旧草稿重新保存一次但不带声明"),
@@ -1537,12 +1537,17 @@ CASES = [
     ("packages/wallet/src/labels.ts", "n ? t(\"kyc.owner\", { n: String(n) }) : t(\"kyc.owner.gone\")", "t(\"kyc.owner\", { n: String(n) })", "packages/wallet/test/unit/onboarding.test.tsx", "移除负责人后"),
     ("packages/wallet/src/labels.ts", "t(\"kyc.owner.saved\", { n: String(there + 1) })", "t(\"kyc.owner\", { n: String(there + 1) })", "packages/wallet/test/unit/onboarding.test.tsx", "别处换了类型或名单时按类型和人列出"),
     ("packages/contracts/src/wallet.ts", "`${Number(kycFields.ownershipThreshold)}`", "\"30\"", "packages/contracts/test/unit/wallet.test.ts", "持股比例取自契约"),
+    ("packages/wallet/src/application.ts", "if (!unanswered || !early.has(refusal.code)) submission = undefined;", "", "packages/wallet/test/unit/application.test.ts", "被拒后的新尝试换新编号"),
+    ("packages/wallet/src/application.ts", "!unanswered || !early.has(refusal.code)", "true", "packages/wallet/test/unit/application.test.ts", "被拒后的新尝试换新编号"),
+    ("packages/wallet/src/application.ts", "        unanswered = true;\n", "", "packages/wallet/test/unit/application.test.ts", "被拒后的新尝试换新编号"),
+    ("packages/wallet/src/application.ts", "5000 * 2 ** Math.min(faults - 1, 6)", "5000", "packages/wallet/test/unit/application.test.ts", "同一编号逐次多等"),
+    ("packages/wallet/src/application.ts", "fail([{ ...row, faults: 0 }], issue);", "fail([row], issue);", "packages/wallet/test/unit/application.test.ts", "名额已满则照它给的时刻"),
 ]
 
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1456
+EXPECTED = 1461
 
 
 def plan(part):

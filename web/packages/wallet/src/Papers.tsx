@@ -42,8 +42,7 @@ function Paper({ visit, session, state, blocked, slot, ownerId, must, extra }: P
   const issue = upload?.issue;
   const refused = issue?.kind === "refused" ? issue : undefined;
   const again = !refused || !final.has(refused.code);
-  // Full only when the server names a time. Without one, something is broken there.
-  const full = refused?.code === "UNAVAILABLE" && refused.until !== undefined;
+  const full = refused?.code === "UNAVAILABLE" && !upload?.faults;
   const said = full ? "kyc.paper.busy" : refused?.code === "UPLOADS_CLOSED" && "kyc.paper.closed";
   const left = useLeft(visit.desk, refused?.until);
   let now = t("kyc.paper.missing");
