@@ -32,9 +32,9 @@ func TestWalletJournalAccounts(t *testing.T) {
 	}
 	d.run(t, charged("p-x1", "1", "PARTIAL", "300", "TRX", "5"), walletFact("p-x2", "1", "998", "PARTIAL", "300", "0"),
 		walletAction("x1", "d2", "USD", "RETURN", "100")+walletStep("deposit", "d2", "RETURNING", ""),
-		strings.NewReplacer("'USDT','TRC20'", "'USD','USD_ABA'", ",100,", ",98,").Replace(h.payout("r2", "x1"))+";"+walletSend("r2"),
+		strings.NewReplacer("'USDT','TRC20','pool'", "'USD','USD_ABA','bank-1'", ",100,", ",98,").Replace(h.payout("r2", "x1"))+";"+walletSend("r2"),
 		charged("r2", "1", "SUCCEEDED", "98", "USD", "15")+";"+h.end("r2", "SUCCEEDED"),
-		walletTransfer("t9", "USDT", "TRC20", "tx9", "5", "DEPOSIT")+walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "5")+walletStep("deposit", "d9", "KYT_PENDING", "confirmations=3"))
+		walletTransfer("t9", "USDT", "TRC20", "tx9", "5", "DEPOSIT")+walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "5")+walletStep("deposit", "d9", "KYT_PENDING", walletFinal("USDT")))
 	credit := func(lines ...string) string {
 		return postWallet("WALLET_DEPOSIT", "d9", "credit", "USDT", lines...) + walletStep("deposit", "d9", "AVAILABLE", "kyt_result='PASSED',journal_id="+journalOf("WALLET_DEPOSIT", "d9", "credit"))
 	}
@@ -130,7 +130,7 @@ func TestWalletJournalsStayChecked(t *testing.T) {
 	entry, posted := walletSettle("x1", "settle", "WALLET_WITHDRAW_SETTLE", "998", "2", "1000")
 	d.run(t, walletFact("p-x1", "1", "998", "SUCCEEDED", "998", "0")+";"+h.end("p-x1", "SUCCEEDED"), walletFact("p-x2", "1", "998", "PARTIAL", "600", "0"),
 		entry+walletStep("withdrawal", "x1", "COMPLETED", "settled=998,charged_fee=2,remaining_frozen=0,completed_at=now()", "settled=998", "charged_fee=2", "journal_id="+posted),
-		walletTransfer("t9", "USDT", "TRC20", "tx9", "5", "DEPOSIT")+walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "5")+walletStep("deposit", "d9", "KYT_PENDING", "confirmations=3"))
+		walletTransfer("t9", "USDT", "TRC20", "tx9", "5", "DEPOSIT")+walletDeposit("d9", "t9", "'w1'", "USDT", "TRC20", "5")+walletStep("deposit", "d9", "KYT_PENDING", walletFinal("USDT")))
 	d.hold(t, "d6", "w2", "USDT", "TRC20", "100")
 	d.run(t, h.giveBack("a6", "d6"), h.payout("r6", "a6")+";"+walletSend("r6"), h.report("r6", "1", "SUCCEEDED")+";"+h.end("r6", "SUCCEEDED"), h.returned("a6", "d6"))
 	// The journal announces two more lines, and they follow at the very end.

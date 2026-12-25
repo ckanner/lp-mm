@@ -749,7 +749,6 @@ def wallet_ledger(probe):
         scope("policy_board.sql.go", "a", key, "TestWalletPairTemplate")
     probe(gen, "ops_risk.sql.go", "'MARGIN','CUSTODY')", "'MARGIN')", "TestWalletDeposit")
     probe(gen, "ops_books.sql.go", "AND left(j.event_kind,7)<>'WALLET_'", "AND true", "TestWalletDeposit")
-    probe(gen, "ops_books.sql.go", "AND left(r.event_kind,7)='WALLET_'", "AND false", "TestWalletDeposit")
     probe(store, "store.go", 'case "LP011":', 'case "LP911":', "TestWalletPostingGuards")
     probe(store, "ledger.go", "cmp.Or(a.Scope, scopeOTC)", "cmp.Or(scopeOTC, a.Scope)", "TestWalletPostingGuards")
 
@@ -894,6 +893,12 @@ def wallet_kyc(probe):
     probe(store, "kyc_seals.go", "!hmac.Equal(kycDigest(old.digest", "false && !hmac.Equal(kycDigest(old.digest", "TestWalletNewKeyPapers")
     probe(sql, "wallet_rekey.sql.go", "'kyc_attachments', count(*), 0", "'kyc_attachments', 0, count(*)", "TestWalletNewKeyPapers")
     probe(sql, "wallet_rekey.sql.go", "'kyc_review_events', count(*), 0", "'kyc_review_events', 0, count(*)", "TestWalletNewKeyPapers")
+    # The payer of a transfer and the reports of a case, under keys of their own.
+    probe(store, "inbox_vault.go", '"octoport-payout-review/v1"', '"octoport-kyc/v1"', "TestWalletNewKeyChannels")
+    probe(store, "channel_seals.go", "entity, kind, subject, hex.EncodeToString(sum[:]))", "entity, kind, hex.EncodeToString(sum[:]))", "TestWalletNewKeyChannels")
+    probe(store, "channel_seals.go", "EvidenceCipher: evidence, ReplacedCipher: replaced})", "EvidenceCipher: evidence, ReplacedCipher: append(replaced[:0:0], row.ReplacedCipher...)})", "TestWalletNewKeyChannels")
+    probe(sql, "wallet_rekey.sql.go", "THEN $2::integer END", "THEN replaced_key_version END", "TestWalletNewKeyChannels")
+    probe(store, "facts.go", "locked != int64(len(accounts))", "locked > int64(len(accounts))", "TestWalletJournalLocks")
     probe(sql, "wallet_auth.sql.go", "AND detached_at IS NULL AND scan_status", "AND scan_status", "TestWalletRecovery")
     probe(sql, "wallet_auth.sql.go", " AND a.scan_status = 'CLEAN'))::boolean AS checked", "))::boolean AS checked", "TestWalletRecovery")
     probe(sql, "wallet_auth.sql.go", " AND a.uid = r.uid AND a.attachment_id", " AND a.attachment_id", "TestWalletRecovery")

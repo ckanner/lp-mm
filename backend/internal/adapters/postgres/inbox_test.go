@@ -254,6 +254,8 @@ func TestInboxReceive(t *testing.T) {
 		"commit unknown":   {[]inboxRun{{[]sqlStep{countOf("StoreChannelEvent", 1)}, io.EOF}, run(countOf("StoreChannelEvent", 0), stored(t, nil))}, nil, inbox.Received, []bool{true, true}},
 		"deadlock": {[]inboxRun{run(sqlError("StoreChannelEvent", deadlock)), run(sqlError("StoreChannelEvent", raceLost)), run(countOf("StoreChannelEvent", 1))}, nil, inbox.Received,
 			[]bool{false, false, true}},
+		"receiver changed": {[]inboxRun{run(sqlError("StoreChannelEvent", &pgconn.PgError{Code: "LP014", ConstraintName: "wallet_deposit_receiver"})), run(countOf("StoreChannelEvent", 1))}, nil, inbox.Received,
+			[]bool{false, true}},
 		"three deadlocks": {[]inboxRun{run(sqlError("StoreChannelEvent", deadlock)), run(sqlError("StoreChannelEvent", deadlock)), run(sqlError("StoreChannelEvent", deadlock))}, deadlock, "",
 			[]bool{false, false, false}},
 	} {

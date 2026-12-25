@@ -19,6 +19,10 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
     UNION ALL SELECT 'kyc_beneficial_owners', count(*), 0 FROM kyc_beneficial_owners WHERE details_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'kyc_review_events', count(*), 0 FROM kyc_review_events WHERE note_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'kyc_attachments', count(*), 0 FROM kyc_attachments WHERE dek_key_version <> sqlc.arg(key_version)::integer
+    -- So are the payers, and what a case was decided on.
+    UNION ALL SELECT 'channel_transfers', count(*), 0 FROM channel_transfers WHERE counterparty_key_version <> sqlc.arg(key_version)::integer
+    UNION ALL SELECT 'channel_cases', count(*), 0 FROM channel_cases WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR evidence_key_version <> sqlc.arg(key_version)::integer
+        OR replaced_key_version <> sqlc.arg(key_version)::integer
 ) held WHERE held.table_name = ANY(sqlc.arg(tables)::text[]) ORDER BY array_position(sqlc.arg(tables)::text[], held.table_name);
 
 -- name: OtherWalletKeys :many
@@ -31,7 +35,6 @@ SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
     UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer OR evidence_key_version <> sqlc.arg(key_version)::integer OR counterparty_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'channel_transfers', count(*) FROM channel_transfers WHERE counterparty_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_payouts', count(*) FROM wallet_payouts WHERE target_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_convert_orders', count(*) FROM wallet_convert_orders WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer
@@ -147,3 +150,21 @@ UPDATE kyc_review_events SET note_cipher = sqlc.arg(note_cipher), note_key_versi
 
 -- name: RekeyKycDocument :exec
 UPDATE kyc_attachments SET dek_cipher = sqlc.arg(dek_cipher), dek_key_version = sqlc.arg(key_version) WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND attachment_id = sqlc.arg(attachment_id);
+
+-- name: NextChannelTransferKey :one
+SELECT transfer_id, counterparty_cipher, counterparty_key_version::integer AS counterparty_key_version FROM channel_transfers
+WHERE entity_id = sqlc.arg(entity_id) AND transfer_id > sqlc.arg(after) AND counterparty_key_version < sqlc.arg(key_version)::integer ORDER BY transfer_id LIMIT 1 FOR NO KEY UPDATE;
+
+-- name: RekeyChannelTransfer :exec
+UPDATE channel_transfers SET counterparty_cipher = sqlc.arg(counterparty_cipher), counterparty_key_version = sqlc.arg(key_version)::integer
+WHERE entity_id = sqlc.arg(entity_id) AND transfer_id = sqlc.arg(transfer_id);
+
+-- name: NextChannelCaseKey :one
+SELECT case_id, kind, subject, content_hmac, content_hmac_key_version, evidence_cipher, evidence_key_version, replaced_cipher, coalesce(replaced_key_version, 0)::integer AS replaced_key_version FROM channel_cases
+WHERE entity_id = sqlc.arg(entity_id) AND case_id > sqlc.arg(after) AND content_hmac_key_version < sqlc.arg(key_version) ORDER BY case_id LIMIT 1 FOR NO KEY UPDATE;
+
+-- name: RekeyChannelCase :exec
+-- Only an adopted report has replaced something.
+UPDATE channel_cases SET content_hmac = sqlc.arg(content_hmac), content_hmac_key_version = sqlc.arg(key_version)::integer, evidence_cipher = sqlc.arg(evidence_cipher), evidence_key_version = sqlc.arg(key_version)::integer,
+    replaced_cipher = sqlc.narg(replaced_cipher)::bytea, replaced_key_version = CASE WHEN sqlc.narg(replaced_cipher)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END
+WHERE entity_id = sqlc.arg(entity_id) AND case_id = sqlc.arg(case_id);

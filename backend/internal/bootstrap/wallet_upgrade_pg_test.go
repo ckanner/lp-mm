@@ -109,7 +109,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 52 {
+	if len(seen) != 56 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -162,6 +162,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	testWalletInbox(t, worker)
 	testWalletCustomer(t, owner, worker)
 	testWalletReview(t, owner, worker)
+	testWalletPlaces(t, worker)
 	for _, change := range []string{
 		"GRANT DELETE ON wallet_payouts TO lpmm_app",
 		"GRANT UPDATE ON wallet_withdrawals TO lpmm_app",
@@ -188,6 +189,37 @@ func testWalletTablesUpgrade(t *testing.T) {
 		if ok {
 			t.Error("the service accepted an unsafe schema:", change)
 		}
+	}
+}
+
+// The rights of the service are enough for places of our own, for a report that
+// comes later, and for one that two people have adopted.
+func testWalletPlaces(t *testing.T, worker *pgxpool.Pool) {
+	t.Helper()
+	ctx := t.Context()
+	for _, sql := range []string{
+		"INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope) VALUES('places','wallet:hot','CUSTODY','pool','hot_vault:ERC20','USDT','WALLET')",
+		"INSERT INTO channel_accounts(entity_id,provider,environment,provider_account,registered_by,reference) VALUES('places','cobo','SIMULATED','pool','admin','case-1')",
+		"INSERT INTO wallet_deposit_policies(entity_id,network,version,finality,confirmations,minimum,recheck_hours,requested_by,approved_by) VALUES('places','ERC20',1,'PROVIDER',0,1,24,'admin','lead')",
+		`INSERT INTO channel_own_receivers(entity_id,receiver_id,provider,environment,provider_account,network,location,asset,vault,pool_key,requested_by,approved_by,reference)
+		 VALUES('places','hot','cobo','SIMULATED','pool','ERC20','0x00000000000000000000000000000000000000Ab','USDT','HOT','wallet:hot','admin','lead','case-1')`,
+		`INSERT INTO channel_transfers(entity_id,transfer_id,provider,environment,provider_account,asset,network,external_tx_id,line_index,kind,amount,destination_missing,source_channel,source_reference,occurred_at)
+		 VALUES('places','t1','cobo','SIMULATED','pool','USDT','ERC20','0x'||repeat('ab',32),0,'DEPOSIT',5,'NOT_REPORTED','QUERY','1.1',now())`,
+		"UPDATE channel_transfers SET destination='0x00000000000000000000000000000000000000aC',destination_missing=NULL,counterparty_cipher=decode(repeat('00',40),'hex'),counterparty_key_version=1",
+		`INSERT INTO channel_cases(entity_id,provider,environment,provider_account,kind,subject,transfer_id,source_channel,source_reference,content_hmac,content_hmac_key_version,evidence_cipher,evidence_key_version)
+		 VALUES('places','cobo','SIMULATED','pool','TRANSFER_DIVERGENT','t1','t1','QUERY','2.1',sha256('b'),1,decode(repeat('00',40),'hex'),1)`,
+		"UPDATE channel_cases SET status='PROPOSED',decision='ADOPT',grounds='as reported',decided_digest=sha256('a'),proposed_by='ops-1',propose_request='r1',proposed_at=now()",
+		`UPDATE channel_cases SET status='OPEN',decision=NULL,grounds=NULL,decided_digest=NULL,proposed_by=NULL,propose_request=NULL,proposed_at=NULL,returned_by='ops-2',return_reason='not clear'`,
+		`UPDATE channel_cases SET status='PROPOSED',decision='ADOPT',grounds='as reported',decided_digest=sha256('a'),proposed_by='ops-1',propose_request='r2',proposed_at=now(),returned_by=NULL,return_reason=NULL`,
+		"UPDATE channel_cases SET status='APPROVED',approved_by='ops-2',approve_request='r3',approved_at=now(),due_at=now(),execute_by=now()",
+		`UPDATE channel_transfers SET amount=6,adopted_case_id=(SELECT case_id FROM channel_cases);
+		 UPDATE channel_cases SET status='CLOSED',attempts=1,executed_at=now(),closed_at=now(),replaced_cipher=decode(repeat('00',40),'hex'),replaced_key_version=1`,
+	} {
+		checkLocal(t, pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }))
+	}
+	var ok bool
+	if err := worker.QueryRow(ctx, "SELECT (SELECT amount=6 FROM channel_transfers) AND (SELECT jsonb_array_length(rounds)=1 FROM channel_cases)").Scan(&ok); err != nil || !ok {
+		t.Fatal("the report was not adopted", err)
 	}
 }
 
@@ -402,7 +434,7 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	if draft, err := papers.ReadDraft(ctx, me); err != nil || draft.Form.Fields["companyName"] != "Second Ltd" {
 		t.Fatal("the draft did not move to the next key", err)
 	}
-	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=15 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
+	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=19 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
 		FROM wallet_key_versions WHERE key_version=3 AND registered_by='owner' AND reference='case-3'`).Scan(&ok))
 	if !ok {
 		t.Fatal("the change of keys left no complete history")

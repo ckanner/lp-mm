@@ -136,12 +136,13 @@ def check_wallet_roles(root):
 SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'
  AND relname ~ '^(wallet|kyc|channel|withdraw)_' ORDER BY 1;
 """).decode().split()
-    require(len(tables) == 52, "钱包业务表数量不符")
+    require(len(tables) == 56, "钱包业务表数量不符")
     attempts = [("lpmm_app", f"DELETE FROM {name} WHERE false") for name in tables]
     attempts += [("lpmm_receipt", f"SELECT count(*) FROM {name}") for name in tables]
     attempts += [("lpmm_app", sql) for sql in (
         "UPDATE wallet_users SET uid=uid WHERE false", "UPDATE wallet_withdrawals SET requested=requested WHERE false",
-        "UPDATE wallet_payouts SET amount=amount WHERE false", "UPDATE channel_transfers SET amount=amount WHERE false",
+        "UPDATE wallet_payouts SET amount=amount WHERE false", "UPDATE channel_transfers SET line_index=line_index WHERE false",
+        "UPDATE channel_cases SET rounds=rounds WHERE false", "UPDATE channel_own_receivers SET vault=vault WHERE false",
         "UPDATE channel_facts SET subject=subject WHERE false", "UPDATE channel_fact_seals SET name=name WHERE false",
         "UPDATE withdraw_auto_policies SET single_limit=single_limit WHERE false",
         "UPDATE wallet_key_versions SET closed_at=NULL WHERE false",

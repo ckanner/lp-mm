@@ -780,6 +780,16 @@ def wallet_security():
     detect(store, "wallet_rekey.go", "needed && closed {", "needed && false {", "TestWalletRekey")
     detect(store, "wallet_rekey.go", "if recorded != total {", "if recorded < 0 {", "TestWalletRekey")
     detect(store, "wallet_rekey.go", "behind = behind || u.Due > 0", "behind = false", "TestWalletRekey")
+    detect(store, "wallet_auth.go", " || !vault.review.usable()", "", "TestWalletRekeyPapers")
+    detect(store, "channel_seals.go", '"counterparty", entity, transfer)', '"counterparty", entity)', "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", 'return kycPlace("channel_cases", column, entity, kind, subject)', 'return kycPlace("channel_cases", column, entity, kind)', "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", 'return kycPlace("channel_cases", column, entity, kind, subject)', 'return kycPlace("channel_cases", column, entity, subject)', "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", 'return kycPlace("channel_cases", column, entity, kind, subject)', 'return kycPlace("channel_cases", entity, kind, subject)', "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", "s.vault.review.again(row.CounterpartyKeyVersion", "s.vault.kyc.again(row.CounterpartyKeyVersion", "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", "missing != nil || !hmac.Equal(caseDigest(", "missing != nil || false && !hmac.Equal(caseDigest(", "TestWalletRekeyChannels")
+    detect(store, "channel_seals.go", "	if row.ReplacedCipher != nil {", "	if false {", "TestWalletRekeyChannels")
+    detect(store, "facts.go", "if err == nil && locked != ", "if err == nil && false && locked != ", "TestFinancialFacts")
+    detect(store, "inbox.go", " || refused.ConstraintName == receiverChanged", "", "TestInboxReceive")
 
 
 def wallet_kyc():
@@ -842,7 +852,7 @@ def wallet_kyc():
     detect(engine, "algorithms.go", "return err == nil", "return err == nil || true", "TestSharedSamples")
     detect(store, "kyc_seals.go", "		if done {", "		if done || true {", "TestWalletRekeyPapers")
     detect(store, "kyc_seals.go", "	if err != nil {\n		return nil, nil, false\n	}\n", "	_ = err\n", "TestWalletRekeyPapers")
-    detect(store, "wallet_auth.go", " || !vault.kyc.usable() {", " {", "TestWalletRekeyPapers")
+    detect(store, "wallet_auth.go", " || !vault.kyc.usable()", "", "TestWalletRekeyPapers")
 
 
 def wallet_submit():
