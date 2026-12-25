@@ -1,6 +1,6 @@
--- How an application moves on. Lock order: the event and the fact of the inbox,
--- then the application, its step and the wallet account. Whoever waits for a
--- lock reads the row again afterwards.
+-- How an application moves on. Lock order: the event of the inbox, the guard of
+-- the request number, the fact, the application, its step, the wallet account and
+-- at last the question. Whoever waits for a lock reads the row again afterwards.
 
 -- name: LockKycApplication :one
 SELECT a.uid, a.applicant_type, a.purpose, a.status, a.revision, a.refusal_final, (a.released_at IS NOT NULL)::boolean AS released, u.locale
@@ -48,15 +48,26 @@ UPDATE wallet_provisioning_steps SET status = 'PENDING', error_code = '', forgiv
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT';
 
 -- name: DueKycStep :one
--- The step that has waited longest. Whoever holds the application or the step
+-- What has to be sent or looked up, and has waited longest. Whoever holds the application or the step
 -- right now is about to change it, so it is left alone.
 SELECT s.application_id, s.version, s.request_id, s.status, s.attempts, coalesce(s.external_reference, '')::text AS external_reference, s.sent_at,
     a.uid, a.applicant_type, a.purpose, a.status AS stands, a.revision
 FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
-WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND s.due_at <= clock_timestamp() AND a.applicant_type = ANY (sqlc.arg(applicant_types)::text[])
+WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND s.status <> 'DONE' AND s.due_at <= clock_timestamp() AND a.applicant_type = ANY (sqlc.arg(applicant_types)::text[])
     AND (s.attempts = 0 OR s.provider = sqlc.arg(provider)::text AND s.environment = sqlc.arg(environment)::text)
     AND (a.status = 'PENDING_KYC_VENDOR' OR a.status = 'APPROVED_INTERNAL' AND s.status = 'PENDING')
 ORDER BY s.due_at LIMIT 1 FOR UPDATE OF a, s SKIP LOCKED;
+
+-- name: DueKycLookup :one
+-- The decision that has to be asked for next. A message can also ask about an
+-- application that is decided or closed.
+SELECT l.lookup_id, s.application_id, s.version, s.request_id, s.external_reference::text AS external_reference, a.applicant_type
+FROM channel_lookups l JOIN wallet_provisioning_steps s ON s.entity_id = l.entity_id AND s.request_id = l.reference AND s.provider = l.provider AND s.environment = l.environment
+    JOIN kyc_applications a ON a.entity_id = s.entity_id AND a.application_id = s.application_id AND a.version = s.version
+WHERE l.entity_id = sqlc.arg(entity_id) AND l.provider = sqlc.arg(provider) AND l.environment = sqlc.arg(environment) AND l.kind = 'DECISION' AND l.ended_at IS NULL
+    AND l.due_at <= clock_timestamp() AND (l.claimed_until IS NULL OR l.claimed_until <= clock_timestamp())
+    AND s.step = 'KYC_SUBMIT' AND s.status = 'DONE' AND a.applicant_type = ANY (sqlc.arg(applicant_types)::text[])
+ORDER BY l.recorded DESC, l.due_at LIMIT 1 FOR UPDATE OF a, s, l SKIP LOCKED;
 
 -- name: ClaimKycStep :one
 UPDATE wallet_provisioning_steps SET status = 'SENDING', provider = sqlc.arg(provider)::text, environment = sqlc.arg(environment)::text, attempts = attempts + 1, error_code = '',
@@ -65,8 +76,8 @@ WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_
 RETURNING attempts, due_at, sent_at;
 
 -- name: ReserveKycStep :one
--- For a question. The time is also the proof of who may write the answer.
-UPDATE wallet_provisioning_steps SET status = CASE status WHEN 'SENDING' THEN 'UNKNOWN' ELSE status END, lease_owner = NULL, lease_until = NULL,
+-- For a search. The time is also the proof of who may write what it finds.
+UPDATE wallet_provisioning_steps SET status = 'UNKNOWN', lease_owner = NULL, lease_until = NULL,
     error_code = CASE WHEN status = 'SENDING' AND error_code <> 'DIVERGENT' THEN 'INTERRUPTED' ELSE error_code END, due_at = clock_timestamp() + sqlc.arg(lease_us)::bigint * interval '1 microsecond'
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
 RETURNING attempts, due_at, sent_at;
@@ -90,17 +101,20 @@ UPDATE wallet_provisioning_steps SET status = sqlc.arg(status), error_code = sql
     due_at = clock_timestamp() + sqlc.narg(wait_us)::bigint * interval '1 microsecond'
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT';
 
+-- name: KnowsKycRequest :one
+-- Whether this provider has ever been sent the request, wherever it stands now.
+SELECT EXISTS (SELECT FROM wallet_provisioning_steps WHERE entity_id = sqlc.arg(entity_id) AND request_id = sqlc.arg(request_id) AND step = 'KYC_SUBMIT'
+    AND provider = sqlc.arg(provider)::text AND environment = sqlc.arg(environment)::text)::boolean;
+
 -- name: HurryKycStep :exec
--- A message only makes the next question come sooner. What somebody is sending
--- right now stays with him.
+-- The provider has it after all, so the search comes sooner. What somebody is
+-- sending right now stays with him.
 UPDATE wallet_provisioning_steps SET due_at = clock_timestamp()
-WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
-    AND provider = sqlc.arg(provider)::text AND status IN ('UNKNOWN', 'DONE') AND due_at > clock_timestamp();
+WHERE entity_id = sqlc.arg(entity_id) AND request_id = sqlc.arg(request_id) AND step = 'KYC_SUBMIT' AND status = 'UNKNOWN' AND due_at > clock_timestamp();
 
 -- name: DisputeKycStep :exec
--- The mark stays, also when the application is closed. Where the provider's
--- number is known, nothing is left to ask.
-UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT', due_at = CASE WHEN status <> 'DONE' THEN due_at END
+-- The mark stays, also when the application is closed.
+UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT'
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
     AND provider = sqlc.arg(provider)::text AND status IN ('SENDING', 'UNKNOWN', 'DONE');
 

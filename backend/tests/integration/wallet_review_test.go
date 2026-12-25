@@ -106,7 +106,7 @@ func TestWalletReviewRules(t *testing.T) {
 		{"missing with a number", "LP013 may still arrive", ended("app6", "status='FAILED',error_code='NOT_FOUND',external_reference='x1'")},
 		{"other reason for a failure", "LP013 may not go again", ended("app6", "status='FAILED',error_code='REFUSED'") + ";" + ended("app6", "error_code='NOT_FOUND'")},
 		{"lost request goes again", "LP013 may not go again", ended("app6", "status='FAILED',error_code='REFERENCE_LOST',external_reference='x1'") + ";" + ended("app6", "status='PENDING',error_code=''")},
-		{"contradiction forgotten", "LP013 not settled", ended("app6", "error_code='DIVERGENT'") + ";" + ended("app6", "status='DONE',error_code='',external_reference='x1'")},
+		{"contradiction forgotten", "LP013 not settled", ended("app6", "error_code='DIVERGENT'") + ";" + ended("app6", "status='DONE',due_at=NULL,error_code='',external_reference='x1'")},
 		{"contradiction sent again", "LP013 not settled", ended("app6", "status='FAILED',error_code='DIVERGENT'") + ";" + ended("app6", "status='PENDING',error_code=''")},
 	})
 
@@ -122,7 +122,7 @@ func TestWalletReviewRules(t *testing.T) {
 
 	// A review may go again, and what became of it is known when it is closed.
 	d.run(t, ended("app6", "status='FAILED',error_code='NOT_FOUND'"), ended("app6", "status='PENDING',error_code='',forgiven=1"),
-		moved("app6", "OPERATOR", "PENDING_KYC_VENDOR", "PENDING_KYC_VENDOR"), claim("app6", 2), ended("app6", "status='DONE',external_reference='x1'"), ended("app6", "error_code='DIVERGENT',due_at=NULL"),
+		moved("app6", "OPERATOR", "PENDING_KYC_VENDOR", "PENDING_KYC_VENDOR"), claim("app6", 2), ended("app6", "status='DONE',due_at=NULL,external_reference='x1'"), ended("app6", "error_code='DIVERGENT'"),
 		moved("app6", "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED"), again("app6", "u6", "OPENING", 2),
 		moved("app5", "OPERATOR", "APPROVED_INTERNAL", "CLOSED"), again("app5", "u5", "OPENING", 2),
 		released, again("app4", "u4", "OPENING", 2),

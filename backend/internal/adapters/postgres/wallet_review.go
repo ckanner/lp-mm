@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,6 +11,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
 // Sources of an event. The customer writes the first one himself.
@@ -61,6 +61,9 @@ func (s *WalletAuth) ReviewApplication(ctx context.Context, in kyc.Order) (out k
 	}
 	err = s.decide(ctx, "review application", func(f *Facts) (walletauth.Refusal, error) {
 		out = kyc.Verdict{}
+		if err := s.guard(ctx, f, in.ID, in.Version); err != nil {
+			return granted, err
+		}
 		at, err := s.application(ctx, f, in.ID, in.Version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return walletauth.ErrMissing, nil
@@ -102,6 +105,9 @@ func (s *WalletAuth) ReviewApplication(ctx context.Context, in kyc.Order) (out k
 		}
 		when, err := s.advance(ctx, f, &at, change, event)
 		out = kyc.Verdict{Status: at.Status, Revision: at.Revision, At: when}
+		if err == nil && in.Action == kyc.Close {
+			err = f.q.CloseChannelLookup(ctx, db.CloseChannelLookupParams{EntityID: s.entity, Kind: string(ports.EventDecision), Reference: kycRequest(at.id, at.version)})
+		}
 		return granted, err
 	})
 	if err != nil {
@@ -116,7 +122,7 @@ func (s *WalletAuth) reviewed(ctx context.Context, f *Facts, at application, act
 	switch {
 	case action == kyc.Approve:
 		// Nobody has to be there who sends it. It waits until somebody is.
-		return granted, f.q.AddKycStep(ctx, db.AddKycStepParams{EntityID: s.entity, ApplicationID: at.id, Version: at.version, RequestID: fmt.Sprintf("%s:%d", at.id, at.version)})
+		return granted, f.q.AddKycStep(ctx, db.AddKycStepParams{EntityID: s.entity, ApplicationID: at.id, Version: at.version, RequestID: kycRequest(at.id, at.version)})
 	case to == kyc.Suspended || action == kyc.Resume:
 		n, err := f.q.SetWalletAccountStatus(ctx, db.SetWalletAccountStatusParams{EntityID: s.entity, Uid: at.Uid, Status: to})
 		if err == nil && n != 1 {

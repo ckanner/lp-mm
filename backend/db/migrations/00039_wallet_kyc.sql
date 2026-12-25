@@ -494,7 +494,8 @@ CREATE TABLE wallet_provisioning_steps (
     forgiven integer NOT NULL DEFAULT 0 CHECK (forgiven >= 0),
     lease_owner text CHECK (lease_owner ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     lease_until timestamptz,
-    -- When a process has to look at it next. Nothing means a person, or nobody.
+    -- When a process has to send it or look it up. Once it is done, channel_lookups
+    -- says when the provider is asked for its decision. Nothing means a person, or nobody.
     due_at timestamptz DEFAULT clock_timestamp(),
     -- The last moment at which something may have been sent.
     sent_at timestamptz,
@@ -509,7 +510,7 @@ CREATE TABLE wallet_provisioning_steps (
     CONSTRAINT wallet_step_result CHECK (status <> 'DONE' OR external_reference IS NOT NULL),
     CONSTRAINT wallet_step_failure CHECK (status <> 'FAILED' OR error_code <> ''),
     CONSTRAINT wallet_step_sent CHECK (num_nonnulls(provider, environment, sent_at) = CASE attempts WHEN 0 THEN 0 ELSE 3 END AND forgiven <= attempts),
-    CONSTRAINT wallet_step_due CHECK (status IN ('DONE', 'FAILED') OR due_at IS NOT NULL)
+    CONSTRAINT wallet_step_due CHECK (CASE status WHEN 'DONE' THEN due_at IS NULL WHEN 'FAILED' THEN true ELSE due_at IS NOT NULL END)
 );
 CREATE INDEX wallet_steps_due ON wallet_provisioning_steps (entity_id, step, due_at) WHERE due_at IS NOT NULL;
 

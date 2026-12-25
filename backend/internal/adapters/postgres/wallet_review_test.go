@@ -18,6 +18,9 @@ func reviewed(status string, revision int64, final, released bool) sqlStep {
 	return rowOf("LockKycApplication", "U1", "INDIVIDUAL", "OPENING", status, revision, final, released, "en-US")
 }
 
+// held is the lock on the request number, and over ends the question about it.
+var held, over = countOf("GuardChannel", 1), countOf("CloseChannelLookup", 1)
+
 func pgText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 
 // asked is where the request to the provider stands.
@@ -57,7 +60,10 @@ func TestWalletReviewApplication(t *testing.T) {
 		"retry":         {kyc.Retry, "PENDING_KYC_VENDOR", "PENDING_KYC_VENDOR", []sqlStep{asked("FAILED", "", "", "RATE_LIMITED", 5, 0), countOf("ResendKycStep", 1)}},
 	} {
 		in = staffOrder(c.action)
-		steps := append(append([]sqlStep{reviewed(c.from, 3, false, false), fresh}, c.between...), move, event)
+		steps := append(append([]sqlStep{held, reviewed(c.from, 3, false, false), fresh}, c.between...), move, event)
+		if c.action == kyc.Close {
+			steps = append(steps, over)
+		}
 		walletPath(t, name, steps, nil, review)
 		if err := walletRun(t, steps, nil, review); err != nil || got != (kyc.Verdict{Status: c.to, Revision: 4, At: walletAt}) {
 			t.Error(name, got, err)
@@ -67,34 +73,34 @@ func TestWalletReviewApplication(t *testing.T) {
 		}
 	}
 	in = staffOrder(kyc.Release)
-	walletPath(t, "release", []sqlStep{reviewed("REJECTED_KYC_VENDOR", 3, true, false), fresh, move, event}, nil, review)
+	walletPath(t, "release", []sqlStep{held, reviewed("REJECTED_KYC_VENDOR", 3, true, false), fresh, move, event}, nil, review)
 
 	in = staffOrder(kyc.Approve)
-	walletPath(t, "seen an older one", []sqlStep{reviewed("PENDING_INTERNAL", 4, false, false), fresh}, refuse(kyc.Stale), review)
-	walletPath(t, "too late", []sqlStep{reviewed("APPROVED_INTERNAL", 3, false, false), fresh}, walletauth.ErrConflict, review)
-	if err := walletRun(t, []sqlStep{sqlError("LockKycApplication", pgx.ErrNoRows)}, nil, review); err != walletauth.ErrMissing {
+	walletPath(t, "seen an older one", []sqlStep{held, reviewed("PENDING_INTERNAL", 4, false, false), fresh}, refuse(kyc.Stale), review)
+	walletPath(t, "too late", []sqlStep{held, reviewed("APPROVED_INTERNAL", 3, false, false), fresh}, walletauth.ErrConflict, review)
+	if err := walletRun(t, []sqlStep{held, sqlError("LockKycApplication", pgx.ErrNoRows)}, nil, review); err != walletauth.ErrMissing {
 		t.Error("not there", err)
 	}
 	in = staffOrder(kyc.Suspend)
-	if err := walletRun(t, []sqlStep{reviewed("ACTIVE", 3, false, false), fresh, countOf("SetWalletAccountStatus", 0)}, nil, review); err != walletauth.ErrUnavailable {
+	if err := walletRun(t, []sqlStep{held, reviewed("ACTIVE", 3, false, false), fresh, countOf("SetWalletAccountStatus", 0)}, nil, review); err != walletauth.ErrUnavailable {
 		t.Error("active without an account", err)
 	}
 	in = staffOrder(kyc.Close)
 	at := reviewed("PENDING_KYC_VENDOR", 3, false, false)
-	walletPath(t, "still open", []sqlStep{at, fresh, open}, refuse(kyc.RequestOpen), review)
-	walletPath(t, "bank still open", []sqlStep{at, fresh, shut, rowOf("KycBankOpen", true)}, refuse(kyc.BankOpen), review)
+	walletPath(t, "still open", []sqlStep{held, at, fresh, open}, refuse(kyc.RequestOpen), review)
+	walletPath(t, "bank still open", []sqlStep{held, at, fresh, shut, rowOf("KycBankOpen", true)}, refuse(kyc.BankOpen), review)
 	// The bank account belongs to the opening. A renewal ends without it.
 	at.values = append([]any(nil), at.values...)
 	at.values[2] = "RENEWAL"
-	walletPath(t, "renewal closed", []sqlStep{at, fresh, shut, rowOf("KycBankOpen", true), move, event}, nil, review)
+	walletPath(t, "renewal closed", []sqlStep{held, at, fresh, shut, rowOf("KycBankOpen", true), move, event, over}, nil, review)
 	in = staffOrder(kyc.Retry)
 	for code, want := range map[string]error{kyc.Lost: refuse(kyc.Lost), kyc.Divergent: walletauth.ErrConflict} {
-		walletPath(t, code, []sqlStep{reviewed("PENDING_KYC_VENDOR", 3, false, false), fresh, asked("FAILED", "", "V1", code, 1, 0)}, want, review)
+		walletPath(t, code, []sqlStep{held, reviewed("PENDING_KYC_VENDOR", 3, false, false), fresh, asked("FAILED", "", "V1", code, 1, 0)}, want, review)
 	}
-	walletPath(t, "has not failed", []sqlStep{reviewed("PENDING_KYC_VENDOR", 3, false, false), fresh, asked("UNKNOWN", "", "", "TIMEOUT", 1, 0)}, walletauth.ErrConflict, review)
+	walletPath(t, "has not failed", []sqlStep{held, reviewed("PENDING_KYC_VENDOR", 3, false, false), fresh, asked("UNKNOWN", "", "", "TIMEOUT", 1, 0)}, walletauth.ErrConflict, review)
 	in = staffOrder(kyc.Release)
 	for _, k := range []struct{ final, released bool }{{false, false}, {true, true}} {
-		walletPath(t, "nothing to release", []sqlStep{reviewed("REJECTED_KYC_VENDOR", 3, k.final, k.released), fresh}, walletauth.ErrConflict, review)
+		walletPath(t, "nothing to release", []sqlStep{held, reviewed("REJECTED_KYC_VENDOR", 3, k.final, k.released), fresh}, walletauth.ErrConflict, review)
 	}
 	in = kyc.Order{}
 	if err := review(authFor(t, nil)); err == nil || err.(kyc.Refusal).Code != kyc.Invalid {
@@ -118,16 +124,16 @@ func TestWalletReviewAgain(t *testing.T) {
 		return err
 	}
 	now, plain := reviewed("PENDING_KYC_VENDOR", 9, false, false), stored(nil, 0)
-	walletPath(t, "without a note", []sqlStep{now, plain}, nil, review)
-	if err := walletRun(t, []sqlStep{now, plain}, nil, review); err != nil || got != (kyc.Verdict{Status: "REJECTED_INTERNAL", Revision: 4, At: walletAt}) {
+	walletPath(t, "without a note", []sqlStep{held, now, plain}, nil, review)
+	if err := walletRun(t, []sqlStep{held, now, plain}, nil, review); err != nil || got != (kyc.Verdict{Status: "REJECTED_INTERNAL", Revision: 4, At: walletAt}) {
 		t.Error(got, err)
 	}
 	in.Note = "Blurred."
 	sealed := stored(v.vault.kyc.seal(v.notePlace("U1", event), []byte("Blurred.")), 1)
-	if err := walletRun(t, []sqlStep{now, sealed}, nil, review); err != nil {
+	if err := walletRun(t, []sqlStep{held, now, sealed}, nil, review); err != nil {
 		t.Error("with a note", err)
 	}
-	if err := walletRun(t, []sqlStep{now, stored(sealed.values[10].([]byte), 7)}, nil, review); err != walletauth.ErrUnavailable {
+	if err := walletRun(t, []sqlStep{held, now, stored(sealed.values[10].([]byte), 7)}, nil, review); err != walletauth.ErrUnavailable {
 		t.Error("nobody can compare it", err)
 	}
 	same := in
@@ -138,7 +144,7 @@ func TestWalletReviewAgain(t *testing.T) {
 	} {
 		in = same
 		change(&in)
-		if err := walletRun(t, []sqlStep{now, sealed}, nil, review); err != walletauth.ErrConflict {
+		if err := walletRun(t, []sqlStep{held, now, sealed}, nil, review); err != walletauth.ErrConflict {
 			t.Error("another", name, err)
 		}
 	}
@@ -147,7 +153,7 @@ func TestWalletReviewAgain(t *testing.T) {
 	in.Action, in.Reason, in.Note = kyc.Close, "", ""
 	other := stored(nil, 0)
 	other.values[8] = ""
-	if err := walletRun(t, []sqlStep{now, other}, nil, review); err != walletauth.ErrConflict {
+	if err := walletRun(t, []sqlStep{held, now, other}, nil, review); err != walletauth.ErrConflict {
 		t.Error("another action", err)
 	}
 }

@@ -52,6 +52,11 @@ const (
 	// Unfiled means that a genuine event was not stored at all. Only the provider has
 	// it now. Subject is the digest of its bytes.
 	Unfiled IncidentKind = "UNFILED"
+	// Unheard means that a genuine event names something that nobody here has heard
+	// of, and Crowded that too many questions are open already. Nobody asks the
+	// provider about either.
+	Unheard IncidentKind = "UNKNOWN_REFERENCE"
+	Crowded IncidentKind = "OVERLOADED"
 )
 
 // Incident is safe to log and to count: it holds identifiers only.

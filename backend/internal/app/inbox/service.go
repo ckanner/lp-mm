@@ -100,6 +100,14 @@ type Facts interface {
 	Fact(ctx context.Context, subject string) (Fact, error)
 	// SetFact stores every field. The sums of Content need Reveal.
 	SetFact(context.Context, Fact) error
+	// Guard waits for every other transaction with the same name, and keeps the
+	// name until the end. It comes before every fact and every business record.
+	Guard(ctx context.Context, name string) error
+	// Trigger is the last write of a message. It counts one more reason to ask, and
+	// makes the open question due at once. If none is open it opens one, unless
+	// this is not Recorded and there is no room: then it reports false. Somebody
+	// who is asking right now finds the count changed and may not end the question.
+	Trigger(ctx context.Context, about Lookup, room int) (bool, error)
 }
 
 type Store[T Facts] interface {
@@ -158,7 +166,8 @@ type Change struct {
 }
 
 // Handler writes the business effect inside the transaction and returns its
-// reference. It is not called for UNCHANGED and STALE. If After.Unverified is
+// reference. It is not called for UNCHANGED and STALE, and never with what a
+// message says: of those it gets the unreadable ones only. If After.Unverified is
 // set, it has to schedule a query by payout number, and COMPLETED reports the
 // result. For DIVERGENT and UNREADABLE it must open a review and may not change
 // the outcome. If CostConflict is set, it opens a review under that ID, books
@@ -186,8 +195,8 @@ func (m *Merger[T]) usable() bool {
 }
 
 // Apply merges one observation inside the caller's transaction. Synchronous
-// answers, queries and statement lines call it directly and name their Source.
-// Webhooks reach it through Service.
+// answers, queries and statement lines name their Source. A message is refused,
+// whatever it is about: see Lookup.
 func (m *Merger[T]) Apply(ctx context.Context, tx T, from Source, e Evidence) (Result, error) {
 	if !m.usable() {
 		return Result{}, ErrUnconfigured
@@ -229,16 +238,20 @@ func (m *Merger[T]) Apply(ctx context.Context, tx T, from Source, e Evidence) (R
 	return out, err
 }
 
+// Service files the messages of the providers and turns them into questions.
 type Service[T Facts] struct {
-	*Merger[T]
-	store Store[T]
+	merger   *Merger[T]
+	store    Store[T]
+	listener Listener[T]
 }
 
-func New[T Facts](store Store[T], merger *Merger[T]) (*Service[T], error) {
-	if store == nil || !merger.usable() {
+// New takes the merger only for its handler and its alarm: unreadable events need
+// a review as well.
+func New[T Facts](store Store[T], merger *Merger[T], listener Listener[T]) (*Service[T], error) {
+	if store == nil || !merger.usable() || !listener.usable() {
 		return nil, ErrUnconfigured
 	}
-	return &Service[T]{merger, store}, nil
+	return &Service[T]{merger, store, listener}, nil
 }
 
 // Accept stores an event before it tries to consume it. An event that the store
@@ -266,13 +279,13 @@ func (s *Service[T]) Accept(ctx context.Context, e Event) (Record, error) {
 	}
 	if closed, ok := errors.AsType[*Incomparable](err); ok {
 		// The number is known, and only the old key can tell a repeat from a conflict.
-		s.alarm(ctx, Incident{KeyMissing, closed.Subject, Source{Webhook, e.Key.EventID}, closed.Missing})
+		s.merger.alarm(ctx, Incident{KeyMissing, closed.Subject, Source{Webhook, e.Key.EventID}, closed.Missing})
 	}
 	if err != nil || r.State == Suspended {
 		return r, err // A person decides when it is tried again, not the provider.
 	}
 	if refused && r.State == Received {
-		s.alarm(ctx, Incident{Kind: Refused, Subject: e.Fact.Subject, Source: Source{Webhook, e.Key.EventID}})
+		s.merger.alarm(ctx, Incident{Kind: Refused, Subject: e.Fact.Subject, Source: Source{Webhook, e.Key.EventID}})
 	}
 	return s.consume(ctx, e.Key)
 }
@@ -280,7 +293,7 @@ func (s *Service[T]) Accept(ctx context.Context, e Event) (Record, error) {
 // unfiled reports an event of which nothing is left here. Its own number may be
 // what the store refused, so it is cut and quoted.
 func (s *Service[T]) unfiled(ctx context.Context, e Event) (Record, error) {
-	s.alarm(ctx, Incident{Kind: Unfiled, Subject: "digest:" + ports.Digest(sha256.Sum256(e.Raw)).String(), Source: Source{Webhook, fmt.Sprintf("%.128q", e.Key.EventID)}})
+	s.merger.alarm(ctx, Incident{Kind: Unfiled, Subject: "digest:" + ports.Digest(sha256.Sum256(e.Raw)).String(), Source: Source{Webhook, fmt.Sprintf("%.128q", e.Key.EventID)}})
 	return Record{}, errors.Join(ErrInvalid, ErrUnfiled)
 }
 
@@ -301,29 +314,33 @@ func (s *Service[T]) Resume(ctx context.Context, limit int) (int, error) {
 	return done, err
 }
 
-// consume tells the people on duty what Apply could not: that the event itself
-// cannot be opened, or that it has failed for the last time.
+// consume tells the people on duty that the event cannot be opened, that it has
+// failed for the last time, or that nobody will ask about it. Many events about
+// strangers may mean that somebody else has the key of the messages.
 func (s *Service[T]) consume(ctx context.Context, key Key) (Record, error) {
 	r, err := s.store.Consume(ctx, key, s.apply)
 	from := Source{Webhook, key.EventID}
-	var closed *Incomparable
-	if errors.As(err, &closed) && closed.Source == (Source{}) {
-		s.alarm(ctx, Incident{KeyMissing, closed.Subject, from, closed.Missing})
+	if closed, ok := errors.AsType[*Incomparable](err); ok {
+		s.merger.alarm(ctx, Incident{KeyMissing, closed.Subject, from, closed.Missing})
 	}
 	if err != nil && r.State == Suspended {
-		s.alarm(ctx, Incident{Kind: NeedsPerson, Subject: r.Event.Fact.Subject, Source: from})
+		s.merger.alarm(ctx, Incident{Kind: NeedsPerson, Subject: r.Event.Fact.Subject, Source: from})
+	}
+	if kind := unasked[r.Result.Disposition]; err == nil && !r.Replay && kind != "" {
+		s.merger.alarm(ctx, Incident{Kind: kind, Subject: r.Event.Fact.Subject, Source: from})
 	}
 	return r, err
 }
 
+var unasked = map[Disposition]IncidentKind{UnknownReference: Unheard, Overloaded: Crowded}
+
 func (s *Service[T]) apply(ctx context.Context, tx T, e Event) (Result, error) {
-	from := Source{Webhook, e.Key.EventID}
 	if e.Kind != ports.EventUnreadable {
-		return s.Apply(ctx, tx, from, e.Evidence)
+		return s.listener.hear(ctx, tx, e)
 	}
-	// Nothing to merge. Once the review exists the event counts as processed, so
+	// Nothing to ask. Once the review exists the event counts as processed, so
 	// neither the provider nor Resume tries it again.
 	none := Fact{Subject: e.Fact.Subject}
-	reference, err := s.handler(ctx, tx, Change{Evidence: e.Evidence, Disposition: Unreadable, Source: from, Before: none, After: none})
+	reference, err := s.merger.handler(ctx, tx, Change{Evidence: e.Evidence, Disposition: Unreadable, Source: Source{Webhook, e.Key.EventID}, Before: none, After: none})
 	return Result{Disposition: Unreadable, Reference: reference}, err
 }

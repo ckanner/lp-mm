@@ -32,7 +32,8 @@ type Inbox struct {
 
 // InboxTx is the transaction a handler works in. Journals written through Facts
 // commit together with the fact, the result and the PROCESSED state. Lock order:
-// the event, its subject, then the rows of the business.
+// the event, the guard, the fact, the rows of the business, the ledger accounts and
+// at last the question.
 type InboxTx struct {
 	*Facts
 	entity string

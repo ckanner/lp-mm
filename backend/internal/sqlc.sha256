@@ -18,6 +18,7 @@ c44f5bdfb9b336248a70a0c61903413f8d7f361c76efa8e154e50aa29ec33bf4  internal/gen/d
 7d0ecb9ed23a80fb2851dc89a1488b1b53211db076a351afb40fee39b50ffee0  internal/gen/db/identity.sql.go
 7d12476baf3f08c7c32e2b92ca5814c14995ed76700cd6d7799e03ebe4a2b318  internal/gen/db/inbox.sql.go
 4cfb9bdb20d4da49515c3615c43b2e9cbb9b7d631ade183067b8cdc697421363  internal/gen/db/ledger.sql.go
+c37c2919360f0e5f4a33c386c617ec307aeeb888f32c4a0c918d9dcced1f73d6  internal/gen/db/lookups.sql.go
 ec8e6882188d8f923d8e13f504749a3dbfbe82853304f167ad74235b010bdd57  internal/gen/db/market.sql.go
 a13159807330bb6daf87f7c6161264921c26b6b03cdf4437d818c68d13b1a99a  internal/gen/db/models.go
 c4a05a72092981cc1a5ebfcb4f403f35749ac30fc6232a21816467d90eb06a84  internal/gen/db/monitor.sql.go
@@ -48,5 +49,5 @@ a3e770c9062cf22437e2e06bcb70ca515f5f5a5921eb4d0aa9c05db35a341ed1  internal/gen/d
 cf1701e4c94afa6d0c020ee39be38cb4e98d244f7b3300c06ef39c9f02ce4caf  internal/gen/db/wallet_kyc.sql.go
 1f08bc035d176a6039269d3a1c582f67881aeb4742a563ec6e6c0bb66a05276c  internal/gen/db/wallet_papers.sql.go
 898caf57aec9404dabcc432e65783c88ede55f5da727e024cbeeffb1f9fb691d  internal/gen/db/wallet_rekey.sql.go
-9fa5895329b6556e4d0a55b47f71d210ad2bb0172b19dd422dc05f8354b2d22b  internal/gen/db/wallet_review.sql.go
+2fa8b23518439c71174cbd3d8fbef894a4bdd978412783623a1df5ec812e819b  internal/gen/db/wallet_review.sql.go
 757be6f2ce62bea4108feb4f6344365b72cfec0e211eea0524dc003a6d53e8e4  internal/gen/db/write_gate.sql.go

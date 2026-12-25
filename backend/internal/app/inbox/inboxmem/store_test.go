@@ -21,6 +21,12 @@ func TestStore(t *testing.T) {
 		Post:      func(_ context.Context, tx *inboxmem.Tx, effect string) error { tx.Post(effect); return nil },
 		Effects:   func(context.Context) ([]string, error) { return m.Effects(), nil },
 		Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return m.Conflicts(key), nil },
+		Questions: func(_ context.Context, q inbox.Lookup) (n int, _ error) {
+			for _, q.Recorded = range []bool{false, true} {
+				n += m.Questions()[q]
+			}
+			return n, nil
+		},
 	}.Run(t.Context(), t)
 }
 

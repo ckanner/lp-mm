@@ -40,7 +40,7 @@ func (c *customers) reviews(t *testing.T, d *walletTables, keys inboxKeys) *revi
 	requireOK(t, err)
 	store, err := postgres.NewInbox(postgres.New(inboxPool(t, d.cfg.RuntimeParams["search_path"])), "issuer", keys.vault(t, 1), quick)
 	requireOK(t, err)
-	r.inbox, err = inbox.New(store, r.Merger())
+	r.inbox, err = inbox.New(store, r.Merger(), r.Listener())
 	requireOK(t, err)
 	return r
 }
@@ -76,6 +76,21 @@ func (r *reviews) take(t *testing.T, want kyc.Task, app string, version int64) k
 	return job
 }
 
+// others are the processes for another provider, another place or other applicants.
+// They find nothing here, neither to send nor to ask about.
+func (r *reviews) others(t *testing.T) {
+	t.Helper()
+	for _, other := range []kyc.Channel{{Provider: "other", Environment: "sandbox", Types: []string{kyc.Individual}}, {Provider: simkyc.Provider, Environment: "production", Types: []string{kyc.Individual}},
+		{Provider: simkyc.Provider, Environment: "sandbox", Types: []string{kyc.Business}}} {
+		other.Lease = time.Minute
+		stranger, err := postgres.NewKycChannel(r.store, r.keys.sealer(t, 1), func(context.Context, inbox.Incident) {}, other)
+		requireOK(t, err)
+		if job, found, err := stranger.Take(t.Context(), "worker-3"); found || err != nil {
+			t.Fatal("took the step of another", job, err)
+		}
+	}
+}
+
 func (r *reviews) settle(t *testing.T, job kyc.Job, in kyc.Result, want string) kyc.Plan {
 	t.Helper()
 	plan, err := r.Settle(t.Context(), job, in)
@@ -94,12 +109,13 @@ func (r *reviews) learn(t *testing.T, job kyc.Job, state port.State, reason, wan
 	}
 }
 
-// hears delivers a signed message of the provider about this version.
+// hears delivers a signed message of the provider about this version. Its number
+// is never the one that the provider has given to us.
 func (r *reviews) hears(t *testing.T, id, app string, version int, state port.State) inbox.Result {
 	t.Helper()
 	raw := []byte(id + string(state))
 	event, err := inbox.FromKYC(ports.SignedPayload{RawBody: raw}, port.WebhookEvent{Kind: ports.EventDecision, Delivery: ports.Delivery{Provider: simkyc.Provider, EventID: id, Digest: sha256.Sum256(raw), OccurredAt: time.Now()},
-		Decision: port.Decision{VendorRef: "V-" + app, ApplicationID: app, Version: version, State: state, At: time.Now()}}, nil)
+		Decision: port.Decision{VendorRef: "X-" + app, ApplicationID: app, Version: version, State: state, At: time.Now()}}, nil)
 	requireOK(t, err)
 	got, err := r.inbox.Accept(t.Context(), event)
 	if err != nil || got.State != inbox.Processed {
@@ -108,10 +124,19 @@ func (r *reviews) hears(t *testing.T, id, app string, version int, state port.St
 	return got.Result
 }
 
-// later is what the clock does to every step.
+// asks delivers a message that has to cause a question, and nothing else.
+func (r *reviews) asks(t *testing.T, id, app string, version int, state port.State) {
+	t.Helper()
+	if got := r.hears(t, id, app, version, state); got != (inbox.Result{Disposition: inbox.Triggered, Reference: fmt.Sprintf("%s:%d", app, version)}) {
+		t.Fatal(got)
+	}
+}
+
+// later is what the clock does to every step and every question.
 func (r *reviews) later(t *testing.T, by string) {
 	t.Helper()
 	r.d.past(t, "UPDATE wallet_provisioning_steps SET due_at=due_at-interval '"+by+"',lease_until=lease_until-interval '"+by+"',sent_at=sent_at-interval '"+by+"',created_at=created_at-interval '"+by+"'")
+	r.d.past(t, "UPDATE channel_lookups SET due_at=due_at-interval '"+by+"',claimed_until=claimed_until-interval '"+by+"',created_at=created_at-interval '"+by+"'")
 }
 
 func (r *reviews) stands(t *testing.T, app string, version int, want string) {
@@ -281,15 +306,7 @@ func TestWalletProviderSteps(t *testing.T) {
 	// counts from when it lost the step, not from when it got it. A process for
 	// another provider, another place or other applicants leaves it alone.
 	r.later(t, "10 minutes")
-	for _, other := range []kyc.Channel{{Provider: "other", Environment: "sandbox", Types: []string{kyc.Individual}}, {Provider: simkyc.Provider, Environment: "production", Types: []string{kyc.Individual}},
-		{Provider: simkyc.Provider, Environment: "sandbox", Types: []string{kyc.Business}}} {
-		other.Lease = time.Minute
-		stranger, err := postgres.NewKycChannel(c.store, r.keys.sealer(t, 1), func(context.Context, inbox.Incident) {}, other)
-		requireOK(t, err)
-		if job, found, err := stranger.Take(ctx, "worker-3"); found || err != nil {
-			t.Fatal("took the step of another", job, err)
-		}
-	}
+	r.others(t)
 	search := r.take(t, kyc.Find, "app1", 1)
 	if _, err := r.Settle(ctx, job, filed); codeOf(err) != "CONFLICT" {
 		t.Fatal("reported after its time", err)
@@ -447,58 +464,241 @@ func TestWalletProviderLimits(t *testing.T) {
 	expect(t, d.b, "(SELECT (a.status='CLOSED' AND s.status='PENDING') OR (a.status='PENDING_KYC_VENDOR' AND s.status='SENDING') FROM kyc_applications a JOIN wallet_provisioning_steps s USING(entity_id,application_id,version) WHERE a.application_id='app3')")
 }
 
-// A message moves nothing. Our own question does, also when the message has said
-// the same before.
+// A message moves nothing, and nothing that it says is kept as a fact. Whatever
+// it says, our own question is asked at once, and its answer counts.
 func TestWalletProviderMessages(t *testing.T) {
-	d, c, r := openReviews(t, 3)
-	r.decide(t, kyc.Approve, "app1", 1, "")
-	r.settle(t, r.take(t, kyc.Send, "app1", 1), kyc.Result{Answer: kyc.Filed, Reference: "V-app1"}, "DONE")
-	r.take(t, "", "", 0)
-	if got := r.hears(t, "E1", "app1", 1, port.Approved); got.Disposition != inbox.Applied {
-		t.Fatal(got)
+	d, c, r := openReviews(t, 4)
+	nothing := func(app string) {
+		t.Helper()
+		r.stands(t, app, 1, "PENDING_KYC_VENDOR")
+		expect(t, d.b, "NOT EXISTS (SELECT FROM channel_facts WHERE subject=$1) AND NOT EXISTS (SELECT FROM kyc_review_events WHERE application_id=$2 AND source='KYC_VENDOR')", "kyc:simkyc:"+app+":1", app)
 	}
-	r.stands(t, "app1", 1, "PENDING_KYC_VENDOR")
-	expect(t, d.b, "(SELECT (stage,outcome,source_channel)=('FINAL','APPROVED','WEBHOOK') FROM channel_facts WHERE subject='kyc:simkyc:app1:1') AND NOT EXISTS (SELECT FROM kyc_review_events WHERE source='KYC_VENDOR')")
-	// It only makes the question come at once.
+	send := func(app string, answer kyc.Result, want string) {
+		t.Helper()
+		r.decide(t, kyc.Approve, app, 1, "")
+		r.settle(t, r.take(t, kyc.Send, app, 1), answer, want)
+		r.take(t, "", "", 0)
+	}
+	// The same as the answer, first.
+	send("app1", kyc.Result{Answer: kyc.Filed, Reference: "V-app1"}, "DONE")
+	r.asks(t, "E1", "app1", 1, port.Approved)
+	nothing("app1")
 	job := r.take(t, kyc.Poll, "app1", 1)
 	// The provider may be behind its own message.
 	r.learn(t, job, port.Pending, "", "PENDING_KYC_VENDOR")
+	r.take(t, "", "", 0)
+	r.later(t, "31 seconds")
+	job = r.take(t, kyc.Poll, "app1", 1)
+	// The same message again while the question is out. It is asked once more, though
+	// the message says nothing new.
+	r.asks(t, "E2", "app1", 1, port.Approved)
+	r.learn(t, job, port.Pending, "", "PENDING_KYC_VENDOR")
+	// Still nothing, and no message. The question stays open all the same.
+	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Pending, "", "PENDING_KYC_VENDOR")
+	r.take(t, "", "", 0)
 	r.later(t, "31 seconds")
 	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
-	expect(t, d.b, "(SELECT count(*)=1 FROM kyc_review_events WHERE source='KYC_VENDOR') AND (SELECT source_channel='WEBHOOK' FROM channel_facts WHERE subject='kyc:simkyc:app1:1')")
+	expect(t, d.b, "(SELECT count(*)=1 FROM kyc_review_events WHERE source='KYC_VENDOR') AND (SELECT (stage,outcome,source_channel)=('FINAL','APPROVED','QUERY') FROM channel_facts WHERE subject='kyc:simkyc:app1:1')")
+	r.take(t, "", "", 0)
 
-	// The question and the message contradict each other. A person has to look,
-	// and closing does not wipe that out.
-	r.filed(t, "app2", 1)
-	job = r.take(t, kyc.Poll, "app2", 1)
-	r.hears(t, "E2", "app2", 1, port.Approved)
-	if _, err := r.Learn(t.Context(), job, port.Decision{VendorRef: "V-app2", ApplicationID: "app2", Version: 1, State: port.Rejected, At: time.Now()}); codeOf(err) != "CONFLICT" {
-		t.Fatal("the message came after the question", err)
+	// Somebody has forged a decision. The provider says something else.
+	send("app2", kyc.Result{Answer: kyc.Filed, Reference: "V-app2"}, "DONE")
+	r.asks(t, "E3", "app2", 1, port.Rejected)
+	nothing("app2")
+	r.learn(t, r.take(t, kyc.Poll, "app2", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+
+	// Nor does a message without a decision and with another number get in the way.
+	send("app3", kyc.Result{Answer: kyc.Filed, Reference: "V-app3"}, "DONE")
+	r.asks(t, "E4", "app3", 1, port.Pending)
+	nothing("app3")
+	r.learn(t, r.take(t, kyc.Poll, "app3", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+
+	// Two messages contradict each other while the request is looked up. That makes
+	// the search come at once, and then the question.
+	send("app4", kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	r.asks(t, "E5", "app4", 1, port.Approved)
+	r.asks(t, "E6", "app4", 1, port.Rejected)
+	search := r.take(t, kyc.Find, "app4", 1)
+	r.take(t, "", "", 0) // The question waits for the number of the provider.
+	r.settle(t, search, kyc.Result{Answer: kyc.Filed, Reference: "V-app4"}, "DONE")
+	nothing("app4")
+	r.learn(t, r.take(t, kyc.Poll, "app4", 1), port.Rejected, "", "REJECTED_KYC_VENDOR")
+	if got, err := c.store.KycBacklog(t.Context()); err != nil || got.Divergent != 0 || len(r.alarms) != 0 {
+		t.Fatal("somebody was called", got, r.alarms, err)
 	}
-	r.learn(t, r.take(t, kyc.Poll, "app2", 1), port.Rejected, "", "PENDING_KYC_VENDOR")
+	expect(t, d.b, "(SELECT count(*)=4 AND bool_and(result='FINAL' AND triggers=claimed_triggers) FROM channel_lookups)")
+
+	// Nobody asks about numbers that were never sent, or people would be kept busy.
+	for _, unknown := range []string{"app9", "app1"} {
+		if got := r.hears(t, "E-"+unknown, unknown, 2, port.Approved); got != (inbox.Result{Disposition: inbox.UnknownReference}) {
+			t.Fatal(got)
+		}
+	}
+	// Nor does a message from the other place concern what was sent to this one.
+	production, err := postgres.NewKycChannel(c.store, r.keys.sealer(t, 1), func(context.Context, inbox.Incident) {}, kyc.Channel{Provider: simkyc.Provider, Environment: "production", Types: []string{kyc.Individual}, Lease: time.Minute})
+	requireOK(t, err)
+	store, err := postgres.NewInbox(postgres.New(inboxPool(t, d.cfg.RuntimeParams["search_path"])), "issuer", r.keys.vault(t, 1), quick)
+	requireOK(t, err)
+	here := r.inbox
+	r.inbox, err = inbox.New(store, production.Merger(), production.Listener())
+	requireOK(t, err)
+	if got := r.hears(t, "E7", "app1", 1, port.Approved); got != (inbox.Result{Disposition: inbox.UnknownReference}) {
+		t.Fatal(got)
+	}
+	r.inbox = here
+	expect(t, d.b, "(SELECT count(*)=4 FROM channel_lookups) AND (SELECT count(*)=9 FROM channel_webhook_events)")
+	if len(r.alarms) != 2 || r.alarms[0].Kind != inbox.Unheard || r.alarms[0].Subject != "kyc:simkyc:app9:2" {
+		t.Fatal("nobody heard of it", r.alarms)
+	}
+}
+
+// Two answers of the provider contradict each other. A person has to look, and
+// closing does not wipe that out.
+func TestWalletProviderContradiction(t *testing.T) {
+	d, c, r := openReviews(t, 2)
+	r.filed(t, "app1", 1)
+	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
 	r.later(t, "2 days")
 	r.take(t, "", "", 0)
-	if got, err := c.store.KycBacklog(t.Context()); err != nil || got.Divergent != 1 || got.Failed != 0 || len(r.alarms) != 1 || r.alarms[0].Subject != "kyc:simkyc:app2:1" {
+	// The same answer to another message changes nothing.
+	r.asks(t, "E1", "app1", 1, port.Rejected)
+	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+	r.asks(t, "E2", "app1", 1, port.Rejected)
+	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Rejected, "", "APPROVED_KYC_VENDOR")
+	if got, err := c.store.KycBacklog(t.Context()); err != nil || got.Divergent != 1 || got.Failed != 0 || len(r.alarms) != 1 || r.alarms[0].Subject != "kyc:simkyc:app1:1" || r.alarms[0].Kind != inbox.NeedsPerson {
 		t.Fatal("nobody was called", got, r.alarms, err)
 	}
+	expect(t, d.b, "(SELECT array_agg(result ORDER BY lookup_id)=ARRAY['FINAL','FINAL','DIVERGENT'] FROM channel_lookups) AND (SELECT outcome='APPROVED' FROM channel_facts)")
+	r.decide(t, kyc.Close, "app1", 1, "")
+	if got, err := c.store.KycBacklog(t.Context()); err != nil || got != (kyc.Backlog{}) {
+		t.Fatal("still waits for somebody", got, err)
+	}
+	expect(t, d.b, "(SELECT error_code='DIVERGENT' FROM wallet_provisioning_steps WHERE application_id='app1') AND (SELECT count(*)=1 FROM kyc_review_events WHERE application_id='app1' AND source='KYC_VENDOR')")
+
+	// Before the decision the mark holds the application, whatever comes in.
+	r.filed(t, "app2", 1)
+	d.run(t, "UPDATE wallet_provisioning_steps SET error_code='DIVERGENT' WHERE application_id='app2'")
+	r.learn(t, r.take(t, kyc.Poll, "app2", 1), port.Approved, "", "PENDING_KYC_VENDOR")
+	r.later(t, "2 days")
+	r.take(t, "", "", 0)
 	r.decide(t, kyc.Retry, "app2", 1, "CONFLICT")
 	r.decide(t, kyc.Close, "app2", 1, "")
 	if got, err := c.store.KycBacklog(t.Context()); err != nil || got != (kyc.Backlog{}) {
 		t.Fatal("still waits for somebody", got, err)
 	}
 	expect(t, d.b, "(SELECT error_code='DIVERGENT' FROM wallet_provisioning_steps WHERE application_id='app2') AND NOT EXISTS (SELECT FROM kyc_review_events WHERE application_id='app2' AND source='KYC_VENDOR')")
+}
 
-	// Two messages contradict each other while the request is looked up.
-	r.decide(t, kyc.Approve, "app3", 1, "")
-	r.settle(t, r.take(t, kyc.Send, "app3", 1), kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
-	r.hears(t, "E3", "app3", 1, port.Approved)
-	if got := r.hears(t, "E4", "app3", 1, port.Rejected); got.Disposition != inbox.Divergent || got.Reference != "kyc:simkyc:app3:1" {
-		t.Fatal(got)
+// A question belongs to one process at a time. Whoever answers after his time
+// leaves nothing behind, not even the fact.
+func TestWalletProviderQuestions(t *testing.T) {
+	d, c, r := openReviews(t, 3)
+	ctx := t.Context()
+	elsewhere := openCustomers(t, d.b, walletKey(1)).reviews(t, d, r.keys)
+	decision := func(job kyc.Job, state port.State) port.Decision {
+		return port.Decision{VendorRef: job.Reference, ApplicationID: job.ID, Version: int(job.Version), State: state, At: time.Now()}
 	}
-	r.settle(t, r.take(t, kyc.Find, "app3", 1), kyc.Result{Answer: kyc.Filed, Reference: "V-app3"}, "DONE DIVERGENT")
-	r.later(t, "2 days")
+	r.filed(t, "app1", 1)
+	r.others(t)
+	var jobs [2]kyc.Job
+	var found [2]bool
+	one, two := both(func() (err error) { jobs[0], found[0], err = r.Take(ctx, "worker-1"); return err }, func() (err error) { jobs[1], found[1], err = elsewhere.Take(ctx, "worker-2"); return err })
+	if one != nil || two != nil || found[0] == found[1] {
+		t.Fatal("want one worker", found, one, two)
+	}
+	late := jobs[0]
+	if found[1] {
+		late = jobs[1]
+	}
+	if _, found, err := elsewhere.Take(ctx, "worker-3"); found || err != nil {
+		t.Fatal("asked by two", err)
+	}
+	r.later(t, "61 seconds")
+	job, ok, err := elsewhere.Take(ctx, "worker-3")
+	if err != nil || !ok || job.Task != kyc.Poll || job.Lookup != late.Lookup || job.Attempt != late.Attempt+1 {
+		t.Fatal("nobody took over", job, err)
+	}
+	impostor := job
+	impostor.Owner = "worker-1"
+	for _, old := range []kyc.Job{late, impostor} {
+		if _, err := r.Learn(ctx, old, decision(old, port.Approved)); codeOf(err) != "CONFLICT" {
+			t.Fatal("answered for somebody else", err)
+		}
+	}
+	r.stands(t, "app1", 1, "PENDING_KYC_VENDOR")
+	expect(t, d.b, "NOT EXISTS (SELECT FROM channel_facts) AND NOT EXISTS (SELECT FROM kyc_review_events WHERE source='KYC_VENDOR') AND (SELECT claimed_by='worker-3' AND ended_at IS NULL FROM channel_lookups)")
+	// Both at the same moment. One answer counts, and it is the one of the owner.
+	var refused, taken error
+	_, _ = both(func() error { _, refused = r.Learn(ctx, late, decision(late, port.Approved)); return nil }, func() error { _, taken = elsewhere.Learn(ctx, job, decision(job, port.Rejected)); return nil })
+	if codeOf(refused) != "CONFLICT" || taken != nil {
+		t.Fatal(refused, taken)
+	}
+	r.stands(t, "app1", 1, "REJECTED_KYC_VENDOR")
+	expect(t, d.b, "(SELECT (outcome,source_channel)=('REJECTED','QUERY') FROM channel_facts) AND (SELECT count(*)=1 FROM kyc_review_events WHERE source='KYC_VENDOR')")
+
+	// The staff close it while somebody asks. A message after that is asked about,
+	// and moves nothing.
+	r.filed(t, "app2", 1)
+	job = r.take(t, kyc.Poll, "app2", 1)
+	r.decide(t, kyc.Close, "app2", 1, "")
+	if _, err := r.Learn(ctx, job, decision(job, port.Approved)); codeOf(err) != "CONFLICT" {
+		t.Fatal("answered after the end", err)
+	}
+	r.asks(t, "E1", "app2", 1, port.Approved)
+	r.learn(t, r.take(t, kyc.Poll, "app2", 1), port.Pending, "", "CLOSED")
 	r.take(t, "", "", 0)
-	r.stands(t, "app3", 1, "PENDING_KYC_VENDOR")
+	expect(t, d.b, "(SELECT array_agg(result ORDER BY lookup_id)=ARRAY['CLOSED','CLOSED'] FROM channel_lookups WHERE reference='app2:1')")
+
+	// What has a record of ours comes before what only a message speaks of.
+	r.asks(t, "E2", "app1", 1, port.Approved)
+	d.past(t, "UPDATE channel_lookups SET recorded=false,due_at=due_at-interval '1 day' WHERE ended_at IS NULL")
+	r.filed(t, "app3", 1)
+	job = r.take(t, kyc.Poll, "app3", 1)
+	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Rejected, "", "REJECTED_KYC_VENDOR")
+	// Even after the final answer, a message in the meantime is asked about.
+	r.asks(t, "E3", "app3", 1, port.Rejected)
+	r.learn(t, job, port.Approved, "", "APPROVED_KYC_VENDOR")
+	r.learn(t, r.take(t, kyc.Poll, "app3", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+	r.take(t, "", "", 0)
+	if got, err := c.store.KycBacklog(ctx); err != nil || got.Divergent != 0 {
+		t.Fatal(got, err)
+	}
+}
+
+// Whatever concerns one request takes its turn: the end of an attempt, a message,
+// an answer and a decision of the staff.
+func TestWalletProviderTurns(t *testing.T) {
+	d, _, r := openReviews(t, 1)
+	ctx := t.Context()
+	waits := func(what string, do func()) {
+		t.Helper()
+		tx, err := d.b.Begin(ctx)
+		requireOK(t, err)
+		_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('channel/issuer/kyc:app1:1',0))")
+		requireOK(t, err)
+		done := make(chan struct{})
+		go func() { defer close(done); do() }()
+		for until, n := time.Now().Add(5*time.Second), 0; n == 0; time.Sleep(5 * time.Millisecond) {
+			_, err = tx.Exec(ctx, "SELECT pg_stat_clear_snapshot()") // Or it sees the same for ever.
+			requireOK(t, err)
+			requireOK(t, tx.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%GuardChannel%' AND datname=current_database()").Scan(&n))
+			if time.Now().After(until) {
+				_ = tx.Rollback(ctx)
+				<-done
+				t.Fatal("nobody waited:", what)
+			}
+		}
+		requireOK(t, tx.Rollback(ctx))
+		<-done
+	}
+	r.decide(t, kyc.Approve, "app1", 1, "")
+	job := r.take(t, kyc.Send, "app1", 1)
+	waits("attempt", func() { r.settle(t, job, kyc.Result{Answer: kyc.Filed, Reference: "V-app1"}, "DONE") })
+	waits("message", func() { r.asks(t, "E1", "app1", 1, port.Approved) })
+	job = r.take(t, kyc.Poll, "app1", 1)
+	waits("answer", func() { r.learn(t, job, port.Pending, "", "PENDING_KYC_VENDOR") })
+	waits("staff", func() { r.decide(t, kyc.Close, "app1", 1, "") })
+	r.stands(t, "app1", 1, "CLOSED")
 }
 
 // A final refusal holds the customer until somebody has released it, and an
@@ -538,10 +738,11 @@ func TestWalletFinalRefusal(t *testing.T) {
 
 	requireOK(t, submit(p, "S2"))
 	r.filed(t, draft.ID, 2)
-	r.hears(t, "E1", draft.ID, 1, port.Approved) // Late, and about the first version.
+	r.asks(t, "E1", draft.ID, 1, port.Approved) // Late, and about the first version.
 	r.stands(t, draft.ID, 1, "REJECTED_KYC_VENDOR")
 	r.stands(t, draft.ID, 2, "PENDING_KYC_VENDOR")
 	r.learn(t, r.take(t, kyc.Poll, draft.ID, 2), port.RejectedFinal, "Name on a list of somebody", "REJECTED_KYC_VENDOR")
+	r.learn(t, r.take(t, kyc.Poll, draft.ID, 1), port.Rejected, "", "REJECTED_KYC_VENDOR")
 	expect(t, d.b, "(SELECT reason_code='OTHER' AND customer_reason NOT LIKE '%list%' FROM kyc_review_events WHERE version=2 AND source='KYC_VENDOR')")
 	blocked(true)
 	if one.read(t); one.pass.Session.KYC != "REJECTED_KYC_VENDOR" {

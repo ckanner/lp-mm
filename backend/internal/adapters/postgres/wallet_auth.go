@@ -182,6 +182,9 @@ func (s *WalletAuth) decide(ctx context.Context, what string, do func(*Facts) (w
 		}
 		return nil
 	}
+	if back, ok := errors.AsType[withdrawn](err); ok {
+		return back.Refusal
+	}
 	answer := walletauth.ErrUnavailable
 	if errors.Is(err, ErrCommitUnknown) {
 		answer = walletauth.ErrUnknown

@@ -30,8 +30,8 @@ const (
 	Poll Task = "POLL" // Ask for the decision by the number of the provider.
 )
 
-// Job is one step that the caller has for a while. Attempt and Due prove that
-// it is still his when he reports.
+// Job is one step that the caller has for a while. Owner, Attempt and Due prove
+// that it is still his when he reports.
 type Job struct {
 	Task      Task
 	ID, Type  string
@@ -41,6 +41,7 @@ type Job struct {
 	Owner     string
 	Attempt   int32
 	Due       time.Time
+	Lookup    int64 // The question behind a POLL.
 }
 
 // Answer is what the caller has found out.

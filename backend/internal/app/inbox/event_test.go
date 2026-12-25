@@ -40,7 +40,7 @@ func dec(text string) amount.Decimal { return must(amount.Parse(text, amount.Max
 
 type desk struct {
 	*inboxmem.Store
-	service *inbox.Service[memTx]
+	service asker
 }
 
 func newDesk() desk {
@@ -55,14 +55,14 @@ func book(_ context.Context, tx memTx, c inbox.Change) (string, error) {
 }
 
 // intake is what the webhook handler will do: verify the raw bytes, then hand
-// the event to the inbox.
+// the event to the inbox. The provider confirms everything when it is asked.
 func intake[E any](t *testing.T, d desk, list []ports.SignedPayload, verify func(ports.SignedPayload) (E, error), convert func(ports.SignedPayload, E, error) (inbox.Event, error)) (failures []error) {
 	t.Helper()
 	for _, p := range list {
 		seen, err := verify(p)
 		e, err := convert(p, seen, err)
 		if err == nil {
-			_, err = d.service.Accept(t.Context(), e)
+			_, err = d.service.tell(t.Context(), e)
 		}
 		if err != nil {
 			failures = append(failures, err)
@@ -539,12 +539,7 @@ func TestPartsInOneMoment(t *testing.T) {
 			moved, booked = must(moved.Add(must(c.After.Progress.Sub(c.Before.Progress)))), must(booked.Add(must(c.After.Cost.Value.Sub(c.Before.Cost.Value))))
 			return "", nil
 		})
-		if err := m.Within(t.Context(), func(ctx context.Context, tx memTx) error {
-			_, err := sv.Apply(ctx, tx, inbox.Source{Channel: inbox.Request}, must(inbox.Intent(simcobo.Provider, "P1", in.Network, in.Amount, in.Target(), clock())))
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
+		must(sv.learn(t.Context(), inbox.Source{Channel: inbox.Request}, must(inbox.Intent(simcobo.Provider, "P1", in.Network, in.Amount, in.Target(), clock()))))
 		list := s.Drain()
 		if len(list) != 3 {
 			t.Fatal(len(list))
@@ -554,7 +549,7 @@ func TestPartsInOneMoment(t *testing.T) {
 			if !e.Fact.At.Equal(clock()) {
 				t.Fatal("the clock moved")
 			}
-			must(sv.Accept(t.Context(), e))
+			must(sv.tell(t.Context(), e))
 		}
 		f := known(t, m, "payout:simcobo:P1")
 		if f.Stage != inbox.Final || f.Outcome != "SUCCEEDED" || f.Progress != dec("1000") || f.Cost != (ports.Money{Asset: "TRX", Value: dec("13")}) || f.Unverified || moved != dec("1000") || booked != dec("13") {
@@ -568,15 +563,8 @@ func TestPartsInOneMoment(t *testing.T) {
 func TestThreeWaysToOneFact(t *testing.T) {
 	s := newVault()
 	d := newDesk()
-	merge := func(channel inbox.Channel, e inbox.Evidence) (out inbox.Result) {
-		t.Helper()
-		if err := d.Within(t.Context(), func(ctx context.Context, tx memTx) (err error) {
-			out, err = d.service.Apply(ctx, tx, inbox.Source{Channel: channel}, e)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return out
+	merge := func(channel inbox.Channel, e inbox.Evidence) inbox.Result {
+		return must(d.service.learn(t.Context(), inbox.Source{Channel: channel}, e))
 	}
 	in := custody.CryptoPayoutRequest{PayoutID: "P1", Network: "TRC20", Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Amount: ports.Money{Asset: "USDT", Value: dec("1000")}}
 	if r := merge(inbox.Request, must(inbox.Intent(simcobo.Provider, in.PayoutID, in.Network, in.Amount, in.Target(), clock()))); r.Disposition != inbox.Applied {
@@ -655,8 +643,12 @@ func TestUnreadableEvent(t *testing.T) {
 	if original.Key.EventID != e.Detail["event_id"] || original.Key == e.Key {
 		t.Fatal(original.Key, e.Detail["event_id"])
 	}
-	for _, want := range []bool{false, true} {
-		if r, err := d.service.Accept(t.Context(), original); err != nil || r.Replay != want || r.Result.Disposition != inbox.Applied || !bytes.Equal(r.Event.Raw, resent[0].RawBody) {
+	for _, replay := range []bool{false, true} {
+		want := inbox.Applied
+		if replay {
+			want = inbox.Triggered // Nobody asks once more.
+		}
+		if r, err := d.service.tell(t.Context(), original); err != nil || r.Replay != replay || r.Result.Disposition != want || !bytes.Equal(r.Event.Raw, resent[0].RawBody) {
 			t.Fatal(r.Result, err)
 		}
 	}
