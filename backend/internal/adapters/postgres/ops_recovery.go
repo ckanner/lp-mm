@@ -6,23 +6,26 @@ import (
 	"math"
 	"slices"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
 // Comparison is what somebody has to have seen before agreeing to a request: the
 // document that came with it, and those of the version that it is compared with.
-// A request for a new fund password has neither.
+// Nobody has to look at anything for a new fund password.
 type Comparison struct {
 	Entity, RecoveryID, UID, Kind string
 	Attachment                    string
 	ApplicationID                 string
 	Version                       int64
+	Papers                        []string // Of that version, as far as they are left.
 }
 
 // Viewing says, within the transaction of the decision, whether this person has
@@ -94,7 +97,7 @@ func (f *Facts) walletRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 				return nil, err
 			}
 			for _, p := range papers {
-				if slices.Contains(kyc.IdentityPapers, p.Slot) {
+				if slices.Contains(at.Papers, p.AttachmentID) {
 					out.Enrolled = append(out.Enrolled, opPaper(p))
 				}
 			}
@@ -119,21 +122,41 @@ func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id st
 		return kyc.Conflict, nil
 	case at.ReviewedBy == s.Actor:
 		return kyc.SamePerson, nil
+	}
+	if at.ReviewedBy != "" {
+		if there, err := f.reviews(ctx, s.Entity, at.ReviewedBy); err != nil || !there {
+			return kyc.Lapsed, err
+		}
+	}
+	switch {
 	case lost && at.State != kyc.Passed:
 		return ops.RecoveryUnchecked, nil
 	case lost && at.ApplicationID == "":
 		return ops.RecoveryUnmatched, nil
 	case d.seen == nil:
 		return kyc.NotOpen, nil
+	case !lost:
+		return "", nil
 	}
-	what := Comparison{Entity: s.Entity, RecoveryID: id, UID: at.Uid, Kind: at.Kind}
-	if lost {
-		what.Attachment, what.ApplicationID, what.Version = at.AttachmentID, at.ApplicationID, at.Version
-	}
+	what := Comparison{Entity: s.Entity, RecoveryID: id, UID: at.Uid, Kind: at.Kind, Attachment: at.AttachmentID, ApplicationID: at.ApplicationID, Version: at.Version, Papers: at.Papers}
 	if seen, err := d.seen(ctx, f, s.Actor, what); err != nil || seen {
 		return "", err
 	}
 	return ops.RecoveryUnseen, nil
+}
+
+// reviews says whether somebody still works here and decides about customers. An
+// agreement does not outlast that.
+func (f *Facts) reviews(ctx context.Context, entity, principal string) (bool, error) {
+	row, err := f.q.HoldReviewer(ctx, db.HoldReviewerParams{EntityID: entity, Principal: principal})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !row.Enabled {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p, err := decodeGrants(row.Profile, entity, principal)
+	return slices.Contains(p.Grants, identity.WalletCompliance), err // Which only an operator can have.
 }
 
 // decideRecovery records the decision, its receipt and what becomes of the account together.

@@ -37,6 +37,33 @@ func (d *walletTables) reviewers(t *testing.T, seen postgres.Viewing) (one, two 
 	return d.staff(t, store, "compliance-a", id.Operator, id.WalletCompliance), d.staff(t, store, "compliance-b", id.Operator, id.WalletCompliance)
 }
 
+// overtakes makes a change that somebody else waits for, and gives what becomes of that.
+func (d *walletTables) overtakes(t *testing.T, hold, change string, other func() error) error {
+	t.Helper()
+	result := make(chan error, 1)
+	requireOK(t, pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), hold); err != nil {
+			return err
+		}
+		go func() { result <- other() }()
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			var waits bool
+			if err := tx.QueryRow(t.Context(), "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))").Scan(&waits); err != nil {
+				return err
+			}
+			if waits {
+				break
+			}
+			if time.Now().After(end) {
+				return errors.New("nobody waits for this")
+			}
+		}
+		_, err := tx.Exec(t.Context(), change)
+		return err
+	}))
+	return <-result
+}
+
 // enrolled gives a customer an application with a passport.
 func (d *walletTables) enrolled(t *testing.T, app, uid, status string) {
 	t.Helper()
@@ -244,6 +271,7 @@ func TestWalletRecoveryGuards(t *testing.T) {
 		{"nothing submitted", "", true, open, "", ops.RecoveryUnmatched},
 		{"not reviewed", "PENDING_INTERNAL", true, open, "", ops.RecoveryUnmatched},
 		{"purged", "APPROVED_INTERNAL", true, open, passport, ops.RecoveryUnmatched},
+		{"refused by the provider", "PENDING_KYC_VENDOR", true, open, "", ops.RecoveryUnmatched},
 		{"another kind of document", "APPROVED_INTERNAL", true, open, "UPDATE kyc_attachments SET slot='addressProof' WHERE uid='UID' AND slot='passport'", ops.RecoveryUnmatched},
 		{"disabled", "APPROVED_INTERNAL", true, open, "UPDATE wallet_users SET status='DISABLED' WHERE uid='UID'", kyc.Conflict},
 		{"changed since", "APPROVED_INTERNAL", true, open, "UPDATE wallet_users SET identity_revision=2 WHERE uid='UID'", kyc.Conflict},
@@ -256,6 +284,9 @@ func TestWalletRecoveryGuards(t *testing.T) {
 			d.run(t, kycApplies(app, uid)...)
 			if x.status != "PENDING_INTERNAL" {
 				d.run(t, kycPath(app, 1, x.status)...)
+			}
+			if x.name == "refused by the provider" {
+				d.run(t, kycMove(app, 1, "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"))
 			}
 		}
 		d.loses(t, number, uid, x.clean)
@@ -283,11 +314,11 @@ func TestWalletRecoveryGuards(t *testing.T) {
 			t.Errorf("%s: %s %+v", x.name, got.Status, got.Audit)
 		}
 	}
-	if want := (postgres.Comparison{Entity: "issuer", RecoveryID: "r1", UID: "u1", Kind: "LOST_TOTP", Attachment: numbered("r1"), ApplicationID: "app1", Version: 1}); len(asked) != 2 || asked[0] != want || asked[1] != want {
+	if want := (postgres.Comparison{Entity: "issuer", RecoveryID: "r1", UID: "u1", Kind: "LOST_TOTP", Attachment: numbered("r1"), ApplicationID: "app1", Version: 1, Papers: []string{numbered("u1doc")}}); !reflect.DeepEqual(asked, []postgres.Comparison{want, want}) {
 		t.Errorf("%+v", asked)
 	}
-	expect(t, d.b, "(SELECT count(*)=11 AND bool_and(decided_by='compliance-a' AND reason='blurred' AND reviewed_by IS NULL) FROM wallet_recoveries WHERE status='REJECTED') AND (SELECT count(*)=12 FROM ops_commands)")
-	expect(t, d.b, "(SELECT count(*)=11 FROM wallet_security_events WHERE kind='RECOVERY_REVIEW' AND reason_code='REJECTED')")
+	expect(t, d.b, "(SELECT count(*)=12 AND bool_and(decided_by='compliance-a' AND reason='blurred' AND reviewed_by IS NULL) FROM wallet_recoveries WHERE status='REJECTED') AND (SELECT count(*)=13 FROM ops_commands)")
+	expect(t, d.b, "(SELECT count(*)=12 FROM wallet_security_events WHERE kind='RECOVERY_REVIEW' AND reason_code='REJECTED')")
 
 	// The newest version that somebody has accepted, not the one that waits.
 	d.run(t, kycApplies("app20", "u20")...)
@@ -301,9 +332,65 @@ func TestWalletRecoveryGuards(t *testing.T) {
 	if at := open.recovery(t, "r20"); at.Version != "2" || at.ApplicationStatus != "APPROVED_INTERNAL" {
 		t.Errorf("%+v", at)
 	}
+	// The provider refuses the new one, so the one before counts again.
+	d.run(t, kycMove("app20", 2, "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR")+";"+kycSent("app20", 2, "KYC_SUBMIT"), kycMove("app20", 2, "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"))
+	if at := open.recovery(t, "r20"); at.Version != "1" || at.ApplicationStatus != "ACTIVE" || len(at.Enrolled) != 1 || at.Enrolled[0].AttachmentID != numbered("u20doc") {
+		t.Errorf("%+v", at)
+	}
 }
 
 // A forgotten fund password has nothing to do with documents. It still takes two people.
+// An agreement lasts as long as whoever gave it decides about customers.
+func TestWalletReviewerLeaves(t *testing.T) {
+	d := openDesk(t, "elsewhere")
+	for _, s := range []*staff{d.one, d.two} {
+		s.store.ReleaseAccounts(allSeen)
+	}
+	three := d.staff(t, d.one.store, "compliance-c", id.Operator, id.WalletCompliance)
+	d.one.decides(t, d.one.decision(t, kyc.Approve, d.app), "")
+	d.opened(t)
+	const leaves, returns = "UPDATE access_users SET enabled=false WHERE principal='compliance-a'", "UPDATE access_users SET enabled=true WHERE principal='compliance-a'"
+
+	d.run(t, strings.ReplaceAll(walletAuthUser, "UID", "u9"))
+	d.forgets(t, "f9", "u9")
+	d.one.says(t, verdict("f9", "AGREE", "called back"), "")
+	d.run(t, leaves)
+	if at := d.two.recovery(t, "f9"); at.Blocked != kyc.Lapsed || !slices.Equal(at.Actions, []string{"REFUSE"}) || at.AgreedBy != "compliance-a" {
+		t.Errorf("%+v", at)
+	}
+	d.two.says(t, verdict("f9", "AGREE", "heard it too"), kyc.Lapsed)
+	// The same person with other work.
+	d.run(t, returns+";UPDATE access_users SET profile=jsonb_set(profile,'{Grants}','[\"WALLET_CUSTOMER_READ\"]') WHERE principal='compliance-a'")
+	d.two.says(t, verdict("f9", "AGREE", "heard it too"), kyc.Lapsed)
+	d.run(t, "UPDATE access_users SET profile=jsonb_set(profile,'{Grants}','[\"WALLET_COMPLIANCE\"]') WHERE principal='compliance-a'")
+	expect(t, d.b, "(SELECT status='PENDING_REVIEW' AND decided_by IS NULL FROM wallet_recoveries) AND NOT EXISTS (SELECT FROM wallet_security_cooldowns)")
+
+	// He leaves while the second one agrees.
+	err := d.overtakes(t, leaves, "SELECT 1", func() error {
+		_, err := d.two.send(t, ops.Request{Command: verdict("f9", "AGREE", "heard it too")})
+		return err
+	})
+	if consoleCode(err) != kyc.Lapsed {
+		t.Fatal(err)
+	}
+	d.run(t, returns)
+	d.two.says(t, verdict("f9", "AGREE", "heard it too"), "")
+
+	// The same for an account that is to be used again.
+	d.one.decides(t, d.one.decision(t, kyc.Suspend, d.app), "")
+	ask := d.one.decision(t, kyc.Resume, d.app)
+	d.one.decides(t, ask, "")
+	d.run(t, leaves)
+	d.two.decides(t, agreed(ask, "op-left", "AGREE"), kyc.Lapsed)
+	expect(t, d.b, "(SELECT status='SUSPENDED' FROM wallet_accounts) AND (SELECT status='PENDING' FROM kyc_paired_reviews)")
+	d.two.decides(t, agreed(ask, "op-ends", "REFUSE"), "")
+	ask = d.two.decision(t, kyc.Resume, d.app)
+	d.two.decides(t, ask, "")
+	if got := three.decides(t, agreed(ask, "op-both", "AGREE"), ""); got.Audit.NewValue != "ACTIVE" {
+		t.Errorf("%+v", got.Audit)
+	}
+}
+
 func TestWalletRecoveryFund(t *testing.T) {
 	d := openTables(t, "00044_hedge_endings")
 	for _, uid := range []string{"u1", "u2"} {
@@ -409,31 +496,11 @@ func TestWalletRecoveryRaces(t *testing.T) {
 	d.run(t, strings.ReplaceAll(walletAuthUser, "UID", "u9"))
 	d.forgets(t, "fu9", "u9")
 	one.says(t, verdict("fu9", "AGREE", "called back"), "")
-	result := make(chan error, 1)
-	requireOK(t, pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(t.Context(), "SELECT 1 FROM wallet_users WHERE uid='u9' FOR NO KEY UPDATE"); err != nil {
-			return err
-		}
-		go func() {
-			_, err := two.send(t, ops.Request{Command: verdict("fu9", "AGREE", "heard it too")})
-			result <- err
-		}()
-		for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-			var waits bool
-			if err := tx.QueryRow(t.Context(), "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))").Scan(&waits); err != nil {
-				return err
-			}
-			if waits {
-				break
-			}
-			if time.Now().After(end) {
-				return errors.New("the decision does not wait")
-			}
-		}
-		_, err := tx.Exec(t.Context(), "UPDATE wallet_users SET identity_revision=2 WHERE uid='u9'")
+	err := d.overtakes(t, "SELECT 1 FROM wallet_users WHERE uid='u9' FOR NO KEY UPDATE", "UPDATE wallet_users SET identity_revision=2 WHERE uid='u9'", func() error {
+		_, err := two.send(t, ops.Request{Command: verdict("fu9", "AGREE", "heard it too")})
 		return err
-	}))
-	if err := <-result; consoleCode(err) != kyc.Conflict {
+	})
+	if consoleCode(err) != kyc.Conflict {
 		t.Fatal(err)
 	}
 	expect(t, d.b, "(SELECT identity_revision=2 AND fund_revision IS NULL FROM wallet_users WHERE uid='u9') AND (SELECT status='PENDING_REVIEW' FROM wallet_recoveries WHERE uid='u9')")

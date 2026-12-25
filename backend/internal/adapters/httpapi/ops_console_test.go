@@ -373,7 +373,7 @@ func TestOpsListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "ALREADY_RESUMED": 409, "TERMINAL_UNCONFIRMED": 422, "INVALID_CONFIG": 422,
-		kyc.Stale: 409, kyc.RequestOpen: 409, kyc.BankOpen: 409, kyc.Disputed: 409, kyc.Lost: 409, kyc.Awaited: 409, kyc.Conflict: 409, kyc.NotOpen: 409, kyc.Unopened: 422,
+		kyc.Stale: 409, kyc.RequestOpen: 409, kyc.BankOpen: 409, kyc.Disputed: 409, kyc.Lost: 409, kyc.Awaited: 409, kyc.Conflict: 409, kyc.NotOpen: 409, kyc.Lapsed: 409, kyc.Unopened: 422,
 		ops.RecoveryUnchecked: 409, ops.RecoveryUnmatched: 409, ops.RecoveryUnseen: 409} {
 		fail = &ops.Failure{Code: code}
 		call("GET", "/ops/v1/risk", "", status)

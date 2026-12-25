@@ -259,6 +259,7 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	t.Helper()
 	ctx := t.Context()
 	_, err := owner.Exec(ctx, `BEGIN; SET LOCAL session_replication_role=replica;
+		INSERT INTO access_users(entity_id,principal,revision,profile,salt,password_hash,encrypted_factor,enabled) VALUES ('issuer','ops-first',1,'{"Organization":"issuer","Principal":"ops-first","Role":"operator","Grants":["WALLET_COMPLIANCE"]}',decode(repeat('00',16),'hex'),sha256('x'),decode(repeat('00',60),'hex'),true);
 		INSERT INTO kyc_applications(entity_id,application_id,version,uid,applicant_type,schema_version,client_submission_id,content_hmac,content_hmac_key_version,draft_revision,payload_cipher,payload_key_version,owner_count,attachment_count)
 		 VALUES ('issuer','A1',1,'u1','INDIVIDUAL',1,'S1',sha256('a'),1,1,decode(repeat('00',60),'hex'),1,0,1);
 		INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status) VALUES ('issuer','A1',1,1,'u1','CUSTOMER','UNSUBMITTED','PENDING_INTERNAL');
@@ -280,7 +281,7 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 		order := kyc.Order{RequestID: fmt.Sprint("R", revision), By: "ops-1", Reference: "case-1", ID: "A1", Version: 1, Revision: revision, Action: action, Code: "TEST", Note: "seen"}
 		if action.Paired() {
 			first := order
-			first.RequestID, first.By, order.Pair = "P1", "ops-2", "P1"
+			first.RequestID, first.By, order.Pair = "P1", "ops-first", "P1"
 			_, err := store.ReviewApplication(ctx, first)
 			checkLocal(t, err)
 		}

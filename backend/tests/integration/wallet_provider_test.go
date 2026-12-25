@@ -40,6 +40,10 @@ const sentAt = "level one"
 func (c *customers) reviews(t *testing.T, d *walletTables, keys inboxKeys) *reviews {
 	t.Helper()
 	r := &reviews{d: d, store: c.store, keys: keys}
+	// Whoever agrees first has to be there when the second one does.
+	d.run(t, `INSERT INTO access_users(entity_id,principal,revision,profile,salt,password_hash,encrypted_factor,enabled)
+		VALUES('issuer','ops-2',1,'{"Organization":"issuer","Principal":"ops-2","Role":"operator","Grants":["WALLET_COMPLIANCE"]}',
+			decode(repeat('00',16),'hex'),sha256('x'),decode(repeat('00',60),'hex'),true) ON CONFLICT DO NOTHING`)
 	var err error
 	r.KycChannel, err = postgres.NewKycChannel(c.store, keys.sealer(t, 1), func(_ context.Context, i inbox.Incident) { r.alarms = append(r.alarms, i) },
 		kyc.Channel{Provider: simkyc.Provider, Environment: "sandbox", Level: sentAt, Types: []string{kyc.Individual}, Lease: time.Minute})

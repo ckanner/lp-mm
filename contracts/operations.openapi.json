@@ -8913,7 +8913,8 @@
               "ATTACHMENT_NOT_READY",
               "NO_ENROLLED_DOCUMENT",
               "DOCUMENTS_NOT_VIEWED",
-              "APPROVAL_NOT_OPEN"
+              "APPROVAL_NOT_OPEN",
+              "FIRST_REVIEW_LAPSED"
             ],
             "type": "string"
           },
@@ -14088,7 +14089,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回",
+        "summary": "恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回。FIRST_REVIEW_LAPSED 表示第一人已离职或失去授权，其同意失效",
         "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     }

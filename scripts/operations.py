@@ -140,7 +140,7 @@ WRITE = {
     "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
     "HedgeResume": ("确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单", "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"),
     "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。尚不能查看附件，默认不开放通过，答 APPROVAL_NOT_OPEN", "WALLET_COMPLIANCE，操作人编号须为小写"),
-    "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回。FIRST_REVIEW_LAPSED 表示第一人已离职或失去授权，其同意失效", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
@@ -213,7 +213,7 @@ ENUMS = {
     "WalletRecovery.userStatus": ["ACTIVE", "DISABLED"],
     "WalletRecovery.applicationStatus": ["", *WALLET["status"][1:]],
     "WalletRecovery.actions": ["AGREE", "REFUSE"], "RecoveryDecision.consent": ["AGREE", "REFUSE"],
-    "WalletRecovery.blocked": ["", "CONFLICT", "FORBIDDEN", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "APPROVAL_NOT_OPEN"],
+    "WalletRecovery.blocked": ["", "CONFLICT", "FORBIDDEN", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "APPROVAL_NOT_OPEN", "FIRST_REVIEW_LAPSED"],
     "Receipt.notice": ["BAND_TIGHTENED"],
 }
 ID = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"

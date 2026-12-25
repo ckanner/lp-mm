@@ -172,7 +172,7 @@ func opsProblem(c *app.RequestContext, r id.Request, err error) {
 	case "FORBIDDEN":
 		status = 403
 	case "VERSION_CONFLICT", "OPERATION_MISMATCH", "DUPLICATE_CASH_EVENT", "ALREADY_REVERSED", "ALREADY_RESUMED", "EXECUTION_MISMATCH",
-		kyc.Stale, kyc.RequestOpen, kyc.BankOpen, kyc.Disputed, kyc.Lost, kyc.Awaited, kyc.Conflict, kyc.NotOpen,
+		kyc.Stale, kyc.RequestOpen, kyc.BankOpen, kyc.Disputed, kyc.Lost, kyc.Awaited, kyc.Conflict, kyc.NotOpen, kyc.Lapsed,
 		ops.RecoveryUnchecked, ops.RecoveryUnmatched, ops.RecoveryUnseen:
 		status = 409
 	}

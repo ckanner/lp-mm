@@ -48,6 +48,7 @@ const (
 	SamePerson  = "FORBIDDEN"             // Nobody agrees with himself.
 	Unopened    = "KYC_UNREADABLE"        // This process cannot open what has to be read or kept.
 	NotOpen     = "APPROVAL_NOT_OPEN"     // Nobody can look at the documents here yet.
+	Lapsed      = "FIRST_REVIEW_LAPSED"   // Whoever agreed first does not review any more.
 )
 
 // Unviewed is the word of every approval until the staff can look at the

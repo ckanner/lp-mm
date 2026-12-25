@@ -412,14 +412,14 @@ SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, 
     coalesce(a.attachment_id, '')::text AS attachment_id, coalesce(a.slot, '')::text AS slot, coalesce(a.media_type, '')::text AS media_type, coalesce(a.size_bytes, 0)::integer AS size_bytes,
     CASE WHEN a.purged_at IS NOT NULL THEN 'PURGED' ELSE coalesce(a.scan_status, '') END::text AS state, coalesce(extract(epoch FROM a.created_at) * 1000000, 0)::bigint AS uploaded_us,
     coalesce(extract(epoch FROM a.scanned_at) * 1000000, 0)::bigint AS scanned_us, coalesce(extract(epoch FROM a.purged_at) * 1000000, 0)::bigint AS purged_us,
-    coalesce(k.application_id, '')::text AS application_id, coalesce(k.version, 0)::bigint AS version, coalesce(k.status, '')::text AS application_status
+    coalesce(k.application_id, '')::text AS application_id, coalesce(k.version, 0)::bigint AS version, coalesce(k.status, '')::text AS application_status, coalesce(k.papers, '{}')::text[] AS papers
 FROM wallet_recoveries r JOIN wallet_users u USING (entity_id, uid)
     LEFT JOIN kyc_attachments a ON a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id
-    LEFT JOIN LATERAL (SELECT v.application_id, v.version, v.status FROM kyc_applications v
-        WHERE v.entity_id = r.entity_id AND v.uid = r.uid
+    LEFT JOIN LATERAL (SELECT v.application_id, v.version, v.status, p.papers FROM kyc_applications v CROSS JOIN LATERAL (
+            SELECT array_agg(p.attachment_id ORDER BY p.attachment_id COLLATE "C") AS papers FROM kyc_application_attachments b JOIN kyc_attachments p USING (entity_id, uid, attachment_id)
+            WHERE b.entity_id = v.entity_id AND b.application_id = v.application_id AND b.version = v.version AND p.slot = ANY ($2::text[]) AND p.purged_at IS NULL) p
+        WHERE v.entity_id = r.entity_id AND v.uid = r.uid AND v.status <> 'REJECTED_KYC_VENDOR' AND p.papers IS NOT NULL
             AND EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = v.entity_id AND e.application_id = v.application_id AND e.version = v.version AND e.to_status = 'APPROVED_INTERNAL')
-            AND EXISTS (SELECT FROM kyc_application_attachments b JOIN kyc_attachments p USING (entity_id, uid, attachment_id)
-                WHERE b.entity_id = v.entity_id AND b.application_id = v.application_id AND b.version = v.version AND p.slot = ANY ($2::text[]) AND p.purged_at IS NULL)
         ORDER BY v.submitted_at DESC, v.version DESC LIMIT 1) k ON true
 WHERE r.entity_id = $3 AND r.recovery_id = $4
 `
@@ -460,12 +460,13 @@ type WalletRecoveryCaseRow struct {
 	ApplicationID     string
 	Version           int64
 	ApplicationStatus string
+	Papers            []string
 }
 
 // A decision reads it under the lock of the user, which every change of it takes
 // first. While it waits, the reason of the first person stays here. The document
 // of the request is compared with the last version that passed the internal review
-// and still has one of these documents.
+// and has not been refused by the provider, by those documents of it that are left.
 func (q *Queries) WalletRecoveryCase(ctx context.Context, arg WalletRecoveryCaseParams) (WalletRecoveryCaseRow, error) {
 	row := q.db.QueryRow(ctx, walletRecoveryCase,
 		arg.LifeUs,
@@ -503,6 +504,7 @@ func (q *Queries) WalletRecoveryCase(ctx context.Context, arg WalletRecoveryCase
 		&i.ApplicationID,
 		&i.Version,
 		&i.ApplicationStatus,
+		&i.Papers,
 	)
 	return i, err
 }
