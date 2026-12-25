@@ -126,10 +126,7 @@
       "code": "",
       "lastCheckAt": null
     },
-    "actions": [
-      "APPROVE",
-      "REJECT"
-    ]
+    "actions": ["APPROVE", "REJECT"]
   },
   "suspended": {
     "asOf": "2026-12-20T08:00:00.000Z",
@@ -273,9 +270,7 @@
       "code": "UNCONFIGURED",
       "lastCheckAt": "2026-12-20T07:59:00.000Z"
     },
-    "actions": [
-      "RESUME"
-    ]
+    "actions": ["RESUME"]
   },
   "decision": {
     "operationId": "wallet-reject-1",
