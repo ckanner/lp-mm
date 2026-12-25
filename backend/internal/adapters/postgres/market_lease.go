@@ -12,12 +12,10 @@ import (
 // singleton lock and the pin for this exact generation, in this database.
 // Inspect pg_locks once per statement. Never reuse a previous lease read.
 // Only a public venue or the spot testnet counts, and only for five seconds.
-// The harness book of a test installation keeps its own policy lifetime.
+// The harness book of a test installation keeps its own policy lifetime. A
+// release has no such origin, and nothing equals a null.
 func LeasedMarketHeads() string {
-	if market.SyntheticOrigin == "" {
-		return leasedHeads + ")"
-	}
-	return leasedHeads + " OR b.levels->>'Origin'='" + market.SyntheticOrigin + "')"
+	return leasedHeads + " OR b.levels->>'Origin'=nullif('" + market.SyntheticOrigin + "',''))"
 }
 
 const leasedHeads = `WITH pins AS MATERIALIZED (

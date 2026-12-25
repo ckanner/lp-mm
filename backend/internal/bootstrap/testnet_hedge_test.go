@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -30,10 +32,12 @@ type testnetFixture struct {
 	past            []venue.Fill // of the orders before it
 	fee             amount.Decimal
 	until           time.Time
+	pausing         sync.Mutex // the account and the reconciliation are read side by side
 	paused          time.Time
 	pause           time.Duration // asked for by a refusal
 	snapshots       int
 	refuseAt        int // the number of the account call that gets a 429
+	statement       func(context.Context, time.Time) (recon.Sheet, error)
 }
 
 func newFixture() *testnetFixture {
@@ -53,10 +57,18 @@ func (s *testnetFixture) OrderExpiryUS() int64 {
 	}
 	return time.Now().Add(time.Hour).UnixMicro()
 }
-func (s *testnetFixture) Batch() string          { return s.batch }
-func (s *testnetFixture) OrdersEnabled() bool    { return !s.readonly && !time.Now().Before(s.paused) }
-func (s *testnetFixture) PausedUntil() time.Time { return s.paused }
+func (s *testnetFixture) Batch() string { return s.batch }
+func (s *testnetFixture) OrdersEnabled() bool {
+	return !s.readonly && !time.Now().Before(s.PausedUntil())
+}
+func (s *testnetFixture) PausedUntil() time.Time {
+	s.pausing.Lock()
+	defer s.pausing.Unlock()
+	return s.paused
+}
 func (s *testnetFixture) PauseUntil(end time.Time) {
+	s.pausing.Lock()
+	defer s.pausing.Unlock()
 	if end.After(s.paused) {
 		s.paused = end
 	}
@@ -87,6 +99,12 @@ func (s *testnetFixture) Snapshot(context.Context) (spot.Rules, []venue.Balance,
 		return spot.Rules{}, nil, amount.Decimal{}, errStep
 	}
 	return s.rules, s.wallets, s.fee, nil
+}
+func (s *testnetFixture) Statement(ctx context.Context, opened time.Time) (recon.Sheet, error) {
+	if s.statement == nil {
+		return recon.Sheet{}, venue.ErrUnavailable
+	}
+	return s.statement(ctx, opened)
 }
 func (s *testnetFixture) Validate(_ context.Context, o venue.Order) error {
 	s.validated = append(s.validated, o)
@@ -149,7 +167,7 @@ func (s *testnetFixture) Fills(_ context.Context, k venue.Key) ([]venue.Fill, er
 }
 
 type trialStore struct {
-	*wheelDB
+	*hedgeDB
 	cut      testnetCut
 	cuts     int
 	snapshot postgres.HedgeRequest
@@ -169,8 +187,7 @@ func (d *trialStore) LoadBook(_ context.Context, k market.Source, id int64) (mar
 	if k != feed() || id != d.nextGeneration {
 		d.t.Fatal("wrong market")
 	}
-	b := localBook(id, 4, d.cut.at)
-	b.Origin = "testnet"
+	b := pricedBook(id, 4, d.cut.at)
 	if d.fail == "origin" || d.fail == "late-origin" && d.snapshot.Intent.Valid() {
 		b.Origin = "binance"
 	}
@@ -202,16 +219,16 @@ func (d *trialStore) AcquireHedge(ctx context.Context, r postgres.HedgeRequest) 
 	if d.fail == "late-expired" || !time.Now().Before(r.PricedUntil) || r.Intent != d.intent || len(r.Routes) != 1 {
 		d.t.Fatal("claimed without a live price", r)
 	}
-	return d.wheelDB.AcquireHedge(ctx, r)
+	return d.hedgeDB.AcquireHedge(ctx, r)
 }
 func (d *trialStore) decide(ctx context.Context, fn func(wheelFacts) error) error {
-	return d.wheelDB.decide(ctx, func(wheelFacts) error { return fn(d) })
+	return d.hedgeDB.decide(ctx, func(wheelFacts) error { return fn(d) })
 }
 func (d *trialStore) ClaimProbe(ctx context.Context, entity, id string, lease time.Duration) (hedge.Probe, error) {
 	if lease != 40*time.Second {
 		d.t.Fatal("query lease")
 	}
-	return d.wheelDB.ClaimProbe(ctx, entity, id, 3*time.Second)
+	return d.hedgeDB.ClaimProbe(ctx, entity, id, 3*time.Second)
 }
 func (d *trialStore) RecordDecline(context.Context, hedge.Permit, venue.Evidence) error {
 	d.t.Fatal("unproved refusal")
@@ -220,11 +237,17 @@ func (d *trialStore) RecordDecline(context.Context, hedge.Permit, venue.Evidence
 
 func trialTest(t *testing.T) (testnetWorker, *trialStore, *testnetFixture) {
 	t.Helper()
-	r, db := wheelTest(t, "auto")
+	r := testSites(t, &seedTrace{t: t})
+	db := hedgeStore(t, r.writer)
 	db.due()
-	d := &trialStore{wheelDB: db, cut: testnetCut{revision: 17, at: time.Now().UTC().Truncate(time.Microsecond), leader: true}}
+	r.inputs = r.snapshot(db.nextGeneration)
+	gate := hedge.NewGate(issuer, worker, r.writer)
+	t.Cleanup(gate.Revoke)
+	checkLocal(t, gate.Sync(t.Context(), db))
+	db.history = nil
+	d := &trialStore{hedgeDB: db, cut: testnetCut{revision: 17, at: time.Now().UTC().Truncate(time.Microsecond), leader: true}}
 	v := newFixture()
-	return testnetWorker{db: d, client: v, gate: r.wheel.gate, check: d.check, inputs: r.inputs, cut: d.state, fee: v.fee}, d, v
+	return testnetWorker{db: d, client: v, gate: gate, check: d.check, inputs: r.inputs, cut: d.state, fee: v.fee}, d, v
 }
 
 func TestTestnetInitialWallet(t *testing.T) {

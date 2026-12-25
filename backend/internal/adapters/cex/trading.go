@@ -100,24 +100,31 @@ func (raw orderReply) evidence(method string, key venue.Key, symbol string) (ven
 		return unknown, venue.ErrConflict
 	}
 	e := venue.Evidence{Order: venue.Order{Key: key, Side: raw.Side, Limit: price, Quantity: qty},
-		OrderID: strconv.FormatInt(*raw.OrderID, 10), Filled: filled, At: time.UnixMilli(at).UTC()}
-	switch raw.Status {
-	case "NEW":
-		e.State = venue.Accepted
-	case "PARTIALLY_FILLED":
-		e.State = venue.Partial
-	case "FILLED":
-		e.State = venue.Filled
-	case "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH":
-		e.State = venue.Canceled
-	case "REJECTED":
-		e.State = venue.Rejected
+		OrderID: strconv.FormatInt(*raw.OrderID, 10), State: orderState(raw.Status), Filled: filled, At: time.UnixMilli(at).UTC()}
+	if e.State == venue.Rejected {
 		e.Reason = raw.Status
 	}
 	if !spot.ValidStatus(e) {
 		return unknown, venue.ErrUnknown
 	}
 	return e, nil
+}
+
+// A state between two others, like PENDING_CANCEL, says nothing yet.
+func orderState(status string) venue.State {
+	switch status {
+	case "NEW":
+		return venue.Accepted
+	case "PARTIALLY_FILLED":
+		return venue.Partial
+	case "FILLED":
+		return venue.Filled
+	case "CANCELED", "EXPIRED", "EXPIRED_IN_MATCH":
+		return venue.Canceled
+	case "REJECTED":
+		return venue.Rejected
+	}
+	return venue.Unknown
 }
 
 type tradeReply struct {

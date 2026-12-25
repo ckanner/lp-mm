@@ -2,8 +2,11 @@ import type { KycStatus, MessageKey } from "@lpmm/contracts/wallet";
 import { type FunctionComponent, useLayoutEffect } from "react";
 import type { Session } from "./api";
 import { focused, Problem, type Visit } from "./Form";
+import { Assets, Deposit } from "./Funds";
 import { formatTime } from "./format";
 import { ForgotPassword, Register, ResetPassword, SignIn } from "./Guest";
+import { Onboarding } from "./Onboarding";
+import { Recipients } from "./Recipients";
 import { Recovery } from "./Recovery";
 import { hrefOf, type Page } from "./route";
 import {
@@ -22,7 +25,9 @@ type Row = Readonly<{
   links: readonly (readonly [Page, MessageKey])[];
 }>;
 
-function rowsOf({ emailVerified, fundPasswordSet, totpEnabled }: Session): readonly Row[] {
+function rowsOf(session: Session): readonly Row[] {
+  const { emailVerified, fundPasswordSet, totpEnabled, kycStatus } = session;
+  const active = kycStatus === "ACTIVE";
   const guarded = (row: Row): Row =>
     emailVerified ? row : { ...row, state: "account.needEmail", links: [] };
   return [
@@ -49,7 +54,11 @@ function rowsOf({ emailVerified, fundPasswordSet, totpEnabled }: Session): reado
       state: totpEnabled ? "account.bound" : "account.unbound",
       links: [["authenticator", totpEnabled ? "action.replace" : "action.bind"]],
     }),
-    { label: "account.recipients", state: "shell.notOpen", links: [] },
+    guarded({
+      label: "account.recipients",
+      state: active ? "account.recipientsHint" : "account.needActive",
+      links: active ? [["recipients", "action.manage"]] : [],
+    }),
   ];
 }
 
@@ -114,6 +123,9 @@ function NotOpen() {
   );
 }
 
+/** What somebody types in or chooses from. */
+export const fields = "input, select, textarea";
+
 /** The letter belongs to another customer, who may still use it. */
 function Refused({ visit }: { visit: Visit }) {
   const { t } = useText();
@@ -135,12 +147,16 @@ const guests: Partial<Record<Page, FunctionComponent<{ visit: Visit }>>> = {
 };
 const customers: Partial<Record<Page, FunctionComponent<Own>>> = {
   verifyEmail: VerifyEmail,
+  onboarding: Onboarding,
   account: Account,
   changePassword: ChangePassword,
   changeEmail: ChangeEmail,
   fundPassword: FundPassword,
   authenticator: Authenticator,
   recovery: Recovery,
+  assets: Assets,
+  deposit: Deposit,
+  recipients: Recipients,
 };
 
 /** Why the visitor landed here instead of the page they asked for. */
@@ -175,7 +191,7 @@ export function PageBody({
     () => () => {
       // Covered or left. The desk forgets it with everything else of a page left.
       const field = document.activeElement;
-      desk.type(view, focused, field instanceof HTMLInputElement ? field.name : "");
+      desk.type(view, focused, field?.matches(fields) ? (field as HTMLInputElement).name : "");
     },
     [desk, view],
   );

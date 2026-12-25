@@ -24,7 +24,9 @@ class DockerReleaseTest(unittest.TestCase):
         self.commit = "4" * 40
         self.tools = tomllib.loads((release.ROOT / "mise.toml").read_text())["tools"]
         self.meta = {"commit": self.commit, "arch": "arm64", "tools": self.tools}
-        self.binary = b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00"
+        # Only what the checks read: the header, the build settings and one function name.
+        self.binary = (b"\x7fELF\x02\x01" + bytes(12) + b"\xb7\x00" + f"{release.MODULE}/internal/bootstrap.Run\0"
+                       f"path\t{release.MODULE}/cmd/lpmm\nbuild\t-buildmode=exe\nbuild\t-compiler=gc\nbuild\t-trimpath=true\n".encode())
         self.pack("lpmm-linux-arm64", {"lpmm": self.binary})
         for role in release.SITES:
             self.pack(role, self.site(role))
@@ -104,8 +106,15 @@ class DockerReleaseTest(unittest.TestCase):
         self.reject("制品列表")
 
     def test_wrong_arch_binary(self):
-        self.pack("lpmm-linux-arm64", {"lpmm": self.binary[:18] + b"\x3e\x00"})
+        self.pack("lpmm-linux-arm64", {"lpmm": self.binary[:18] + b"\x3e\x00" + self.binary[20:]})
         self.reject("Linux 架构", digest=self.seal())
+
+    def test_test_program_never_becomes_an_image(self):
+        for data, reason in ((self.binary + b"build\t-tags=simulation\n", "构建标签"), (self.binary[:20] + b"stripped", "构建信息"),
+                             (self.binary + release.MODULE.encode() + b"/internal/adapters/simvenue.New", "adapters/simvenue")):
+            with self.subTest(reason=reason):
+                self.pack("lpmm-linux-arm64", {"lpmm": data})
+                self.reject(reason, digest=self.seal())
 
     def test_last_site_invalid_prevents_all_builds(self):
         for files, reason in [
@@ -143,7 +152,14 @@ class DockerReleaseTest(unittest.TestCase):
                                               "org.opencontainers.image.revision": self.commit}}}
         refusal = Mock(returncode=1, stderr="lpmm: 常驻配置无效")
         with patch.object(smoke.subprocess, "check_output", return_value=json.dumps([image])), \
-                patch.object(smoke.subprocess, "run", return_value=refusal) as run:
+                patch.object(smoke.release, "image") as program, patch.object(smoke.subprocess, "run", return_value=refusal) as run:
+            # The program of the loaded image is checked before anything of it runs.
+            program.side_effect = ValueError("构建标签")
+            with self.assertRaisesRegex(ValueError, "构建标签"):
+                smoke.check({"backend": "test"}, self.tools["node"], self.commit, "arm64", self.digest)
+            program.assert_called_once_with("sha256:local")
+            run.assert_not_called()
+            program.side_effect = None
             smoke.check({"backend": "test"}, self.tools["node"], self.commit, "arm64", self.digest)
             started = [call.args[0][-1] for call in run.call_args_list if "--action" in call.args[0]]
             self.assertEqual(started, ["worker", "platform", "ops", "wallet"])

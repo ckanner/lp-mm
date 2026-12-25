@@ -59,6 +59,13 @@
     "SUSPENDED",
     "CLOSED"
   ],
+  "letterPages": {
+    "VERIFY_EMAIL": "/verify-email",
+    "RESET_PASSWORD": "/reset-password",
+    "CHANGE_EMAIL": "/change-email",
+    "VERIFY_BENEFICIARY": "/recipients",
+    "RECOVERY": "/recovery"
+  },
   "sessionScopes": [
     "FULL",
     "RECOVERY"
@@ -171,6 +178,7 @@
     "ATTACHMENT_PENDING": 409,
     "UPLOADS_CLOSED": 422,
     "TARGET_INVALID": 422,
+    "BENEFICIARY_EXISTS": 409,
     "AMOUNT_BELOW_MINIMUM": 422,
     "AMOUNT_ABOVE_MAXIMUM": 422,
     "FEE_CHANGED": 409,

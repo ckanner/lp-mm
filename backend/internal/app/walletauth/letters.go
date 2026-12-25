@@ -8,16 +8,17 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
-// Kind joins a letter to the page that its link opens and to the only use of
-// its token.
-type Kind struct{ Template, Page, Purpose string }
+// Kind joins a letter to the only use of its token, which also names the page
+// that the link opens.
+type Kind struct{ Template, Purpose string }
 
 var (
-	VerifyEmail   = Kind{"mail.verifyEmail", "/verify-email", "VERIFY_EMAIL"}
-	ResetPassword = Kind{"mail.resetPassword", "/reset-password", "RESET_PASSWORD"}
-	LeaveAddress  = Kind{"mail.changeEmailOld", "/change-email", "CHANGE_EMAIL"}
-	EnterAddress  = Kind{"mail.changeEmailNew", "/change-email", "CHANGE_EMAIL"}
-	Recover       = Kind{"mail.recovery", "/recovery", "RECOVERY"}
+	VerifyEmail   = Kind{"mail.verifyEmail", "VERIFY_EMAIL"}
+	ResetPassword = Kind{"mail.resetPassword", "RESET_PASSWORD"}
+	LeaveAddress  = Kind{"mail.changeEmailOld", "CHANGE_EMAIL"}
+	EnterAddress  = Kind{"mail.changeEmailNew", "CHANGE_EMAIL"}
+	Recover       = Kind{"mail.recovery", "RECOVERY"}
+	SaveRecipient = Kind{"mail.verifyBeneficiary", "VERIFY_BENEFICIARY"}
 	// accountExists goes to somebody who has an account already. Its link opens
 	// the site and proves nothing.
 	accountExists = Kind{Template: "mail.accountExists"}
@@ -35,11 +36,18 @@ type Letter struct {
 // Letters renders the shared texts for one site.
 type Letters struct {
 	// Text finds a shared text, or returns nothing.
-	Text                   func(locale, key string) string
+	Text func(locale, key string) string
+	// Pages holds the page of each purpose. The site reads the same table.
+	Pages                  map[string]string
 	Origin, Brand, Support string
 }
 
 func (l *Letters) Valid() bool {
+	for _, kind := range []Kind{VerifyEmail, ResetPassword, LeaveAddress, EnterAddress, Recover, SaveRecipient} {
+		if !strings.HasPrefix(l.Pages[kind.Purpose], "/") {
+			return false
+		}
+	}
 	return l.Text != nil && strings.HasPrefix(l.Origin, "https://") && l.Brand != "" && strings.Contains(l.Support, "@")
 }
 
@@ -49,7 +57,7 @@ func (l *Letters) Valid() bool {
 func (l *Letters) link(to ports.Secret, locale string, kind Kind, life time.Duration) Link {
 	token, page := newToken(), l.Origin+"/app"
 	if kind.Purpose != "" {
-		page += "#" + kind.Page + "?token=" + token
+		page += "#" + l.Pages[kind.Purpose] + "?token=" + token
 	}
 	text := strings.NewReplacer("{brand}", l.Brand, "{minutes}", strconv.Itoa(int(life.Minutes())),
 		"{link}", "\n"+page+" ", "{supportEmail}", l.Support)

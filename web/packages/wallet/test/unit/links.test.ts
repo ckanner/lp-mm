@@ -12,12 +12,13 @@ function visit(hash: string) {
   window.dispatchEvent(new Event("hashchange"));
 }
 
-test("四种链接读入内存，令牌同一步从地址栏抹去，不进存储", () => {
+test("各种链接读入内存，令牌同一步从地址栏抹去，不进存储", () => {
   for (const [path, page] of [
     ["verify-email", "verifyEmail"],
     ["reset-password", "resetPassword"],
     ["change-email", "changeEmail"],
     ["recovery", "recovery"],
+    ["recipients", "recipients"],
   ] as const) {
     window.history.replaceState(null, "", `/app?a=1#/${path}?token=${token}`);
     const before = window.history.length;

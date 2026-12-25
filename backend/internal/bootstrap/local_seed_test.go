@@ -16,6 +16,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	mv "github.com/ckanner/lp-mm/backend/internal/app/movements"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
@@ -214,6 +215,7 @@ func TestLocalEnrollment(t *testing.T) {
 func TestLocalSeedEveryFailure(t *testing.T) {
 	x := localExample(t)
 	checkLocal(t, x.enroll(t.TempDir(), profiles()))
+	x.opening[0].Available, x.opening[1].Available = fixed("2"), fixed("200000")
 	trace := &seedTrace{t: t}
 	checkLocal(t, x.seed(t.Context(), trace))
 	if len(trace.order) != 33 || !slices.Contains(trace.order, "client-client") || !slices.Contains(trace.order, "client-internal") || trace.order[len(trace.order)-2] != "authority" || trace.order[len(trace.order)-1] != "control" || trace.posted["BTC"] != "2" || trace.posted["USDT"] != "200000" {
@@ -231,4 +233,62 @@ func TestLocalSeedEveryFailure(t *testing.T) {
 			t.Fatalf("failure at %d was ignored", index)
 		}
 	}
+}
+
+// A recipient names a customer, who exists only once the terms are written. Only
+// then is it registered, with rights that nothing else gets.
+func TestSeedRecipientsLast(t *testing.T) {
+	x := localExample(t)
+	checkLocal(t, x.prepare([]registry.Command{registry.RecipientChange{
+		Edit: registry.Edit{OperationID: "local-recipient", Action: "CREATE", ExpectedVersion: "0", Reason: "合成已核收款方", Proof: "local-wallet"},
+		ID:   "wallet", OwnerKind: "CUSTOMER", Party: "client", Currency: "BTC", Channel: "BITCOIN", Network: "BITCOIN",
+		Address: "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"}}))
+	// First in the list, so the order comes from the seed and not from here.
+	x.directory = append(x.directory[len(x.directory)-1:], x.directory[:len(x.directory)-1]...)
+	s := &materialSeed{&seedTrace{t: t}}
+	checkLocal(t, x.seed(t.Context(), s))
+	if n := len(s.order); !slices.Equal(s.order[n-3:], []string{"wallet", "authority", "control"}) {
+		t.Fatal("registered too early", s.order)
+	}
+	failed := &materialSeed{&seedTrace{t: t, failAt: len(s.order) - 2}}
+	if !errors.Is(x.seed(t.Context(), failed), errStep) || !slices.Equal(failed.order, s.order[:len(s.order)-2]) {
+		t.Fatal("continued without the recipient", failed.order)
+	}
+}
+
+// The fixture deliberately uses different posting keys for the customer and
+// the internal account. A generic suspense account must not work here.
+type materialSeed struct{ *seedTrace }
+
+func (s *materialSeed) ApplyRegistry(ctx context.Context, op ops.Operator, p registry.Prepared) (registry.Result, error) {
+	if p.Action() != "RECIPIENT_MANAGE" {
+		if op.Has("BENEFICIARY_READ") || op.Has("RECIPIENT_MANAGE") {
+			s.t.Fatal("recipient authority leaked into master data")
+		}
+		return s.seedTrace.ApplyRegistry(ctx, op, p)
+	}
+	if !slices.Contains(s.order, "client-client") || !slices.Equal(op.Grants, []string{"REGISTRY_READ", "BENEFICIARY_READ", "RECIPIENT_MANAGE"}) ||
+		op.Actor != enrollment || !op.EntityWide() || p.TargetRef() == "" || p.CommandID() != "local-recipient" {
+		s.t.Fatal("wallet must be registered by the authorized importer after opening")
+	}
+	return registry.Result{}, s.step("wallet")
+}
+
+func (s *seedTrace) VerifyMovement(_ context.Context, v mv.Verification) (postgres.Result, error) {
+	if _, e := v.Seal(); e != nil {
+		return postgres.Result{}, e
+	}
+	return postgres.Result{}, s.step(v.Kind)
+}
+
+func (s *seedTrace) ApprovePolicyChoices(context.Context, postgres.PolicyChoices) (postgres.Result, error) {
+	return postgres.Result{}, s.step("unexpected-policy-choice")
+}
+
+func (s *seedTrace) CaptureBoardResume(context.Context, string, int64) (board.ResumeCut, error) {
+	return board.ResumeCut{}, s.step("unexpected-policy-cut")
+}
+
+func (s *seedTrace) ApproveBoardResume(context.Context, board.ResumeProof) (postgres.Result, error) {
+	return postgres.Result{}, s.step("unexpected-policy-proof")
 }

@@ -147,7 +147,9 @@
   outline: none;
 }
 .wallet-main .panel > p:not(.notice),
-.wallet-main .panel > h2 {
+.wallet-main .panel > h2,
+.wallet-main .panel > section > p:not(.notice),
+.wallet-main .panel > section > h2 {
   margin: 12px 0;
 }
 .wallet-news {
@@ -158,10 +160,13 @@
   display: grid;
   gap: 6px;
 }
-.wallet-field label {
+.wallet-field label,
+.kyc-label {
   font-weight: 600;
 }
-.wallet-field input {
+.wallet-field input,
+.wallet-field select,
+.wallet-field textarea {
   width: 100%;
   min-height: 46px;
   padding: 10px 12px;
@@ -172,7 +177,20 @@
   /* Anything smaller makes a phone zoom in. */
   font-size: 16px;
 }
-.wallet-field input[aria-invalid="true"] {
+.wallet-field select,
+.wallet-field textarea {
+  font-family: inherit;
+}
+/* Safari keeps its own height for a native list. The arrow is drawn here. */
+.wallet-field select {
+  appearance: none;
+  padding-right: 40px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--ink) 50%) right 21px center / 6px 6px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--ink) 50%) right 15px center / 6px 6px no-repeat,
+    white;
+}
+.wallet-field [aria-invalid="true"] {
   border-color: #993423;
 }
 .wallet-wrong {
@@ -208,11 +226,200 @@
   margin-right: auto;
   color: var(--text);
 }
+/* The button for the rest of the list takes a line of its own. */
+.wallet-rows + .wallet-plain {
+  display: grid;
+}
+.wallet-rows ~ .wallet-action {
+  margin-top: 16px;
+}
+.wallet-saved {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wallet-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.wallet-total strong {
+  font-size: 24px;
+}
+.wallet-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+}
+.wallet-cards section {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.wallet-value {
+  user-select: all;
+}
+/* Level with the value, also once a line has appeared below it. */
+.wallet-main .facts > div {
+  align-items: baseline;
+}
+.facts dd .wallet-plain {
+  margin-left: 16px;
+}
+.facts dd small {
+  display: block;
+  color: var(--text);
+}
 .wallet-form > .wallet-action,
 .wallet-form > .wallet-field,
 .wallet-steps > .wallet-form,
 .wallet-steps > .facts {
   width: 100%;
+}
+.kyc-form,
+.kyc-form section,
+.kyc-person {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.kyc-form {
+  margin-top: 16px;
+}
+.kyc-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.kyc-form legend,
+.kyc-form h3 {
+  padding: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+/* Holds the answers still while they are being submitted. It has no box of its own. */
+.kyc-form .kyc-lock {
+  display: contents;
+}
+.kyc-lock:disabled :is(input, select, textarea) {
+  background-color: #eef3f3;
+  color: inherit;
+  cursor: not-allowed;
+}
+.kyc-form .kyc-person {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.kyc-form section {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.kyc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  align-items: start;
+  gap: 16px 24px;
+}
+.kyc-wide {
+  grid-column: 1 / -1;
+}
+.kyc-choices,
+.kyc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 24px;
+}
+.kyc-form .kyc-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-weight: 400;
+}
+.kyc-form .kyc-choice input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--action);
+}
+.kyc-flaws {
+  padding: 12px 16px;
+  border: 1px solid #993423;
+  border-radius: 8px;
+}
+.kyc-flaws ul {
+  padding: 0;
+  list-style: none;
+}
+.kyc-papers {
+  padding: 0;
+  list-style: none;
+}
+.kyc-paper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 24px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.kyc-paper > div:first-child {
+  display: grid;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.kyc-conflict {
+  display: grid;
+  gap: 12px;
+  background: #fff4d8;
+  color: var(--ink);
+}
+.kyc-conflict table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.kyc-conflict th,
+.kyc-conflict td {
+  padding: 8px 8px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.kyc-sandbox {
+  margin-bottom: 16px;
+  border: 1px solid #a26008;
+  background: #fff4d8;
+  color: #7e4a04;
+}
+.kyc-stages {
+  padding: 0;
+  list-style: none;
+}
+.kyc-stages li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.kyc-stages span {
+  margin-right: auto;
+  color: var(--text);
+}
+.wallet-main .panel > section + section {
+  margin-top: 24px;
 }
 @media (max-width: 740px) {
   .wallet-nav {

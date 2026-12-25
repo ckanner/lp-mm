@@ -26,10 +26,11 @@ export type SessionStore = Readonly<{
   write: (task: () => Promise<Outcome>) => Promise<void>;
 }>;
 
-function openChannel(changed: () => void) {
+/** Reaches the other tabs of this browser. */
+export function openChannel(name: string, heard: (event: MessageEvent) => void) {
   try {
-    const channel = new BroadcastChannel("lpmm:session:wallet");
-    channel.onmessage = changed;
+    const channel = new BroadcastChannel(`lpmm:${name}:wallet`);
+    channel.onmessage = heard;
     return channel;
   } catch {
     // A browser policy may forbid it. Foreground checks still apply.
@@ -171,7 +172,7 @@ export function createSession(gateway: Gateway): SessionStore {
     if (event.persisted) look();
   }
   function start() {
-    peers = openChannel(() => {
+    peers = openChannel("session", () => {
       replaced = true;
       check();
     });

@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cloudwego/hertz/pkg/app/server"
 )
 
 var valid = Config{Platform: "127.0.0.1:8080", Ops: "[::1]:8081"}
@@ -80,6 +82,20 @@ func TestBindRollback(t *testing.T) {
 			t.Fatal("served before both binds succeeded")
 		default:
 		}
+	}
+}
+
+// A route table that cannot be built releases both addresses before anything is served.
+func TestRoutesRollback(t *testing.T) {
+	p, o := newListener(), newListener()
+	err := pair(t.Context(), valid, func(_, address string) (net.Listener, error) {
+		if address == valid.Ops {
+			return o, nil
+		}
+		return p, nil
+	}, func(net.Listener, net.Listener) (*server.Hertz, *server.Hertz, error) { return nil, nil, errStep })
+	if !errors.Is(err, errStep) || !p.closed.Load() || !o.closed.Load() {
+		t.Fatal("kept a listener without routes", err)
 	}
 }
 

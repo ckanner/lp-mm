@@ -1,7 +1,9 @@
 import type { BrowserContext, Request, Route } from "@playwright/test";
+import { checkKyc } from "../../packages/contracts/src/kyc";
 import {
   decodeWallet,
   encodeWallet,
+  kycFields,
   type ProblemCode,
   problemStatus,
   WalletProblemSchema,
@@ -12,8 +14,11 @@ import {
   calls,
   type Input,
   type Output,
+  type Purpose,
   type Session,
+  upload,
 } from "../../packages/wallet/src/api";
+import { fundsServer } from "../../packages/wallet/test/funds";
 
 export const origin = "http://127.0.0.1:4178";
 export const customer = "customer@example.test";
@@ -31,13 +36,18 @@ const csrfOf = (n: number) => String(n).padStart(43, "A");
 export class Refusal extends Error {
   readonly code: ProblemCode;
   readonly retryAt: string | undefined;
-  constructor(code: ProblemCode, seconds?: number) {
+  readonly fields: string[];
+  constructor(code: ProblemCode, seconds?: number, fields: string[] = []) {
     super(code);
+    this.fields = fields;
     this.code = code;
     this.retryAt = seconds === undefined ? undefined : at(seconds);
   }
 }
 
+/** The names in the path of a route, or nothing when it is another route. */
+const pathOf = (route: string, name: string) =>
+  new RegExp(`^${route.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`).exec(name);
 type Handlers = { [N in CallName]: (input: Input<N>) => Output<N> };
 
 /**
@@ -50,7 +60,9 @@ export class WalletServer {
   readonly requests: string[] = [];
   readonly outside: string[] = [];
   /** Answers once instead of the customer record. */
-  readonly next = new Map<CallName, () => never | "drop">();
+  readonly next = new Map<CallName, (input: unknown) => never | "drop">();
+  /** Balances, instructions and payout methods, by the rules that the unit tests use. */
+  readonly bank = fundsServer((code) => new Refusal(code));
   /** The letters by page. */
   readonly letters = new Map<string, string>();
   account = {
@@ -62,6 +74,24 @@ export class WalletServer {
     totp: false,
     revision: 1,
   };
+  /** The application, with synthetic answers only. */
+  kyc = {
+    status: "ACTIVE",
+    stages: [] as Output<"readKyc">["stages"],
+    reason: undefined as string | undefined,
+    draft: undefined as Output<"readKycDraft"> | undefined,
+    /** The version that the draft was saved for. Reading it tells the one of today. */
+    savedFor: kycFields.version,
+    submissions: [] as Input<"submitKyc">[],
+    /** What the scanner says of a new document. */
+    scan: "CLEAN",
+    /** Whether a refused application may come back, and bank accounts be opened. */
+    again: false,
+    banking: false,
+  };
+  /** Answers the next upload instead of storing it. */
+  storing: (() => Promise<void> | void) | undefined;
+  readonly stored: Purpose[] = [];
   resend = 60;
   private signedIn = false;
   private scope = "FULL";
@@ -82,7 +112,7 @@ export class WalletServer {
       identityRevision: String(revision),
       fundPasswordSet: fund !== undefined,
       totpEnabled: totp,
-      kycStatus: "ACTIVE",
+      kycStatus: this.kyc.status,
       registeredAt: "2026-12-01T02:00:00.000Z",
       ...(revision > 1 ? { cooldownUntil: at(86400) } : {}),
       scope: this.scope,
@@ -117,6 +147,38 @@ export class WalletServer {
     this.signedIn = false;
   }
 
+  private progress(): Output<"readKyc"> {
+    const { status, stages, reason, submissions } = this.kyc;
+    return {
+      applicationId: "A1",
+      version: submissions.length,
+      applicantType: this.kyc.draft?.applicantType ?? "INDIVIDUAL",
+      status,
+      stages,
+      canResubmit: this.kyc.again,
+      bankingOpen: this.kyc.banking,
+      ...(reason ? { rejectionReason: reason } : {}),
+      ...(submissions.length ? { submittedAt: "2026-12-24T01:00:00.000Z" } : {}),
+    };
+  }
+  private draft() {
+    if (!this.kyc.draft) throw new Refusal("NOT_FOUND");
+    return this.kyc.draft;
+  }
+  /** The decision of a stage, made elsewhere. */
+  decide(status: string, stages: [string, string][], reason?: string, again = false) {
+    const decidedAt = "2026-12-24T02:00:00.000Z";
+    Object.assign(this.kyc, {
+      status,
+      reason,
+      again,
+      stages: stages.map(([stage, status]) => ({
+        stage,
+        status,
+        ...(["APPROVED", "REJECTED"].includes(status) ? { decidedAt } : {}),
+      })),
+    });
+  }
   private readonly handlers: Handlers = {
     register: ({ email, password }) => {
       Object.assign(this.account, { email, password, emailVerified: false });
@@ -211,7 +273,86 @@ export class WalletServer {
       if (!this.recovery) throw new Refusal("NOT_FOUND");
       return this.recovery;
     },
+    readKyc: () => this.progress(),
+    readKycDraft: () => this.draft(),
+    saveKycDraft: ({ baseRevision, ...content }) => {
+      const { draft } = this.kyc;
+      if (content.schemaVersion !== kycFields.version || baseRevision !== (draft?.revision ?? "0"))
+        throw new Refusal("KYC_STALE");
+      this.kyc.savedFor = content.schemaVersion;
+      this.kyc.draft = {
+        applicationId: "A1",
+        attachments: draft?.attachments ?? [],
+        ...content,
+        revision: String(Number(baseRevision) + 1),
+        savedAt: at(0),
+      };
+      return this.kyc.draft;
+    },
+    submitKyc: (input) => {
+      const { revision, attachments, schemaVersion, ...form } = this.draft();
+      if (input.revision !== revision || this.kyc.savedFor !== schemaVersion)
+        throw new Refusal("KYC_STALE");
+      const documents = attachments.map(({ slot, ownerId }) =>
+        ownerId ? { slot, ownerId } : { slot },
+      );
+      const named = (status: string) =>
+        attachments
+          .filter((row) => row.scanStatus === status)
+          .map(({ slot, ownerId }) => `${ownerId ? `owners.${ownerId}.` : ""}attachments.${slot}`);
+      const today = new Date().toISOString().slice(0, 10);
+      const wrong = [...checkKyc({ ...form, documents }, today), ...named("REJECTED")];
+      if (wrong.length) throw new Refusal("KYC_INCOMPLETE", undefined, wrong);
+      const waiting = named("QUARANTINED");
+      if (waiting.length) throw new Refusal("ATTACHMENT_PENDING", undefined, waiting);
+      this.kyc.submissions.push(input);
+      this.decide("PENDING_INTERNAL", [["INTERNAL", "IN_PROGRESS"]]);
+      return this.progress();
+    },
+    deleteAttachment: ({ attachmentId }) => {
+      const draft = this.draft();
+      const attachments = draft.attachments.filter((row) => row.attachmentId !== attachmentId);
+      this.kyc.draft = { ...draft, attachments };
+      return {};
+    },
+    ...this.bank.handlers,
+    sendBeneficiaryMail: (target) => {
+      const { resendAt } = this.bank.handlers.sendBeneficiaryMail(target);
+      this.letters.set("recipients", this.bank.funds.token);
+      return { resendAt };
+    },
   };
+
+  /** The body is the file. Everything else is in the address. */
+  private async store(route: Route, request: Request, attachmentId: string) {
+    const { searchParams } = new URL(request.url());
+    const purpose = { attachmentId, ...Object.fromEntries(searchParams) } as Purpose;
+    encodeWallet(upload.input, purpose);
+    const type = request.headers()["content-type"] ?? "";
+    if (!(kycFields.upload.mediaTypes as readonly string[]).includes(type))
+      throw new Refusal("ATTACHMENT_INVALID");
+    const { storing } = this;
+    this.storing = undefined;
+    await storing?.();
+    const draft = this.draft();
+    const { slot, ownerId = "" } = purpose;
+    if (ownerId && !draft.owners.some((owner) => owner.ownerId === ownerId))
+      throw new Refusal("NOT_FOUND");
+    const paper = {
+      attachmentId,
+      slot,
+      ownerId,
+      mediaType: type,
+      size: 2048,
+      sha256: "a".repeat(64),
+      scanStatus: this.kyc.scan,
+      uploadedAt: at(0),
+    };
+    const others = draft.attachments.filter((row) => row.slot !== slot || row.ownerId !== ownerId);
+    this.kyc.draft = { ...draft, attachments: [...others, paper] };
+    this.stored.push(purpose);
+    return route.fulfill({ headers: headers(), body: encodeWallet(upload.output, paper) });
+  }
 
   private guard(request: Request, route: string) {
     const open = [calls.register, calls.signIn, calls.forgotPassword, calls.resetPassword];
@@ -234,14 +375,18 @@ export class WalletServer {
       this.signOut();
       return route.fulfill({ status: 204 });
     }
-    const found = Object.entries(calls).find(([, call]) => call.route === name);
+    const place = /^(\w+) \/wallet\/v1\/kyc\/attachments\/([\w-]+)$/.exec(name);
+    if (place?.[1] === "PUT") return this.store(route, request, place[2] ?? "");
+    const found = Object.entries(calls).find(([, call]) => pathOf(call.route, name));
     if (!found) throw new Error(`unexpected ${name}`);
     const [key, call] = found as [CallName, (typeof calls)[CallName]];
     const body = request.postData();
-    const input = body === null ? {} : decodeWallet(call.input, body);
+    const { searchParams } = new URL(request.url());
+    const path = { ...pathOf(call.route, name)?.groups, ...Object.fromEntries(searchParams) };
+    const input = decodeWallet(call.input, body ?? JSON.stringify(path));
     const once = this.next.get(key);
     this.next.delete(key);
-    if (once?.() === "drop") return route.abort("connectionreset");
+    if (once?.(input) === "drop") return route.abort("connectionreset");
     const handler = this.handlers[key] as (input: unknown) => unknown;
     const output = handler(input);
     if (call.output.name === "Nothing") return route.fulfill({ status: 204 });
@@ -269,14 +414,14 @@ export class WalletServer {
           this.outside.push(String(error));
           return route.abort();
         }
-        const { code, retryAt } = error;
+        const { code, retryAt, fields } = error;
         await route.fulfill({
           status: problemStatus(code),
           headers: headers(),
           body: encodeWallet(WalletProblemSchema, {
             code,
             requestId: "R1",
-            fields: [],
+            fields,
             ...(retryAt ? { retryAt } : {}),
           }),
         });
@@ -290,6 +435,6 @@ export class WalletServer {
     return `${origin}/app#/${page}?token=${token}`;
   }
   sent(name: CallName) {
-    return this.requests.filter((request) => request === calls[name].route).length;
+    return this.requests.filter((request) => pathOf(calls[name].route, request)).length;
   }
 }

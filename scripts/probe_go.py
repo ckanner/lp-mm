@@ -35,7 +35,7 @@ def probe(change=None, expected=""):
         except ValueError as exc:
             require(expected and expected in str(exc), "wrong rejection " + str(exc))
             if expected == "unit suite failed":
-                require("boundary mismatch" in (artifacts / "go-tests.jsonl").read_text(),
+                require("boundary mismatch" in (artifacts / "release-tests.jsonl").read_text(),
                         "mutation did not reach the assertion")
             print("blocked:", expected)
             return
@@ -71,12 +71,29 @@ def main():
            "internal/ports/kyc/provider_test.go": 'package kyc\nimport "testing"\nfunc TestStatus(t *testing.T) { Status() }\n'},
           "forbidden dependency")
     # A simulator must not become the fallback of a missing provider configuration.
-    for name, simulator in (("app/payout", "ports/simkit"), ("bootstrap", "adapters/simcobo"), ("bootstrap", "ports/simkit"), ("bootstrap", "app/inbox/inboxmem")):
+    for name, simulator in (("app/payout", "ports/simkit"), ("bootstrap", "adapters/simcobo"), ("bootstrap", "ports/simkit"), ("bootstrap", "app/inbox/inboxmem"), ("bootstrap", "adapters/simvenue")):
         probe({f"internal/{name}/use.go": f'package use\nimport _ "{MODULE}/internal/{simulator}"\nfunc Use() {{}}\n',
                f"internal/{name}/use_test.go": 'package use\nimport "testing"\nfunc TestUse(t *testing.T) { Use() }\n',
                f"internal/{simulator}/sim.go": "package sim\nfunc Sim() {}\n",
                f"internal/{simulator}/sim_test.go": 'package sim\nimport "testing"\nfunc TestSim(t *testing.T) { Sim() }\n'},
               f"forbidden dependency internal/{name} -> {MODULE}/internal/{simulator}")
+    # The test program alone reaches the simulated venue, and both programs are tested.
+    use = f'//go:build simulation\n\npackage use\nimport _ "{MODULE}/internal/adapters/simvenue"\nfunc Use() int {{ return 1 }}\n'
+    both = {"internal/bootstrap/local.go": use, "internal/bootstrap/release.go": "//go:build !simulation\n\npackage use\nfunc Use() int { return 2 }\n",
+            "internal/bootstrap/use_test.go": 'package use\nimport "testing"\nfunc TestUse(t *testing.T) { Use() }\n',
+            "internal/adapters/simvenue/sim.go": "package simvenue\nfunc Sim() int { return 3 }\n",
+            "internal/adapters/simvenue/sim_test.go": 'package simvenue\nimport "testing"\nfunc TestSim(t *testing.T) { Sim() }\n'}
+    probe(both)
+    for file, expected in (("local.go", "uncovered statements in both programs"), ("release.go", "uncovered statements in the release")):
+        name = "internal/bootstrap/" + file
+        probe({**both, name: both[name] + "func Lost() int { return 9 }\n"}, expected)
+    # A released statement that only a test of the test program reaches. Together both look complete.
+    shared = {**both, "internal/bootstrap/shared.go": "package use\nfunc Shared() int { return 4 }\n"}
+    reach = 'package use\nimport "testing"\nfunc TestShared(t *testing.T) { Shared() }\n'
+    probe({**shared, "internal/bootstrap/shared_test.go": reach})
+    probe({**shared, "internal/bootstrap/shared_test.go": "//go:build simulation\n\n" + reach}, "uncovered statements in the release")
+    # A tag that nobody builds hides a file from both.
+    probe({**both, "internal/bootstrap/local.go": use.replace("simulation", "simulated", 1)}, "source inventory mismatch")
     # Nobody has decided yet whether these may ship.
     for name in ("adapters", "adapters/mystery", "adapters/simvenue/fork", "adapters/wire/mock"):
         probe({f"internal/{name}/new.go": "package fresh\nfunc New() {}\n",

@@ -10,7 +10,7 @@ export type Link = Readonly<{
   /** The session that the server refused it from. */
   refused?: string;
 }>;
-const linked = ["verifyEmail", "resetPassword", "changeEmail", "recovery"] as const;
+const linked = ["verifyEmail", "resetPassword", "changeEmail", "recovery", "recipients"] as const;
 export type Linked = (typeof linked)[number];
 
 export type Links = Readonly<{

@@ -41,6 +41,9 @@ function open(
   render(<WalletApp gateway={gateway} links={links} />);
   return { gateway, links };
 }
+/** What was sent. The landing page also reads the assets, which other tests look at. */
+const sentBy = ({ call }: ReturnType<typeof gatewayOf>) =>
+  call.mock.calls.filter(([name]) => name !== "readAssets");
 const title = (key: MessageKey) => screen.findByRole("heading", { level: 1, name: zh(key) });
 const field = (key: MessageKey) => screen.getByLabelText<HTMLInputElement>(zh(key));
 const type = (key: MessageKey, text: string) => userEvent.type(field(key), text);
@@ -76,7 +79,7 @@ test("登录：先在本页指出缺项并聚焦，再提交一次，进入首�
   expect(visible()).not.toContain(secret);
   await userEvent.keyboard("{Enter}");
   await title("page.assets");
-  expect(gateway.call.mock.calls).toEqual([["signIn", { email: own.email, password: secret }]]);
+  expect(sentBy(gateway)).toEqual([["signIn", { email: own.email, password: secret }]]);
 });
 
 test("登录：密码管理器直接填入的值同样有效，显示与隐藏密码", async () => {
@@ -171,7 +174,7 @@ test("登录：结果未知只提供核对，离线时不发送", async () => {
   gateway.read.mockResolvedValueOnce(own);
   await press("form.check");
   await title("page.assets");
-  expect(gateway.call).toHaveBeenCalledOnce();
+  expect(sentBy(gateway)).toHaveLength(1);
 });
 
 test("注册：不透露是否已注册，成功后清掉密码，未知时先看邮箱", async () => {
@@ -305,7 +308,7 @@ test("验证链接：未登录先引导登录，登录后仍须确认，完成�
   await press("page.verifyEmail");
   await title("page.assets");
   expect(await see("notice.emailVerified")).toBeVisible();
-  expect(gateway.call.mock.lastCall).toEqual(["verifyEmail", { token }, unverified]);
+  expect(sentBy(gateway).at(-1)).toEqual(["verifyEmail", { token }, unverified]);
   expect(links.read()).toBeUndefined();
 });
 
@@ -375,16 +378,29 @@ test("个人中心列出安全设置，未验证邮箱时不给出资金密码�
       .filter(Boolean);
   open("/account", { ...own, ...both });
   await title("page.account");
-  expect(names()).toEqual(["修改 邮箱", "修改 登录密码", "修改 资金密码", "更换 身份验证器"]);
+  expect(names()).toEqual([
+    "修改 邮箱",
+    "修改 登录密码",
+    "修改 资金密码",
+    "更换 身份验证器",
+    "管理 收款方式",
+  ]);
   expect(screen.getByText(zh("account.bound"))).toBeVisible();
   expect(screen.getByText(zh("account.recipients"))).toBeVisible();
+});
+
+test("个人中心：开户审核通过前不能管理收款方式", async () => {
+  open("/account", { ...own, kycStatus: "PENDING_INTERNAL" });
+  await title("page.account");
+  expect(screen.getByText(zh("account.needActive"))).toBeVisible();
+  expect(screen.queryByRole("link", { name: /收款方式/ })).toBeNull();
 });
 
 test("个人中心：未设置与未验证的状态", async () => {
   const { gateway } = open("/account", { ...own, emailVerified: false });
   await title("page.account");
   expect(screen.getByRole("link", { name: "立即验证 邮箱" })).toBeVisible();
-  expect(screen.getAllByText(zh("account.needEmail"))).toHaveLength(2);
+  expect(screen.getAllByText(zh("account.needEmail"))).toHaveLength(3);
   expect(screen.queryByRole("link", { name: /资金密码|身份验证器/ })).toBeNull();
   gateway.read.mockResolvedValue(own);
   await look(true);

@@ -2,7 +2,7 @@ import { brand } from "@lpmm/contracts/wallet";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createDesk, type Desk } from "./desk";
 import type { Links } from "./links";
-import { Navigation, PageBody } from "./Pages";
+import { fields, Navigation, PageBody } from "./Pages";
 import { entryOf, hrefOf, menu, resolve, useHash } from "./route";
 import { createSession, type Gateway, type SessionState, type SessionStore } from "./session";
 import { locales, TextProvider, useText } from "./text";
@@ -63,17 +63,22 @@ function Shell({
   desk,
   state,
   sample,
+  sandbox,
 }: {
   store: SessionStore;
   desk: Desk;
   state: SessionState;
   sample: boolean;
+  sandbox: boolean;
 }) {
   const { t } = useText();
   const hash = useHash();
   const connected = useSyncExternalStore(followNetwork, online);
   const link = useSyncExternalStore(desk.links.subscribe, desk.links.read);
   const { busy, work, notice } = useSyncExternalStore(desk.subscribe, desk.read);
+  const { application, recipient } = desk;
+  const unsaved = useSyncExternalStore(application.subscribe, application.unsaved);
+  const [warned, warn] = useState(false);
   const main = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef<Readonly<{ view: string; place: string }>>(undefined);
@@ -92,6 +97,20 @@ function Shell({
   else if (state.kind === "failed")
     title = t(state.during === "signOut" ? "shell.signOutUnknown" : "shell.unavailable");
 
+  const uid = session?.uid;
+  useLayoutEffect(() => {
+    // A covered page belongs to the same customer until the check says otherwise.
+    if (!settled) return;
+    application.own(uid);
+    recipient.own(uid);
+  }, [application, recipient, settled, uid]);
+  useEffect(() => recipient.listen(), [recipient]);
+  useEffect(() => {
+    if (!unsaved) return warn(false);
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
   useLayoutEffect(() => {
     if (page) desk.enter(page, place, csrf);
   }, [desk, page, place, csrf]);
@@ -101,16 +120,15 @@ function Shell({
   useEffect(() => {
     // Keep the address honest after the guard chose another page. A query may be
     // the token of a letter whose event is still to come. Leave it to the links.
-    const { hash } = window.location;
     if (page && page !== "missing" && hash !== hrefOf(page) && !hash.includes("?"))
       window.history.replaceState(null, "", hrefOf(page));
-  }, [page]);
+  }, [page, hash]);
   useEffect(() => {
     const before = shown.current;
     if (view === "checking" && !before) return;
     shown.current = { view, place };
     const { activeElement, body } = document;
-    const resumed = activeElement instanceof HTMLInputElement;
+    const resumed = activeElement?.matches(fields);
     // Announce a new view, but leave focus alone on the first one, and in a field
     // that has just taken it back. The same page made anew, for a renewed session
     // or another letter, has lost the focus only if one of its own fields had it.
@@ -131,7 +149,11 @@ function Shell({
           </a>
           <Languages />
           {session && (
-            <button type="button" className="wallet-exit" onClick={desk.signOut}>
+            <button
+              type="button"
+              className="wallet-exit"
+              onClick={() => (unsaved && !warned ? warn(true) : desk.signOut())}
+            >
               {t("action.signOut")}
             </button>
           )}
@@ -140,6 +162,11 @@ function Shell({
       {page && <Navigation open={menu(session)} current={entryOf(page)} />}
       <main ref={main} tabIndex={-1} className="shell wallet-main">
         {sample && <p className="notice">{t("shell.sample")}</p>}
+        {warned && session && (
+          <p role="alert" className="notice">
+            {t("shell.signOutUnsaved")}
+          </p>
+        )}
         {!connected && (
           <p role="status" className="notice">
             {t("shell.offline")}
@@ -169,6 +196,7 @@ function Shell({
                 busy,
                 session,
                 letter,
+                sandbox,
                 work: work.view === place ? work : { view: place },
               }}
             />
@@ -183,10 +211,13 @@ export function WalletApp({
   gateway,
   links,
   sample = false,
+  sandbox = true,
 }: {
   gateway: Gateway;
   links: Links;
   sample?: boolean;
+  /** Tells the customer to use synthetic papers only. Off by an explicit word alone. */
+  sandbox?: boolean;
 }) {
   const [{ store, desk }] = useState(() => {
     const store = createSession(gateway);
@@ -201,7 +232,7 @@ export function WalletApp({
         : undefined;
   return (
     <TextProvider {...(account ? { account } : {})}>
-      <Shell store={store} desk={desk} state={state} sample={sample} />
+      <Shell store={store} desk={desk} state={state} sample={sample} sandbox={sandbox} />
     </TextProvider>
   );
 }

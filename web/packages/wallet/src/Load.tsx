@@ -1,20 +1,30 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { Input, Output } from "./api";
-import { type Issue, issueOf } from "./desk";
 import { Problem, type Visit } from "./Form";
+import { type Issue, issueOf } from "./issue";
 import { useText } from "./text";
 
-type Reads = "readEmailChange" | "readRecovery";
+type Reads =
+  | "readEmailChange"
+  | "readRecovery"
+  | "readKyc"
+  | "readKycDraft"
+  | "readAssets"
+  | "readDepositInstructions"
+  | "readBeneficiaries";
 type Found<N extends Reads> = Readonly<{ value?: Output<N>; issue?: Issue }>;
 
 /** Reads one record of the customer, which may not exist, and then shows it. */
 export function Load<N extends Reads>({
   visit,
   name,
+  cursor,
   children,
 }: {
   visit: Visit;
   name: N;
+  /** Where the next page of a list starts. */
+  cursor?: string | undefined;
   children: (value: Output<N> | undefined, show: (value?: Output<N>) => void) => ReactNode;
 }) {
   const { t } = useText();
@@ -24,7 +34,7 @@ export function Load<N extends Reads>({
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new round reads again.
   useEffect(() => {
     let live = true;
-    desk.call(name, {} as Input<N>, session).then(
+    desk.call(name, (cursor ? { cursor } : {}) as Input<N>, session).then(
       (value) => {
         if (live) find({ value });
       },
@@ -40,7 +50,7 @@ export function Load<N extends Reads>({
     return () => {
       live = false;
     };
-  }, [desk, name, session, round]);
+  }, [desk, name, cursor, session, round]);
 
   if (!found) return <p role="status">{t("form.loading")}</p>;
   if (!found.issue) return children(found.value, (value) => find(value ? { value } : {}));

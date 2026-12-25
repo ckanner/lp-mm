@@ -2,8 +2,12 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import release
 
 RUN = ["docker", "run", "--pull=never", "--network=none", "--read-only",
        "--cap-drop=ALL", "--security-opt=no-new-privileges"]
@@ -101,6 +105,8 @@ def check(tags, version, commit, arch, digest):
         if image["Config"]["User"] != "65532:65532":
             raise ValueError("镜像用户不符")
         if role == "backend":
+            # What was packed was checked before. This is what really runs.
+            release.image(image["Id"])
             subprocess.run([*run, "--rm", image["Id"], "--help"], check=True, stderr=subprocess.PIPE, timeout=10)
             for action in ("worker", "platform", "ops", "wallet"):
                 refuse_start([*run, "--rm", image["Id"], "--action", action], "常驻配置无效")

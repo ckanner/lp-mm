@@ -1,11 +1,26 @@
 import {
+  AssetOverviewSchema,
+  AttachmentLookupSchema,
+  BeneficiaryFilterSchema,
+  BeneficiaryLookupSchema,
+  BeneficiaryMailRequestSchema,
+  BeneficiaryPageSchema,
+  BeneficiaryRequestSchema,
+  BeneficiarySchema,
   type Body,
   ChangeEmailRequestSchema,
   ChangePasswordRequestSchema,
+  ClientBeneficiaryLookupSchema,
+  DepositInstructionsSchema,
   type DescMessage,
   EmailChangeSchema,
   encodeWallet,
   FundPasswordRequestSchema,
+  KycAttachmentSchema,
+  KycDraftRequestSchema,
+  KycDraftSchema,
+  KycProgressSchema,
+  KycSubmitRequestSchema,
   MailAcceptedSchema,
   MailRequestSchema,
   NothingSchema,
@@ -19,23 +34,24 @@ import {
   TotpConfirmRequestSchema,
   TotpEnrollmentSchema,
   TotpEnrollRequestSchema,
+  UploadRequestSchema,
   type WalletRoute,
   WalletSessionSchema,
 } from "@lpmm/contracts/wallet";
 
 export type Session = Body<typeof WalletSessionSchema>;
-/** A route without a parameter in its path. */
-export type Fixed<R = WalletRoute> = R extends `${string}:${string}` ? never : R;
-
 /** A refusal the server named. Its text comes from the shared copy. */
 export class WalletFailure extends Error {
   readonly code: ProblemCode;
   /** On the server's clock. Absent when waiting does not help. */
   readonly retryAt: string | undefined;
-  constructor(code: ProblemCode, retryAt?: string) {
+  /** What to correct, by name. Never a value. */
+  readonly fields: readonly string[];
+  constructor(code: ProblemCode, retryAt?: string, fields: readonly string[] = []) {
     super(code);
     this.code = code;
     this.retryAt = retryAt;
+    this.fields = fields;
   }
 }
 
@@ -132,9 +148,78 @@ export const calls = {
     input: NothingSchema,
     output: RecoveryStatusSchema,
   },
+  readKyc: {
+    route: "GET /wallet/v1/kyc",
+    input: NothingSchema,
+    output: KycProgressSchema,
+  },
+  readKycDraft: {
+    route: "GET /wallet/v1/kyc/draft",
+    input: NothingSchema,
+    output: KycDraftSchema,
+  },
+  saveKycDraft: {
+    route: "PUT /wallet/v1/kyc/draft",
+    input: KycDraftRequestSchema,
+    output: KycDraftSchema,
+  },
+  submitKyc: {
+    route: "POST /wallet/v1/kyc/submissions",
+    input: KycSubmitRequestSchema,
+    output: KycProgressSchema,
+  },
+  deleteAttachment: {
+    route: "DELETE /wallet/v1/kyc/attachments/:attachmentId",
+    input: AttachmentLookupSchema,
+    output: NothingSchema,
+  },
+  readAssets: {
+    route: "GET /wallet/v1/assets",
+    input: NothingSchema,
+    output: AssetOverviewSchema,
+  },
+  readDepositInstructions: {
+    route: "GET /wallet/v1/deposits/instructions",
+    input: NothingSchema,
+    output: DepositInstructionsSchema,
+  },
+  readBeneficiaries: {
+    route: "GET /wallet/v1/beneficiaries",
+    input: BeneficiaryFilterSchema,
+    output: BeneficiaryPageSchema,
+  },
+  sendBeneficiaryMail: {
+    route: "POST /wallet/v1/beneficiaries/mail",
+    input: BeneficiaryMailRequestSchema,
+    output: MailAcceptedSchema,
+  },
+  addBeneficiary: {
+    route: "POST /wallet/v1/beneficiaries",
+    input: BeneficiaryRequestSchema,
+    output: BeneficiarySchema,
+  },
+  lookupBeneficiary: {
+    route: "GET /wallet/v1/beneficiaries/by-client-id/:clientBeneficiaryId",
+    input: ClientBeneficiaryLookupSchema,
+    output: BeneficiarySchema,
+  },
+  deleteBeneficiary: {
+    route: "DELETE /wallet/v1/beneficiaries/:beneficiaryId",
+    input: BeneficiaryLookupSchema,
+    output: NothingSchema,
+  },
 } as const satisfies Readonly<
-  Record<string, Readonly<{ route: Fixed; input: DescMessage; output: DescMessage }>>
+  Record<string, Readonly<{ route: WalletRoute; input: DescMessage; output: DescMessage }>>
 >;
+
+/** The body is the file itself. Everything else about it is in the address. */
+export const upload = {
+  route: "PUT /wallet/v1/kyc/attachments/:attachmentId",
+  input: UploadRequestSchema,
+  output: KycAttachmentSchema,
+} as const satisfies Readonly<{ route: WalletRoute; input: DescMessage; output: DescMessage }>;
+export type Attachment = Body<typeof KycAttachmentSchema>;
+export type Purpose = Body<typeof UploadRequestSchema>;
 
 type Table = typeof calls;
 export type CallName = keyof Table;
@@ -155,6 +240,13 @@ export type Gateway = Readonly<{
   /** Sent once. A failure leaves the outcome unknown and is never repeated. */
   signOut: (signal: AbortSignal, current: Session) => Promise<void>;
   call: Call;
+  /** Sent once. The same file under the same number may be sent again. */
+  upload: (
+    purpose: Purpose,
+    file: File,
+    session: Session,
+    signal: AbortSignal,
+  ) => Promise<Attachment>;
 }>;
 
 // The contract alone decides what a field may hold. Ask it with a message that
@@ -175,3 +267,5 @@ export const isCode = (otp: string) =>
   fits(() => encodeWallet(TotpConfirmRequestSchema, { enrollmentId: "0", otp }));
 export const isSecret = (newPassword: string) =>
   fits(() => encodeWallet(ResetPasswordRequestSchema, { token: filler, newPassword }));
+export const isDestination = (request: Input<"sendBeneficiaryMail">) =>
+  fits(() => encodeWallet(BeneficiaryMailRequestSchema, request));

@@ -15,6 +15,7 @@ import {
   walletValues,
   zhCN,
 } from "../gen/wallet_spec";
+import { checksummed } from "./checksum";
 
 export * from "../gen/wallet_pb";
 export { brand, kycFields, queries, walletValues };
@@ -98,6 +99,8 @@ type Condition = Readonly<{
   sum?: readonly string[];
   statusOf?: string;
   table?: string;
+  // Holds for each message in the list at field, seen from that message.
+  every?: Condition;
   not?: Condition;
   if?: Condition;
   then?: Condition;
@@ -139,12 +142,25 @@ const patterns: Readonly<Record<string, RegExp>> = {
   routing: /^[0-9]{9}$/,
   swift: /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/,
   address: /^[A-Za-z0-9]{26,64}$/,
+  // The holder types this one, and capitals do not count. "account" is what a provider names.
+  payoutAccount: /^[A-Z0-9]{4,34}$/,
   mapKey: /^[A-Za-z][A-Za-z0-9]{0,63}$/,
 };
 const control = /\p{Cc}/u;
 const blank = /^\p{Zs}*$/u;
 const surrogate = /\p{Surrogate}/u;
 const email = new RegExp(walletFormats.emailPattern);
+// A label and the names of a payout go into a letter. They must not look like a link,
+// or hide what they say.
+const typed = {
+  fits: new RegExp(kycFields.types.text.pattern, "u"),
+  blank: new RegExp(kycFields.blank, "u"),
+  deny: {
+    label: new RegExp(walletFormats.labelDeny, "u"),
+    name: new RegExp(walletFormats.nameDeny, "u"),
+  },
+};
+const nameBlank = new RegExp(walletFormats.nameBlank, "gu");
 // The server also refuses 1.0, 1e0 or -0: an integer has one spelling.
 const integer = /^(0|[1-9][0-9]*)$/;
 
@@ -206,13 +222,29 @@ export function formatAmount(value: string, currency: Currency): string {
   return formatUnits(amountUnits(value, currency, true), currency);
 }
 
+/**
+ * What the customer typed for one part of a payout destination, as it is sent and shown.
+ * The codec takes nothing else. A wrong character stays, for the customer to see.
+ */
+export function tidyTarget(
+  part: "name" | "account" | "routing" | "swift" | "address",
+  text: string,
+): string {
+  if (part === "name") return text.normalize("NFC").replace(nameBlank, " ").trim();
+  const joined = text.replace(nameBlank, "");
+  // Not toUpperCase on the whole: it makes Latin letters out of a few others.
+  return part === "address" || part === "routing"
+    ? joined
+    : joined.replace(/[a-z]/g, (letter) => letter.toUpperCase());
+}
+
 const messages: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
   "zh-CN": zhCN,
   "en-US": enUS,
 };
 export type MessageKey = keyof typeof zhCN;
 
-/** Fills {brand}, {supportEmail} and {countries}; every other placeholder is the caller's. */
+/** Fills {brand}, {supportEmail}, {countries} and {ownership}; every other placeholder is the caller's. */
 export function translate(
   locale: Locale,
   key: MessageKey,
@@ -227,11 +259,21 @@ export function translate(
     brand: brand.name,
     supportEmail: brand.supportEmail,
     countries: restricted,
+    ownership: `${Number(kycFields.ownershipThreshold)}`,
   };
   return (table[key] as string).replace(/\{(\w+)\}/g, (_, name: string) => {
     requireField(Object.hasOwn(known, name));
     return known[name] as string;
   });
+}
+
+export const isMessage = (key: string): key is MessageKey => Object.hasOwn(zhCN, key);
+
+export const countryCodes: readonly string[] = countries.codes;
+/** The shared copy names some countries itself. The browser knows the others. */
+export function countryNames(locale: Locale): (code: string) => string {
+  const others = new Intl.DisplayNames(locale, { type: "region" });
+  return (code) => messages[locale][`country.${code}`] ?? `${others.of(code)}`;
 }
 
 // JSON.parse keeps the last duplicate silently and forgets how a number was
@@ -290,6 +332,10 @@ function holds(rule: Condition, raw: Json, schema: DescMessage): boolean {
   if (rule.atMost !== undefined || rule.equals !== undefined) return compares(rule, raw, schema);
   const value = sibling(raw, schema, rule.field as string);
   if (rule.present !== undefined) return (value !== undefined) === rule.present;
+  if (rule.every) {
+    const of = schema.fields.find((row) => row.name === rule.field)?.message as DescMessage;
+    return (value as Json[]).every((item) => holds(rule.every as Condition, item, of));
+  }
   if (rule.in) return rule.in.includes(value);
   if (rule.same !== undefined) {
     return value !== undefined && value === sibling(raw, schema, rule.same);
@@ -406,6 +452,19 @@ function text(rule: Rule, value: unknown, parent: Json, schema: DescMessage) {
     case "text":
       return requireField(
         length <= (rule.max as number) && !control.test(value) && !blank.test(value),
+      );
+    case "label":
+    case "name":
+      return requireField(
+        length <= (rule.max as number) &&
+          typed.fits.test(value) &&
+          !typed.blank.test(value) &&
+          !typed.deny[rule.format].test(value),
+      );
+    case "address":
+      return requireField(
+        matches("address") &&
+          (sibling(parent, schema, rule.by as string) !== "ERC20" || checksummed(value)),
       );
     case "mediaType":
       return requireField(media.includes(value));

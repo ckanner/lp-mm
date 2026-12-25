@@ -28,6 +28,9 @@ BACKEND = PROJECT / "backend"
 WEB = PROJECT / "web"
 MODULE = "github.com/ckanner/lp-mm/backend/internal/bootstrap"
 MARKET = "github.com/ckanner/lp-mm/backend/internal/domain/market"
+# The simulated venue is compiled only with this tag. deploy/release.py refuses a
+# program that was built with any tag.
+SIMULATION = "-tags=simulation"
 # The only fixed prices a test installation may serve. They are linked into the
 # harness binary and never committed as program code. deploy/release.py refuses
 # a release that contains the quoted key or the origin.
@@ -131,7 +134,7 @@ def build(root, body, *, materials=None, hedge=None):
     if materials is not None:
         require(re.fullmatch(r"[1-9][0-9]{0,4}:[a-f0-9]{64}", materials), "独立材料通道无效")
         flags += f" -X {MODULE}.localMaterials={materials}"
-    run([go, "build", "-mod=readonly", "-buildvcs=false", "-ldflags", flags, "-o", root / "lpmm", "./cmd/lpmm"],
+    run([go, "build", "-mod=readonly", "-buildvcs=false", SIMULATION, "-ldflags", flags, "-o", root / "lpmm", "./cmd/lpmm"],
         root, "Go 1.27.5 离线构建失败，请先准备依赖缓存", env=env, cwd=BACKEND, timeout=180)
 
 

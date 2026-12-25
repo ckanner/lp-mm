@@ -32,6 +32,8 @@ const (
 	ListBeneficiariesPath          = "/wallet/v1/beneficiaries"
 	ListTransactionsMethod         = "GET"
 	ListTransactionsPath           = "/wallet/v1/transactions"
+	LookupBeneficiaryMethod        = "GET"
+	LookupBeneficiaryPath          = "/wallet/v1/beneficiaries/by-client-id/:clientBeneficiaryId"
 	LookupConversionMethod         = "GET"
 	LookupConversionPath           = "/wallet/v1/convert/orders/by-client-id/:clientOrderId"
 	LookupWithdrawalMethod         = "GET"
@@ -115,6 +117,7 @@ var BodyLimits = map[string]int{
 	KycWebhookMethod + " " + KycWebhookPath:                             65536,
 	ListBeneficiariesMethod + " " + ListBeneficiariesPath:               65536,
 	ListTransactionsMethod + " " + ListTransactionsPath:                 65536,
+	LookupBeneficiaryMethod + " " + LookupBeneficiaryPath:               65536,
 	LookupConversionMethod + " " + LookupConversionPath:                 65536,
 	LookupWithdrawalMethod + " " + LookupWithdrawalPath:                 65536,
 	PreviewWithdrawalMethod + " " + PreviewWithdrawalPath:               65536,

@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -9,9 +11,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/simvenue"
-	"github.com/ckanner/lp-mm/backend/internal/app/books"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
-	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -113,35 +113,6 @@ func venueBalances(ctx context.Context, reader venue.AccountReader) ([]postgres.
 		rows[i].Available, _ = w.Available.Add(w.Frozen)
 	}
 	return rows, nil
-}
-
-// A local read-only service scope, never linked to any browser identity.
-// Compare the posted inventory with the independent simulation before
-// recording its first post-review observation in the same transaction.
-func checkVenueLedger(ctx context.Context, f venueFacts, rows []postgres.Stock) error {
-	reader := ops.Operator{Entity: issuer, Actor: venueActor, Role: "ops-reader", Revision: 1, AllAccounts: true, AllParties: true, Grants: []string{"BALANCE_READ"}}
-	page, err := f.ReadBalances(ctx, reader, books.BalanceQuery{Tab: "balances", Category: "VENUE"})
-	if err != nil {
-		return err
-	}
-	if page.Entity != issuer || page.Tab != "balances" || page.NextCursor != "" {
-		return errIsolation
-	}
-	for _, s := range rows {
-		matches := 0
-		for _, line := range page.Items {
-			if line.LedgerKey == s.LedgerKey && line.Currency == s.Asset {
-				if line.Category != "VENUE" || line.Venue != s.Venue || line.Amount != s.Available.String() {
-					return errIsolation
-				}
-				matches++
-			}
-		}
-		if matches != 1 {
-			return errIsolation
-		}
-	}
-	return nil
 }
 
 func (v *venuePeer) confirm(ctx context.Context, source localSource, issuedMS int64) (string, error) {

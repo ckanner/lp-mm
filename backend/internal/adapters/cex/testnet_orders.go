@@ -13,23 +13,35 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
+// No account is read when the question about their clock took longer.
+const clockElapsed = time.Second
+
 // Only the outgoing signature uses the bounded midpoint correction. Local
 // leases, grant expiry, order deadlines and the signed window are unchanged.
+// The true difference is at most half the elapsed time away.
+func (t *testnetState) clock(ctx context.Context) (time.Duration, error) {
+	start := t.now()
+	var clock struct{ ServerTime int64 }
+	if _, err := t.fetch(ctx, 0, http.MethodGet, "/api/v3/time", nil, &clock); err != nil {
+		return 0, err
+	}
+	elapsed := t.now().Sub(start)
+	offset := time.UnixMilli(clock.ServerTime).Sub(start.Add(elapsed / 2))
+	if elapsed < 0 || elapsed > clockElapsed || offset.Abs() > signedWindow {
+		return 0, venue.ErrUnavailable
+	}
+	return offset, nil
+}
+
 // Recovery reads verify account identity even when trading permissions,
 // instruments, fees or available balances have changed.
 func (t *testnetState) account(ctx context.Context) (trialAccount, error) {
 	t.checked = time.Time{}
 	start := t.now()
-	var clock struct{ ServerTime int64 }
 	var account trialAccount
-	if err := t.request(ctx, http.MethodGet, "/api/v3/time", nil, &clock); err != nil {
+	offset, err := t.clock(ctx)
+	if err != nil {
 		return account, err
-	}
-	finish := t.now()
-	elapsed := finish.Sub(start)
-	offset := time.UnixMilli(clock.ServerTime).Sub(start.Add(elapsed / 2))
-	if elapsed < 0 || elapsed > time.Second || offset.Abs() > signedWindow {
-		return account, venue.ErrUnavailable
 	}
 	t.signOffset = offset
 	if err := t.request(ctx, http.MethodGet, "/api/v3/account", url.Values{}, &account); err != nil {

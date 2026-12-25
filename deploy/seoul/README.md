@@ -70,7 +70,7 @@ python3 -B deploy/seoul/check_nomad.py
 
 4. 准备 [agent.hcl](nomad/agent.hcl) 中的只读目录。机构端用五个，`wallet-site` 和 `wallet-api` 也须先建好，目录不存在时 Nomad 不能启动。各目录按[镜像说明](../docker/README.md)拆分角色，属主 65532:65532，目录 0700、私有文件 0600。API 证书 SAN 与 API IP 匹配，站点证书匹配 `octo-test.example.test` 和 `ops.localhost`。每个后端的 db 使用本桥网关 IP、verify-full 和独立客户端证书。只导入模拟配置。
 5. 在隔离端签发 Nomad 专用 CA、server.global.nomad 服务证书和 CLI 客户端证书。服务证书包含 127.0.0.1，私钥不得提交或写入 Terraform。按 agent 配置安装 TLS 文件。经 SSM 在本机执行 `timeout -k 5 30 nomad config validate /etc/nomad.d/agent.hcl`，核对 PG 和 Docker，加载并启动 octoport-nomad.service。配置 CLI 双向 TLS 后首次执行 ACL bootstrap，独立保管管理令牌，发布使用受限令牌。禁止公网开放 4646～4648。
-6. 按[镜像说明](../docker/README.md)核对 linux/amd64 的四个发布镜像，用 `images` 对象提供 backend、platform、ops 和 wallet 四个带 sha256 摘要的引用。钱包关闭时也要填写 wallet，缺一个即拒绝。另须填 `market`，取 `multi` 或 `testnet`，没有缺省值，不填或写错时校验失败，且须与出网服务的取值相同。仅运营 API 需独立修补时，可在同一变量文件中另传 `ops_backend` 的完整镜像摘要。该值仅覆盖 ops-api，交易 API 和 worker 保持原摘要。新旧程序内嵌的迁移不同时，旧摘要的运营 API 会拒绝启动，因此**凡是带迁移的升级都必须先清空 `ops_backend`**。镜像须预装或经授权从私有仓库拉取。先在节点运行 `timeout -k 5 30 nomad job validate -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl` 和 `timeout -k 5 30 nomad job plan -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl`，确认驱动、容量和差异。再经批准发布。带迁移的版本按[建新库与换版](#建新库与换版)重建。从没有特性开关的版本升级时，**先更新节点上的作业文件，再换镜像**。作业文件须为 platform-api 设置 `LPMM_ENABLE_OTC_DESK` 与 `LPMM_ENABLE_INSTITUTION_CREDIT`，各设一次，只换镜像会按关闭启动，机构客户与交易员无法登录。发布后查看 platform-api 日志中的「特性开关」一行，并在站内请求平台 `/v1/session`，未登录应为 401。返回 503 `DESK_DISABLED` 即为漏配，先改作业文件再重新发布。worker 仅一份，禁止金丝雀。更新前停旧 worker，确认退出且数据库锁释放，未决外单保留原编号和占用。
+6. 按[镜像说明](../docker/README.md)核对 linux/amd64 的四个发布镜像，用 `images` 对象提供 backend、platform、ops 和 wallet 四个带 sha256 摘要的引用。钱包关闭时也要填写 wallet，缺一个即拒绝。另须填 `market`，取 `multi` 或 `testnet`，没有缺省值，不填或写错时校验失败，且须与出网服务的取值相同。仅运营 API 需独立修补时，可在同一变量文件中另传 `ops_backend` 的完整镜像摘要。该值仅覆盖 ops-api，交易 API 和 worker 保持原摘要。新旧程序内嵌的迁移不同时，旧摘要的运营 API 会拒绝启动，因此**凡是带迁移的升级都必须先清空 `ops_backend`**。backend 与 `ops_backend` 的每个引用在发布前都要用[清单第 2 条](#首次发布清单)的命令核对镜像内的程序。镜像须预装或经授权从私有仓库拉取。先在节点运行 `timeout -k 5 30 nomad job validate -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl` 和 `timeout -k 5 30 nomad job plan -namespace=default -var-file=images.vars /opt/octoport/lpmm.nomad.hcl`，确认驱动、容量和差异。再经批准发布。带迁移的版本按[建新库与换版](#建新库与换版)重建。从没有特性开关的版本升级时，**先更新节点上的作业文件，再换镜像**。作业文件须为 platform-api 设置 `LPMM_ENABLE_OTC_DESK` 与 `LPMM_ENABLE_INSTITUTION_CREDIT`，各设一次，只换镜像会按关闭启动，机构客户与交易员无法登录。发布后查看 platform-api 日志中的「特性开关」一行，并在站内请求平台 `/v1/session`，未登录应为 401。返回 503 `DESK_DISABLED` 即为漏配，先改作业文件再重新发布。worker 仅一份，禁止金丝雀。更新前停旧 worker，确认退出且数据库锁释放，未决外单保留原编号和占用。
 7. 管理员也可通过 SSM 的 AWS-StartPortForwardingSessionToRemoteHost 文档，转发到节点 127.0.0.1 的 15174，使用本机 15174。按对应 HTTPS origin 测试。核验两站 API 健康、任务就绪、错误 Host 拒绝、交叉访问失败、停机重启、备份还原与告警。行情取自真实来源，按[worker 受控出网](#worker-受控出网)接入，不得把任何网桥改为可联网。
 
 ## 首次发布清单
@@ -86,7 +86,7 @@ python3 -B deploy/seoul/check_nomad.py
   4. 预览 `dnf install --assumeno postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`。它不安装，以非零退出属正常。**只能有新装，出现任何升级、降级、重装或删除即停下**，尤其是 `docker`、`containerd`、`systemd` 与 `postgresql19`。找不到该版本时也停下，不要加 `--allowerasing`。
   5. 预览无误后执行 `dnf install postgresql19-contrib-19.0-1.amzn2023.0.1.x86_64`，再核对 `pg_waldump --version` 为 19.0。
 - [ ] 1. 候选提交的 CI 全部通过，记下提交、四个镜像摘要、`SHA256SUMS` 摘要与迁移文件数（目前 44，以该提交为准）。
-- [ ] 2. 传到节点并核对摘要：新作业文件、`agent.hcl`、`images.vars`、四个镜像，以及 [install.sql](access/install.sql)（放到 `/opt/octoport/install.sql`，权限 0644）。`images.vars` 填四个带摘要的镜像与 `market = "testnet"`，不设 `ops_backend`，`wallet_enabled` 为 false。
+- [ ] 2. 传到节点并核对摘要：新作业文件、`agent.hcl`、`images.vars`、四个镜像，[install.sql](access/install.sql) 与 [release.py](../release.py)（放到 `/opt/octoport/`，权限 0644）。`images.vars` 填四个带摘要的镜像与 `market = "testnet"`，不设 `ops_backend`，`wallet_enabled` 为 false。对 backend 镜像执行 `timeout -k 5 90 python3 -B /opt/octoport/release.py image <引用>`，须打印「镜像内发布程序核对通过」。它只创建容器取出 `/lpmm`，不启动，拒绝带 `simulation` 标签或含模拟场所的程序。N1 建库前会再核对一次。
 - [ ] 3. 第 6 条的核对脚本按仓库内的相对路径读取另外 4 个文件，须从候选提交原样导出、保持目录结构：`deploy/seoul/check_container.py`、`scripts/local_demo.py`、`deploy/seoul/access/ci.sh`、`deploy/docker/site.Dockerfile`、`deploy/seoul/nomad/lpmm.nomad.hcl`。
 - [ ] 4. 核对两套签发者的指纹后执行 W1，得到主库服务证书、钱包 API 与钱包站点的服务证书，以及钱包 API 的客户端证书。
 - [ ] 5. 执行 W2，建好两个只读目录。`wallet-api` 有 `ca`、`crt`、`key`、`client.crt`、`client.key`、`keys.json`、`db` 共 7 个文件，`wallet-site` 有 `ca`、`crt`、`key` 共 3 个，属主 65532，目录 0700，文件 0600。
@@ -103,7 +103,7 @@ python3 -B deploy/seoul/check_nomad.py
 - [ ] 13. 执行 N1 建新库，打印的迁移数须等于第 1 条记下的文件数。撤回上限由迁移写入（连续 5 次、2 分钟，待业务确认），法人建账时自动得到一行，不在初始数据里，核对表 `hedge_stall_limits` 有 `issuer` 一行。再执行 N2 分发密钥并启动。
 - [ ] 14. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
 - [ ] 15. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
-- [ ] 16. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。不应出现钱包组。核对后按计划索引发布。
+- [ ] 16. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。不应出现钱包组。`images.vars` 中的 backend 须是第 2 条核对过的同一引用。核对后按计划索引发布。
 - [ ] 17. 按[worker 受控出网](#worker-受控出网)第 7 步更新采集。逐组确认：worker 的标准输出有 `LPMM_WORKER_READY`，platform-api 日志的「特性开关」两项为 true，平台 `/v1/session` 未登录为 401，ops-api 与两个站点正常。启动登录与采集服务，用新账号登录并询价一次。此时 `allowOrders` 仍为 `false`，应返回 `NO_QUOTE`，盘口照常更新。健康检查不能代替。
 - [ ] 18. 启动公网入口，从 `https://octo-test.example.test/app` 与 `https://octo-ops.example.test/app` 各登录一次。
 
@@ -127,11 +127,11 @@ python3 -B deploy/seoul/check_nomad.py
 主线：U2 停作业 → U3 确认没有未决委托 → U4 停主库 → 出网服务运行 → N1 移走旧数据、建库、迁移、写入初始数据 → N2 分发密钥并启动 → 换作业与镜像 → 逐组确认 → 预检通过后 N3 允许测试网下单。
 
 - **失败时直接重跑 N1、N2**，不修补半成品，不手工改库。N1 每次都把现有数据改名移到 `/srv/lpmm/old-<时间>`，不删除。磁盘不够时，经批准后按完整路径删除其中不要的目录。
-- **退回旧版本**：以旧 backend 镜像作 `IMAGE` 重跑 U2、U3、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。
+- **退回旧版本**：以旧 backend 镜像作 `IMAGE` 重跑 U2、U3、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。**退回模拟场所移出之前的版本（`3f469e2` 及更早）时，N1 会拒绝旧镜像**，因为旧程序含模拟场所。此时改用该旧提交自己的部署手册执行 N1，不要改动或跳过现行 N1 的核对。停作业之前先按[清单第 2 条](#首次发布清单)核对镜像，就能提前知道该用哪一份。
 - **重建与换版都必须先通过 U3。** 重建会丢掉订单记录，之后无从核对。U3 失败时不停库、不重建、不换版，先按原订单号到测试网查清，唯一例外见 U3 的负责人裁定。不换号、不重发。重建后以测试网当时的实际余额建立期初。
 - **允许过下单的批次不能再用来建库。** 每次重建都先备好新批次的授权文件，`allowOrders` 为 `false`。从未允许下单的批次可以沿用。
 - 重建会更换 `keys.json`，全部会话与测试账号随之作废。新的初始账号在 `/srv/lpmm/users.json`，经受控通道交给使用人，不要打印或入库。
-- 不带迁移的换版执行 U2 停作业、U3 确认没有未决委托、换作业文件与镜像、逐组确认，不必重建。**就绪标志不能代替 U3**：库里有未决的委托、未处理的预留，或有未经确认的撤销、被拒委托时，worker 跳过预检而仍会打印 `LPMM_WORKER_READY`。撤销与被拒的委托在运营台确认后恢复自动下单，撤回的预留不需要确认，都不必重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
+- 不带迁移的换版执行 U2 停作业、U3 确认没有未决委托、换作业文件与镜像、逐组确认，不必重建。它不经过 N1，所以停作业之前先对新 backend 镜像执行 `timeout -k 5 90 python3 -B /opt/octoport/release.py image <引用>`，未通过不得继续。**就绪标志不能代替 U3**：库里有未决的委托、未处理的预留，或有未经确认的撤销、被拒委托时，worker 跳过预检而仍会打印 `LPMM_WORKER_READY`。撤销与被拒的委托在运营台确认后恢复自动下单，撤回的预留不需要确认，都不必重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
 
 ### 命令段的用法
 
@@ -386,6 +386,8 @@ testnet)
 esac
 case "$IMAGE" in *@sha256:*) ;; *) fail "IMAGE 没有摘要。填 images.vars 中 backend 的完整引用" ;; esac
 timeout -k 5 15 docker image inspect "$IMAGE" >/dev/null || fail "节点上没有这个 backend 镜像，或 docker 在 15 秒内没有应答。先装好镜像"
+test -s /opt/octoport/release.py || fail "/opt/octoport/release.py 不存在。先完成清单第 2 条"
+timeout -k 5 90 python3 -B /opt/octoport/release.py image "$IMAGE" || fail "镜像里的 /lpmm 不是发布程序，或 90 秒内没有核对完。原因见上一行，换成由发布包构建的镜像后重跑 N1"
 grep -qx "OCTO_EGRESS_MARKET=$MARKET" /etc/octo-egress/market || fail "出网服务的模式与 MARKET 不同。改 /etc/octo-egress/market 并重启 octo-egress.service"
 [ "$(systemctl is-active octo-egress.service)" = active ] || fail "出网服务没有运行。先完成「worker 受控出网」第 1～6 步"
 if [ -n "$(grep -lx postgres /proc/[0-9]*/comm 2>/dev/null || true)" ]; then fail "仍有 postgres 进程。执行 U2 与 U4 停下后再重跑 N1"; fi
@@ -952,6 +954,10 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 - **测试网限流（429 或 418）**：worker 进程不退出，停报停成，等到对方给出的时刻自动继续，日志有「测试网要求停顿」与截止时刻。重启后仍等到同一时刻，**重启不能缩短等待**。首轮遇到时不打印 `LPMM_WORKER_READY`。对方没有给出可用时长时按 10 分钟处理。`LPTestnetPaused` 告警写明停到何时。停顿期间另有三项告警属正常，停顿结束后自行消失：`LPMarketUnavailable`；约 90 秒后的 `LPReconciliationMissing`，因为账户余额停止更新；有未决外单时的 `LPProbeBacklog`，因为停顿期间不能查单。**未决外单仍须关注**：停顿超过几分钟时，用测试网账户的其他途径按原单号核对，不得换号重发，停顿结束后确认该告警已消失。其他告警照常处理。
 - **告警 `LPTestnetPauseInvalid`，日志为「测试网停顿截止时刻超过 72 小时」**：主库中的该行不是交易所给出的，不会自动继续，重启 worker 不能解除。先核对节点时钟，再以 lpmm 用户执行 `timeout -k 5 15 psql -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -c "DELETE FROM lpmm_runtime_signals WHERE name = 'testnet-pause'"`，worker 随即自动继续。
 - **日志持续为「测试网盘口编号倒退」**：可能是落后的服务器，会自行追上，也可能是测试网已重置。先核对测试网公告与测试账户的委托、余额，确认重置后执行 U2 停发，换新批次的授权文件，按[建新库与换版](#建新库与换版)重建。不能只靠重启：有未决外单时重启后仍会打印 `LPMM_WORKER_READY`，详见[测试网重置](../../docs/delivery/REAL-data.md#测试网重置)。
+- **`LPReconciliationMismatch`**：worker 每分钟向测试网取一次对账证据，一致后告警自行消失。偶发一批取不到，下一分钟会重来。持续存在时看 worker 日志：「没有取得与截点一致的测试网证据」附有原因，未决外单须先终结。没有该日志就是真实差异，保留证据并逐项核对。发出超过 3 分钟仍未终结的委托，日志另列当时看到的全部差异，据此判断是否还有别的问题。**「超过分页上限」不会自行恢复**，重启也没有用，须执行 U2 停发，换新批次授权并按[建新库与换版](#建新库与换版)重建。规则见[测试网对账证据](../../docs/delivery/REAL-data.md#11-测试网对账证据2026-12-24)。
+- **`LPReconciliationUnsteady`**：一小时内至少 3 批对账看到过差异，但没有入库。按批次查 worker 日志「对账看到差异，本次不入库」，每行有编号、字段、账面值、交易所值与证据摘要。之后为「差异已消失」且编号每次不同，多半是交易所列表滞后，持续观察。**同一编号或同一余额反复出现时按真实差异处理**，保留日志并逐项核对。日志带「本批曾看到差异」表示没能复核，先排除取证失败的原因。没有新的同类批次时，约一小时后自行消失。**本方委托长期未决也会连带触发它**：发出超过 3 分钟后，每分钟的比对都会看到该委托自身的差异，约 3 分钟后告警。此时应同时有 `LPProbeBacklog`，先处理该委托，再看有没有与它无关的差异。
+- **`LPReconciliationRecurring`**：24 小时内至少 5 批，用来发现每隔几小时出现一次、达不到上一条的差异。按编号汇总一天的日志，处理同上。前一条触发过后，它通常也会触发，并在最近一批之后最长保留 24 小时。
+- **启动后短暂的 `LPReconciliationMissing` 属正常**：首批取证在 worker 就绪之后才开始，至多约 25 秒，停机较久时此前已没有 90 秒内的截点。首批入库后自行消失。就绪后 2 分钟仍在，按 worker 日志「对账读写主库失败」查原因。
 - **因其他原因查测试网账户、余额或原单失败**：worker 进程退出，首轮与运行中都一样。Nomad 在原分配内重新启动它，始终只有一个实例。每 10 分钟最多重启 3 次，用完后等这 10 分钟结束再继续，**不会永久停止**，所以来源恢复后最迟约 10 分钟自动恢复。其他各组仍是 3 次后停下等人处理。等待期间 `timeout -k 5 30 nomad alloc restart -namespace=default <分配编号>` 返回 0 却不起作用，急需恢复时按 U2 停作业再重新发布。
 
 | 情形 | 表现 | 处理 |

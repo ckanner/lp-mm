@@ -17,17 +17,20 @@ const root = mkdtempSync(join(tmpdir(), "lpmm-uploads-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const site = cert(root, "site", "DNS:wallet.localhost");
 const api = cert(root, "api", "IP:127.0.0.1");
-const page = "<title>Octoport</title>";
-mkdirSync(join(root, "wallet/assets"), { recursive: true });
-writeFileSync(join(root, "wallet/index.html"), page);
-writeFileSync(
-  join(root, "wallet/site.json"),
-  JSON.stringify({
-    entry: "wallet",
-    files: { "index.html": createHash("sha256").update(page).digest("hex") },
-    limits: bodyLimits,
-  }),
-);
+const page = '<title>Octoport</title><meta name="lpmm-environment" content="sandbox" />';
+function build(folder, html) {
+  mkdirSync(join(folder, "wallet/assets"), { recursive: true });
+  writeFileSync(join(folder, "wallet/index.html"), html);
+  writeFileSync(
+    join(folder, "wallet/site.json"),
+    JSON.stringify({
+      entry: "wallet",
+      files: { "index.html": createHash("sha256").update(html).digest("hex") },
+      limits: bodyLimits,
+    }),
+  );
+}
+build(root, page);
 
 function send(listen, host, path, options = {}) {
   return new Promise((accept, reject) => {
@@ -43,8 +46,11 @@ function send(listen, host, path, options = {}) {
         headers: { host, ...options.headers },
       },
       (res) => {
-        res.resume();
-        res.on("end", () => accept({ status: res.statusCode, headers: res.headers }));
+        let body = "";
+        res.on("data", (part) => {
+          body += part;
+        });
+        res.on("end", () => accept({ status: res.statusCode, headers: res.headers, body }));
       },
     );
     req.on("error", reject);
@@ -60,6 +66,46 @@ async function free() {
   await once(socket, "close");
   return port;
 }
+
+test("合成资料的提示只有写明生产才去掉，写错或页面没有标记时拒绝启动", async (t) => {
+  const listen = await free();
+  const host = `wallet.localhost:${listen}`;
+  const env = {
+    LPMM_SITE_CERT: site.pem,
+    LPMM_SITE_KEY: join(root, "site.key"),
+    LPMM_SITE_CA: api.pem,
+    LPMM_SITE_PORT: String(listen),
+    LPMM_SITE_ORIGIN: `https://${host}`,
+    LPMM_SITE_API: "https://127.0.0.1:1",
+  };
+  for (const [word, shown] of [
+    [undefined, "sandbox"],
+    ["sandbox", "sandbox"],
+    ["production", "production"],
+  ]) {
+    const server = launch(
+      ["wallet"],
+      { ...env, ...(word ? { LPMM_SITE_ENVIRONMENT: word } : {}) },
+      root,
+    );
+    t.onTestFinished(() => server.close());
+    await once(server, "listening");
+    const { status, body } = await send(listen, host, "/app");
+    assert.deepEqual([status, body], [200, page.replace("sandbox", shown)]);
+    server.close();
+    await once(server, "close");
+  }
+  for (const word of ["", "prod", "Production"])
+    assert.throws(
+      () => launch(["wallet"], { ...env, LPMM_SITE_ENVIRONMENT: word }, root),
+      /运行环境只能是/,
+    );
+  for (const html of ["<title>Octoport</title>", page + page]) {
+    const folder = mkdtempSync(join(root, "unmarked-"));
+    build(folder, html);
+    assert.throws(() => launch(["wallet"], env, folder), /缺少运行环境标记/);
+  }
+});
 
 test("只有附件路由按大附件计数，与契约一致", () => {
   const large = Object.entries(bodyLimits).filter(([, limit]) => limit > 1024 * 1024);

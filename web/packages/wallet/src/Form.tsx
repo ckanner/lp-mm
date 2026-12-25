@@ -4,6 +4,7 @@ import {
   type ComponentProps,
   type FormEvent,
   type ReactNode,
+  type RefObject,
   useEffect,
   useId,
   useLayoutEffect,
@@ -12,9 +13,10 @@ import {
   useState,
 } from "react";
 import type { Session } from "./api";
-import type { Desk, Issue, Task, Work } from "./desk";
+import type { Desk, Task, Work } from "./desk";
 import { clean, type Field, flaw } from "./fields";
 import { formatLeft, formatTime } from "./format";
+import type { Issue } from "./issue";
 import type { Link } from "./links";
 import { useText } from "./text";
 
@@ -26,9 +28,24 @@ export type Visit = Readonly<{
   session?: Session | undefined;
   /** The letter that opened this page. */
   letter?: Link | undefined;
+  /** Not a place for the papers of a real person. */
+  sandbox?: boolean;
 }>;
 /** The name under which the desk keeps the field that had the focus. */
 export const focused = "focused";
+
+/** Goes on in the same field when the page has been away in the background. */
+export function useReturn(desk: Desk, view: string, form: RefObject<HTMLFormElement | null>) {
+  useLayoutEffect(() => {
+    const name = desk.draft(view, focused);
+    desk.type(view, focused, "");
+    const used = "a:focus, button:focus, input:focus, select:focus, textarea:focus";
+    if (!name || document.querySelector(used)) return;
+    // The form itself may be gone by now.
+    const all = [...(form.current?.elements ?? [])] as HTMLInputElement[];
+    all.find((control) => control.name === name)?.focus();
+  }, [desk, view, form]);
+}
 
 /** Whole seconds until an instant of the server. This device's clock is not asked. */
 export function useLeft(desk: Desk, until: number | undefined): number {
@@ -45,7 +62,7 @@ function waitOf({ work }: Visit, until?: string): number | undefined {
   return given ? Math.max(given, refused ?? 0) : refused;
 }
 
-function Wait({ left }: { left: number }) {
+export function Wait({ left }: { left: number }) {
   const { t } = useText();
   return (
     <p className="wallet-wait">
@@ -95,7 +112,11 @@ export function Problem({ visit, unknown }: { visit: Visit; unknown?: MessageKey
 }
 
 // aria-disabled keeps the focus on the button that was pressed.
-function Press({ blocked, children, ...rest }: ComponentProps<"button"> & { blocked: boolean }) {
+export function Press({
+  blocked,
+  children,
+  ...rest
+}: ComponentProps<"button"> & { blocked: boolean }) {
   return (
     <button {...rest} aria-disabled={blocked}>
       {children}
@@ -175,7 +196,7 @@ export function Detour({ visit, press }: { visit: Visit; press: () => Promise<vo
 }
 
 const isOpen = ({ kind }: Field) => kind === "email";
-const isHidden = ({ kind }: Field) => kind !== "email" && kind !== "code";
+const isHidden = ({ kind }: Field) => ["secret", "fresh", "repeat"].includes(kind);
 
 function Entry({
   visit,
@@ -196,29 +217,49 @@ function Entry({
   const { name, kind, hint } = field;
   const secret = isHidden(field);
   const described = [hint && `${id}-hint`, wrong && `${id}-wrong`].filter(Boolean).join(" ");
+  const shared = {
+    id,
+    name,
+    autoComplete: field.auto,
+    "aria-invalid": wrong !== undefined,
+    "aria-describedby": described || undefined,
+    // A value prop would copy what is typed into the document. This page
+    // comes back after a look at another app, and so does what was typed.
+    ref: (control: HTMLInputElement | HTMLSelectElement | null) => {
+      if (control && !control.value) control.value = desk.draft(work.view, name);
+    },
+    onInput: (event: { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
+      desk.type(work.view, name, event.currentTarget.value, isOpen(field));
+      changed();
+    },
+    // The customer sees what is going to be sent before it is.
+    onBlur: ({ currentTarget }: { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
+      if (kind !== "text") return;
+      currentTarget.value = clean(field, currentTarget.value);
+      desk.type(work.view, name, currentTarget.value);
+    },
+  };
   return (
     <div className="wallet-field">
       <label htmlFor={id}>{t(field.label)}</label>
-      <input
-        id={id}
-        name={name}
-        type={secret && !shown ? "password" : kind === "email" ? "email" : "text"}
-        inputMode={kind === "code" ? "numeric" : undefined}
-        autoComplete={field.auto}
-        autoCapitalize="none"
-        spellCheck={false}
-        aria-invalid={wrong !== undefined}
-        aria-describedby={described || undefined}
-        // A value prop would copy what is typed into the document. This page
-        // comes back after a look at another app, and so does what was typed.
-        ref={(input) => {
-          if (input && !input.value) input.value = desk.draft(work.view, name);
-        }}
-        onInput={(event) => {
-          desk.type(work.view, name, event.currentTarget.value, isOpen(field));
-          changed();
-        }}
-      />
+      {field.kind === "choice" ? (
+        <select {...shared}>
+          <option value="">{t("form.choose")}</option>
+          {field.options.map(([value, text]) => (
+            <option key={value} value={value}>
+              {t(text)}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          {...shared}
+          type={secret && !shown ? "password" : kind === "email" ? "email" : "text"}
+          inputMode={kind === "code" ? "numeric" : undefined}
+          autoCapitalize="none"
+          spellCheck={false}
+        />
+      )}
       {hint && <small id={`${id}-hint`}>{t(hint)}</small>}
       {wrong && (
         <small id={`${id}-wrong`} className="wallet-wrong">
@@ -257,13 +298,7 @@ export function Form<N extends string>(props: FormProps<N>) {
   const input = (name: N) => form.current?.elements.namedItem(name) as HTMLInputElement;
 
   const asked = useRef(work.otp);
-  useLayoutEffect(() => {
-    // The page was away while it was in the background. Go on in the same field.
-    const name = desk.draft(work.view, focused);
-    desk.type(work.view, focused, "");
-    if (name && !document.querySelector("a:focus, button:focus, input:focus"))
-      (form.current?.elements.namedItem(name) as HTMLInputElement | null)?.focus();
-  }, [desk, work.view]);
+  useReturn(desk, work.view, form);
   useEffect(() => {
     if (work.otp && !asked.current)
       form.current?.querySelector<HTMLInputElement>("[inputmode=numeric]")?.focus();
@@ -292,7 +327,7 @@ export function Form<N extends string>(props: FormProps<N>) {
     const first = fields.find((field) => found[field.name]);
     if (first) return input(first.name).focus();
     for (const field of fields)
-      if (field.kind === "code") {
+      if (field.once) {
         // Good for one use, whatever the answer.
         desk.type(work.view, field.name, "");
         input(field.name).value = "";

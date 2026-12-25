@@ -10,7 +10,6 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
-	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -70,7 +69,7 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 		defer cancel()
 		_ = r.trading.CloseFeed(clean, feed(), generation)
 	}()
-	r.inputs = r.localScenario.snapshot(generation)
+	r.inputs = r.snapshot(generation)
 	gate := hedge.NewGate(issuer, worker, r.writer)
 	defer gate.Revoke()
 	control := r.syncSource
@@ -85,15 +84,26 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	if r.sandbox != nil || r.mode == synthetic {
 		jobs = append(jobs, r.inventoryTask(gate))
 	}
+	reconcile := localJob{period: time.Minute, monitor: true}
+	compare := r.readReconciliation
+	if r.sandbox != nil {
+		// The exchange may take its time. Readiness, hedging and the answer to
+		// a stop order never wait for it.
+		compare = venueRecon{r}.read
+		first := make(chan struct{}, 1)
+		first <- struct{}{}
+		reconcile.wake, reconcile.later = first, true
+	}
+	reconcile.work = func(c context.Context, at time.Time) error {
+		s, err := compare(c, at)
+		return errors.Join(err, store(c, "reconciliation", s))
+	}
 	jobs = append(jobs, []localJob{
 		{period: 5 * time.Second, work: func(c context.Context, at time.Time) error {
 			s, err := r.readSweep(c, at)
 			return errors.Join(err, store(c, "sweep", s))
 		}, monitor: true},
-		{period: time.Minute, work: func(c context.Context, at time.Time) error {
-			s, err := r.readReconciliation(c, at)
-			return errors.Join(err, store(c, "reconciliation", s))
-		}, monitor: true},
+		reconcile,
 	}...)
 	if trade != nil {
 		jobs = append(jobs, localJob{period: 5 * time.Second, work: func(c context.Context, _ time.Time) error { return trade.save(c, store) }, monitor: true})
@@ -114,7 +124,7 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 
 func (r persistentService) inventoryTask(gate *hedge.Gate) localJob {
 	if r.sandbox == nil {
-		return localJob{period: 5 * time.Second, work: r.publishPersistent}
+		return r.syntheticInventory()
 	}
 	w := r.testnetWorker(gate)
 	period := 5 * time.Second
@@ -122,43 +132,6 @@ func (r persistentService) inventoryTask(gate *hedge.Gate) localJob {
 		period = 250 * time.Millisecond
 	}
 	return localJob{period: period, work: w.cycle, wake: r.wake}
-}
-
-// A persistent simulator renews the last observed amounts, never the original
-// funding. A mismatched pair, stale CAS or required external refresh fails
-// closed. Spending remains subject to locked balances and outstanding holds.
-const persistentInventory = `SELECT b.revision,trim_scale(b.available)::text,trim_scale(q.available)::text,clock_timestamp(),
- (SELECT halted FROM execution_controls WHERE entity_id=b.entity_id ORDER BY revision DESC LIMIT 1)
- FROM hedge_inventory b JOIN hedge_inventory q USING(entity_id,venue,venue_account,ledger_key,revision)
- WHERE b.entity_id=$1 AND b.venue=$2 AND b.venue_account=$3 AND b.ledger_key=$4
- AND b.asset=$5 AND q.asset=$6 AND NOT b.refresh_required AND NOT q.refresh_required`
-
-func (r persistentService) publishPersistent(ctx context.Context, _ time.Time) error {
-	var now time.Time
-	pair := balances()
-	var revision int64
-	var halted bool
-	var amounts [2]string
-	err := pgx.BeginTxFunc(ctx, r.db.trading, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		b := pair[0]
-		return tx.QueryRow(ctx, persistentInventory, b.Entity, b.Venue, b.Account, b.LedgerKey, b.Asset, pair[1].Asset).Scan(&revision, &amounts[0], &amounts[1], &now, &halted)
-	})
-	// A simulated refresh would otherwise invalidate a signed approval
-	// every five seconds. Never freeze real venue observations.
-	if err != nil || halted {
-		return err
-	}
-	for i, v := range amounts {
-		pair[i].Available, err = amount.Parse(v, amount.MaxScale)
-		if err != nil || pair[i].Available.Sign() < 0 || revision < 1 {
-			return errIsolation
-		}
-	}
-	at := now.UTC().Truncate(time.Microsecond)
-	if err = r.source.change(ctx, func(c context.Context, f localFacts) error { return observeLocal(c, f, pair, at, revision) }); err != nil {
-		return err
-	}
-	return r.source.PublishBook(ctx, localBook(r.inputs.Live[feed()], revision+1, at))
 }
 
 // Persist a bounded pair of records per sensor without changing the

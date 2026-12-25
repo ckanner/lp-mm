@@ -15,6 +15,8 @@ test("打包模块按站点归属判断，共享包里的机构会话也不得�
         "packages/ui/src/mount.tsx",
         "packages/session/src/reply.ts",
         "packages/contracts/src/wallet.ts",
+        "packages/contracts/src/kyc.ts",
+        "packages/contracts/src/checksum.ts",
         "packages/contracts/gen/wallet_spec.ts",
       ],
       [
@@ -36,7 +38,12 @@ test("打包模块按站点归属判断，共享包里的机构会话也不得�
     [
       "ops",
       ["packages/operations/src/policy.ts", "packages/contracts/src/trading.ts"],
-      ["apps/wallet/src/live.tsx", "packages/contracts/src/wallet.ts"],
+      [
+        "apps/wallet/src/live.tsx",
+        "packages/contracts/src/wallet.ts",
+        "packages/contracts/src/kyc.ts",
+        "packages/contracts/src/checksum.ts",
+      ],
     ],
   ]) {
     for (const source of own) assert.equal(foreign(entry, source), false, source);

@@ -8,12 +8,15 @@ import {
   brand,
   type Currency,
   compareAmounts,
+  countryCodes,
+  countryNames,
   decodeWallet,
   encodeWallet,
   file_wallet,
   formatAmount,
   formatUnits,
   isCountry,
+  isMessage,
   KycDraftRequestSchema,
   KycDraftSchema,
   kycFields,
@@ -23,6 +26,7 @@ import {
   queries,
   TransactionPageSchema,
   TransactionSchema,
+  tidyTarget,
   translate,
   WithdrawalPreviewRequestSchema,
   WithdrawalRequestSchema,
@@ -69,6 +73,19 @@ for (const row of samples) {
     expect(JSON.parse(encodeWallet(schema, decoded))).toStrictEqual(decoded);
     // Raw bytes from a response take the same path as text.
     expect(decodeWallet(schema, new TextEncoder().encode(body as string))).toStrictEqual(decoded);
+  });
+}
+
+type Part = Parameters<typeof tidyTarget>[0];
+const targets: { name: string; part: string; typed: string; sent: string }[] = JSON.parse(
+  readFileSync("../contracts/examples/targets.json", "utf8"),
+);
+for (const { name, part, typed, sent } of targets) {
+  test(`收款目标规范化 · ${name}`, () => {
+    const network = Object.hasOwn(walletValues.rails, part);
+    const tidy = (text: string) => tidyTarget(network ? "address" : (part as Part), text);
+    expect(tidy(typed)).toBe(sent);
+    expect(tidy(sent)).toBe(sent);
   });
 }
 
@@ -162,6 +179,20 @@ describe("中英双语文案", () => {
   const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
   const keys = Object.keys(zhCN);
 
+  test("开户文案里的持股比例取自契约，不写死", () => {
+    const share = `${Number(kycFields.ownershipThreshold)}`;
+    const naming = keys.filter((key) =>
+      placeholders(zhCN[key as keyof typeof zhCN]).includes("ownership"),
+    );
+    expect(naming).toHaveLength(5);
+    for (const locale of walletValues.locales) {
+      for (const key of naming)
+        expect(translate(locale, key as keyof typeof zhCN, { max: "20" }), key).toContain(share);
+      for (const key of keys.filter((name) => name.startsWith("kyc.")))
+        expect(tables[locale]?.[key]?.match(/\d+/g) ?? [], key).not.toContain(share);
+    }
+  });
+
   test("键集合与占位符一致，没有空文案，品牌不写死", () => {
     expect(Object.keys(tables)).toEqual([...walletValues.locales]);
     expect(Object.keys(enUS).sort()).toEqual(keys.toSorted());
@@ -242,6 +273,17 @@ describe("中英双语文案", () => {
           ? ["brand", "link"]
           : expect.arrayContaining(["link", "minutes"]),
       );
+    }
+    // The customer compares the destination before opening the link. The label is
+    // typed by whoever asked, so it stands alone and says so, like the two names.
+    expect(zhCN["mail.target.bank"].match(/由申请人填写/g)).toHaveLength(2);
+    expect(enUS["mail.target.bank"].match(/typed by whoever asked/g)).toHaveLength(2);
+    for (const table of [zhCN, enUS]) {
+      const lines = table["mail.verifyBeneficiary.body"].split("\n");
+      expect(lines).toContain("{label}");
+      expect(lines).toContain("{target}");
+      expect(placeholders(table["mail.target.bank"])).toEqual(["bank", "holder", "last4", "rail"]);
+      expect(placeholders(table["mail.target.chain"])).toEqual(["address", "rail"]);
     }
   });
 
@@ -424,6 +466,7 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
     displayTarget: wide(128),
     verified: false,
     createdAt,
+    clientBeneficiaryId: id,
   };
   const pages: [DescMessage, object][] = [
     [TransactionPageSchema, { items: full(transaction), nextCursor }],
@@ -497,3 +540,22 @@ test("合法提现单投影出的交易记录可编码，反之亦然", () => {
     }
   }
 }, 120_000);
+
+test("国家都有名称，共享文案优先，其余由浏览器给出", () => {
+  for (const [locale, shared, other] of [
+    ["zh-CN", zhCN, "法国"],
+    ["en-US", enUS, "France"],
+  ] as const) {
+    const name = countryNames(locale);
+    expect(name("FR")).toBe(other);
+    expect(name("KP")).toBe(shared["country.KP"]);
+    for (const code of countryCodes) expect(name(code), code).not.toBe(code);
+  }
+  expect(countryCodes.every(isCountry)).toBe(true);
+});
+
+test("只有共享文案里的键才算文案", () => {
+  expect(isMessage("kyc.save")).toBe(true);
+  expect(isMessage("kyc.nothing")).toBe(false);
+  expect(isMessage("constructor")).toBe(false);
+});

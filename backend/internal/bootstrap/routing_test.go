@@ -10,6 +10,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -98,8 +99,13 @@ func (s *routingStub) ExecutionState(context.Context, string) (hedge.Control, er
 	return hedge.Control{Entity: issuer, ID: "started", Revision: 1, ChangedAt: s.at, Writer: "w"}, nil
 }
 
+func routingIntent() hedge.Intent { return hedge.Intent{Key: wheelKey(), Trigger: "routing"} }
+
 func routingSource(name string) ReplaySource {
-	r := new(localSites).venueRequest().Routes[0]
+	rules := spot.Rules{Pair: symbol, Quantity: spot.Grid{Min: fixed("0.05"), Max: fixed("0.05"), Step: fixed("0.00000001")},
+		Price: spot.Grid{Min: fixed("70000"), Max: fixed("70000"), Step: fixed("0.01")}, MinNotional: fixed("3500")}
+	r := hedge.Route{Route: spot.Route{Rules: rules, Enabled: true, AuthoritativeHistory: true, Now: time.Now, MaxAge: time.Minute},
+		Revision: 1, Trading: "desk", Expense: "expense", FeeBasis: hedge.QuoteFee, SendInterval: time.Millisecond}
 	r.Venue, r.Account, r.Inventory = name+"-fixture", "loopback:paper:"+name, name+"-stock"
 	r.Starts, r.Ends = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
 	return ReplaySource{Origin: "http://127.0.0.1:7", Batch: "paper", Alias: name, Route: r}
@@ -107,7 +113,7 @@ func routingSource(name string) ReplaySource {
 
 func TestRoutingBindings(t *testing.T) {
 	s := new(routingStub)
-	key := venueIntentKey().Key
+	key := routingIntent().Key
 	factory := func(sources ...ReplaySource) (*ManagedRouting, error) {
 		return NewManagedRouting(key, s, sources, cex.NewKrakenSequence(0), time.Now)
 	}
@@ -144,7 +150,7 @@ func TestRoutingBindings(t *testing.T) {
 func stubReplay(t *testing.T) (*routingStub, *ManagedRouting, *hedge.Gate) {
 	t.Helper()
 	cfg := routingSource("binance")
-	key := venueIntentKey()
+	key := routingIntent()
 	s := &routingStub{at: time.Now().UTC().Truncate(time.Microsecond)}
 	s.order = venue.Order{Key: venue.Key{Venue: cfg.Route.Venue, Account: cfg.Route.Account, Pair: symbol, ClientID: key.ClientID()}, Side: venue.Buy, Quantity: fixed("0.05"), Limit: fixed("70000")}
 	s.book = venue.Book{Pair: symbol, Session: 84, Version: 7, At: s.at, Bids: []venue.Level{{Price: fixed("69990"), Quantity: fixed("1")}}, Asks: []venue.Level{{Price: fixed("70000"), Quantity: fixed("1")}}}
@@ -177,7 +183,7 @@ func TestRoutingLocks(t *testing.T) {
 		t.Run(tc.stage, func(t *testing.T) {
 			s, x, g := stubReplay(t)
 			s.stage = tc.stage
-			req := postgres.HedgeRequest{Intent: venueIntentKey()}
+			req := postgres.HedgeRequest{Intent: routingIntent()}
 			revs := map[string]int64{"binance-fixture": 8}
 			switch tc.stage {
 			case "stale":

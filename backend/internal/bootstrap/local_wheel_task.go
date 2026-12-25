@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -9,7 +11,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
-	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -21,8 +22,6 @@ type wheelSweep struct {
 	recovery hedge.Recovery
 	retry    time.Time
 }
-
-type probeReader struct{ venue.OrderLookup }
 
 func (w *localWheel) newSweep() *wheelSweep {
 	recovery := hedge.Recovery{Store: w.db,
@@ -59,8 +58,6 @@ func (s *wheelSweep) recover(ctx context.Context) error {
 	w.note.Open, err = w.db.HasOpenProbes(ctx, issuer)
 	return err
 }
-
-func wheelKey() risk.Key { return risk.Key{Entity: issuer, Instrument: symbol} }
 
 // Process at most one probe and one plan per pass. Even an empty claim
 // cannot prove that a lease, a backoff or a manual escalation has ended.

@@ -85,6 +85,9 @@ func (r Runtime) Start(ctx context.Context) error {
 }
 
 func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) error {
+	if r.Market == synthetic && !syntheticMode() {
+		return errSimulation
+	}
 	if !r.valid(env) {
 		return errConfig
 	}

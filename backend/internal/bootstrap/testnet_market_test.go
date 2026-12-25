@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"net"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,7 +16,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -160,7 +163,7 @@ func TestTestnetHealthLabels(t *testing.T) {
 		cfg.Testnet = &testnetTerms{FeeRate: "0.0007", UntilUS: time.Now().Add(time.Hour).UnixMicro()}
 		s, err := newPersistentService(cfg, localCluster{})
 		checkLocal(t, err)
-		if reflect.ValueOf(s.ops).Elem().FieldByName("signals").FieldByName("Testnet").Bool() != (mode == "testnet") {
+		if !s.seeded.Equal(cfg.SeedTime) || reflect.ValueOf(s.ops).Elem().FieldByName("signals").FieldByName("Testnet").Bool() != (mode == "testnet") {
 			t.Fatal(mode)
 		}
 	}
@@ -258,9 +261,9 @@ type testnetDB struct {
 func (d *testnetDB) BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error) { return d, nil }
 func (d *testnetDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	switch {
-	case strings.Contains(sql, "name: ClaimProbe"):
+	case strings.Contains(sql, "name: ClaimProbe"), sql == readPause:
 		return runtimeScan(func(...any) error { return pgx.ErrNoRows })
-	case strings.Contains(sql, "name: HasOpenProbes"), sql == testnetInventory():
+	case strings.Contains(sql, "name: HasOpenProbes"), sql == testnetInventory(), sql == readVenueBooks:
 		return runtimeScan(func(...any) error { return nil })
 	}
 	return d.persistentDB.QueryRow(context.Background(), sql)
@@ -282,13 +285,25 @@ func (noRows) Err() error { return nil }
 func (noRows) Close()     {}
 
 // The whole worker, for a few seconds of a quiet market. The account is read,
-// a rate above the approved one stops it before any balance is renewed.
+// a rate above the approved one stops it before any balance is renewed. The
+// exchange never answers for the reconciliation, which holds up nothing: the
+// worker is ready at once and a stop order is confirmed at the next look.
 func TestTestnetWorkerSignals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		db := &testnetDB{persistentDB: &persistentDB{revision: 19, btc: "1", usdt: "5000"}, saved: map[string]int{}}
 		v := newFixture()
 		v.fee = fixed("0.9")
+		asked := 0
+		v.statement = func(ctx context.Context, _ time.Time) (recon.Sheet, error) {
+			asked++
+			<-ctx.Done()
+			return recon.Sheet{}, venue.ErrUnavailable
+		}
+		start := time.Now()
+		stop := &stopControl{at: start.Add(time.Second)}
+		var ready time.Time
 		r := persistentService{localSites: testSites(t, &seedTrace{t: t}), db: localCluster{trading: db, control: db, ops: db}, mode: "testnet", sandbox: v}
+		r.syncSource = stop
 		r.trading = postgres.New(db)
 		r.pin = func(context.Context, int64) error { return nil }
 		read := func(ctx context.Context, mode string, id uint64, send func(venue.Book) error) error {
@@ -306,9 +321,92 @@ func TestTestnetWorkerSignals(t *testing.T) {
 				}
 			}
 		}
-		err := r.runFeed(t.Context(), func(context.Context) error { time.Sleep(6 * time.Second); return errConfig }, read)
-		if !errors.Is(err, errConfig) || db.saved["binance-market"] < 5 || db.saved["binance-trade"] < 2 || db.saved["bitstamp-market"]+db.saved["kraken-market"] != 0 {
-			t.Fatal(err, db.saved)
+		err := r.runFeed(t.Context(), func(context.Context) error { ready = time.Now(); time.Sleep(6 * time.Second); return errConfig }, read)
+		if !errors.Is(err, errConfig) || db.saved["binance-market"] < 5 || db.saved["binance-trade"] < 2 || db.saved["bitstamp-market"]+db.saved["kraken-market"] != 0 || asked != 1 {
+			t.Fatal(err, db.saved, asked)
+		}
+		if !ready.Equal(start) || stop.acked.Sub(stop.at) != 0 {
+			t.Fatal("waited for the exchange", ready.Sub(start), stop.acked.Sub(stop.at))
 		}
 	})
+}
+
+// The supervisor hears from a worker once, and only when it owns the feed, has
+// finished its first round and is pinned to that generation.
+func TestTestnetWorkerReady(t *testing.T) {
+	for _, stage := range []string{"feed", "job", "pin", "late", "ready"} {
+		synctest.Test(t, func(t *testing.T) {
+			db := &testnetDB{persistentDB: &persistentDB{revision: 19, btc: "1", usdt: "5000"}, saved: map[string]int{}}
+			v, trace := newFixture(), &seedTrace{t: t}
+			v.readonly, v.fee = true, fixed("0.9") // Too dear, so nothing is renewed.
+			v.statement = func(context.Context, time.Time) (recon.Sheet, error) { return recon.Sheet{}, venue.ErrUnavailable }
+			if at := map[string]int{"feed": 1, "job": 2}[stage]; at > 0 {
+				trace.failAt = at
+			}
+			r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, control: db, ops: db}, sandbox: steadyVenue{v}}
+			r.trading = postgres.New(db)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			out := &workerReady{cancel: cancel}
+			cfg := persistentExample(t)
+			cfg.Action, cfg.Market, cfg.ready = "worker", "testnet", workerSignal(out)
+			var pinned int64
+			cfg.Pin = func(_ context.Context, generation int64) error {
+				pinned = generation
+				switch stage {
+				case "pin":
+					return errLeader
+				case "late": // Told to end just before it would have been ready.
+					cancel()
+				}
+				return nil
+			}
+			err := r.start(ctx, cfg, func(string, string) (net.Listener, error) { t.Error("a worker listens"); return nil, errStep })
+			want := map[string]error{"feed": errStep, "job": errStep, "pin": errLeader, "late": context.Canceled, "ready": context.Canceled}[stage]
+			if !errors.Is(err, want) || db.closed != (stage != "feed") {
+				t.Fatal(stage, err, trace.order, db.closed)
+			}
+			if stage == "ready" && (cfg.ready() != nil || out.String() != "LPMM_WORKER_READY\n") || stage != "ready" && out.Len() != 0 {
+				t.Fatal(stage, "readiness", out.String())
+			}
+			if (pinned == 42) != (stage != "feed" && stage != "job") {
+				t.Fatal(stage, "pinned", pinned)
+			}
+		})
+	}
+}
+
+// steadyVenue sends one book and keeps the connection.
+type steadyVenue struct{ *testnetFixture }
+
+func (steadyVenue) Depth(ctx context.Context, session uint64, send func(venue.Book) error) error {
+	if err := send(quietBook(session, 9)); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+type workerReady struct {
+	cancel context.CancelFunc
+	strings.Builder
+}
+
+func (w *workerReady) WriteString(line string) (int, error) {
+	defer w.cancel()
+	return w.Builder.WriteString(line)
+}
+
+// stopControl is told to stop after a while and keeps when it was obeyed.
+type stopControl struct{ at, acked time.Time }
+
+func (c *stopControl) ExecutionState(context.Context, string) (hedge.Control, error) {
+	if time.Now().Before(c.at) {
+		return hedge.Control{Entity: issuer, Revision: 1}, nil
+	}
+	return hedge.Control{Entity: issuer, Revision: 2, Halted: true, ChangedAt: c.at}, nil
+}
+func (c *stopControl) AckHalt(context.Context, hedge.Control, string, string) error {
+	c.acked = time.Now()
+	return nil
 }

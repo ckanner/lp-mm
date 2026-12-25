@@ -66,6 +66,10 @@ func TestWalletFile(t *testing.T) {
 	if got.letters.Origin != walletSite || got.letters.Support != "help@example.test" || got.letters.Brand == "" {
 		t.Error("wrong letters")
 	}
+	// The pages of the site itself, so a link never opens one that is not there.
+	if p := got.letters.Pages; p["VERIFY_BENEFICIARY"] != "/recipients" || p["RECOVERY"] != "/recovery" {
+		t.Error("wrong pages", p)
+	}
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		subject, body := got.letters.Text(locale, "mail.verifyEmail.subject"), got.letters.Text(locale, "mail.verifyEmail.body")
 		if subject == "" || !strings.Contains(body, "{link}") || !strings.Contains(body, "{minutes}") {

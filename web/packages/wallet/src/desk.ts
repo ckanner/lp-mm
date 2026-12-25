@@ -1,24 +1,11 @@
-import type { MessageKey, ProblemCode } from "@lpmm/contracts/wallet";
-import {
-  type CallName,
-  type Gateway,
-  type Input,
-  type Output,
-  refusalOf,
-  type Session,
-} from "./api";
+import type { MessageKey } from "@lpmm/contracts/wallet";
+import type { CallName, Gateway, Input, Output, Session } from "./api";
+import { type Application, createApplication } from "./application";
+import { type Issue, issueOf } from "./issue";
 import type { Links } from "./links";
+import { createRecipient, type Recipient } from "./recipient";
 import { type Page, replacePage } from "./route";
 import type { Outcome, SessionStore } from "./session";
-
-/** Why the last submission of a page did not go through. */
-export type Issue = Readonly<
-  // Offline: another try has not left since, and the wait still holds.
-  | { kind: "refused"; code: ProblemCode; until?: number; offline?: boolean }
-  // The server may have accepted it. It is never sent again on its own.
-  | { kind: "unknown" }
-  | { kind: "offline" }
->;
 
 /** What a page has achieved so far. It ends with the page. */
 export type Work = Readonly<{
@@ -64,19 +51,13 @@ export type Desk = Readonly<{
   forget: () => void;
   call: <N extends CallName>(name: N, input: Input<N>, session?: Session) => Promise<Output<N>>;
   links: Links;
+  application: Application;
+  recipient: Recipient;
   check: () => Promise<void>;
   /** Asks once whether a session still stands. False: it was asked before. */
   doubt: (csrf: string | undefined) => boolean;
   signOut: () => void;
 }>;
-
-export function issueOf(error: unknown): Issue {
-  // A lost answer, a broken one and a named unknown outcome are the same.
-  const refusal = refusalOf(error);
-  if (!refusal) return { kind: "unknown" };
-  const { code, retryAt } = refusal;
-  return { kind: "refused", code, ...(retryAt ? { until: Date.parse(retryAt) } : {}) };
-}
 
 /** Whether it still counts for another address. A limit may belong to this network. */
 const outlives = (issue: Issue | undefined) =>
@@ -107,10 +88,16 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
     publish({ work: { ...state.work, issue: undefined } });
     return store.check();
   }
+  const application = createApplication(gateway, check);
+  const recipient = createRecipient(gateway, () =>
+    publish({ notice: { text: "notice.handedOver", of: "recipients", on: "recipients" } }),
+  );
   return {
     now: gateway.now,
     call: gateway.call,
     links,
+    application,
+    recipient,
     check,
     doubt(csrf) {
       if (csrf === doubted) return false;
@@ -126,8 +113,12 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
     enter(page, view, csrf) {
       if (view !== state.work.view)
         leave(view, page === current && renewed !== undefined && csrf === renewed);
+      const left = current;
       current = page;
+      if (page !== left) recipient.clear();
       const { notice } = state;
+      if (!notice && left === "onboarding" && page !== left && application.unsaved())
+        publish({ notice: { text: "notice.kycUnsaved", of: left, on: page } });
       if (!notice || page === (notice.on ?? notice.of)) return;
       publish({ notice: notice.on ? undefined : { ...notice, on: page } });
     },
@@ -147,9 +138,11 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
         if (view === state.work.view) publish({ work: { ...state.work, ...progress } });
       };
       const finish: Finish = (text, next) => {
-        publish({ notice: { text, of } });
+        // The page may go on with something else, such as the list it came from.
+        const stay = next === of && view === state.work.view;
+        publish({ notice: { text, of, ...(stay ? { on: of } : {}) } });
         // A page that was left does not call the customer back.
-        if (next && view === state.work.view) replacePage(next);
+        if (next && !stay && view === state.work.view) replacePage(next);
       };
       if (!navigator.onLine) {
         // Being offline does not end a wait.
@@ -198,6 +191,8 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
     },
     signOut() {
       leave("");
+      application.clear();
+      recipient.clear();
       store.signOut();
     },
   };

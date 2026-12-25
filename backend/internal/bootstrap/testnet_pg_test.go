@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
@@ -23,6 +25,7 @@ import (
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -102,10 +105,13 @@ func TestSpotTestnetPostgres(t *testing.T) {
 		{"sell", venue.Sell, venue.Filled, "100"},
 		{"partial_cancel", venue.Buy, venue.Canceled, "100"},
 		{"reject", venue.Sell, venue.Rejected, "100"},
+		{"evidence", venue.Buy, venue.Filled, "100"},
 		{"split", venue.Buy, venue.Filled, "50"},
 		{"split_sell", venue.Sell, venue.Filled, "50"},
 	} {
-		t.Run(trial.name, func(t *testing.T) { trialDirection(t, base, trial.side, trial.terminal, trial.cap) })
+		t.Run(trial.name, func(t *testing.T) {
+			trialDirection(t, base, trial.side, trial.terminal, trial.cap, trial.name == "evidence")
+		})
 	}
 }
 
@@ -147,7 +153,221 @@ func (v *trialEvidence) Fills(ctx context.Context, key venue.Key) ([]venue.Fill,
 	return v.fills, nil
 }
 
-func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.State, limit string) {
+// Statement is the account as this simulated exchange holds it. It knows its
+// own orders, fills and wallets and nothing of the database under test.
+func (v *trialEvidence) Statement(ctx context.Context, opened time.Time) (recon.Sheet, error) {
+	if v.statement != nil {
+		return v.testnetFixture.Statement(ctx, opened)
+	}
+	s := recon.Sheet{Cursor: "testnet-trial", Source: recon.Source{Venue: "alpha", Account: "demo"},
+		Origin: &recon.Origin{SinceUS: opened.UnixMicro(), Reads: []recon.Read{{Query: "/api/v3/account", Rows: 2}}}}
+	add := func(kind, asset, reference string, fields ...string) {
+		for i := 0; i < len(fields); i += 2 {
+			s.Rows = append(s.Rows, recon.Datum{Key: recon.Key{Kind: kind, Asset: asset, Reference: reference, Field: fields[i]}, Value: fields[i+1]})
+		}
+	}
+	for _, w := range v.wallets {
+		add("BALANCE", w.Asset, w.Asset, "AVAILABLE", w.Available.String(), "FROZEN", "0")
+	}
+	o, f := v.sent[0], v.trade
+	add("ORDER", symbol, o.Key.ClientID, "STATE", "FILLED", "SIDE", string(o.Side), "QUANTITY", o.Quantity.String(), "FILLED", f.Quantity.String(), "REMOTE_ID", f.OrderID)
+	add("FILL", symbol, f.TradeID, "ORDER_ID", o.Key.ClientID, "QUANTITY", f.Quantity.String(), "PRICE", f.Price.String(), "FEE", f.Fee.String(), "FEE_ASSET", f.FeeAsset, "EXECUTED_US", fmt.Sprint(f.At.UnixMicro()))
+	return s, nil
+}
+
+// exported is what the exporter reports of the reconciliation, asked with its
+// own query: the differences of the latest batch, and how many batches saw one
+// that is in no stored evidence.
+func exported(t *testing.T, pool *pgxpool.Pool) [2]int64 {
+	t.Helper()
+	source, err := os.ReadFile("../../../scripts/metrics.py")
+	checkLocal(t, err)
+	_, query, found := strings.Cut(string(source), "\nWITH q AS")
+	query, _, ended := strings.Cut(query, ";")
+	if !found || !ended {
+		t.Fatal("the exporter asks differently now")
+	}
+	rows, err := pool.Query(t.Context(), "WITH q AS"+query)
+	checkLocal(t, err)
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("the exporter sees no database", rows.Err())
+	}
+	values, err := rows.Values()
+	checkLocal(t, err)
+	if len(values) != 10 {
+		t.Fatal(values)
+	}
+	differences, ok := values[3].(int32)
+	unconfirmed, known := values[9].(int64)
+	if !ok || !known {
+		t.Fatal(values)
+	}
+	return [2]int64{int64(differences), unconfirmed}
+}
+
+// reconTrial holds the books of the trial against its exchange, one batch per
+// step. The alert has to clear by itself once the exchange confirms the books,
+// and only then. Nothing here writes a comparison by hand.
+type reconTrial struct {
+	*testing.T
+	owner, pool *pgxpool.Pool
+	r           persistentService
+	v           *trialEvidence
+	at          time.Time
+	unconfirmed int64
+}
+
+func (x *reconTrial) next() { x.at = x.at.Add(time.Minute) }
+func (x *reconTrial) step(name string, asked int, want int64, change func(int, *recon.Sheet) error) {
+	x.Helper()
+	n := 0
+	x.v.statement = func(ctx context.Context, opened time.Time) (recon.Sheet, error) {
+		// Whatever an earlier look found, nothing of it was kept.
+		var left int
+		checkLocal(x.T, x.pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM recon_cuts WHERE reference=$1)+(SELECT count(*) FROM recon_runs WHERE reference=$1)", scheduledCut(x.at).Reference).Scan(&left))
+		if left != 0 {
+			x.Fatal(name, "left a cut without evidence")
+		}
+		n++
+		own := *x.v
+		own.testnetFixture = &testnetFixture{sent: x.v.sent, trade: x.v.trade, wallets: x.v.wallets}
+		s, err := own.Statement(ctx, opened)
+		if err == nil {
+			err = change(n, &s)
+		}
+		return s, err
+	}
+	defer func() { x.v.statement = nil }()
+	signal, err := venueRecon{x.r}.read(x.Context(), x.at)
+	if got := exported(x.T, x.pool); err != nil || signal.State != "ONLINE" || n != asked || got != [2]int64{want, x.unconfirmed} {
+		x.Fatal(name, "asked", n, "exported", got, err)
+	}
+}
+
+// aged dates the open order back for as long as fn runs.
+func (x *reconTrial) aged(fn func()) {
+	x.Helper()
+	shift := func(by string) {
+		checkLocal(x.T, pgx.BeginFunc(x.Context(), x.owner, func(tx pgx.Tx) error {
+			_, e1 := tx.Exec(x.Context(), "SET LOCAL session_replication_role=replica")
+			_, e2 := tx.Exec(x.Context(), "UPDATE venue_orders SET sending_at=sending_at+$1::interval", by)
+			return errors.Join(e1, e2)
+		}))
+	}
+	shift("-4 minutes")
+	fn()
+	shift("4 minutes")
+}
+
+func same(int, *recon.Sheet) error { return nil }
+
+// The reply was lost. Whatever the exchange lists now is no evidence: four
+// balances and five items of the order stay without. After some minutes it is
+// compared all the same, and what differs is told and counted.
+func (x *reconTrial) open(book func()) {
+	x.step("open", 0, 9, same)
+	x.next()
+	x.aged(func() {
+		x.unconfirmed++
+		x.step("open for long", 1, 9, same)
+		x.next()
+		// Another connection books the fill while the exchange is read. That
+		// batch takes nothing from the first look and is equal at the second.
+		x.step("fill during the read", 2, 0, func(n int, _ *recon.Sheet) error {
+			if n == 1 {
+				book()
+			}
+			return nil
+		})
+	})
+	x.next()
+}
+
+func (x *reconTrial) booked() {
+	first := scheduledCut(x.at).Reference
+	x.step("no answer", 1, 15, func(int, *recon.Sheet) error { return cex.ErrTestnetHistory })
+	x.next()
+	equal := scheduledCut(x.at).Reference
+	x.step("equal", 1, 0, same)
+	x.step("same minute", 0, 0, func(_ int, s *recon.Sheet) error { s.Rows = s.Rows[:1]; return nil })
+	x.next()
+	x.step("balance and order of a stranger", 2, 2, func(_ int, s *recon.Sheet) error {
+		s.Rows[0].Value += "1"
+		s.Rows = append(s.Rows, recon.Datum{Key: recon.Key{Kind: "ORDER", Asset: symbol, Reference: "order/9", Field: "STATE"}, Value: "CANCELED"})
+		return nil
+	})
+	x.next()
+	x.unconfirmed++
+	x.step("list behind", 2, 0, func(n int, s *recon.Sheet) error {
+		if n == 1 {
+			s.Rows = s.Rows[:len(s.Rows)-1]
+		}
+		return nil
+	})
+	var ok bool
+	checkLocal(x.T, x.pool.QueryRow(x.Context(), `SELECT count(*)=4 AND count(*) FILTER (WHERE jsonb_typeof(evidence)='null')=1
+ AND bool_and(jsonb_typeof(evidence)='null' OR evidence#>>'{0,Origin,Reads,0,Query}'='/api/v3/account' AND evidence#>>'{0,CutUS}'=c.captured_us::text)
+ AND bool_and((result->>'Findings' IS NULL OR jsonb_array_length(result->'Findings')=0)=(r.reference=ANY($2)))
+ FROM recon_runs r JOIN recon_cuts c ON (r.entity_id,r.cut_id)=(c.entity_id,c.id) WHERE r.reference>=$1`,
+		first, []string{equal, scheduledCut(x.at).Reference}).Scan(&ok))
+	if !ok {
+		x.Fatal("evidence or result not stored with its cut")
+	}
+}
+
+// Each of the four readings notices a change that the other three cannot see.
+func (x *reconTrial) moved() {
+	x.next()
+	ctx := x.Context()
+	for i, change := range []string{
+		"DELETE FROM venue_orders",
+		"DELETE FROM hedge_reports WHERE id=(SELECT max(id) FROM hedge_reports)",
+		"DELETE FROM venue_fills",
+		"UPDATE ledger_accounts SET balance=balance+1 WHERE account_key=(SELECT max(account_key) FROM ledger_accounts WHERE category='VENUE')",
+	} {
+		if err := pgx.BeginFunc(ctx, x.owner, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "SET LOCAL session_replication_role=replica")
+			checkLocal(x.T, err)
+			r := venueRecon{x.r}
+			r.db.control = trialTx{tx}
+			meta := scheduledCut(x.at)
+			before, err := r.venueBooks(ctx, meta.Reference)
+			checkLocal(x.T, err)
+			_, err = tx.Exec(ctx, change)
+			checkLocal(x.T, err)
+			after, err := r.venueBooks(ctx, meta.Reference)
+			checkLocal(x.T, err)
+			a, b := strings.Split(before.state, "/"), strings.Split(after.state, "/")
+			for j := range a {
+				if len(a) != 4 || len(b) != 4 || (a[j] != b[j]) != (i == j) {
+					x.Fatal("not the one reading", change, before, after)
+				}
+			}
+			sheet, err := x.v.Statement(ctx, r.seeded)
+			checkLocal(x.T, err)
+			if _, err = r.settle(ctx, meta, before, sheet, false); !errors.Is(err, errBooksMoved) {
+				x.Fatal("stored beside a change", change, err)
+			}
+			var left int
+			checkLocal(x.T, x.pool.QueryRow(ctx, "SELECT count(*) FROM recon_cuts WHERE reference=$1", meta.Reference).Scan(&left))
+			if left != 0 {
+				x.Fatal("left a cut", change)
+			}
+			return errStep // nothing of the change stays
+		}); err != errStep {
+			x.Fatal(err)
+		}
+	}
+}
+
+// trialTx answers from inside a transaction that is given up in the end.
+type trialTx struct{ pgx.Tx }
+
+func (x trialTx) BeginTx(ctx context.Context, _ pgx.TxOptions) (pgx.Tx, error) { return x.Begin(ctx) }
+func (trialTx) Close()                                                         {}
+
+func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.State, limit string, compare bool) {
 	root := trialCluster(t, base)
 	ctx := t.Context()
 	rt := Runtime{Root: root, Action: "migrate"}
@@ -166,12 +386,17 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 	cfg.Market, cfg.Sandbox = "testnet", v
 	checkLocal(t, persistentSeed(ctx, cfg, owner))
 	// A due stable coin position waits for the conversion workflow. The BTC
-	// hedge below still has to run beside it, valued with it.
-	checkLocal(t, postgres.New(owner).WithinFacts(ctx, func(f *postgres.Facts) error {
-		coin := risk.Key{Entity: issuer, Instrument: market.StableDollar}
-		_, err := f.ApplyExecution(ctx, risk.Fill{Key: coin, ID: 1 << 40, Quantity: fixed("7"), Price: fixed("1"), At: time.Unix(1000, 0).UTC(), Window: risk.Window{Key: coin, Revision: 1, LongWait: time.Second, ShortWait: time.Second}})
-		return err
-	}))
+	// hedge below still has to run beside it, valued with it. No journal explains
+	// this position, so the trial that compares the books goes without it.
+	positions := 1
+	if !compare {
+		positions++
+		checkLocal(t, postgres.New(owner).WithinFacts(ctx, func(f *postgres.Facts) error {
+			coin := risk.Key{Entity: issuer, Instrument: market.StableDollar}
+			_, err := f.ApplyExecution(ctx, risk.Fill{Key: coin, ID: 1 << 40, Quantity: fixed("7"), Price: fixed("1"), At: time.Unix(1000, 0).UTC(), Window: risk.Window{Key: coin, Revision: 1, LongWait: time.Second, ShortWait: time.Second}})
+			return err
+		}))
+	}
 	x, err := persistentScenario(cfg)
 	checkLocal(t, err)
 	rt.Action = "worker"
@@ -197,7 +422,7 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 		time.Sleep(10 * time.Millisecond)
 	}
 	db := postgres.New(pool)
-	r := persistentService{mode: "testnet", sandbox: v, localSites: &localSites{localScenario: x, trading: db, control: db, source: localStore{db}}, db: localCluster{control: pool, trading: pool, ops: pool}}
+	r := persistentService{mode: "testnet", sandbox: v, seeded: cfg.SeedTime, localSites: &localSites{localScenario: x, trading: db, control: db, source: localStore{db}}, db: localCluster{control: pool, trading: pool, ops: pool}}
 	var early orders.Quote
 	start := func(ctx context.Context, pin pinGeneration) error {
 		g := hedge.NewGate(issuer, worker, r.writer)
@@ -210,8 +435,7 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 			return err
 		}
 		r.inputs = x.snapshot(id)
-		b := localBook(id, 1, time.Now().UTC().Truncate(time.Microsecond))
-		b.Origin = "testnet"
+		b := pricedBook(id, 1, time.Now().UTC().Truncate(time.Microsecond))
 		b.Peg.Until = b.At.Add(market.PegTTL)
 		b.SandboxUntil = v.OrderExpiryUS()
 		if err = db.PublishBook(ctx, b); err != nil {
@@ -359,7 +583,13 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 	// lookup can recover the first, ambiguous attempt.
 	v.readonly = true
 	time.Sleep(550 * time.Millisecond)
-	checkLocal(t, singleton(ctx, pool, start))
+	book := func() { checkLocal(t, singleton(ctx, pool, start)) }
+	match := &reconTrial{T: t, owner: owner, pool: pool, r: r, v: v, at: time.Now()}
+	if compare {
+		match.open(book)
+	} else {
+		book()
+	}
 	if len(v.sent) != 1 || v.lookups != 1 {
 		t.Fatal("recovery failed", v.lookups, len(v.sent))
 	}
@@ -368,9 +598,9 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
  (SELECT count(*)=1 AND bool_and(state='FILLED' AND filled=$4::text::numeric) FROM venue_orders)
  AND (SELECT count(*)=1 FROM venue_fills)
  AND (SELECT count(*)=1 AND bool_and(closed) FROM hedge_recovery_queue)
- AND (SELECT count(*)=2 AND bool_and(net=CASE WHEN instrument='USDT/USD' THEN 7 ELSE $1::text::numeric END) FROM positions)
+ AND (SELECT count(*)=$5 AND bool_and(net=CASE WHEN instrument='USDT/USD' THEN 7 ELSE $1::text::numeric END) FROM positions)
  AND (SELECT count(*)=2 AND bool_and(NOT refresh_required AND available=CASE WHEN asset='BTC' THEN $2::text::numeric ELSE $3::text::numeric END) FROM hedge_inventory)
- AND NOT EXISTS(SELECT FROM hedge_holds WHERE held>0) AND (SELECT count(*)=1 FROM hedge_dispatches) AND (SELECT count(*)=1 FROM customer_trades) AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')`, net, v.wallets[0].Available.String(), v.wallets[1].Available.String(), quantity).Scan(&ok))
+ AND NOT EXISTS(SELECT FROM hedge_holds WHERE held>0) AND (SELECT count(*)=1 FROM hedge_dispatches) AND (SELECT count(*)=1 FROM customer_trades) AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')`, net, v.wallets[0].Available.String(), v.wallets[1].Available.String(), quantity, positions).Scan(&ok))
 	if !ok {
 		t.Fatal("trade details, fee, position, holds or balances do not reconcile")
 	}
@@ -380,6 +610,10 @@ func trialDirection(t *testing.T, base string, side venue.Side, terminal venue.S
 	}
 	if limit == "50" {
 		splitRemainder(t, pool, v, func() { checkLocal(t, singleton(ctx, pool, start)) })
+	}
+	if compare {
+		match.booked()
+		match.moved()
 	}
 }
 

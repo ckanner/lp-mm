@@ -1,3 +1,5 @@
+//go:build simulation
+
 package bootstrap
 
 import (
@@ -49,14 +51,6 @@ func (x *localScenario) reversalSetup(users []id.Profile) error {
 		return errIsolation
 	}
 	return x.prepare([]registry.Command{localChannel("ETHEREUM")})
-}
-
-// This importer can supply proof but cannot post, allocate, or reverse.
-// Operator actions must go through the normal authenticated operations site.
-type localReversalFacts interface {
-	ReadOperations(context.Context, ops.Operator, ops.Query) (any, error)
-	ReadJournal(context.Context, ops.Operator, string) (books.Journal, error)
-	VerifyMovementCorrection(context.Context, string, string, string, string) (postgres.Result, error)
 }
 
 type localPayment struct {
