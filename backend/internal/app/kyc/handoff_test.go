@@ -1,0 +1,378 @@
+package kyc
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
+	"github.com/ckanner/lp-mm/backend/internal/ports/docstore"
+	port "github.com/ckanner/lp-mm/backend/internal/ports/kyc"
+)
+
+// errAway is a failure of the registry that says nothing about the job.
+var errAway = walletauth.ErrUnavailable
+
+// counter is the registry and the store of one job.
+type counter struct {
+	t       *testing.T
+	jobs    []Job
+	dossier Dossier
+	held    Held
+	object  []byte
+	fail    map[string]error
+	settled []Result
+	learned []port.Decision
+	renewed []string
+	ended   bool // The context of the last report was over.
+	did     []string
+}
+
+func (c *counter) Take(_ context.Context, worker string) (Job, bool, error) {
+	c.did = append(c.did, "take "+worker)
+	if err := c.fail["take"]; err != nil || len(c.jobs) == 0 {
+		return Job{}, false, err
+	}
+	job := c.jobs[0]
+	c.jobs = c.jobs[1:]
+	return job, true, nil
+}
+
+func (c *counter) Dossier(context.Context, Job) (Dossier, error) {
+	return c.dossier, c.fail["dossier"]
+}
+
+func (c *counter) Open(_ context.Context, _ Job, id string) (Held, error) {
+	c.did = append(c.did, "open "+id)
+	return c.held, c.fail["open"]
+}
+
+func (c *counter) Renew(_ context.Context, job Job, reference string) (Job, error) {
+	c.renewed = append(c.renewed, reference)
+	return job, c.fail["renew"]
+}
+
+func (c *counter) Settle(ctx context.Context, _ Job, r Result) (Plan, error) {
+	c.settled, c.ended = append(c.settled, r), ctx.Err() != nil
+	return Plan{}, c.fail["settle"]
+}
+
+func (c *counter) Learn(ctx context.Context, _ Job, d port.Decision) (string, error) {
+	c.learned, c.ended = append(c.learned, d), ctx.Err() != nil
+	return "", c.fail["learn"]
+}
+
+func (c *counter) Get(_ context.Context, area docstore.Area, name string) ([]byte, error) {
+	if area != docstore.Clean || name != "OBJ" {
+		c.t.Error("reads", area, name)
+	}
+	return slices.Clone(c.object), c.fail["store"]
+}
+
+func (c *counter) Put(context.Context, docstore.Area, string, []byte) error {
+	c.t.Error("writes to the store")
+	return nil
+}
+
+func (c *counter) Delete(context.Context, docstore.Area, string) error {
+	c.t.Error("deletes from the store")
+	return nil
+}
+
+func (c *counter) List(context.Context, docstore.Area, string) ([]docstore.Entry, error) {
+	c.t.Error("lists the store")
+	return nil, nil
+}
+
+// bureau is a scripted provider.
+type bureau struct {
+	port.Provider
+	ready   func() error
+	submit  func(context.Context, port.Submission) (port.VendorReceipt, error)
+	receipt port.VendorReceipt
+	answer  port.Decision
+	err     error
+	checks  int
+}
+
+func (b *bureau) Ready(ctx context.Context) error {
+	b.checks++
+	if _, limited := ctx.Deadline(); !limited {
+		return errors.New("a check without an end")
+	}
+	if b.ready == nil {
+		return nil
+	}
+	return b.ready()
+}
+
+func (b *bureau) SubmitApplication(ctx context.Context, in port.Submission) (port.VendorReceipt, error) {
+	return b.submit(ctx, in)
+}
+
+func (b *bureau) FindReview(_ context.Context, request string) (port.VendorReceipt, error) {
+	b.receipt.RequestID = request
+	return b.receipt, b.err
+}
+
+func (b *bureau) QueryStatus(context.Context, string, string) (port.Decision, error) {
+	return b.answer, b.err
+}
+
+var sealedKey = strings.Repeat("k", 32)
+
+type handoffRun struct {
+	*Handoff
+	desk    *counter
+	vendor  *bureau
+	now     time.Time
+	marks   []Health
+	reports []string
+	marking error
+}
+
+func openHandoff(t *testing.T, task Task) *handoffRun {
+	t.Helper()
+	doc := Paper{Document: Document{Slot: "passport"}, ID: "D1", MediaType: "image/png", SHA256: "ab", Size: 3}
+	d := &counter{t: t, jobs: []Job{{Task: task, ID: "A1", Type: Individual, Version: 2, RequestID: "A1:2", Reference: "V1", Owner: "w1", Attempt: 1}},
+		dossier: Dossier{Fields: map[string]string{"firstName": "Ada"}, Papers: []Paper{doc}},
+		held:    Held{UID: "U1", Paper: doc, Sealed: Sealed{Object: "OBJ", Key: ports.NewSecret(sealedKey)}}, fail: map[string]error{}}
+	d.object = seal(d.held.Key, place("issuer", "U1", doc), append(make([]byte, 0, 64), "png"...))
+	run := &handoffRun{desk: d, now: checkNow, vendor: &bureau{receipt: port.VendorReceipt{VendorRef: "V1", Filed: true}}}
+	run.vendor.submit = func(ctx context.Context, in port.Submission) (port.VendorReceipt, error) {
+		if err := in.Hold(ctx, "V1"); err != nil {
+			return port.VendorReceipt{}, err
+		}
+		if _, err := in.Open(ctx, "D1"); err != nil {
+			return port.VendorReceipt{}, err
+		}
+		return run.vendor.receipt, run.vendor.err
+	}
+	run.Handoff = &Handoff{Entity: "issuer", Worker: "w1", Registry: d, Files: d, Provider: run.vendor, Timeout: time.Minute, Idle: 5 * time.Second,
+		Now:    func() time.Time { return run.now },
+		Mark:   func(_ context.Context, at Health) error { run.marks = append(run.marks, at); return run.marking },
+		Wait:   func(_ context.Context, d time.Duration) { run.now = run.now.Add(d) },
+		Report: func(code string) { run.reports = append(run.reports, code) }}
+	return run
+}
+
+var online = Health{Status: "ONLINE"}
+
+// Without a provider nothing is claimed, and the desk can see why.
+func TestHandoffWithoutProvider(t *testing.T) {
+	h := openHandoff(t, Send)
+	h.Provider = nil
+	if wait := h.round(t.Context()); wait != time.Minute || !slices.Equal(h.marks, []Health{{"UNKNOWN", "NOT_CONFIGURED"}}) || h.desk.did != nil || h.reports != nil {
+		t.Fatal(wait, h.marks, h.desk.did, h.reports)
+	}
+	h.marking = errAway
+	if h.round(t.Context()); !slices.Equal(h.reports, []string{"KYC_HEALTH_UNSAVED"}) {
+		t.Fatal(h.reports)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if h.round(ctx); len(h.reports) != 1 {
+		t.Fatal("the end of the process is no failure", h.reports)
+	}
+}
+
+func TestHandoffSend(t *testing.T) {
+	h := openHandoff(t, Send)
+	var got port.Submission
+	var file []byte
+	submit := h.vendor.submit
+	h.vendor.submit = func(ctx context.Context, in port.Submission) (port.VendorReceipt, error) {
+		got = in
+		file, _ = in.Open(ctx, "D1")
+		return submit(ctx, in)
+	}
+	if wait := h.round(t.Context()); wait != 0 || h.reports != nil || !slices.Equal(h.marks, []Health{online}) {
+		t.Fatal(wait, h.reports, h.marks)
+	}
+	if !got.Valid() || got.RequestID != "A1:2" || got.ApplicationID != "A1" || got.Version != 2 || got.VendorRef != "V1" || !maps.Equal(got.Fields, map[string]ports.Secret{"firstName": ports.NewSecret("Ada")}) ||
+		!slices.Equal(got.Documents, []port.Document{{DocumentID: "D1", Slot: "passport", SHA256: "ab", MediaType: "image/png"}}) || string(file) != "png" {
+		t.Fatal("something else was sent")
+	}
+	if !slices.Equal(h.desk.settled, []Result{{Answer: Filed, Reference: "V1"}}) || !slices.Equal(h.desk.renewed, []string{"V1"}) {
+		t.Fatal(h.desk.settled, h.desk.renewed)
+	}
+	if wait := h.round(t.Context()); wait != h.Idle || h.vendor.checks != 1 {
+		t.Fatal("not at rest", wait, h.vendor.checks)
+	}
+	h.now = h.now.Add(time.Minute)
+	if h.round(t.Context()); h.vendor.checks != 2 || len(h.marks) != 2 {
+		t.Fatal("nobody looks at the account any more", h.vendor.checks)
+	}
+
+	away := port.Trouble{Code: "CREDENTIALS", Again: true, Channel: true}
+	busy := port.Trouble{Code: "BUSY", Again: true, Channel: true, Wait: 2 * time.Minute}
+	for name, c := range map[string]struct {
+		change  func(*handoffRun)
+		want    Result
+		reports []string
+		wait    time.Duration
+		mark    Health
+	}{
+		"refused":     {func(h *handoffRun) { h.vendor.err = port.Trouble{Code: "UNTRANSLATABLE"} }, Result{Answer: Refused, Code: "UNTRANSLATABLE"}, []string{"UNTRANSLATABLE"}, 0, online},
+		"once more":   {func(h *handoffRun) { h.vendor.err = port.Trouble{Code: "ALREADY_THERE", Again: true} }, Result{Answer: Postponed, Code: "ALREADY_THERE"}, []string{"ALREADY_THERE"}, 0, online},
+		"credentials": {func(h *handoffRun) { h.vendor.err = away }, Result{Answer: Postponed, Code: "CREDENTIALS"}, []string{"CREDENTIALS", "CREDENTIALS"}, time.Minute, Health{"DISCONNECTED", "CREDENTIALS"}},
+		"busy":        {func(h *handoffRun) { h.vendor.err = busy }, Result{Answer: Postponed, Code: "BUSY"}, []string{"BUSY", "BUSY"}, 2 * time.Minute, Health{"DEGRADED", "BUSY"}},
+		"silent":      {func(h *handoffRun) { h.vendor.err = ports.ErrUpstream }, Result{Answer: Unclear, Code: "UNANSWERED"}, []string{"UNANSWERED"}, 0, online},
+		"slow":        {func(h *handoffRun) { h.vendor.err = ports.ErrTimeout }, Result{Answer: Unclear, Code: "TIMEOUT"}, []string{"TIMEOUT"}, 0, online},
+		"half done":   {func(h *handoffRun) { h.vendor.receipt.Filed = false }, Result{Answer: Unclear, Code: "UNANSWERED"}, []string{"UNANSWERED"}, 0, online},
+		"sealed":      {func(h *handoffRun) { h.desk.fail["dossier"] = ErrSealed }, Result{Answer: Refused, Code: "APPLICATION_SEALED"}, []string{"APPLICATION_SEALED"}, 0, online},
+		"damaged":     {func(h *handoffRun) { h.desk.object[3] ^= 1 }, Result{Answer: Refused, Code: "DOCUMENT_DAMAGED"}, []string{"DOCUMENT_DAMAGED"}, 0, online},
+		"missing":     {func(h *handoffRun) { h.desk.fail["store"] = docstore.ErrMissing }, Result{Answer: Refused, Code: "DOCUMENT_STORE_MISSING"}, []string{"DOCUMENT_STORE_MISSING"}, 0, online},
+		"no store": {func(h *handoffRun) { h.desk.fail["store"] = docstore.ErrDenied }, Result{Answer: Postponed, Code: "DOCUMENT_STORE_DENIED"},
+			[]string{"DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED"}, time.Minute, online},
+		// Somebody else has it by now, or nobody can say so. Then nothing is reported.
+		"lost":            {func(h *handoffRun) { h.desk.fail["renew"] = walletauth.ErrConflict }, Result{}, []string{"KYC_STEP_LOST"}, 0, online},
+		"lost early":      {func(h *handoffRun) { h.desk.fail["dossier"] = walletauth.ErrConflict }, Result{}, []string{"KYC_STEP_LOST"}, 0, online},
+		"lost documents":  {func(h *handoffRun) { h.desk.fail["open"] = walletauth.ErrConflict }, Result{}, []string{"KYC_STEP_LOST"}, 0, online},
+		"no registry":     {func(h *handoffRun) { h.desk.fail["renew"] = errAway }, Result{}, []string{"KYC_REPORT_FAILED"}, time.Minute, online},
+		"report too late": {func(h *handoffRun) { h.desk.fail["settle"] = walletauth.ErrConflict }, Result{Answer: Filed, Reference: "V1"}, []string{"KYC_STEP_LOST"}, 0, online},
+		"report lost":     {func(h *handoffRun) { h.desk.fail["settle"] = errAway }, Result{Answer: Filed, Reference: "V1"}, []string{"KYC_REPORT_FAILED"}, time.Minute, online},
+	} {
+		h := openHandoff(t, Send)
+		c.change(h)
+		wait := h.round(t.Context())
+		var got Result
+		if len(h.desk.settled) == 1 {
+			got = h.desk.settled[0]
+		}
+		if got != c.want || !slices.Equal(h.reports, c.reports) || wait != c.wait || h.marks[len(h.marks)-1] != c.mark {
+			t.Error(name, got, h.reports, wait, h.marks)
+		}
+	}
+}
+
+// After the first refusal of the registry nothing leaves, even if the provider
+// does not stop by itself.
+func TestHandoffLetsGo(t *testing.T) {
+	h := openHandoff(t, Send)
+	h.desk.fail["renew"] = walletauth.ErrConflict
+	h.vendor.submit = func(ctx context.Context, in port.Submission) (port.VendorReceipt, error) {
+		first := in.Hold(ctx, "")
+		delete(h.desk.fail, "renew")
+		if again := in.Hold(ctx, ""); first == nil || again == nil {
+			t.Error("holds it again", first, again)
+		}
+		return port.VendorReceipt{VendorRef: "V1", Filed: true}, nil
+	}
+	if h.round(t.Context()); h.desk.settled != nil || len(h.desk.renewed) != 1 {
+		t.Fatal(h.desk.settled, h.desk.renewed)
+	}
+}
+
+func TestHandoffFind(t *testing.T) {
+	for name, c := range map[string]struct {
+		receipt port.VendorReceipt
+		err     error
+		want    Result
+		wait    time.Duration
+	}{
+		"there":      {port.VendorReceipt{VendorRef: "V1", Filed: true}, nil, Result{Answer: Filed, Reference: "V1"}, 0},
+		"unfinished": {port.VendorReceipt{VendorRef: "V1"}, nil, Result{Answer: Unfinished, Reference: "V1"}, 0},
+		"absent":     {port.VendorReceipt{}, ports.ErrNotFound, Result{Answer: Absent}, 0},
+		"silent":     {port.VendorReceipt{}, ports.ErrUnknown, Result{Answer: Unclear, Code: "UNANSWERED"}, 0},
+		"refused":    {port.VendorReceipt{}, port.Trouble{Code: "HTTP_400"}, Result{Answer: Unclear, Code: "HTTP_400"}, 0},
+		"locked out": {port.VendorReceipt{}, port.Trouble{Code: "ACCESS_DENIED", Channel: true}, Result{Answer: Unclear, Code: "ACCESS_DENIED"}, time.Minute},
+	} {
+		h := openHandoff(t, Find)
+		h.vendor.receipt, h.vendor.err = c.receipt, c.err
+		if wait := h.round(t.Context()); wait != c.wait || !slices.Equal(h.desk.settled, []Result{c.want}) || h.desk.renewed != nil {
+			t.Error(name, wait, h.desk.settled)
+		}
+	}
+}
+
+func TestHandoffPoll(t *testing.T) {
+	yes := port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, State: port.Approved, At: checkNow}
+	for name, c := range map[string]struct {
+		err, learn error
+		learned    int
+		reports    []string
+		wait       time.Duration
+	}{
+		"decided":   {nil, nil, 1, nil, 0},
+		"nothing":   {ports.ErrNotFound, nil, 0, []string{"KYC_DECISION_MISSING"}, 0},
+		"silent":    {ports.ErrTimeout, nil, 0, []string{"TIMEOUT"}, 0},
+		"too often": {port.Trouble{Code: "BUSY", Channel: true}, nil, 0, []string{"BUSY", "BUSY"}, time.Minute},
+		"lost":      {nil, walletauth.ErrConflict, 1, []string{"KYC_STEP_LOST"}, 0},
+		"unsaved":   {nil, errAway, 1, []string{"KYC_REPORT_FAILED"}, time.Minute},
+	} {
+		h := openHandoff(t, Poll)
+		h.vendor.answer, h.vendor.err, h.desk.fail["learn"] = yes, c.err, c.learn
+		if wait := h.round(t.Context()); wait != c.wait || len(h.desk.learned) != c.learned || c.learned == 1 && !reflect.DeepEqual(h.desk.learned[0], yes) || !slices.Equal(h.reports, c.reports) || h.desk.settled != nil {
+			t.Error(name, wait, h.desk.learned, h.reports)
+		}
+	}
+}
+
+// While the account is refused no application is claimed, and each wait is longer.
+func TestHandoffPauses(t *testing.T) {
+	h := openHandoff(t, Send)
+	refused := error(port.Trouble{Code: "CREDENTIALS", Again: true, Channel: true})
+	h.vendor.ready = func() error { return refused }
+	var waits []time.Duration
+	for range 5 {
+		waits = append(waits, h.round(t.Context()))
+	}
+	if !slices.Equal(waits, []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute}) || h.desk.did != nil || h.marks[4] != (Health{"DISCONNECTED", "CREDENTIALS"}) {
+		t.Fatal(waits, h.desk.did, h.marks)
+	}
+	refused = ports.ErrUnknown
+	if wait := h.round(t.Context()); wait != 5*time.Minute || h.marks[5] != (Health{"DISCONNECTED", "UNANSWERED"}) || h.reports[5] != "UNANSWERED" {
+		t.Fatal(wait, h.marks, h.reports)
+	}
+	refused = port.Trouble{Code: "BUSY", Channel: true, Wait: time.Hour}
+	if wait := h.round(t.Context()); wait != 5*time.Minute {
+		t.Fatal("asleep for good", wait)
+	}
+	refused = nil
+	if wait := h.round(t.Context()); wait != 0 || len(h.desk.settled) != 1 || h.marks[7] != online {
+		t.Fatal(wait, h.desk.settled, h.marks)
+	}
+	// It begins again with the shortest wait.
+	h.desk.fail["take"] = errAway
+	if wait := h.round(t.Context()); wait != time.Minute || h.reports[len(h.reports)-1] != "KYC_TAKE_FAILED" || len(h.marks) != 8 {
+		t.Fatal(wait, h.reports, h.marks)
+	}
+	// After any trouble the account is checked before the next job.
+	delete(h.desk.fail, "take")
+	checks := h.vendor.checks
+	if h.round(t.Context()); h.vendor.checks != checks+1 {
+		t.Fatal("goes on without a look")
+	}
+	h.desk.jobs = []Job{{Task: Find, ID: "A1", RequestID: "A1:2"}, {Task: Find, ID: "A1", RequestID: "A1:2"}}
+	h.vendor.err = ports.ErrUnknown
+	h.round(t.Context())
+	if h.round(t.Context()); h.vendor.checks != checks+2 {
+		t.Fatal("goes on without a look after silence", h.vendor.checks)
+	}
+}
+
+// A process that has to end reports what it knows, and calls that no failure.
+func TestHandoffEnds(t *testing.T) {
+	h := openHandoff(t, Send)
+	ctx, cancel := context.WithCancel(t.Context())
+	h.vendor.submit = func(asked context.Context, _ port.Submission) (port.VendorReceipt, error) {
+		cancel()
+		<-asked.Done()
+		return port.VendorReceipt{}, ports.ErrTimeout
+	}
+	if err := h.Run(ctx); err != nil || !slices.Equal(h.desk.settled, []Result{{Answer: Unclear, Code: "TIMEOUT"}}) || h.desk.ended || len(h.desk.did) != 1 {
+		t.Fatal(err, h.desk.settled, h.desk.did)
+	}
+	h = openHandoff(t, Send)
+	h.vendor.ready = func() error { return ports.ErrTimeout }
+	if wait := h.round(ctx); wait != 0 || h.reports != nil || h.marks != nil {
+		t.Fatal(wait, h.reports, h.marks)
+	}
+}

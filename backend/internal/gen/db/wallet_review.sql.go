@@ -388,6 +388,97 @@ func (q *Queries) KycDisputed(ctx context.Context, arg KycDisputedParams) (bool,
 	return column_1, err
 }
 
+const kycDossier = `-- name: KycDossier :one
+SELECT uid, applicant_type, schema_version, payload_cipher, payload_key_version FROM kyc_applications
+WHERE entity_id = $1 AND application_id = $2 AND version = $3
+`
+
+type KycDossierParams struct {
+	EntityID      string
+	ApplicationID string
+	Version       int64
+}
+
+type KycDossierRow struct {
+	Uid               string
+	ApplicantType     string
+	SchemaVersion     int32
+	PayloadCipher     []byte
+	PayloadKeyVersion int32
+}
+
+// What a version says, for the request that takes it to the provider.
+func (q *Queries) KycDossier(ctx context.Context, arg KycDossierParams) (KycDossierRow, error) {
+	row := q.db.QueryRow(ctx, kycDossier, arg.EntityID, arg.ApplicationID, arg.Version)
+	var i KycDossierRow
+	err := row.Scan(
+		&i.Uid,
+		&i.ApplicantType,
+		&i.SchemaVersion,
+		&i.PayloadCipher,
+		&i.PayloadKeyVersion,
+	)
+	return i, err
+}
+
+const kycDossierPapers = `-- name: KycDossierPapers :many
+SELECT a.uid, a.attachment_id, a.slot, coalesce(a.owner_id, '')::text AS owner_id, a.media_type, a.size_bytes, a.content_sha256, a.object_key, a.dek_cipher, a.dek_key_version
+FROM kyc_application_attachments b JOIN kyc_attachments a USING (entity_id, uid, attachment_id)
+WHERE b.entity_id = $1 AND b.application_id = $2 AND b.version = $3 AND a.scan_status = 'CLEAN' ORDER BY a.attachment_id
+`
+
+type KycDossierPapersParams struct {
+	EntityID      string
+	ApplicationID string
+	Version       int64
+}
+
+type KycDossierPapersRow struct {
+	Uid           string
+	AttachmentID  string
+	Slot          string
+	OwnerID       string
+	MediaType     string
+	SizeBytes     int32
+	ContentSha256 []byte
+	ObjectKey     string
+	DekCipher     []byte
+	DekKeyVersion int32
+}
+
+// The documents that the version was submitted with, whatever the customer has
+// done with them since.
+func (q *Queries) KycDossierPapers(ctx context.Context, arg KycDossierPapersParams) ([]KycDossierPapersRow, error) {
+	rows, err := q.db.Query(ctx, kycDossierPapers, arg.EntityID, arg.ApplicationID, arg.Version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KycDossierPapersRow
+	for rows.Next() {
+		var i KycDossierPapersRow
+		if err := rows.Scan(
+			&i.Uid,
+			&i.AttachmentID,
+			&i.Slot,
+			&i.OwnerID,
+			&i.MediaType,
+			&i.SizeBytes,
+			&i.ContentSha256,
+			&i.ObjectKey,
+			&i.DekCipher,
+			&i.DekKeyVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const kycReviewRequest = `-- name: KycReviewRequest :one
 SELECT a.uid, e.application_id, e.version, e.revision, e.actor, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.reference::text AS reference,
     e.note_cipher, coalesce(e.note_key_version, 0)::integer AS note_key_version, e.created_at
@@ -547,6 +638,31 @@ func (q *Queries) LockKycStep(ctx context.Context, arg LockKycStepParams) (LockK
 		&i.Now,
 	)
 	return i, err
+}
+
+const markChannel = `-- name: MarkChannel :exec
+INSERT INTO channel_health (entity_id, provider, channel, status, error_code) VALUES ($1, $2, $3, $4, nullif($5::text, ''))
+ON CONFLICT (entity_id, provider, channel) DO UPDATE SET status = excluded.status, error_code = excluded.error_code
+`
+
+type MarkChannelParams struct {
+	EntityID  string
+	Provider  string
+	Channel   string
+	Status    string
+	ErrorCode string
+}
+
+// The last look at a channel. The database adds the time.
+func (q *Queries) MarkChannel(ctx context.Context, arg MarkChannelParams) error {
+	_, err := q.db.Exec(ctx, markChannel,
+		arg.EntityID,
+		arg.Provider,
+		arg.Channel,
+		arg.Status,
+		arg.ErrorCode,
+	)
+	return err
 }
 
 const moveKycApplication = `-- name: MoveKycApplication :exec
@@ -712,6 +828,30 @@ func (q *Queries) SettleKycStep(ctx context.Context, arg SettleKycStepParams) er
 		arg.EntityID,
 		arg.ApplicationID,
 		arg.Version,
+	)
+	return err
+}
+
+const viewKycPaper = `-- name: ViewKycPaper :exec
+INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, viewer, purpose, request_id)
+VALUES ($1, $2, $3, $4, 'KYC_SUBMIT', $5)
+`
+
+type ViewKycPaperParams struct {
+	EntityID     string
+	Uid          string
+	AttachmentID string
+	Viewer       string
+	RequestID    string
+}
+
+func (q *Queries) ViewKycPaper(ctx context.Context, arg ViewKycPaperParams) error {
+	_, err := q.db.Exec(ctx, viewKycPaper,
+		arg.EntityID,
+		arg.Uid,
+		arg.AttachmentID,
+		arg.Viewer,
+		arg.RequestID,
 	)
 	return err
 }

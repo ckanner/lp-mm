@@ -318,6 +318,46 @@ func TestWalletReviewAccounts(t *testing.T) {
 }
 
 // The way of one request through crashes and lost answers. Its number stays.
+// What leaves for the provider is read under the request, and each document that is
+// opened leaves a record. The last look at the channel is kept apart from all.
+func TestWalletProviderDossier(t *testing.T) {
+	d, _, r := openReviews(t, 2)
+	r.decide(t, kyc.Approve, "app1", 1, "")
+	job := r.take(t, kyc.Send, "app1", 1)
+	other := job
+	other.Owner = "worker-2"
+	for _, call := range []func(kyc.Job) error{
+		func(j kyc.Job) error { _, err := r.Dossier(t.Context(), j); return err },
+		func(j kyc.Job) error { _, err := r.Open(t.Context(), j, "x"); return err },
+	} {
+		if err := call(other); codeOf(err) != "CONFLICT" {
+			t.Fatal("read by somebody else", err)
+		}
+	}
+	// The rows of these tests are sealed with nothing, so the content does not open.
+	if _, err := r.Dossier(t.Context(), job); !errors.Is(err, kyc.ErrSealed) {
+		t.Fatal(err)
+	}
+	var document string
+	requireOK(t, d.b.QueryRow(t.Context(), "SELECT attachment_id FROM kyc_application_attachments WHERE application_id='app1'").Scan(&document))
+	d.past(t, "UPDATE kyc_attachments SET scan_status='CLEAN',scan_report='test',scanned_at=now() WHERE attachment_id='"+document+"' AND scan_status<>'CLEAN'")
+	if held, err := r.Open(t.Context(), job, document); err != nil || held.ID != document || held.UID != "u1" {
+		t.Fatal(held, err)
+	}
+	var foreign string
+	requireOK(t, d.b.QueryRow(t.Context(), "SELECT attachment_id FROM kyc_application_attachments WHERE application_id='app2'").Scan(&foreign))
+	if _, err := r.Open(t.Context(), job, foreign); codeOf(err) != "NOT_FOUND" {
+		t.Fatal("a document of another application", err)
+	}
+	expect(t, d.b, "(SELECT array_agg((viewer,purpose,request_id,uid,attachment_id)::text)=ARRAY[('worker-1','KYC_SUBMIT','app1:1','u1',$1::text)::text] FROM kyc_attachment_views)", document)
+
+	for _, at := range []kyc.Health{{Status: "UNKNOWN", Code: kyc.Unconfigured}, {Status: "ONLINE"}, {Status: "DISCONNECTED", Code: "CREDENTIALS"}} {
+		requireOK(t, r.store.MarkKyc(t.Context(), "sumsub", at))
+		expect(t, d.b, "(SELECT count(*)=1 AND bool_and(status=$1 AND coalesce(error_code,'')=$2 AND channel='KYC') FROM channel_health)", at.Status, at.Code)
+	}
+	expect(t, d.b, "(SELECT last_success_at<checked_at FROM channel_health)")
+}
+
 func TestWalletProviderSteps(t *testing.T) {
 	d, c, r := openReviews(t, 2)
 	ctx := t.Context()
