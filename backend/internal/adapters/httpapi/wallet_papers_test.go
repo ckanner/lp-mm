@@ -299,6 +299,9 @@ func TestWalletUploadShares(t *testing.T) {
 		v.refused("third of one network", v.upload(2, "2001:db8:1:2::3", whole), 503, "10")
 		v.refused("second of one customer", v.upload(0, "192.0.2.7", whole), 503, "10")
 		other := v.upload(3, "2001:db8:1:3::1", whole)
+		if !v.waits(other) { // or the rest may overtake the headers
+			t.Fatal("another network not admitted")
+		}
 		go func() { _, _ = io.WriteString(other, filling[some:]) }()
 		if res := v.answer(other); res.StatusCode != 200 {
 			t.Fatal("another network", res.StatusCode)

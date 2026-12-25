@@ -58,8 +58,9 @@ type testnetState struct {
 	now          func() time.Time
 	transport    http.RoundTripper
 	blockedUntil atomic.Int64
-	polled       atomic.Int64 // start of the last depth request, in microseconds
-	past         testnetPast  // belongs to the one reader of the depth
+	polled       atomic.Int64  // start of the last depth request, in microseconds
+	past         testnetPast   // belongs to the one reader of the depth
+	opened       testnetOpened // belongs to the one reader of statements
 
 	mu         sync.Mutex
 	signOffset time.Duration
@@ -128,14 +129,21 @@ func (s *SpotTestnet) OrdersEnabled() bool {
 // calls sign the exact transmitted bytes and append the signature last.
 // RoundTrip with a fresh connection disallows redirects, proxy and retries.
 func (t *testnetState) request(ctx context.Context, method, path string, args url.Values, dst any) error {
+	_, err := t.fetch(ctx, t.signOffset, method, path, args, dst)
+	return err
+}
+
+// fetch also returns the answer as it was received. It needs no lock, so a
+// reader with a clock offset of its own never stands in the way of a writer.
+func (t *testnetState) fetch(ctx context.Context, offset time.Duration, method, path string, args url.Values, dst any) ([]byte, error) {
 	at := t.now()
 	if ctx.Err() != nil || at.UnixMilli() < t.blockedUntil.Load() ||
 		method == http.MethodPost && (!at.Before(t.grant.ExpiresAt) || path == orderPath && !t.grant.AllowOrders) {
-		return venue.ErrUnavailable
+		return nil, venue.ErrUnavailable
 	}
 	signed := path != "/api/v3/exchangeInfo" && path != "/api/v3/time"
 	if signed {
-		args.Set("timestamp", strconv.FormatInt(at.Add(t.signOffset).UnixMilli(), 10))
+		args.Set("timestamp", strconv.FormatInt(at.Add(offset).UnixMilli(), 10))
 		args.Set("recvWindow", strconv.FormatInt(signedWindow.Milliseconds(), 10))
 	}
 	payload := args.Encode()
@@ -159,7 +167,7 @@ func (t *testnetState) request(ctx context.Context, method, path string, args ur
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return venue.ErrInvalid
+		return nil, venue.ErrInvalid
 	}
 	if signed {
 		req.Header.Set("X-MBX-APIKEY", t.grant.APIKey)
@@ -170,24 +178,24 @@ func (t *testnetState) request(ctx context.Context, method, path string, args ur
 	// The gate may have been revoked during signing. Never pass an expired
 	// request to the wire, even if the caller supplied a long-lived context.
 	if dispatch := t.now(); ctx.Err() != nil || dispatch.Before(at) || !dispatch.Before(at.Add(budget)) {
-		return venue.ErrUnavailable
+		return nil, venue.ErrUnavailable
 	}
 	res, err := t.transport.RoundTrip(req)
 	if err != nil {
-		return venue.ErrUnavailable
+		return nil, venue.ErrUnavailable
 	}
 	defer func() { _ = res.Body.Close() }()
 	if t.throttled(res) {
-		return venue.ErrUnavailable
+		return nil, venue.ErrUnavailable
 	}
 	if res.StatusCode != http.StatusOK {
-		return venue.ErrUnknown
+		return nil, venue.ErrUnknown
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err != nil || len(data) > maxBytes || !decode(data, dst, false) {
-		return venue.ErrUnknown
+		return nil, venue.ErrUnknown
 	}
-	return nil
+	return data, nil
 }
 
 // throttled records the pause the exchange asked for. All requests to the

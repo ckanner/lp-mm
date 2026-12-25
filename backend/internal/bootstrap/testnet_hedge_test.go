@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -30,10 +32,12 @@ type testnetFixture struct {
 	past            []venue.Fill // of the orders before it
 	fee             amount.Decimal
 	until           time.Time
+	pausing         sync.Mutex // the account and the reconciliation are read side by side
 	paused          time.Time
 	pause           time.Duration // asked for by a refusal
 	snapshots       int
 	refuseAt        int // the number of the account call that gets a 429
+	statement       func(context.Context, time.Time) (recon.Sheet, error)
 }
 
 func newFixture() *testnetFixture {
@@ -53,10 +57,18 @@ func (s *testnetFixture) OrderExpiryUS() int64 {
 	}
 	return time.Now().Add(time.Hour).UnixMicro()
 }
-func (s *testnetFixture) Batch() string          { return s.batch }
-func (s *testnetFixture) OrdersEnabled() bool    { return !s.readonly && !time.Now().Before(s.paused) }
-func (s *testnetFixture) PausedUntil() time.Time { return s.paused }
+func (s *testnetFixture) Batch() string { return s.batch }
+func (s *testnetFixture) OrdersEnabled() bool {
+	return !s.readonly && !time.Now().Before(s.PausedUntil())
+}
+func (s *testnetFixture) PausedUntil() time.Time {
+	s.pausing.Lock()
+	defer s.pausing.Unlock()
+	return s.paused
+}
 func (s *testnetFixture) PauseUntil(end time.Time) {
+	s.pausing.Lock()
+	defer s.pausing.Unlock()
 	if end.After(s.paused) {
 		s.paused = end
 	}
@@ -87,6 +99,12 @@ func (s *testnetFixture) Snapshot(context.Context) (spot.Rules, []venue.Balance,
 		return spot.Rules{}, nil, amount.Decimal{}, errStep
 	}
 	return s.rules, s.wallets, s.fee, nil
+}
+func (s *testnetFixture) Statement(ctx context.Context, opened time.Time) (recon.Sheet, error) {
+	if s.statement == nil {
+		return recon.Sheet{}, venue.ErrUnavailable
+	}
+	return s.statement(ctx, opened)
 }
 func (s *testnetFixture) Validate(_ context.Context, o venue.Order) error {
 	s.validated = append(s.validated, o)
