@@ -20,6 +20,7 @@ LAYERS = {
     "bootstrap": {"db", "domain", "app", "ports", "adapters", "bootstrap", "gen"},
     "cmd": {"bootstrap"},
     "gen": {"gen"},
+    "netguard": set(),
 }
 DOMAIN_STD = {"bytes", "cmp", "encoding/hex", "errors", "fmt", "hash", "hash/fnv", "maps",
               "math", "math/big", "math/bits", "regexp", "slices", "sort", "strconv",
@@ -44,7 +45,9 @@ VENUE = re.compile(r"adapters/(" + "|".join(sorted(LOCAL_VENUE)) + r")(/|$)")
 # module of its own that pins only what these packages need.
 ACCESS = {"internal/adapters/password": {"internal/domain/identity"}, "internal/app/authn": {"internal/domain/identity"},
           "internal/domain/identity": set()}
-TEST_KIT = re.compile(r"(ports/porttest|app/inbox/inboxtest|app/inbox/inboxmem)(/|$)")
+TEST_KIT = re.compile(r"(ports/porttest|app/inbox/inboxtest|app/inbox/inboxmem|netguard)(/|$)")
+# Unit tests import it for its effect: a real host name ends the test program.
+NETGUARD = MODULE + "/internal/netguard"
 
 
 def require(ok, msg):
@@ -103,9 +106,9 @@ def tagged(path):
     return bool(TAGGED.match(path.read_text()))
 
 
-def listing(root, tags=""):
+def listing(root, tags="", fields="GoFiles,CgoFiles,Imports,TestGoFiles,XTestGoFiles", *flags):
     # Go returns a stream of objects. Keep only the source packages in this module.
-    raw = go(root, "list", "-tags=" + tags, "-deps", "-json=ImportPath,GoFiles,CgoFiles,Imports,TestGoFiles,XTestGoFiles", "./...")
+    raw = go(root, "list", "-tags=" + tags, "-deps", *flags, "-json=ImportPath," + fields, "./...")
     packages, cursor, decoder = [], 0, json.JSONDecoder()
     while cursor < len(raw):
         item, end = decoder.raw_decode(raw, cursor)
@@ -115,6 +118,17 @@ def listing(root, tags=""):
         while cursor < len(raw) and raw[cursor].isspace():
             cursor += 1
     return packages
+
+
+def check_guard(root):
+    """Every unit test program that contains package net also contains the guard against real host names."""
+    for tags in ("", SIMULATION):
+        for program in listing(root, tags, "Deps", "-test"):
+            # A package built again for a test is listed as "path [path.test]".
+            parts = {name.split(" ")[0] for name in program.get("Deps", [])}
+            if program["ImportPath"].endswith(".test") and "net" in parts:
+                require(NETGUARD in parts, "unit tests without a network guard " + program["ImportPath"].removesuffix(".test")
+                        + ": import internal/netguard in a test file")
 
 
 def inventory(root):
@@ -162,6 +176,7 @@ def inventory(root):
         disk.add(name)
     require(sources and disk == set(sources) | generated,
             "source inventory mismatch " + str(sorted(disk ^ (set(sources) | generated))))
+    check_guard(root)
     return packages, sources, released, sorted(tested), differs
 
 

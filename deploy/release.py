@@ -37,7 +37,7 @@ SYNTHETIC = (b'"SyntheticBids"', b"lpmm-fixture", "合成盘口".encode(),
 # Neither the simulated venue nor any other stand-in of the tests is part of a release.
 MODULE = "github.com/ckanner/lp-mm/backend"
 STAND_INS = ("adapters/simvenue", "adapters/localdocstore", "adapters/simcobo", "adapters/simkyc", "adapters/simmail",
-             "adapters/simva", "app/inbox/inboxmem", "app/inbox/inboxtest", "ports/porttest", "ports/simkit")
+             "adapters/simva", "app/inbox/inboxmem", "app/inbox/inboxtest", "netguard", "ports/porttest", "ports/simkit")
 STAND_IN = re.compile(re.escape(MODULE) + "/internal/(?:" + "|".join(STAND_INS) + r")(?![\w-])")
 # What "go version -m" prints. The linker writes it into every program.
 BUILD_INFO = re.compile(rb"path\t([^\n]*)\n(?:mod\t[^\n]*\n)?(?:(?:dep|=>)\t[^\n]*\n)*((?:build\t[^\n]*\n)+)")

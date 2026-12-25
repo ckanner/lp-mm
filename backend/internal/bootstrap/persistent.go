@@ -149,7 +149,8 @@ type persistentService struct {
 	mode    string
 	pegs    *pegBoard
 	sandbox testnetVenue
-	seeded  time.Time // before the opening balances were read
+	public  depthReader // the public books, without an account
+	seeded  time.Time   // before the opening balances were read
 	*localSites
 	db      localCluster
 	proxies map[id.Surface]string
@@ -212,7 +213,7 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 		localScenario: x, trading: trading, control: control, ops: console, cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour},
-	}, sandbox: cfg.Sandbox, seeded: cfg.SeedTime, db: db, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy, id.Wallet: cfg.WalletProxy}}, nil
+	}, sandbox: cfg.Sandbox, public: liveDepth, seeded: cfg.SeedTime, db: db, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy, id.Wallet: cfg.WalletProxy}}, nil
 }
 
 // The supervisor consumes one line per process, not per feed generation.

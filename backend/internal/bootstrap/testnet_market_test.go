@@ -105,13 +105,27 @@ func TestTestnetBookVersions(t *testing.T) {
 func TestTestnetDepthReader(t *testing.T) {
 	seen := false
 	send := func(b venue.Book) error { seen = b.Session == 5; return errStep }
-	if err := (persistentService{sandbox: newFixture()}).depth(t.Context(), "testnet", 5, send); err != errStep || !seen {
+	var asked []string
+	public := func(_ context.Context, mode string, id uint64, _ func(venue.Book) error) error {
+		asked = append(asked, mode)
+		if id != 6 {
+			t.Error(id)
+		}
+		return errLeader
+	}
+	if err := (persistentService{sandbox: newFixture(), public: public}).depth(t.Context(), "testnet", 5, send); err != errStep || !seen {
 		t.Fatal(err)
 	}
 	// Without its client nothing else may stand in for the testnet, and the
 	// client serves no other mode.
-	if (persistentService{}).depth(t.Context(), "testnet", 5, send) != venue.ErrInvalid || (persistentService{sandbox: newFixture()}).depth(t.Context(), "binance", 0, send) != venue.ErrInvalid {
-		t.Fatal("wrong reader")
+	if (persistentService{public: public}).depth(t.Context(), "testnet", 6, send) != errLeader || (persistentService{sandbox: newFixture(), public: public}).depth(t.Context(), "binance", 6, send) != errLeader || !slices.Equal(asked, []string{"testnet", "binance"}) {
+		t.Fatal("wrong reader", asked)
+	}
+	// The program reads the real books. They refuse the testnet and session zero.
+	s, err := newPersistentService(persistentExample(t), localCluster{})
+	checkLocal(t, err)
+	if s.public == nil || s.depth(t.Context(), "testnet", 5, send) != venue.ErrInvalid || s.depth(t.Context(), "kraken", 0, send) != venue.ErrInvalid {
+		t.Fatal("no public reader")
 	}
 }
 
@@ -345,6 +359,12 @@ func TestTestnetWorkerReady(t *testing.T) {
 			}
 			r := persistentService{localSites: testSites(t, trace), db: localCluster{trading: db, control: db, ops: db}, sandbox: steadyVenue{v}}
 			r.trading = postgres.New(db)
+			r.public = func(_ context.Context, mode string, _ uint64, _ func(venue.Book) error) error {
+				if !slices.Contains(pegSources, mode) {
+					t.Error("a testnet worker reads", mode)
+				}
+				return venue.ErrUnavailable
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			out := &workerReady{cancel: cancel}
