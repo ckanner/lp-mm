@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import release
@@ -93,6 +94,44 @@ def site(image, role, version, run):
             subprocess.run(["docker", "rm", "--force", container], stdout=subprocess.DEVNULL, check=True)
 
 
+# A page with a black left half.
+PDF = b"""%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 100 50] /Contents 4 0 R >> endobj
+4 0 obj << /Length 14 >> stream
+0 0 50 50 re f
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF
+"""
+
+
+def picture(width, height):
+    """A PNG in colours with a black left half."""
+    def part(kind, data):
+        return len(data).to_bytes(4) + kind + data + zlib.crc32(kind + data).to_bytes(4)
+
+    pack, line = zlib.compressobj(1), b"\0" + bytes(width // 2 * 3) + b"\xff" * ((width - width // 2) * 3)
+    lines = b"".join([pack.compress(line) for _ in range(height)] + [pack.flush()])
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", width.to_bytes(4) + height.to_bytes(4) + b"\x08\x02\0\0\0")
+            + part(b"IDAT", lines) + part(b"IEND", b""))
+
+
+def pages(image, run):
+    """The program for documents confines itself in this very container and draws. The picture is the largest that it takes."""
+    for kind, body, size in (("application/pdf", PDF, (1600, 800)), ("image/png", picture(8192, 5120), (1600, 1000))):
+        done = subprocess.run([*run, "--rm", "-i", "--entrypoint", "/page/lpmm-page", "-e", "GOMAXPROCS=2", "-e", "GOMEMLIMIT=64MiB",
+                               image, "-code", "/page/code", "-type", kind], input=body, capture_output=True, timeout=60)
+        head, _, pixels = done.stdout.partition(b"\n")
+        width, height = size
+        middle = height // 2 * width * 3
+        want = {"Width": width, "Height": height, "Pages": 1, "Refused": ""}
+        if (done.returncode != 0 or json.loads(head) != want or len(pixels) != width * height * 3
+                or max(pixels[middle + 300:middle + 303]) > 10 or min(pixels[middle + 4500:middle + 4503]) < 245):
+            raise ValueError(f"镜像里的转换程序没有画出 {kind}：{done.returncode} {head[:200]!r} {done.stderr[-500:].decode(errors='replace')}")
+
+
 def check(tags, version, commit, arch, digest):
     run = [*RUN, "--platform", f"linux/{arch}"]
     for role, tag in tags.items():
@@ -110,6 +149,8 @@ def check(tags, version, commit, arch, digest):
             subprocess.run([*run, "--rm", image["Id"], "--help"], check=True, stderr=subprocess.PIPE, timeout=10)
             for action in ("worker", "platform", "ops", "wallet"):
                 refuse_start([*run, "--rm", image["Id"], "--action", action], "常驻配置无效")
+            if arch == "amd64":
+                pages(image["Id"], run)
         else:
             site(image["Id"], role, version, run)
         print(f"{role} isolated smoke OK")

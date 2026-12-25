@@ -219,6 +219,97 @@ test("附件图像逐字节转发，总页数、几乎同色的提示与到期�
   assert.equal(reply.headers["x-internal"], undefined);
 });
 
+// A slow line gets more time for the picture alone, and only once it has been drawn.
+test("附件图像画好后有 60 秒传完，画好之前、被拒时与其他接口仍是 10 秒", async (t) => {
+  const limits = [];
+  const wait = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const limit = new AbortController();
+    limits.push({ ms, end: () => limit.abort(new Error("timeout")) });
+    return limit.signal;
+  });
+  t.onTestFinished(() => wait.mockRestore());
+  // The upstream sends half of an answer, or nothing at all.
+  const open = [];
+  let status = 200;
+  const back = createServer(api, (req, res) => {
+    req.resume();
+    res.on("error", () => {});
+    if (status) res.writeHead(status, { "content-type": "image/png" }).write("half");
+    open.push(res);
+  });
+  back.listen(0, "127.0.0.1");
+  await once(back, "listening");
+  t.onTestFinished(() => back.close());
+  const listen = await free();
+  const host = `ops.localhost:${listen}`;
+  const server = launch(
+    ["ops"],
+    {
+      LPMM_SITE_CERT: site.pem,
+      LPMM_SITE_KEY: join(root, "site.key"),
+      LPMM_SITE_CA: api.pem,
+      LPMM_SITE_PORT: String(listen),
+      LPMM_SITE_ORIGIN: `https://${host}`,
+      LPMM_SITE_API: `https://127.0.0.1:${back.address().port}`,
+    },
+    root,
+  );
+  t.onTestFinished(() => server.close());
+  await once(server, "listening");
+  const ask = async (path) => {
+    limits.length = 0;
+    const req = request({
+      host: "127.0.0.1",
+      port: listen,
+      ca: site.cert,
+      servername: "ops.localhost",
+      path: `/ops/v1/wallet/${path}`,
+      agent: false,
+      method: "POST",
+      headers: { host, origin: `https://${host}` },
+    });
+    req.end("{}");
+    const reply = once(req, "response").then(async ([res]) => {
+      let body = "";
+      try {
+        for await (const part of res) body += part;
+      } catch {
+        body += " cut off";
+      }
+      return [res.statusCode, body];
+    });
+    await vi.waitFor(() => assert.equal(open.length, 1));
+    if (status)
+      await vi.waitFor(() =>
+        assert.equal(limits.length, path === "attachment-views" && status === 200 ? 2 : 1),
+      );
+    return { reply, back: open.pop(), times: limits.map((limit) => limit.ms) };
+  };
+  const drawn = await ask("attachment-views");
+  assert.deepEqual(drawn.times, [10000, 60000]);
+  limits[0].end();
+  await new Promise((done) => setTimeout(done, 100));
+  drawn.back.end(" and half");
+  assert.deepEqual(await drawn.reply, [200, "half and half"]);
+  const slow = await ask("attachment-views");
+  limits[1].end();
+  assert.deepEqual(await slow.reply, [200, "half cut off"]);
+  const other = await ask("field-views");
+  assert.deepEqual(other.times, [10000]);
+  limits[0].end();
+  assert.deepEqual(await other.reply, [200, "half cut off"]);
+  status = 409;
+  const refused = await ask("attachment-views");
+  await new Promise((done) => setTimeout(done, 100));
+  assert.deepEqual(refused.times, [10000]);
+  limits[0].end();
+  assert.deepEqual(await refused.reply, [409, "half cut off"]);
+  status = 0;
+  const silent = await ask("attachment-views");
+  limits[0].end();
+  assert.deepEqual(await silent.reply, [502, ""]);
+});
+
 // Every way an attachment can end has to give its slot back, once.
 const attachments = {
   成功: async ({ clients, held, send }) => {

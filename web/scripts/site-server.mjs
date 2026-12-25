@@ -203,6 +203,12 @@ function own(config, cookie) {
   );
 }
 
+// An answer has to be complete in this time. Only a page of a document may take
+// longer on its way, once it has been drawn. The largest one needs 52 seconds at a
+// million bits a second.
+const picture = "/ops/v1/wallet/attachment-views";
+const download = 60000;
+
 const allowed = [
   "origin",
   "sec-fetch-site",
@@ -224,6 +230,15 @@ function upstream(config, req, release, client) {
   }
   const tokens = (req.headers.cookie ?? "").split(/;\s*/).filter((part) => own(config, part));
   if (tokens.length) headers.cookie = tokens.join("; ");
+  const late = new AbortController();
+  let limit;
+  const within = (ms) => {
+    const own = AbortSignal.timeout(ms);
+    limit = own;
+    own.addEventListener("abort", () => limit === own && late.abort(own.reason));
+  };
+  // The API ends an attachment by itself two seconds earlier.
+  within(release ? 30000 : 10000);
   return new Promise((resolve, reject) => {
     // A failed write may already have committed. Never replay or redirect it.
     const out = request(
@@ -234,10 +249,12 @@ function upstream(config, req, release, client) {
         method: req.method,
         path: req.url,
         headers,
-        // The API ends an attachment by itself two seconds earlier.
-        signal: AbortSignal.timeout(release ? 30000 : 10000),
+        signal: late.signal,
       },
-      resolve,
+      (response) => {
+        if (req.url === picture && response.statusCode === 200) within(download);
+        resolve(response);
+      },
     );
     out.on("error", reject);
     if (release) {

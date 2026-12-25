@@ -5,8 +5,9 @@ import re
 import sys
 
 if __package__:
-    from . import mutate_postgres, parts, probe_budget
+    from . import mutate_go, mutate_postgres, parts, probe_budget
 else:
+    import mutate_go
     import mutate_postgres
     import parts
     import probe_budget
@@ -71,6 +72,7 @@ def expected():
 
 def run(part):
     overlays, migrations = plan(part)
+    mutate_go.baseline([(*case, "tests/integration") for case in overlays])
     seen = []
     for case in overlays:
         mutate_postgres.probe(*case)

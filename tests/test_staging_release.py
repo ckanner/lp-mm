@@ -236,7 +236,9 @@ class ReleaseTest(unittest.TestCase):
             terms()
         # What the upstream package of the same PDFium lists, and what its module adds.
         listed = {path.stem for path in (ROOT / "backend/cmd/lpmm-page/licenses").iterdir()}
-        self.assertGreaterEqual(listed, {"abseil", "agg23", "brotli", "emscripten", "freetype", "harfbuzz", "icu", "lcms", "libjpeg_turbo", "libopenjpeg", "libpng", "musl", "pdfium", "zlib"})
+        self.assertGreaterEqual(listed, {"abseil", "agg23", "brotli", "emscripten", "freetype", "harfbuzz", "icu", "lcms", "libjpeg_turbo", "libopenjpeg", "libpng", "musl", "pdfium", "zlib",
+                                         # The C++ library and the helpers of the compiler are linked into the module.
+                                         "libcxx", "libcxxabi", "compiler-rt"})
 
     def test_the_program_is_read_from_the_finished_image(self):
         good = lpmm()

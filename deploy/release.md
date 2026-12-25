@@ -32,7 +32,7 @@ amd64 的程序包另含 `page/`，运营 API 用它把客户附件画成图片�
 |---|---|
 | `lpmm-page` | 转换程序，内含 PDFium 的 WebAssembly 模块 |
 | `code/…` | 该模块预编译的机器码，运行时不再编译 |
-| `LICENSES.txt` | Go、各依赖与 PDFium 各组件的许可文本，随包交付 |
+| `LICENSES.txt` | Go、各依赖与 PDFium 各组件的许可文本，含静态链接进模块的 libc++、libc++abi 与 compiler-rt，随包交付 |
 | `SHA256SUMS` | 前三项的摘要，程序启动时核对 |
 
 - **amd64 包只能在 linux/amd64 上构建。** 机器码只能由同架构的主机编译，在其他系统上构建即报错退出。arm64 包不含 `page/`，可在任意平台构建，其预览始终不可用。

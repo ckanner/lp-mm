@@ -26,12 +26,15 @@ const (
 // needs says how much memory Go takes for this picture before it draws a pixel.
 func needs(kind string, body []byte, w, h int) int {
 	if kind == pageimage.PNG { // The header is always the first part of the file.
-		size, depth, colours, interlaced := w*h*4, body[24], body[25], body[28]
-		switch {
-		case depth == 16:
+		size, depth, colours, interlaced := w*h, body[24], body[25], body[28]
+		// One byte for grey and for a list of colours, and four for all others. Grey of
+		// which one shade is transparent becomes one of the others.
+		start, _, _ := bytes.Cut(body, []byte("IDAT"))
+		if colours != 3 && (colours != 0 || bytes.Contains(start, []byte("tRNS"))) {
+			size *= 4
+		}
+		if depth == 16 {
 			size *= 2
-		case colours == 3: // A list of colours.
-			size /= 4
 		}
 		if interlaced == 1 {
 			size *= 2

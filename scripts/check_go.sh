@@ -18,8 +18,9 @@ if [ "$1" != all ] && [ "$1" != checks ]; then
   # A mutation has 60 seconds including compilation. Do not spend them on a
   # cold build cache. The checks job proves that the unchanged tests pass.
   # Mutations run in the released program or, where only it has the code, in the
-  # test program. Warm up both.
-  (cd backend && go test -count=1 -run '^$' ./... && go test -tags=simulation -count=1 -run '^$' ./...)
+  # test program. Warm up both, and what the tests of the page program build without C.
+  (cd backend && go test -count=1 -run '^$' ./... && go test -tags=simulation -count=1 -run '^$' ./... &&
+    CGO_ENABLED=0 go test -count=1 -trimpath -run '^$' ./internal/adapters/pageimage/render && CGO_ENABLED=0 go build -trimpath -buildvcs=false -o /dev/null ./cmd/lpmm-page)
   exec python3 -B scripts/go_parts.py "$1"
 fi
 golangci-lint version | grep -E 'version (v)?2\.16\.0([[:space:]]|$)'

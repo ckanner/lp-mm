@@ -9,30 +9,27 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/pageimage"
-	"github.com/ckanner/lp-mm/backend/internal/adapters/pageimage/render"
 )
 
-func TestMain(m *testing.M) {
-	if filepath.Base(os.Args[0]) == "lpmm-page" {
-		main()
-	}
-	os.Exit(m.Run())
-}
-
-// The operations API and this program, put together as a release has them.
+// The operations API and this program, built and put together as a release has them.
 func TestRelease(t *testing.T) {
 	dir := t.TempDir()
-	self, err := os.Executable()
-	if err = errors.Join(err, os.Symlink(self, filepath.Join(dir, "lpmm-page"))); err != nil {
-		t.Fatal(err)
+	program := filepath.Join(dir, "lpmm-page")
+	build := exec.Command("go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-o", program, ".") //nolint:gosec // A place of its own.
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
 	}
-	if code := render.Main([]string{"-compile", "-code", filepath.Join(dir, "code")}, nil, os.Stdout, os.Stderr); code != 0 {
-		t.Fatal(code)
+	compile := exec.Command(program, "-compile", "-code", filepath.Join(dir, "code")) //nolint:gosec // The program itself.
+	compile.Env = []string{}
+	if out, err := compile.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
 	}
 	list := func() string {
 		var out strings.Builder
