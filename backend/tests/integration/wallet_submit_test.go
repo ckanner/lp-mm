@@ -4,6 +4,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -157,7 +158,7 @@ func TestWalletSubmit(t *testing.T) {
 
 	// Refused. The first request still has its answer, and a new passport makes the
 	// next version of the same draft.
-	d.run(t, "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE uid='"+me.UID+"';"+kycReview+"'"+draft.ID+"',1,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Send the passport again.')")
+	d.run(t, strings.Replace(kycRefuse(draft.ID, 1), "The document is unreadable.", "Send the passport again.", 1))
 	refused := progress("REJECTED_INTERNAL")
 	if refused.Reason != "Send the passport again." || !refused.Again || got.Again || refused.Stages[0].Status != "REJECTED" || refused.Stages[0].DecidedAt.Before(got.SubmittedAt) {
 		t.Fatal("the customer does not learn why", refused)
@@ -187,7 +188,7 @@ func TestWalletSubmit(t *testing.T) {
 	}
 	expect(t, d.b, "(SELECT status='REJECTED_INTERNAL' FROM kyc_applications WHERE uid=$1 AND version=1)", me.UID)
 	// The history of one version says nothing about another, nor about another customer.
-	d.run(t, "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE uid='"+me.UID+"' AND version=2;"+kycReview+"'"+draft.ID+"',2,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Still unreadable.')")
+	d.run(t, strings.Replace(kycRefuse(draft.ID, 2), "The document is unreadable.", "Still unreadable.", 1))
 	if now := progress("REJECTED_INTERNAL"); now.Reason != "Still unreadable." || now.Stages[0].DecidedAt.Before(second.SubmittedAt) {
 		t.Fatal("the reason of another version", now)
 	}
@@ -251,7 +252,7 @@ func TestWalletSubmitBusiness(t *testing.T) {
 	}
 
 	// Two pages with a key each: one of them has submitted, the other one learns it.
-	d.run(t, "UPDATE kyc_applications SET status='REJECTED_INTERNAL'")
+	d.run(t, kycRefuse(draft.ID, 1))
 	again := func(process *papers, key string) func() error {
 		return func() error {
 			_, err := process.Submit(ctx, me, kyc.Request{Key: key, ID: draft.ID, Revision: 1})
@@ -263,7 +264,7 @@ func TestWalletSubmitBusiness(t *testing.T) {
 		t.Fatal("want one version", a, b)
 	}
 	// Whoever takes a document back meanwhile was either too late or is seen.
-	d.run(t, "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE version=2")
+	d.run(t, kycRefuse(draft.ID, 2))
 	a, b = both(again(p, "S4"), func() error { return elsewhere.DropPaper(ctx, me, numbered("good")) })
 	if code := codeOf(b); a != nil || code != "CONFLICT" && code != "KYC_INCOMPLETE" {
 		t.Fatal("want one of them", a, b)
@@ -288,13 +289,15 @@ func TestWalletSubmitBusiness(t *testing.T) {
 func TestWalletSubmittedEvent(t *testing.T) {
 	d := openTables(t, "00039_wallet_kyc")
 	d.applicants(t)
-	event := func(source, from, to string) string {
-		return kycReview + "'app1',1,'u1','" + source + "','" + from + "','" + to + "','x')"
+	next := kycRefuse("app1", 1) + ";" + kycSubmit + "'app1',2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1,3);" + kycBind + "'app1',2,'u1',@a1@)" + kycFirst("app1", 2, "u1")
+	// Each of these is the first event of its version otherwise.
+	event := func(source, from, to, basis string) string {
+		return fmt.Sprintf("%s;%s'app1',2,'u1','%s','%s','%s','x',1,%s)", strings.TrimSuffix(next, kycFirst("app1", 2, "u1")), kycReview, source, from, to, basis)
 	}
 	d.refuse(t, []refusal{
-		{"customer who approves", "23514 kyc_submitted", event("CUSTOMER", "PENDING_INTERNAL", "APPROVED_INTERNAL")},
-		{"customer who starts approved", "23514 kyc_submitted", event("CUSTOMER", "UNSUBMITTED", "APPROVED_INTERNAL")},
-		{"operator who submits", "23514 kyc_submitted", event("OPERATOR", "UNSUBMITTED", "PENDING_INTERNAL")},
+		{"customer who approves", "23514 kyc_review_move", event("CUSTOMER", "UNSUBMITTED", "APPROVED_INTERNAL", "'',NULL,NULL")},
+		{"customer who refuses himself", "23514 kyc_review_move", event("CUSTOMER", "UNSUBMITTED", "REJECTED_INTERNAL", "'',NULL,NULL")},
+		{"operator who submits", "23514 kyc_review_move", event("OPERATOR", "UNSUBMITTED", "PENDING_INTERNAL", "'TEST','r1','case-1'")},
 	})
-	d.run(t, event("CUSTOMER", "UNSUBMITTED", "PENDING_INTERNAL"))
+	d.run(t, next)
 }

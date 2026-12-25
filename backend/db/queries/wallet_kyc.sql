@@ -2,8 +2,10 @@
 -- first, so that nobody submits, changes keys or stops the user meanwhile.
 
 -- name: KycUnderWay :one
-SELECT EXISTS (SELECT FROM kyc_applications WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid)
-    AND status NOT IN ('REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR', 'REJECTED_VA_PROVIDER'))::boolean;
+-- The same condition as the index kyc_one_in_flight. A renewal is none of the
+-- customer's: the account stays open whatever becomes of it.
+SELECT EXISTS (SELECT FROM kyc_applications WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND purpose = 'OPENING'
+    AND (status NOT IN ('REJECTED_INTERNAL', 'REJECTED_KYC_VENDOR', 'REJECTED_VA_PROVIDER', 'CLOSED', 'RENEWED') OR refusal_final AND released_at IS NULL))::boolean;
 
 -- name: KycDraft :one
 SELECT application_id, revision, applicant_type, schema_version, payload_cipher, payload_key_version, updated_at FROM kyc_drafts
@@ -28,12 +30,13 @@ WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND client_submiss
 
 -- name: KycStanding :one
 SELECT application_id, version, applicant_type, status, submitted_at FROM kyc_applications
-WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) ORDER BY version DESC LIMIT 1;
+WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND purpose = 'OPENING' ORDER BY version DESC LIMIT 1;
 
 -- name: KycReviews :many
--- Only what the customer may read. The note and who decided stay inside.
+-- Only what the customer may read. The note, who decided and what has changed no
+-- status stay inside.
 SELECT to_status, customer_reason, created_at FROM kyc_review_events
-WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) ORDER BY event_id;
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND from_status <> to_status ORDER BY revision;
 
 -- name: AddKycApplication :one
 INSERT INTO kyc_applications (entity_id, application_id, version, uid, applicant_type, schema_version, client_submission_id, content_hmac, content_hmac_key_version,
@@ -53,5 +56,5 @@ SELECT sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.ar
 
 -- name: AddKycSubmitted :exec
 -- The first event of a version. All later ones belong to the review.
-INSERT INTO kyc_review_events (entity_id, application_id, version, actor, source, from_status, to_status)
-VALUES (sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.arg(uid), 'CUSTOMER', 'UNSUBMITTED', 'PENDING_INTERNAL');
+INSERT INTO kyc_review_events (entity_id, application_id, version, revision, actor, source, from_status, to_status)
+VALUES (sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), 1, sqlc.arg(uid), 'CUSTOMER', 'UNSUBMITTED', 'PENDING_INTERNAL');
