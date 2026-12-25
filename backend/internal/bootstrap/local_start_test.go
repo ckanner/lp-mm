@@ -109,7 +109,7 @@ func TestLocalDatabaseGate(t *testing.T) {
 				x := cfg.ConnConfig
 				size, dial, lock, whole := int32(5), 5*time.Second, "5s", ""
 				if len(opened) == 3 {
-					size, dial, lock, whole = 20, 3*time.Second, "3s", "4s"
+					size, dial, lock, whole = 4, 3*time.Second, "3s", "4s"
 				}
 				if cfg.MaxConns != size || x.Host != dir || x.Port != 59871 || x.User != "lpmm_test" || x.Database != "postgres" || len(x.Fallbacks) > 0 || x.ConnectTimeout != dial || x.RuntimeParams["lock_timeout"] != lock || x.RuntimeParams["transaction_timeout"] != whole {
 					t.Fatal("unsafe pool")

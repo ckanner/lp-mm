@@ -195,7 +195,7 @@ func exported(t *testing.T, pool *pgxpool.Pool) [2]int64 {
 	}
 	values, err := rows.Values()
 	checkLocal(t, err)
-	if len(values) != 10 {
+	if len(values) != 12 {
 		t.Fatal(values)
 	}
 	differences, ok := values[3].(int32)
