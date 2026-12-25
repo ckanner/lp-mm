@@ -440,7 +440,6 @@ port = 59871
 unix_socket_directories = '/srv/lpmm'
 unix_socket_permissions = 0700
 lpmm.runtime = '/srv/lpmm'
-max_connections = 150
 listen_addresses = ''
 END
 # 迁移与初始数据只接受本机套接字，完成后才开放监听。
@@ -1051,6 +1050,8 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 - 使用独立 Docker internal 网络 octoport-monitor，172.28.23.0/24，网关 .1，动态地址段 .128/25。由 [采集单元](monitor/octo-metrics.service) 运行 [exporter](monitor/exporter.py)。在 /opt/octo-monitor 同目录放置仓库 scripts 下的 metrics.py、services.py 和 local_demo.py。只接收 .10 请求，走本机 PG socket，以 lpmm_app 做只读查询。所需的 HBA 与身份映射由 N1 写好。
 - 在仓库根目录用带 PyYAML 的 Python 执行 `python3 -B deploy/seoul/monitor/render.py > "$BASE/monitor.json"`，复用 [监控配置](../monitoring/compose.yml)。核对锁定镜像，传至节点依次执行 `timeout -k 5 30 nomad job validate -namespace=default -json`、`timeout -k 5 30 nomad job plan -namespace=default -json` 和 `nomad job run -namespace=default -json -check-index <计划索引>`。Collector .10:8889、Prometheus .11:9090、Alertmanager .12:9093、Grafana .13:3000 都不映射公网。核对仪表盘和数据源实际查询。钱包 API 停止时，只有放了 `/opt/octo-monitor/wallet-ca` 才会告警 `LPWalletDown`，见[启用钱包配置](#启用钱包配置)。它只说明进程在应答，不代表能登录或发信。**钱包站点停止仍不会告警**，由 Nomad 状态人工核对。库内检查函数失败时 `lpmm_database_up` 为 0，迁移后采集正常。仅本机告警，监控数据随分配重建可能丢失。行情来源的状态见[worker 受控出网](#worker-受控出网)。
 - **`LPHaltLost`**：有急停在 60 秒内没有写入主库。立即重新急停，在两站核对控制状态与各发送端应答。站点日志「急停未生效」给出编号与到达时刻。数据库完全不可用时审计写不进去，只有该日志与 `LPDatabaseDown`。`stopping=true` 表示发生在进程退出时，可能没有本告警。
+- **主库异常期间重启过平台、运营或合并站点的，须重新急停并核对。** 重启前按下的急停可能没有写入，进程也不再替它重试，审计和告警都可能没有。重启后还没有会话经主库核实过，急停只有 2 个等待名额，答 429 时立即重试或由他人急停。
+- **站点日志「急停未受理」** 表示等待名额已满，或同一会话已有另一笔急停在等待，这次急停没有执行。它没有单独的告警。`command` 与 `request` 给出编号，立即重试或由他人急停。
 - **`LPHaltLate`**：急停在到达 10 秒之后才写入，说明其间仍可能外发或成交。按审计的 `arrived_at` 与 `occurred_at` 核对这段时间的委托与成交，再查主库为何停顿。两项告警都统计最近一小时，之后自行消失。
 - **恢复交易前**，从最后一次按下急停起等满 60 秒，两站都算，再核对控制状态与上述两项告警。规则见[急停在数据库停顿时](../../docs/engineering/02-后端模块与接口.md#23-失败语义)。
 - `metrics.py` 读取新库才有的列。先建新库，再更新 `/opt/octo-monitor/metrics.py`，次序相反时 `lpmm_database_up` 会变为 0。

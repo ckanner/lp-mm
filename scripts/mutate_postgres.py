@@ -1185,6 +1185,8 @@ def register(probe):
         (pg, "permission.go", "WaitedUs: a.waited().Microseconds()", "WaitedUs: 0", "TestHaltAfterThePage"),
         (pg, "halts.go", "ShouldPingParams) bool { return true }", "ShouldPingParams) bool { return false }", "TestHaltOnSilentLine"),
         (pg, "halts.go", 'c.RuntimeParams["transaction_timeout"] = halts.Expiry.String()', 'c.RuntimeParams["transaction_timeout"] = "60s"', "TestHaltGivenUp"),
+        ("internal/app/halts", "halts.go", "\tTrusted   = 12", "\tTrusted   = 4", "TestHaltsTakeTurns"),
+        ("internal/app/halts", "halts.go", "\t\t\troom = 0\n", "\t\t\troom += 0\n", "TestHaltsTakeTurns"),
         ("internal/app/halts", "halts.go", "context.WithTimeout(r.base, Attempt)\n\t\tout, err", "context.WithTimeout(r.base, 3*Attempt)\n\t\tout, err", "TestHaltOnSilentLine"),
         (db, "identity.sql.go", "access_limits.used<$5", "access_limits.used<=$5", "TestIdentityConcurrentBudget"),
         (db, "identity.sql.go", "access_limits.used<$4", "access_limits.used<=$4", "TestIdentityConcurrentBudget"),
