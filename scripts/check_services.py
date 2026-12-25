@@ -483,7 +483,8 @@ def check_application(root, target, host, auth, settings, output, sql, secrets):
                 time.sleep(0.1)
 
     empty = call("GET", "/kyc")
-    require(empty == {"applicationId": "", "version": 0, "applicantType": "", "status": "UNSUBMITTED", "stages": []}, "未提交时的进度不符")
+    require(empty == {"applicationId": "", "version": 0, "applicantType": "", "status": "UNSUBMITTED", "stages": [],
+                      "canResubmit": False, "bankingOpen": False}, "未提交时的进度不符")
     draft = call("GET", "/kyc/draft")
     schema = json.loads((svc.PROJECT / "contracts/kyc-fields.json").read_text())["version"]
     saved = call("PUT", "/kyc/draft", {"baseRevision": draft["revision"], "applicantType": form["applicantType"], "schemaVersion": schema,
@@ -510,6 +511,7 @@ def check_application(root, target, host, auth, settings, output, sql, secrets):
  SELECT entity_id,application_id,version,'check','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Send the passport again.' FROM kyc_applications; COMMIT;""")
     refused = call("GET", "/kyc")
     require((refused["status"], refused["rejectionReason"], refused["stages"][0]["status"]) == ("REJECTED_INTERNAL", "Send the passport again.", "REJECTED"), "被拒原因未送达客户")
+    require(refused["canResubmit"] is True and first["canResubmit"] is False and refused["bankingOpen"] is False, "能否重提或银行开户是否开放不符")
     attach("b4", "passport")
     checked()
     second = call("POST", "/kyc/submissions", {**ask, "clientSubmissionId": "submit-3"})

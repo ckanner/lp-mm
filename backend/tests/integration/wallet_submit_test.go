@@ -159,7 +159,7 @@ func TestWalletSubmit(t *testing.T) {
 	// next version of the same draft.
 	d.run(t, "UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE uid='"+me.UID+"';"+kycReview+"'"+draft.ID+"',1,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Send the passport again.')")
 	refused := progress("REJECTED_INTERNAL")
-	if refused.Reason != "Send the passport again." || refused.Stages[0].Status != "REJECTED" || refused.Stages[0].DecidedAt.Before(got.SubmittedAt) {
+	if refused.Reason != "Send the passport again." || !refused.Again || got.Again || refused.Stages[0].Status != "REJECTED" || refused.Stages[0].DecidedAt.Before(got.SubmittedAt) {
 		t.Fatal("the customer does not learn why", refused)
 	}
 	if again := submit(first, ""); !reflect.DeepEqual(again, got) {
@@ -178,7 +178,7 @@ func TestWalletSubmit(t *testing.T) {
 	if again := submit(first, ""); !reflect.DeepEqual(again, got) {
 		t.Fatal("the first answer is of another version", again)
 	}
-	if now := progress("PENDING_INTERNAL"); now.Version != 2 || now.Reason != "" {
+	if now := progress("PENDING_INTERNAL"); now.Version != 2 || now.Reason != "" || now.Again {
 		t.Fatal("not the last version", now)
 	}
 	// The first version keeps what it was refused for.
