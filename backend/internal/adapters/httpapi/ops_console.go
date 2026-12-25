@@ -133,10 +133,8 @@ func (o OpsConsole) handleConsole(route opsRoute) app.HandlerFunc {
 			failure(c, req, err)
 			return
 		}
-		data, err := within(ctx, route.body == "Halt", func(ctx context.Context) (any, error) {
-			return o.Run(ctx, req, o.Rules, ticket, input)
-		})
-		if err != nil {
+		data, err := o.Run(ctx, req, o.Rules, ticket, input)
+		if err = timely(ctx, err); err != nil {
 			opsProblem(c, req, err)
 			return
 		}

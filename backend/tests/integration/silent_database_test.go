@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -33,7 +34,16 @@ type dam struct {
 	mu      sync.Mutex
 	moved   *sync.Cond
 	shut    bool
-	commits int // It shuts behind this many more of them.
+	refused bool
+	commits int  // It shuts behind this many more of them.
+	alone   bool // Only the line that carried the last commit falls silent.
+	before  bool // It shuts in front of the last commit, which arrives once it opens.
+	lines   []*damLine
+}
+
+type damLine struct {
+	silent bool // For good, unlike the dam.
+	ends   []net.Conn
 }
 
 func newDam() *dam {
@@ -45,27 +55,62 @@ func newDam() *dam {
 func (d *dam) set(shut bool, commits int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.shut, d.commits = shut, commits
+	d.shut, d.commits, d.refused = shut, commits, false
 	d.moved.Broadcast()
 }
 
-func (d *dam) pass(sent []byte) {
+// silence ends every line there is without a word. New ones are not affected.
+func (d *dam) silence() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for d.shut {
-		d.moved.Wait()
-	}
-	if d.commits > 0 && bytes.Contains(sent, []byte("commit\x00")) {
-		d.commits--
-		d.shut = d.commits == 0
+	for _, l := range d.lines {
+		l.silent = true
 	}
 }
 
-func (d *dam) carry(to, from net.Conn) {
+// refuse takes down every line and lets nobody in.
+func (d *dam) refuse(yes bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.refused = yes; yes {
+		for _, l := range d.lines {
+			for _, end := range l.ends {
+				_ = end.Close()
+			}
+		}
+		d.lines = nil
+	}
+}
+
+func (d *dam) behind(commits int, alone, before bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.commits, d.alone, d.before = commits, alone, before
+}
+
+func (d *dam) pass(l *damLine, sent []byte) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for d.shut || l.silent {
+		d.moved.Wait()
+	}
+	if d.commits > 0 && bytes.Contains(sent, []byte("commit\x00")) {
+		if d.commits--; d.commits == 0 {
+			// Nobody comes by to cancel what is held here.
+			l.silent, d.shut, d.refused = d.alone, !d.alone, d.before
+			for d.before && d.shut {
+				d.moved.Wait()
+			}
+			d.alone, d.before = false, false
+		}
+	}
+}
+
+func (d *dam) carry(l *damLine, to, from net.Conn) {
 	buffer := make([]byte, 64<<10)
 	for {
 		n, err := from.Read(buffer)
-		d.pass(buffer[:n])
+		d.pass(l, buffer[:n])
 		if n > 0 {
 			if _, lost := to.Write(buffer[:n]); lost != nil {
 				err = lost
@@ -80,6 +125,11 @@ func (d *dam) carry(to, from net.Conn) {
 
 func (d *dam) pool(t *testing.T, db *database) *pgxpool.Pool {
 	t.Helper()
+	return d.poolOf(t, db, func(c *pgxpool.Config) *pgxpool.Config { return c })
+}
+
+func (d *dam) poolOf(t *testing.T, db *database, own func(*pgxpool.Config) *pgxpool.Config) *pgxpool.Pool {
+	t.Helper()
 	cfg, err := pgxpool.ParseConfig(os.Getenv("LPMM_TEST_DSN"))
 	requireOK(t, err)
 	cfg.ConnConfig = db.cfg.Copy()
@@ -90,16 +140,26 @@ func (d *dam) pool(t *testing.T, db *database) *pgxpool.Pool {
 	cfg.ConnConfig.DialFunc = func(ctx context.Context, n, a string) (net.Conn, error) {
 		// A cancellation asks for the address of the near end, which is a pipe.
 		once.Do(func() { network, address = n, a })
+		d.mu.Lock()
+		refused := d.refused
+		d.mu.Unlock()
+		if refused {
+			return nil, syscall.ECONNREFUSED
+		}
 		far, err := plain(ctx, network, address)
 		if err != nil {
 			return nil, err
 		}
 		near, inner := net.Pipe()
-		go d.carry(far, inner)
-		go d.carry(inner, far)
+		l := &damLine{ends: []net.Conn{far, inner}}
+		d.mu.Lock()
+		d.lines = append(d.lines, l)
+		d.mu.Unlock()
+		go d.carry(l, far, inner)
+		go d.carry(l, inner, far)
 		return near, nil
 	}
-	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	pool, err := pgxpool.NewWithConfig(t.Context(), own(cfg))
 	requireOK(t, err)
 	t.Cleanup(pool.Close)
 	return pool
@@ -144,8 +204,7 @@ func TestSilentDatabaseSites(t *testing.T) {
 	line := newDam()
 	defer line.set(false, 0)
 	trading, console := postgres.NewTrading(line.pool(t, d)), postgres.NewProtected(line.pool(t, d), board.key)
-	// Nobody has used this pool, so a halt has to connect first, which ends after 5 seconds.
-	control := postgres.New(line.pool(t, d))
+	control, stopping := postgres.New(line.pool(t, d)), postgres.NewHalts(line.poolOf(t, d, postgres.HaltPool))
 	app := postgres.Desk{Trading: trading, Control: control, Snapshot: func(string) desk.Inputs {
 		return desk.Inputs{Live: board.scope.Live, Observations: board.scope.Observations, Controls: board.scope.Controls}
 	}}
@@ -170,8 +229,8 @@ func TestSilentDatabaseSites(t *testing.T) {
 	}
 	p, o := httpapi.Platform(auditListener{}), httpapi.Operations(auditListener{})
 	platform, operations := site(buyer, p, trading), site(lead, o, console)
-	requireOK(t, (httpapi.Trading{Browser: platform, Run: app.Run}).Bind(p))
-	requireOK(t, (httpapi.OpsConsole{Browser: operations, Run: console.RunOperations}).Bind(o))
+	requireOK(t, (httpapi.Trading{Browser: platform, Run: stopping.Desk(app.Run)}).Bind(p))
+	requireOK(t, (httpapi.OpsConsole{Browser: operations, Run: stopping.Console(console.RunOperations)}).Bind(o))
 
 	call := func(c damCall, status int) string {
 		t.Helper()
@@ -268,8 +327,8 @@ func TestSilentDatabaseSites(t *testing.T) {
 	case <-time.After(12 * time.Second):
 		t.Error("requests wait for the database")
 	}
-	if len(stops) != 0 {
-		t.Error("a halt has given up", <-stops)
+	if len(stops) != 2 {
+		t.Error("a halt has no answer", len(stops))
 	}
 	line.set(false, 0)
 	<-back
@@ -286,15 +345,11 @@ func TestSilentDatabaseSites(t *testing.T) {
 		t.Error("no request met a silent connection")
 	}
 	for range 2 {
-		select {
-		case a := <-stops:
-			if a.status != 200 {
-				t.Error("halt", a)
-			}
-		case <-time.After(20 * time.Second):
-			t.Fatal("a halt is lost")
+		if a := <-stops; !a.unknown() {
+			t.Error("halt", a)
 		}
 	}
+	eventually(t, d, 6*time.Second, "(SELECT count(*)=2 FROM execution_controls WHERE halted)")
 	if after := facts(); after != before {
 		t.Errorf("silence has changed facts\n%s\n%s", before, after)
 	}

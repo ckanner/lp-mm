@@ -70,10 +70,8 @@ func (a Trading) visit(task desk.Task) app.HandlerFunc {
 			failure(c, r, err)
 			return
 		}
-		out, err := within(ctx, task == desk.Halt, func(ctx context.Context) (desk.Output, error) {
-			return a.Run(ctx, r, a.Rules, ticket, in)
-		})
-		if err != nil {
+		out, err := a.Run(ctx, r, a.Rules, ticket, in)
+		if err = timely(ctx, err); err != nil {
 			tradeFailure(c, r, err)
 			return
 		}

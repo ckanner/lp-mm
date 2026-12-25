@@ -3,7 +3,6 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net"
 	"time"
@@ -61,26 +60,14 @@ func timed(ctx context.Context, c *app.RequestContext) {
 	c.Next(ctx)
 }
 
-// within runs a use case. A request that has run out of time is never refused: what the
-// use case could not read may look like a rule to it, and an earlier request may have
-// been accepted under the same number.
-//
-// A halt has no such end. It goes on after everybody has given up on its answer, and it
-// starts over when a connection could not be had in time, so that it takes effect as soon
-// as the database hears of it. The same number halts once, however often it arrives.
-func within[T any](ctx context.Context, halt bool, run func(context.Context) (T, error)) (T, error) {
-	if halt {
-		ctx = context.WithoutCancel(ctx)
+// timely is what a request may say about a failure. One that has run out of time is never
+// refused: what the use case could not read may look like a rule to it, and an earlier
+// request may have been accepted under the same number. A halt goes on behind this answer.
+func timely(ctx context.Context, err error) error {
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
-	for {
-		out, err := run(ctx)
-		if err != nil && ctx.Err() != nil {
-			return out, ctx.Err()
-		}
-		if !halt || !errors.Is(err, context.DeadlineExceeded) {
-			return out, err
-		}
-	}
+	return err
 }
 
 // abandonBody answers without a body that nobody read. Hertz would otherwise
