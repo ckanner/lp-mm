@@ -856,42 +856,6 @@ func (q *Queries) PrepareWalletGuard(ctx context.Context, arg PrepareWalletGuard
 	return err
 }
 
-const readWalletRecovery = `-- name: ReadWalletRecovery :one
-SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by, (attachment_id IS NULL OR EXISTS (
-    SELECT FROM kyc_attachments a WHERE a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id AND a.scan_status = 'CLEAN'))::boolean AS checked
-FROM wallet_recoveries r WHERE r.entity_id = $1 AND r.recovery_id = $2
-`
-
-type ReadWalletRecoveryParams struct {
-	EntityID   string
-	RecoveryID string
-}
-
-type ReadWalletRecoveryRow struct {
-	Kind             string
-	Status           string
-	FundRevision     pgtype.Int8
-	IdentityRevision int64
-	ReviewedBy       string
-	Checked          bool
-}
-
-// Read under the lock of its user, which every change of it takes first. A
-// document counts once it has passed the scanner.
-func (q *Queries) ReadWalletRecovery(ctx context.Context, arg ReadWalletRecoveryParams) (ReadWalletRecoveryRow, error) {
-	row := q.db.QueryRow(ctx, readWalletRecovery, arg.EntityID, arg.RecoveryID)
-	var i ReadWalletRecoveryRow
-	err := row.Scan(
-		&i.Kind,
-		&i.Status,
-		&i.FundRevision,
-		&i.IdentityRevision,
-		&i.ReviewedBy,
-		&i.Checked,
-	)
-	return i, err
-}
-
 const readWalletSession = `-- name: ReadWalletSession :one
 SELECT u.uid, u.email_cipher, u.email_key_version, (u.email_verified_at IS NOT NULL)::boolean AS verified, u.locale, u.identity_revision, u.registered_at,
     (u.fund_revision IS NOT NULL)::boolean AS fund_password, s.scope, s.expires_at, (s.seen_at <= clock_timestamp() - interval '1 minute')::boolean AS unseen,

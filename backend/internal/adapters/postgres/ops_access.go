@@ -48,6 +48,8 @@ func (s *Store) RunOperations(ctx context.Context, r id.Request, rules id.Rules,
 			data, err = f.writeRegistry(ctx, actor, hex.EncodeToString(t.Digest()), s.protector, input.Command)
 		case ops.WalletDecision:
 			data, err = f.decideWallet(ctx, actor, s.reviews, input.Command.(ops.WalletDecision))
+		case ops.RecoveryDecision:
+			data, err = f.decideRecovery(ctx, actor, s.reviews, input.Command.(ops.RecoveryDecision))
 		default:
 			if opWalletResource(input.Query.Resource) {
 				data, err = f.readWallet(ctx, actor, s.reviews, input.Query)

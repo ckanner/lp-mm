@@ -57,3 +57,47 @@ SELECT a.attachment_id, a.slot, coalesce(a.owner_id, '')::text AS owner_id, a.me
     (extract(epoch FROM a.created_at) * 1000000)::bigint AS uploaded_us, coalesce(extract(epoch FROM a.scanned_at) * 1000000, 0)::bigint AS scanned_us, coalesce(extract(epoch FROM a.purged_at) * 1000000, 0)::bigint AS purged_us
 FROM kyc_application_attachments b JOIN kyc_attachments a USING (entity_id, uid, attachment_id)
 WHERE b.entity_id = sqlc.arg(entity) AND b.application_id = sqlc.arg(application_id) AND b.version = sqlc.arg(version) ORDER BY a.slot, a.owner_id NULLS FIRST, a.attachment_id;
+
+-- name: WalletRecoveries :many
+-- Whoever sees this list learns that somebody has agreed, but not who or why. A
+-- request that nobody has decided in time is over, also before anything says so.
+SELECT r.recovery_id, r.uid, u.email_masked, r.kind, s.state, (r.reviewed_by IS NOT NULL)::boolean AS agreed, (extract(epoch FROM r.created_at) * 1000000)::bigint AS submitted_us,
+    ((extract(epoch FROM r.created_at) * 1000000)::bigint + sqlc.arg(life_us)::bigint)::bigint AS due_us, coalesce(extract(epoch FROM r.decided_at) * 1000000, 0)::bigint AS decided_us
+FROM wallet_recoveries r JOIN wallet_users u USING (entity_id, uid) CROSS JOIN LATERAL (SELECT CASE WHEN r.decided_by = 'system:expired' OR r.status = 'PENDING_REVIEW' AND r.created_at + sqlc.arg(life_us)::bigint * interval '1 microsecond' <= clock_timestamp() THEN 'EXPIRED'
+    WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS state) s
+WHERE r.entity_id = sqlc.arg(entity)
+    AND (sqlc.arg(status)::text = '' OR s.state = sqlc.arg(status)::text) AND (sqlc.arg(kind)::text = '' OR r.kind = sqlc.arg(kind)::text)
+    AND (sqlc.arg(search)::text = '' OR r.uid = sqlc.arg(search)::text OR r.recovery_id = sqlc.arg(search)::text)
+    AND (extract(epoch FROM r.created_at) * 1000000)::bigint >= sqlc.arg(since_us)::bigint AND (extract(epoch FROM r.created_at) * 1000000)::bigint < sqlc.arg(until_us)::bigint
+    AND ((extract(epoch FROM r.created_at) * 1000000)::bigint, r.recovery_id) < (sqlc.arg(before_us)::bigint, sqlc.arg(before_id)::text)
+ORDER BY submitted_us DESC, r.recovery_id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: WalletRecoveryCase :one
+-- A decision reads it under the lock of the user, which every change of it takes
+-- first. While it waits, the reason of the first person stays here. The document
+-- of the request is compared with the last version that passed the internal review
+-- and still has one of these documents.
+SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, r.uid, u.email_masked, u.status AS user_status, (u.identity_revision = r.identity_revision)::boolean AS current, r.kind, r.status, r.fund_revision,
+    CASE WHEN r.decided_by = 'system:expired' OR r.status = 'PENDING_REVIEW' AND r.created_at + sqlc.arg(life_us)::bigint * interval '1 microsecond' <= clock_timestamp() THEN 'EXPIRED'
+    WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS progress,
+    (extract(epoch FROM r.created_at) * 1000000)::bigint AS submitted_us, ((extract(epoch FROM r.created_at) * 1000000)::bigint + sqlc.arg(life_us)::bigint)::bigint AS due_us,
+    coalesce(r.reviewed_by, '')::text AS reviewed_by, coalesce(extract(epoch FROM r.reviewed_at) * 1000000, 0)::bigint AS reviewed_us, CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text AS review_reason,
+    coalesce(r.decided_by, '')::text AS decided_by, coalesce(extract(epoch FROM r.decided_at) * 1000000, 0)::bigint AS decided_us, r.reason,
+    coalesce(a.attachment_id, '')::text AS attachment_id, coalesce(a.slot, '')::text AS slot, coalesce(a.media_type, '')::text AS media_type, coalesce(a.size_bytes, 0)::integer AS size_bytes,
+    CASE WHEN a.purged_at IS NOT NULL THEN 'PURGED' ELSE coalesce(a.scan_status, '') END::text AS state, coalesce(extract(epoch FROM a.created_at) * 1000000, 0)::bigint AS uploaded_us,
+    coalesce(extract(epoch FROM a.scanned_at) * 1000000, 0)::bigint AS scanned_us, coalesce(extract(epoch FROM a.purged_at) * 1000000, 0)::bigint AS purged_us,
+    coalesce(k.application_id, '')::text AS application_id, coalesce(k.version, 0)::bigint AS version, coalesce(k.status, '')::text AS application_status
+FROM wallet_recoveries r JOIN wallet_users u USING (entity_id, uid)
+    LEFT JOIN kyc_attachments a ON a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id
+    LEFT JOIN LATERAL (SELECT v.application_id, v.version, v.status FROM kyc_applications v
+        WHERE v.entity_id = r.entity_id AND v.uid = r.uid
+            AND EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = v.entity_id AND e.application_id = v.application_id AND e.version = v.version AND e.to_status = 'APPROVED_INTERNAL')
+            AND EXISTS (SELECT FROM kyc_application_attachments b JOIN kyc_attachments p USING (entity_id, uid, attachment_id)
+                WHERE b.entity_id = v.entity_id AND b.application_id = v.application_id AND b.version = v.version AND p.slot = ANY (sqlc.arg(slots)::text[]) AND p.purged_at IS NULL)
+        ORDER BY v.submitted_at DESC, v.version DESC LIMIT 1) k ON true
+WHERE r.entity_id = sqlc.arg(entity) AND r.recovery_id = sqlc.arg(recovery_id);
+
+-- name: SameRecoveryReason :one
+-- Whether the first or the last person has said exactly this. It never leaves the database.
+SELECT (CASE WHEN sqlc.arg(first)::boolean THEN review_reason ELSE reason END = sqlc.arg(reason)::text)::boolean AS same
+FROM wallet_recoveries WHERE entity_id = sqlc.arg(entity) AND recovery_id = sqlc.arg(recovery_id);

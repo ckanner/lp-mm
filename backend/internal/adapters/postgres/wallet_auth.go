@@ -217,9 +217,15 @@ func sqlState(err error) string {
 var granted = walletauth.Refusal{}
 
 func (s *WalletAuth) log(ctx context.Context, f *Facts, who subject, uid, kind, reason string) error {
-	return f.q.AddWalletEvent(ctx, db.AddWalletEventParams{EntityID: s.entity, Uid: uid, Kind: kind, ReasonCode: reason, RequestID: who.from.RequestID,
+	return remember(ctx, f, s.entity, who, uid, kind, reason)
+}
+
+// remember writes the log of the customer. What the staff do comes from no
+// address of his, so there is none.
+func remember(ctx context.Context, f *Facts, entity string, who subject, uid, kind, reason string) error {
+	return f.q.AddWalletEvent(ctx, db.AddWalletEventParams{EntityID: entity, Uid: uid, Kind: kind, ReasonCode: reason, RequestID: who.from.RequestID,
 		EmailHmac: who.email.current, EmailHmacKeyVersion: pgtype.Int4{Int32: who.email.version, Valid: who.email.current != nil},
-		IpHmac: who.sources[0].current, IpHmacKeyVersion: pgtype.Int4{Int32: who.sources[0].version, Valid: true}})
+		IpHmac: who.sources[0].current, IpHmacKeyVersion: pgtype.Int4{Int32: who.sources[0].version, Valid: who.sources[0].current != nil}})
 }
 
 // count adds one attempt and reports a lock that is running or that it starts.

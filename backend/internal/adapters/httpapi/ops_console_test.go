@@ -88,7 +88,7 @@ func TestOpsListener(t *testing.T) {
 	if err != nil || json.Unmarshal(customers, &desk) != nil {
 		t.Fatal("wallet fixtures")
 	}
-	examples["walletDecision"] = desk["decision"]
+	examples["walletDecision"], examples["recoveryDecision"] = desk["decision"], desk["agreement"]
 	entries, err := os.ReadFile("../../../../web/test/fixtures/movements.json")
 	var moves map[string]json.RawMessage
 	if err != nil || json.Unmarshal(entries, &moves) != nil {
@@ -136,6 +136,9 @@ func TestOpsListener(t *testing.T) {
 			if c, ok := in.Command.(ops.WalletDecision); ok && (c.ApplicationID != "B-301" || c.Version != "2" || c.ExpectedVersion != "1" || c.Action != "REJECT" || c.ReasonCode != "DOCUMENT_BLURRED") {
 				t.Fatal(c)
 			}
+			if c, ok := in.Command.(ops.RecoveryDecision); ok && (c.RecoveryID != "B-301" || c.Consent != "AGREE" || c.Reason != "证件与开户资料一致") {
+				t.Fatal(c)
+			}
 			if c, ok := in.Command.(ops.Review); ok && c.ExternalID != "B-301" {
 				t.Fatal(c)
 			}
@@ -166,6 +169,21 @@ func TestOpsListener(t *testing.T) {
 			t.Fatal("test failed to alter the decision")
 		}
 		call("POST", customer+"applications/APP-1/decisions", altered, 400)
+	}
+	call("GET", customer+"recoveries?status=EXPIRED&kind=LOST_TOTP&search=abc&from=2026-12-01T00:00:00.000Z&until=2026-12-02T00:00:00.000Z&limit=20&cursor=next", "", 200)
+	if in.Query != (ops.Query{Resource: "wallet-recoveries", Status: "EXPIRED", Kind: "LOST_TOTP", Search: "abc", From: "2026-12-01T00:00:00.000Z", Until: "2026-12-02T00:00:00.000Z", Limit: 20, Cursor: "next"}) {
+		t.Fatal("a filter of the recoveries is lost", in.Query)
+	}
+	for _, bad := range []string{"recoveries?version=2", "recoveries/REC-1?version=1", "recoveries/REC-1?limit=2"} {
+		call("GET", customer+bad, "", 400)
+	}
+	agreement := string(examples["recoveryDecision"])
+	for _, change := range [][2]string{{"{", `{"actor":"compliance-b",`}, {"{", `{"recoveryId":"REC-2",`}, {`"reason"`, `"Reason"`}} {
+		altered := strings.Replace(agreement, change[0], change[1], 1)
+		if altered == agreement {
+			t.Fatal("test failed to alter the decision")
+		}
+		call("POST", customer+"recoveries/REC-1/decisions", altered, 400)
 	}
 	const register = "/ops/v1/movements"
 	const preview = register + "/preview"
@@ -355,7 +373,8 @@ func TestOpsListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "ALREADY_RESUMED": 409, "TERMINAL_UNCONFIRMED": 422, "INVALID_CONFIG": 422,
-		kyc.Stale: 409, kyc.RequestOpen: 409, kyc.BankOpen: 409, kyc.Disputed: 409, kyc.Lost: 409, kyc.Awaited: 409, kyc.Conflict: 409, kyc.NotOpen: 409, kyc.Unopened: 422} {
+		kyc.Stale: 409, kyc.RequestOpen: 409, kyc.BankOpen: 409, kyc.Disputed: 409, kyc.Lost: 409, kyc.Awaited: 409, kyc.Conflict: 409, kyc.NotOpen: 409, kyc.Unopened: 422,
+		ops.RecoveryUnchecked: 409, ops.RecoveryUnmatched: 409, ops.RecoveryUnseen: 409} {
 		fail = &ops.Failure{Code: code}
 		call("GET", "/ops/v1/risk", "", status)
 	}

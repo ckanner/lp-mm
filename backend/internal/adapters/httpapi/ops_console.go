@@ -89,6 +89,9 @@ var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/wallet/customers", "wallet-customers", "status kind search from until limit cursor", "", "WalletCustomerPage"},
 	{"GET", "/ops/v1/wallet/applications/:id", "wallet-application", "version", "", "WalletApplication"},
 	{"POST", "/ops/v1/wallet/applications/:id/decisions", "", "", "WalletDecision", "Receipt"},
+	{"GET", "/ops/v1/wallet/recoveries", "wallet-recoveries", "status kind search from until limit cursor", "", "WalletRecoveryPage"},
+	{"GET", "/ops/v1/wallet/recoveries/:id", "wallet-recovery", "", "", "WalletRecovery"},
+	{"POST", "/ops/v1/wallet/recoveries/:id/decisions", "", "", "RecoveryDecision", "Receipt"},
 	{"POST", "/ops/v1/customer-users", "", "", "UserChange", "Receipt"},
 	{"POST", "/ops/v1/configuration/changes", "", "", "Change", "Receipt"},
 	{"POST", "/ops/v1/cash-events", "", "", "CashEvent", "Receipt"},
@@ -169,7 +172,8 @@ func opsProblem(c *app.RequestContext, r id.Request, err error) {
 	case "FORBIDDEN":
 		status = 403
 	case "VERSION_CONFLICT", "OPERATION_MISMATCH", "DUPLICATE_CASH_EVENT", "ALREADY_REVERSED", "ALREADY_RESUMED", "EXECUTION_MISMATCH",
-		kyc.Stale, kyc.RequestOpen, kyc.BankOpen, kyc.Disputed, kyc.Lost, kyc.Awaited, kyc.Conflict, kyc.NotOpen:
+		kyc.Stale, kyc.RequestOpen, kyc.BankOpen, kyc.Disputed, kyc.Lost, kyc.Awaited, kyc.Conflict, kyc.NotOpen,
+		ops.RecoveryUnchecked, ops.RecoveryUnmatched, ops.RecoveryUnseen:
 		status = 409
 	}
 	body, _ := json.Marshal(struct {
@@ -395,6 +399,10 @@ func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) 
 	case "WalletDecision":
 		x, e := decodeOps[ops.WalletDecision](raw)
 		x.ApplicationID = ref
+		return x, e
+	case "RecoveryDecision":
+		x, e := decodeOps[ops.RecoveryDecision](raw)
+		x.RecoveryID = ref
 		return x, e
 	}
 	return nil, id.ErrInvalid

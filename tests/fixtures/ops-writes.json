@@ -129,6 +129,16 @@
     "sample": "registry-commands.json",
     "target": ""
   },
+  "submitRecoveryDecision": {
+    "action": "CONFIGURE",
+    "key": "agreement",
+    "method": "POST",
+    "path": "/ops/v1/wallet/recoveries/B-301/decisions",
+    "resource": "WALLET_COMPLIANCE",
+    "route": "/ops/v1/wallet/recoveries/{id}/decisions",
+    "sample": "wallet-review.json",
+    "target": ""
+  },
   "submitRegisterMovement": {
     "action": "CONFIGURE",
     "key": "receipt",

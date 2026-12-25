@@ -84,7 +84,7 @@ func (r Request) Access() (id.Access, error) {
 		if q.Resource == "customer-users" {
 			return id.Access{Action: id.UserAdmin, Account: q.ID}, nil
 		}
-		if q.Resource == "wallet-application" { // Whose papers somebody has opened, or tried to.
+		if q.Resource == "wallet-application" || q.Resource == "wallet-recovery" { // Whose papers somebody has opened, or tried to.
 			return id.Access{Action: id.OpsView, Resource: q.Resource + ":" + q.ID}, nil
 		}
 		return id.Access{Action: id.OpsView, Resource: q.Resource}, nil
@@ -126,7 +126,7 @@ func (r Request) Access() (id.Access, error) {
 		a.Resource = "STAFF_ADMIN"
 	case UserChange:
 		a = id.Access{Action: id.UserAdmin, Account: c.Party, Resource: c.Principal}
-	case WalletDecision:
+	case WalletDecision, RecoveryDecision:
 		a.Resource = id.WalletCompliance
 	case Change:
 		// Policy resource identifiers occupy a distinct namespace from role

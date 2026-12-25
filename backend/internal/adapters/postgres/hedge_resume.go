@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -24,7 +23,7 @@ func actionGrant(action string) string {
 	if action == hedgeResume {
 		return "RESUME_SENDING"
 	}
-	if strings.HasPrefix(action, ops.ReviewPrefix) {
+	if ops.Compliance(action) {
 		return id.WalletCompliance
 	}
 	return action

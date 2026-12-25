@@ -343,5 +343,151 @@
       "actor": "compliance-a",
       "reason": "SECOND_REVIEW_AWAITED"
     }
+  },
+  "recoveries": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "items": [
+      {
+        "recoveryId": "SYNTHETICRECOVERY000000001",
+        "uid": "SYNTHETICUID0001",
+        "email": "j***@example.com",
+        "kind": "LOST_TOTP",
+        "status": "PENDING_REVIEW",
+        "agreed": true,
+        "submittedAt": "2026-12-20T03:00:00.000Z",
+        "dueAt": "2026-12-27T03:00:00.000Z",
+        "decidedAt": null
+      },
+      {
+        "recoveryId": "SYNTHETICRECOVERY000000002",
+        "uid": "SYNTHETICUID0002",
+        "email": "***@example.org",
+        "kind": "LOST_FUND_PASSWORD",
+        "status": "EXPIRED",
+        "agreed": false,
+        "submittedAt": "2026-12-10T03:00:00.000Z",
+        "dueAt": "2026-12-17T03:00:00.000Z",
+        "decidedAt": null
+      }
+    ],
+    "nextCursor": ""
+  },
+  "recovery": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "recoveryId": "SYNTHETICRECOVERY000000001",
+    "uid": "SYNTHETICUID0001",
+    "email": "j***@example.com",
+    "userStatus": "ACTIVE",
+    "kind": "LOST_TOTP",
+    "status": "PENDING_REVIEW",
+    "submittedAt": "2026-12-20T03:00:00.000Z",
+    "dueAt": "2026-12-27T03:00:00.000Z",
+    "papers": [
+      {
+        "attachmentId": "00000000-0000-4000-8000-000000000002",
+        "slot": "recoveryIdentity",
+        "ownerId": "",
+        "mediaType": "image/jpeg",
+        "sizeBytes": "204800",
+        "state": "CLEAN",
+        "uploadedAt": "2026-12-20T02:50:00.000Z",
+        "scannedAt": "2026-12-20T02:51:00.000Z",
+        "purgedAt": null
+      }
+    ],
+    "applicationId": "SYNTHETICAPPLICATION000001",
+    "version": "2",
+    "applicationStatus": "ACTIVE",
+    "enrolled": [
+      {
+        "attachmentId": "00000000-0000-4000-8000-000000000001",
+        "slot": "passport",
+        "ownerId": "",
+        "mediaType": "image/jpeg",
+        "sizeBytes": "204800",
+        "state": "CLEAN",
+        "uploadedAt": "2026-12-19T02:00:00.000Z",
+        "scannedAt": "2026-12-19T02:01:00.000Z",
+        "purgedAt": null
+      }
+    ],
+    "agreedBy": "compliance-a",
+    "agreedAt": "2026-12-20T04:00:00.000Z",
+    "agreedReason": "",
+    "decidedBy": "",
+    "decidedAt": null,
+    "reason": "",
+    "actions": ["REFUSE"],
+    "blocked": "APPROVAL_NOT_OPEN"
+  },
+  "released": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "recoveryId": "SYNTHETICRECOVERY000000003",
+    "uid": "SYNTHETICUID0003",
+    "email": "n***@example.net",
+    "userStatus": "ACTIVE",
+    "kind": "LOST_FUND_PASSWORD",
+    "status": "APPROVED",
+    "submittedAt": "2026-12-19T03:00:00.000Z",
+    "dueAt": "2026-12-26T03:00:00.000Z",
+    "papers": [],
+    "applicationId": "",
+    "version": "",
+    "applicationStatus": "",
+    "enrolled": [],
+    "agreedBy": "compliance-a",
+    "agreedAt": "2026-12-19T04:00:00.000Z",
+    "agreedReason": "资料一致",
+    "decidedBy": "compliance-b",
+    "decidedAt": "2026-12-19T05:00:00.000Z",
+    "reason": "复核一致",
+    "actions": [],
+    "blocked": ""
+  },
+  "agreement": {
+    "operationId": "wallet-recovery-1",
+    "consent": "AGREE",
+    "reason": "证件与开户资料一致"
+  },
+  "refusal": {
+    "operationId": "wallet-recovery-2",
+    "consent": "REFUSE",
+    "reason": "证件照片不清晰"
+  },
+  "agreed": {
+    "operationId": "wallet-recovery-1",
+    "revision": "43",
+    "status": "SECOND_REVIEW_AWAITED",
+    "audit": {
+      "section": "wallet",
+      "operationId": "wallet-recovery-1",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "SYNTHETICRECOVERY000000001",
+      "kind": "WALLET_RECOVERY_AGREE",
+      "oldValue": "PENDING_REVIEW",
+      "newValue": "PENDING_REVIEW",
+      "version": "",
+      "actor": "compliance-a",
+      "reason": "AGREE"
+    }
+  },
+  "expired": {
+    "operationId": "wallet-recovery-3",
+    "revision": "44",
+    "status": "SECOND_REVIEW_EXPIRED",
+    "audit": {
+      "section": "wallet",
+      "operationId": "wallet-recovery-3",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "SYNTHETICRECOVERY000000002",
+      "kind": "WALLET_RECOVERY_AGREE",
+      "oldValue": "PENDING_REVIEW",
+      "newValue": "EXPIRED",
+      "version": "",
+      "actor": "compliance-b",
+      "reason": "AGREE"
+    }
   }
 }

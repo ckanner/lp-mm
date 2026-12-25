@@ -23,6 +23,7 @@ type reviewDesk struct {
 	keys     *Vault
 	forms    kyc.Archive
 	unviewed bool // Whether somebody approves without having seen the documents.
+	seen     Viewing
 }
 
 // ReviewWallet lets the console open applications. Call it before the store
@@ -40,15 +41,21 @@ func (s *Store) ReviewWallet(keys *ReviewKeys, forms kyc.Archive) {
 func (s *Store) ApproveUnviewed() { s.reviews.unviewed = true }
 
 func opWalletResource(name string) bool {
-	return name == "wallet-customers" || name == "wallet-application"
+	return name == "wallet-customers" || name == "wallet-application" || name == "wallet-recoveries" || name == "wallet-recovery"
 }
 
 func (f *Facts) readWallet(ctx context.Context, s ops.Operator, d reviewDesk, q ops.Query) (any, error) {
-	if q.Resource == "wallet-customers" {
+	switch q.Resource {
+	case "wallet-customers":
 		return f.walletCustomers(ctx, s, d, q)
+	case "wallet-recoveries":
+		return f.walletRecoveries(ctx, s, q)
 	}
 	if !s.ReviewsCustomers() {
 		return nil, opForbidden()
+	}
+	if q.Resource == "wallet-recovery" {
+		return f.walletRecovery(ctx, s, d, q.ID)
 	}
 	version := int64(0)
 	if q.Version != "" {
@@ -213,8 +220,7 @@ func (f *Facts) walletDetail(ctx context.Context, entity string, d reviewDesk, a
 		// Nobody has looked yet where no provider was ever set up.
 		Channel: ops.WalletChannel{Status: cmp.Or(look.Status, "UNKNOWN"), Code: look.ErrorCode, LastCheckAt: opOptionalTime(look.CheckedAt.Time.UnixMicro())}}
 	for _, p := range papers {
-		out.Papers = append(out.Papers, ops.WalletPaper{AttachmentID: p.AttachmentID, Slot: p.Slot, OwnerID: p.OwnerID, MediaType: p.MediaType, SizeBytes: opNumber(int64(p.SizeBytes)), State: p.State,
-			UploadedAt: opStamp(p.UploadedUs), ScannedAt: opOptionalTime(p.ScannedUs), PurgedAt: opOptionalTime(p.PurgedUs)})
+		out.Papers = append(out.Papers, opPaper(p))
 	}
 	for _, e := range events {
 		out.Events = append(out.Events, ops.WalletEvent{Revision: opNumber(e.Revision), At: opStamp(e.At), Actor: e.Actor, Source: e.Source, From: e.From, To: e.To, ReasonCode: e.Code, Reference: e.Reference,
@@ -229,6 +235,11 @@ func (f *Facts) walletDetail(ctx context.Context, entity string, d reviewDesk, a
 	}
 	out.Actions, err = f.walletActions(ctx, entity, d, at, steps)
 	return out, err
+}
+
+func opPaper(p db.WalletPapersRow) ops.WalletPaper {
+	return ops.WalletPaper{AttachmentID: p.AttachmentID, Slot: p.Slot, OwnerID: p.OwnerID, MediaType: p.MediaType, SizeBytes: opNumber(int64(p.SizeBytes)), State: p.State,
+		UploadedAt: opStamp(p.UploadedUs), ScannedAt: opOptionalTime(p.ScannedUs), PurgedAt: opOptionalTime(p.PurgedUs)}
 }
 
 // needsContent says which decisions nobody may take without having seen the
@@ -299,7 +310,7 @@ func (f *Facts) decideWallet(ctx context.Context, s ops.Operator, d reviewDesk, 
 			return opResult{Receipt: ops.Receipt{Status: out.Outcome, Audit: &a}}, nil
 		},
 		// The records know the number and what was decided, not in which words.
-		verify: func(ctx context.Context) error {
+		verify: func(ctx context.Context, _ ops.Receipt) error {
 			was, _, err := desk.earlier(ctx, f, in)
 			if err = reviewFailure(granted, err); err != nil {
 				return err

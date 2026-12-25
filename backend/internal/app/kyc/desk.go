@@ -53,6 +53,10 @@ func ReadArchive(tables ...string) (Archive, error) {
 	return out, nil
 }
 
+// IdentityPapers are the documents that say who somebody is. One that comes with a
+// request for recovery is compared with them.
+var IdentityPapers = []string{"passport", "chinaIdFront", "ownerId"}
+
 // Shown is one answer as far as the staff see it at first.
 type Shown struct{ ID, Tier, Value string }
 

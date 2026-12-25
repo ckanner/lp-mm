@@ -5666,6 +5666,34 @@
         ],
         "type": "object"
       },
+      "RecoveryDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "consent": {
+            "enum": [
+              "AGREE",
+              "REFUSE"
+            ],
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "reason": {
+            "description": "内部理由，两人都必填。不进回执与日志",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "consent",
+          "reason"
+        ],
+        "type": "object"
+      },
       "RegisterMovement": {
         "additionalProperties": false,
         "properties": {
@@ -8813,6 +8841,277 @@
           "uploadedAt",
           "scannedAt",
           "purgedAt"
+        ],
+        "type": "object"
+      },
+      "WalletRecovery": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "enum": [
+                "AGREE",
+                "REFUSE"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "agreedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agreedBy": {
+            "type": "string"
+          },
+          "agreedReason": {
+            "type": "string"
+          },
+          "applicationId": {
+            "type": "string"
+          },
+          "applicationStatus": {
+            "enum": [
+              "",
+              "PENDING_INTERNAL",
+              "APPROVED_INTERNAL",
+              "REJECTED_INTERNAL",
+              "PENDING_KYC_VENDOR",
+              "APPROVED_KYC_VENDOR",
+              "REJECTED_KYC_VENDOR",
+              "PENDING_VA_PROVIDER",
+              "REJECTED_VA_PROVIDER",
+              "VA_OPENED",
+              "ALLOCATING_ADDRESSES",
+              "PROVISIONING_REVIEW",
+              "ACTIVE",
+              "SUSPENDED",
+              "CLOSED",
+              "RENEWED"
+            ],
+            "type": "string"
+          },
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "blocked": {
+            "description": "当前人员不能同意的原因。留空即可以同意，或申请已经结束。提交时服务端重新核对。",
+            "enum": [
+              "",
+              "CONFLICT",
+              "FORBIDDEN",
+              "ATTACHMENT_NOT_READY",
+              "NO_ENROLLED_DOCUMENT",
+              "DOCUMENTS_NOT_VIEWED",
+              "APPROVAL_NOT_OPEN"
+            ],
+            "type": "string"
+          },
+          "decidedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "dueAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "enrolled": {
+            "items": {
+              "$ref": "#/components/schemas/WalletPaper"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "LOST_TOTP",
+              "LOST_FUND_PASSWORD"
+            ],
+            "type": "string"
+          },
+          "papers": {
+            "items": {
+              "$ref": "#/components/schemas/WalletPaper"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recoveryId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PENDING_REVIEW",
+              "APPROVED",
+              "REJECTED",
+              "EXPIRED",
+              "SUPERSEDED"
+            ],
+            "type": "string"
+          },
+          "submittedAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "userStatus": {
+            "enum": [
+              "ACTIVE",
+              "DISABLED"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "description": "enrolled 所属的开户申请版本。没有可比对的证件时为空",
+            "pattern": "^([1-9][0-9]*)?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "recoveryId",
+          "uid",
+          "email",
+          "userStatus",
+          "kind",
+          "status",
+          "submittedAt",
+          "dueAt",
+          "papers",
+          "applicationId",
+          "version",
+          "applicationStatus",
+          "enrolled",
+          "agreedBy",
+          "agreedAt",
+          "agreedReason",
+          "decidedBy",
+          "decidedAt",
+          "reason",
+          "actions",
+          "blocked"
+        ],
+        "type": "object"
+      },
+      "WalletRecoveryItem": {
+        "additionalProperties": false,
+        "properties": {
+          "agreed": {
+            "type": "boolean"
+          },
+          "decidedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dueAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "LOST_TOTP",
+              "LOST_FUND_PASSWORD"
+            ],
+            "type": "string"
+          },
+          "recoveryId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PENDING_REVIEW",
+              "APPROVED",
+              "REJECTED",
+              "EXPIRED",
+              "SUPERSEDED"
+            ],
+            "type": "string"
+          },
+          "submittedAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "recoveryId",
+          "uid",
+          "email",
+          "kind",
+          "status",
+          "agreed",
+          "submittedAt",
+          "dueAt",
+          "decidedAt"
+        ],
+        "type": "object"
+      },
+      "WalletRecoveryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WalletRecoveryItem"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "items",
+          "nextCursor"
         ],
         "type": "object"
       },
@@ -13541,6 +13840,256 @@
         },
         "summary": "钱包客户列表。姓名与邮箱已脱敏，UID 与申请号只做精确匹配。未开户或没有余额权限时 balance 为 null",
         "x-required-grant": "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE。余额另需 BALANCE_READ"
+      }
+    },
+    "/ops/v1/wallet/recoveries": {
+      "get": {
+        "operationId": "readWalletRecoveryPage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "PENDING_REVIEW",
+                "APPROVED",
+                "REJECTED",
+                "EXPIRED",
+                "SUPERSEDED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "LOST_TOTP",
+                "LOST_FUND_PASSWORD"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "description": "UID 或申请编号，精确匹配。",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletRecoveryPage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "恢复申请列表，只说明是否已有一人同意，不含人员编号与理由。满 7 天即显示 EXPIRED",
+        "x-required-grant": "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE"
+      }
+    },
+    "/ops/v1/wallet/recoveries/{id}": {
+      "get": {
+        "operationId": "readWalletRecovery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletRecovery"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "一份恢复申请、随附证件与可比对的开户证件的状态。第一人的理由在作出决定后才显示。不含活体核验",
+        "x-required-grant": "WALLET_COMPLIANCE"
+      }
+    },
+    "/ops/v1/wallet/recoveries/{id}/decisions": {
+      "post": {
+        "operationId": "submitRecoveryDecision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回",
+        "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     }
   },

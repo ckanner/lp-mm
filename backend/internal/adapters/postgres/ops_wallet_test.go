@@ -510,12 +510,14 @@ func TestOpsWalletSession(t *testing.T) {
 	}
 	check := []sqlStep{sessionSQL("LockSession", profile, 320000), meterSQL, auditSQL, sessionSQL("ReadSession", profile, 320000)}
 	runAccess(t, append(slices.Clone(check), rowOf("HedgeClock", orderUS), listOf[db.WalletCustomersRow]("WalletCustomers"), activeSQL), call, nil, 2)
-	in = ops.Request{Command: ops.WalletDecision{}}
-	var failure *ops.Failure
-	runAccess(t, append(slices.Clone(check), auditSQL), func(s *Store) error {
-		if err := call(s); !errors.As(err, &failure) || failure.Code != "INVALID_CONFIG" {
-			t.Error(err)
-		}
-		return nil
-	}, nil, 2)
+	for _, c := range []ops.Command{ops.WalletDecision{}, ops.RecoveryDecision{}} {
+		in = ops.Request{Command: c}
+		var failure *ops.Failure
+		runAccess(t, append(slices.Clone(check), auditSQL), func(s *Store) error {
+			if err := call(s); !errors.As(err, &failure) || failure.Code != "INVALID_CONFIG" {
+				t.Error(err)
+			}
+			return nil
+		}, nil, 2)
+	}
 }

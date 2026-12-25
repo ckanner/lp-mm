@@ -1,0 +1,499 @@
+//go:build integration
+
+package integration
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+)
+
+// allSeen says that everybody has seen everything.
+func allSeen(context.Context, *postgres.Facts, string, postgres.Comparison) (bool, error) {
+	return true, nil
+}
+
+// reviewers are two of the compliance staff on a console that can show documents.
+func (d *walletTables) reviewers(t *testing.T, seen postgres.Viewing) (one, two *staff) {
+	t.Helper()
+	store := d.console(t)
+	store.ReleaseAccounts(seen)
+	return d.staff(t, store, "compliance-a", id.Operator, id.WalletCompliance), d.staff(t, store, "compliance-b", id.Operator, id.WalletCompliance)
+}
+
+// enrolled gives a customer an application with a passport.
+func (d *walletTables) enrolled(t *testing.T, app, uid, status string) {
+	t.Helper()
+	for _, sql := range kycApplies(app, uid)[2:] {
+		// Its number is no name for a document.
+		d.run(t, strings.NewReplacer("@"+uid, "@"+app, "#"+uid, "#"+app, "~"+uid, "~"+app).Replace(sql))
+	}
+	if status != "PENDING_INTERNAL" {
+		d.run(t, kycPath(app, 1, status)...)
+	}
+}
+
+func verdict(number, consent, reason string) ops.RecoveryDecision {
+	return ops.RecoveryDecision{OperationID: "op-" + strings.ToLower(rand.Text()), RecoveryID: number, Consent: consent, Reason: reason}
+}
+
+func (s *staff) says(t *testing.T, c ops.RecoveryDecision, want string) ops.Receipt {
+	t.Helper()
+	got, _ := s.asks(t, ops.Request{Command: c}, want).(ops.Receipt)
+	return got
+}
+
+func (s *staff) recovery(t *testing.T, number string) ops.WalletRecovery {
+	t.Helper()
+	return s.asks(t, ops.Request{Query: ops.Query{Resource: "wallet-recovery", ID: number}}, "").(ops.WalletRecovery)
+}
+
+func (s *staff) recoveries(t *testing.T, q ops.Query) ops.WalletRecoveryPage {
+	t.Helper()
+	q.Resource = "wallet-recoveries"
+	return s.asks(t, ops.Request{Query: q}, "").(ops.WalletRecoveryPage)
+}
+
+const recoveryPaper = "INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version) VALUES('issuer',"
+
+// loses makes the request of a customer who has lost the authenticator.
+func (d *walletTables) loses(t *testing.T, number, uid string, clean bool) {
+	t.Helper()
+	d.run(t, recoveryPaper+"@"+number+"@,'"+uid+"','recoveryIdentity','image/png',10,#"+number+"#,'recovery/"+number+"',~"+number+"~,1)")
+	if clean {
+		d.run(t, kycClean+"@"+number+"@")
+	}
+	d.run(t, "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) SELECT entity_id,'"+number+"',uid,'LOST_TOTP',@"+number+"@,identity_revision FROM wallet_users WHERE uid='"+uid+"'")
+}
+
+// forgets makes the request of one who has only forgotten the fund password.
+func (d *walletTables) forgets(t *testing.T, number, uid string) {
+	t.Helper()
+	d.run(t, "INSERT INTO wallet_fund_passwords(entity_id,uid,revision,algorithm,memory_kib,iterations,parallelism,salt,password_hash) VALUES('issuer','"+uid+"',1,'ARGON2ID',19456,2,1,#salt#,#"+uid+"fund#)",
+		"INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,fund_revision,identity_revision) SELECT entity_id,'"+number+"',uid,'LOST_FUND_PASSWORD',1,identity_revision FROM wallet_users WHERE uid='"+uid+"'")
+}
+
+// Who sees that there is a request, who sees whose it is, and what a decision leaves behind.
+func TestWalletRecoveryConsole(t *testing.T) {
+	logs := new(bytes.Buffer)
+	usual := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(usual) })
+	d := openTables(t, "00044_hedge_endings")
+	d.run(t, kycApplies("app1", "u1")...)
+	d.run(t, kycPath("app1", 1, "ACTIVE")...)
+	d.loses(t, "r1", "u1", true)
+	one, two := d.reviewers(t, allSeen)
+	viewer, payouts := d.staff(t, one.store, "viewer", id.OpsReader, id.WalletCustomers), d.staff(t, one.store, "payouts", id.Operator, id.WalletPayouts, "BALANCE_READ")
+	books, facts := money(t, d), d.facts(t)
+	list, detail := ops.Request{Query: ops.Query{Resource: "wallet-recoveries"}}, ops.Request{Query: ops.Query{Resource: "wallet-recovery", ID: "r1"}}
+	first := verdict("r1", "AGREE", "The first remark.")
+	for _, x := range []struct {
+		who                *staff
+		list, open, decide string
+	}{{viewer, "", "FORBIDDEN", "DENIED"}, {payouts, "FORBIDDEN", "FORBIDDEN", "DENIED"}} {
+		x.who.asks(t, list, x.list)
+		x.who.asks(t, detail, x.open)
+		x.who.says(t, first, x.decide)
+	}
+	two.asks(t, ops.Request{Query: ops.Query{Resource: "wallet-recovery", ID: "elsewhere"}}, "NOT_FOUND")
+	two.says(t, verdict("elsewhere", "AGREE", "seen"), "NOT_FOUND")
+	two.says(t, verdict("r1", "AGREE", " "), "INVALID_CONFIG")
+	if d.facts(t) != facts {
+		t.Fatal("a refusal left something behind")
+	}
+	expect(t, d.b, "NOT EXISTS (SELECT FROM ops_commands) AND (SELECT array_agg(DISTINCT principal ORDER BY principal)=ARRAY['payouts','viewer'] FROM access_events WHERE resource='wallet-recovery:r1' AND outcome='REJECTED')")
+
+	at := two.recovery(t, "r1")
+	expect(t, d.b, "EXISTS (SELECT FROM access_events WHERE resource='wallet-recovery:r1' AND outcome='OK' AND principal='compliance-b')")
+	if at.UID != "u1" || at.Email != "x***@mail.test" || at.Kind != "LOST_TOTP" || at.Status != "PENDING_REVIEW" || at.UserStatus != "ACTIVE" || len(at.Papers) != 1 || at.Papers[0].State != "CLEAN" || at.Papers[0].Slot != "recoveryIdentity" ||
+		at.ApplicationID != "app1" || at.Version != "1" || at.ApplicationStatus != "ACTIVE" || len(at.Enrolled) != 1 || at.Enrolled[0].Slot != "passport" || at.AgreedBy != "" || at.Blocked != "" || !slices.Equal(at.Actions, []string{"AGREE", "REFUSE"}) {
+		t.Fatalf("%+v", at)
+	}
+	submitted, err := time.Parse(time.RFC3339, at.SubmittedAt)
+	requireOK(t, err)
+	if due, err := time.Parse(time.RFC3339, at.DueAt); err != nil || due.Sub(submitted) != 7*24*time.Hour {
+		t.Error("another deadline", at.SubmittedAt, at.DueAt)
+	}
+
+	// The answer to the first one is lost. The number gets it again, as often as it takes.
+	waits := one.says(t, first, "")
+	if a := waits.Audit; waits.Status != kyc.SecondWaits || a.OldValue != "PENDING_REVIEW" || a.NewValue != "PENDING_REVIEW" || a.Kind != "WALLET_RECOVERY_AGREE" || a.Section != "wallet" || a.ResourceID != "r1" || a.Actor != "compliance-a" || a.Reason != "AGREE" {
+		t.Fatalf("%s %+v", waits.Status, waits.Audit)
+	}
+	if again := one.says(t, first, ""); !reflect.DeepEqual(again, waits) {
+		t.Errorf("%+v", again)
+	}
+	if found := one.asks(t, ops.Request{Query: ops.Query{Resource: "operations", ID: first.OperationID}}, ""); !reflect.DeepEqual(found, any(waits)) {
+		t.Errorf("%+v", found)
+	}
+	one.says(t, verdict("r1", "AGREE", "Once more."), kyc.SamePerson)
+	// The second one learns who it was and not why. The list tells nobody even that.
+	at = two.recovery(t, "r1")
+	if at.AgreedBy != "compliance-a" || at.AgreedAt == nil || at.AgreedReason != "" || at.Blocked != "" {
+		t.Fatalf("%+v", at)
+	}
+	if own := one.recovery(t, "r1"); own.Blocked != kyc.SamePerson || !slices.Equal(own.Actions, []string{"REFUSE"}) || own.AgreedReason != "" {
+		t.Fatalf("%+v", own)
+	}
+	body, err := json.Marshal([]any{at, two.recoveries(t, ops.Query{}), viewer.recoveries(t, ops.Query{})})
+	requireOK(t, err)
+	if strings.Contains(string(body), "remark") {
+		t.Error("the second person knows why")
+	}
+	page := viewer.recoveries(t, ops.Query{})
+	if body, err = json.Marshal(page); err != nil || len(page.Items) != 1 || !page.Items[0].Agreed || page.Items[0].Status != "PENDING_REVIEW" || page.Items[0].DecidedAt != nil || strings.Contains(string(body), "compliance") {
+		t.Fatalf("%s", body)
+	}
+	expect(t, d.b, "(SELECT identity_revision=1 FROM wallet_users) AND NOT EXISTS (SELECT FROM wallet_security_cooldowns)")
+
+	second := verdict("r1", "AGREE", "The second remark.")
+	done := two.says(t, second, "")
+	if a := done.Audit; done.Status != "APPLIED" || a.OldValue != "PENDING_REVIEW" || a.NewValue != "APPROVED" || a.Actor != "compliance-b" {
+		t.Fatalf("%s %+v", done.Status, done.Audit)
+	}
+	after := d.facts(t)
+	for who, c := range map[*staff]ops.RecoveryDecision{one: first, two: second} {
+		want := map[*staff]ops.Receipt{one: waits, two: done}[who]
+		if again := who.says(t, c, ""); !reflect.DeepEqual(again, want) {
+			t.Errorf("another answer: %+v", again)
+		}
+		for name, change := range map[string]func(*ops.RecoveryDecision){"reason": func(c *ops.RecoveryDecision) { c.Reason += " " }, "consent": func(c *ops.RecoveryDecision) { c.Consent = "REFUSE" }, "request": func(c *ops.RecoveryDecision) { c.RecoveryID = "r2" }} {
+			t.Log("another", name)
+			other := c
+			change(&other)
+			who.says(t, other, "OPERATION_MISMATCH")
+		}
+	}
+	two.says(t, first, "OPERATION_MISMATCH")
+	viewer.asks(t, ops.Request{Query: ops.Query{Resource: "operations", ID: second.OperationID}}, "NOT_FOUND")
+	one.says(t, verdict("r1", "REFUSE", "Too late."), kyc.Conflict)
+	if d.facts(t) != after {
+		t.Error("a repetition changed something")
+	}
+	at = one.recovery(t, "r1")
+	if at.Status != "APPROVED" || at.AgreedReason != "The first remark." || at.DecidedBy != "compliance-b" || at.Reason != "The second remark." || at.DecidedAt == nil || len(at.Actions) != 0 || at.Blocked != "" {
+		t.Fatalf("%+v", at)
+	}
+	expect(t, d.b, "(SELECT identity_revision=2 FROM wallet_users) AND (SELECT count(*)=1 AND bool_and(reason='RECOVERY' AND hours=24) FROM wallet_security_cooldowns)")
+	expect(t, d.b, "(SELECT count(*)=2 FROM ops_commands) AND (SELECT count(*)=2 FROM ops_receipts)")
+	expect(t, d.b, "(SELECT count(*)=2 FROM access_events WHERE resource='WALLET_COMPLIANCE' AND outcome='OK' AND request_id IN (SELECT request_id FROM ops_commands))")
+	expect(t, d.b, "(SELECT array_agg(kind||':'||reason_code ORDER BY event_id)=ARRAY['RECOVERY_REVIEW:','RECOVERY:'] AND bool_and(request_id IN (SELECT request_id FROM ops_commands)) FROM wallet_security_events)")
+	if books != money(t, d) {
+		t.Error("a review has moved money")
+	}
+	var stored string
+	requireOK(t, d.b.QueryRow(t.Context(), `SELECT (SELECT jsonb_agg(c)::text FROM ops_commands c)||(SELECT jsonb_agg(convert_from(r.receipt::text::bytea,'UTF8'))::text FROM ops_receipts r)||(SELECT jsonb_agg(e)::text FROM access_events e)||(SELECT jsonb_agg(w)::text FROM wallet_security_events w)`).Scan(&stored))
+	if strings.Contains(stored, "remark") || strings.Contains(logs.String(), "remark") {
+		t.Error("the common records contain a reason")
+	}
+}
+
+// The server decides what is missing, whatever the page shows. Refusing takes one
+// person and none of it.
+func TestWalletRecoveryGuards(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings")
+	open, _ := d.reviewers(t, allSeen)
+	console := func(seen postgres.Viewing) *staff {
+		s := *open
+		s.store = d.console(t)
+		if seen != nil {
+			s.store.ReleaseAccounts(seen)
+		}
+		return &s
+	}
+	var asked []postgres.Comparison
+	unseen := console(func(_ context.Context, _ *postgres.Facts, by string, what postgres.Comparison) (bool, error) {
+		if by != "compliance-a" {
+			t.Error("somebody else", by)
+		}
+		asked = append(asked, what)
+		return false, nil
+	})
+	broken := console(func(context.Context, *postgres.Facts, string, postgres.Comparison) (bool, error) {
+		return true, errors.New("nobody can tell")
+	})
+	const passport = "UPDATE kyc_attachments SET detached_at=now(),deleted_at=now(),purged_at=now() WHERE uid='UID' AND slot='passport'"
+	for i, x := range []struct {
+		name, status string
+		clean        bool
+		who          *staff
+		change, want string
+	}{
+		{"nobody can show documents yet", "APPROVED_INTERNAL", true, console(nil), "", kyc.NotOpen},
+		{"not seen", "APPROVED_INTERNAL", true, unseen, "", ops.RecoveryUnseen},
+		{"nobody can tell", "APPROVED_INTERNAL", true, broken, "", "nobody can tell"},
+		{"still with the scanner", "APPROVED_INTERNAL", false, open, "", ops.RecoveryUnchecked},
+		{"harmful", "APPROVED_INTERNAL", false, open, "UPDATE kyc_attachments SET scan_status='REJECTED',scan_report='x',scanned_at=now() WHERE uid='UID' AND slot='recoveryIdentity'", ops.RecoveryUnchecked},
+		{"nothing submitted", "", true, open, "", ops.RecoveryUnmatched},
+		{"not reviewed", "PENDING_INTERNAL", true, open, "", ops.RecoveryUnmatched},
+		{"purged", "APPROVED_INTERNAL", true, open, passport, ops.RecoveryUnmatched},
+		{"another kind of document", "APPROVED_INTERNAL", true, open, "UPDATE kyc_attachments SET slot='addressProof' WHERE uid='UID' AND slot='passport'", ops.RecoveryUnmatched},
+		{"disabled", "APPROVED_INTERNAL", true, open, "UPDATE wallet_users SET status='DISABLED' WHERE uid='UID'", kyc.Conflict},
+		{"changed since", "APPROVED_INTERNAL", true, open, "UPDATE wallet_users SET identity_revision=2 WHERE uid='UID'", kyc.Conflict},
+		{"complete", "APPROVED_INTERNAL", true, open, "", ""},
+	} {
+		uid, app, number := fmt.Sprintf("u%d", i), fmt.Sprintf("app%d", i), fmt.Sprintf("r%d", i)
+		if x.status == "" {
+			d.run(t, strings.ReplaceAll(walletAuthUser, "UID", uid))
+		} else {
+			d.run(t, kycApplies(app, uid)...)
+			if x.status != "PENDING_INTERNAL" {
+				d.run(t, kycPath(app, 1, x.status)...)
+			}
+		}
+		d.loses(t, number, uid, x.clean)
+		if x.change != "" {
+			d.past(t, strings.ReplaceAll(x.change, "UID", uid))
+		}
+		before := d.facts(t)
+		if x.want != "nobody can tell" {
+			at, actions := x.who.recovery(t, number), []string{"AGREE", "REFUSE"}
+			if x.want != "" {
+				actions = actions[1:]
+			}
+			if at.Blocked != x.want || !slices.Equal(at.Actions, actions) || (at.ApplicationID == "") != (x.want == ops.RecoveryUnmatched) {
+				t.Errorf("%s: %+v", x.name, at)
+			}
+		}
+		x.who.says(t, verdict(number, "AGREE", "seen"), x.want)
+		if x.want == "" {
+			continue
+		}
+		if d.facts(t) != before {
+			t.Error("a refusal left something behind", x.name)
+		}
+		if got := x.who.says(t, verdict(number, "REFUSE", "blurred"), ""); got.Status != "APPLIED" || got.Audit.NewValue != "REJECTED" || got.Audit.Kind != "WALLET_RECOVERY_REFUSE" {
+			t.Errorf("%s: %s %+v", x.name, got.Status, got.Audit)
+		}
+	}
+	if want := (postgres.Comparison{Entity: "issuer", RecoveryID: "r1", UID: "u1", Kind: "LOST_TOTP", Attachment: numbered("r1"), ApplicationID: "app1", Version: 1}); len(asked) != 2 || asked[0] != want || asked[1] != want {
+		t.Errorf("%+v", asked)
+	}
+	expect(t, d.b, "(SELECT count(*)=11 AND bool_and(decided_by='compliance-a' AND reason='blurred' AND reviewed_by IS NULL) FROM wallet_recoveries WHERE status='REJECTED') AND (SELECT count(*)=12 FROM ops_commands)")
+	expect(t, d.b, "(SELECT count(*)=11 FROM wallet_security_events WHERE kind='RECOVERY_REVIEW' AND reason_code='REJECTED')")
+
+	// The newest version that somebody has accepted, not the one that waits.
+	d.run(t, kycApplies("app20", "u20")...)
+	d.run(t, kycPath("app20", 1, "ACTIVE")...)
+	d.loses(t, "r20", "u20", true)
+	d.run(t, strings.Replace(kycSubmit, "schema_version)", "schema_version,purpose)", 1)+"'app20',2,'u20','INDIVIDUAL','sub2',1,#c#,1,~p~,1,0,1,3,'RENEWAL');"+kycBind+"'app20',2,'u20',@u20doc@)"+kycFirst("app20", 2, "u20"))
+	if at := open.recovery(t, "r20"); at.ApplicationID != "app20" || at.Version != "1" || at.ApplicationStatus != "ACTIVE" {
+		t.Errorf("%+v", at)
+	}
+	d.run(t, kycMove("app20", 2, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL")+";"+kycStep+"'app20',2,'KYC_SUBMIT','app20:2:KYC_SUBMIT')")
+	if at := open.recovery(t, "r20"); at.Version != "2" || at.ApplicationStatus != "APPROVED_INTERNAL" {
+		t.Errorf("%+v", at)
+	}
+}
+
+// A forgotten fund password has nothing to do with documents. It still takes two people.
+func TestWalletRecoveryFund(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings")
+	for _, uid := range []string{"u1", "u2"} {
+		d.run(t, strings.ReplaceAll(walletAuthUser, "UID", uid))
+		d.forgets(t, "f"+uid, uid)
+	}
+	one, two := d.reviewers(t, allSeen)
+	at := one.recovery(t, "fu1")
+	if at.Kind != "LOST_FUND_PASSWORD" || at.Blocked != "" || at.Papers == nil || len(at.Papers) != 0 || at.Enrolled == nil || len(at.Enrolled) != 0 || at.ApplicationID+at.Version != "" {
+		t.Fatalf("%+v", at)
+	}
+	one.says(t, verdict("fu1", "AGREE", "called back"), "")
+	expect(t, d.b, "NOT EXISTS (SELECT FROM wallet_users WHERE fund_revision IS NOT NULL OR identity_revision<>1)")
+	two.says(t, verdict("fu1", "AGREE", "heard it too"), "")
+	expect(t, d.b, "(SELECT (fund_revision,identity_revision)=(1,2) FROM wallet_users WHERE uid='u1') AND (SELECT fund_revision IS NULL FROM wallet_users WHERE uid='u2')")
+	// Whoever has agreed may think again, and is still one person.
+	one.says(t, verdict("fu2", "AGREE", "called back"), "")
+	one.says(t, verdict("fu2", "REFUSE", "somebody else answered"), "")
+	at = two.recovery(t, "fu2")
+	if at.Status != "REJECTED" || at.AgreedBy != "compliance-a" || at.DecidedBy != "compliance-a" || at.AgreedReason != "called back" || at.Reason != "somebody else answered" {
+		t.Fatalf("%+v", at)
+	}
+	two.says(t, verdict("fu2", "AGREE", "heard it too"), kyc.Conflict)
+	expect(t, d.b, "(SELECT fund_revision IS NULL AND identity_revision=1 FROM wallet_users WHERE uid='u2')")
+}
+
+// After a week a request is over. That stays, although nobody could decide.
+func TestWalletRecoveryDeadline(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings")
+	one, two := d.reviewers(t, allSeen)
+	for i, x := range []struct {
+		age, state string
+		consent    string
+		want       string
+	}{{"0", "EXPIRED", "AGREE", kyc.SecondExpired}, {"0", "EXPIRED", "REFUSE", kyc.SecondExpired}, {"30 seconds", "PENDING_REVIEW", "AGREE", "APPLIED"}} {
+		uid := fmt.Sprintf("u%d", i)
+		number := "f" + uid
+		d.run(t, strings.ReplaceAll(walletAuthUser, "UID", uid))
+		d.forgets(t, number, uid)
+		first := verdict(number, "AGREE", "called back")
+		waits := one.says(t, first, "")
+		d.past(t, "UPDATE wallet_recoveries SET created_at=clock_timestamp()-interval '168 hours'+interval '"+x.age+"',reviewed_at=reviewed_at-interval '167 hours' WHERE recovery_id='"+number+"'")
+		if at := two.recovery(t, number); at.Status != x.state || (at.Blocked == "") != (len(at.Actions) != 1) || (x.state == "EXPIRED") != (len(at.Actions) == 0) {
+			t.Errorf("%+v", at)
+		}
+		if page := two.recoveries(t, ops.Query{Search: number}); page.Items[0].Status != x.state {
+			t.Errorf("%+v", page)
+		}
+		if left := two.recoveries(t, ops.Query{Status: "PENDING_REVIEW", Search: number}); (len(left.Items) == 0) != (x.state == "EXPIRED") {
+			t.Errorf("%+v", left)
+		}
+		c := verdict(number, x.consent, "heard it too")
+		got := two.says(t, c, "")
+		if got.Status != x.want {
+			t.Fatalf("%s %+v", got.Status, got.Audit)
+		}
+		if again := two.says(t, c, ""); !reflect.DeepEqual(again, got) {
+			t.Errorf("%+v", again)
+		}
+		if again := one.says(t, first, ""); !reflect.DeepEqual(again, waits) {
+			t.Errorf("%+v", again)
+		}
+		if x.state != "EXPIRED" {
+			continue
+		}
+		if got.Audit.NewValue != "EXPIRED" {
+			t.Errorf("%+v", got.Audit)
+		}
+		if at := two.recovery(t, number); at.Status != "EXPIRED" || at.DecidedBy != "system:expired" || at.AgreedReason != "called back" {
+			t.Errorf("%+v", at)
+		}
+		// The first one comes again under another number. Nothing is left to say.
+		one.says(t, verdict(number, "AGREE", "called back"), kyc.Conflict)
+	}
+	expect(t, d.b, "(SELECT array_agg(fund_revision ORDER BY uid)=ARRAY[NULL,NULL,1]::bigint[] FROM wallet_users) AND (SELECT count(*)=2 FROM wallet_security_events WHERE reason_code='EXPIRED' AND ip_hmac_key_version IS NULL)")
+}
+
+// The lock of the customer puts everybody in a row.
+func TestWalletRecoveryRaces(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings")
+	one, two := d.reviewers(t, allSeen)
+	send := func(s *staff, c ops.RecoveryDecision, got *ops.Receipt) func() error {
+		return func() error {
+			out, err := s.send(t, ops.Request{Command: c})
+			*got, _ = out.(ops.Receipt)
+			return err
+		}
+	}
+	for i := range 5 {
+		uid := fmt.Sprintf("u%d", i)
+		d.run(t, strings.ReplaceAll(walletAuthUser, "UID", uid))
+		d.forgets(t, "f"+uid, uid)
+		var a, b ops.Receipt
+		won, lost := both(send(one, verdict("f"+uid, "AGREE", "called back"), &a), send(two, verdict("f"+uid, "AGREE", "heard it too"), &b))
+		if states := []string{a.Status, b.Status}; won != nil || lost != nil || !slices.Contains(states, "APPLIED") || !slices.Contains(states, kyc.SecondWaits) {
+			t.Fatal(won, lost, states)
+		}
+		expect(t, d.b, "(SELECT status='APPROVED' AND reviewed_by<>decided_by FROM wallet_recoveries WHERE uid=$1) AND (SELECT count(*)=1 FROM wallet_security_cooldowns WHERE uid=$1)", uid)
+	}
+
+	// The customer changes the password while the second one agrees. Whoever comes
+	// later sees another identity.
+	d.run(t, strings.ReplaceAll(walletAuthUser, "UID", "u9"))
+	d.forgets(t, "fu9", "u9")
+	one.says(t, verdict("fu9", "AGREE", "called back"), "")
+	result := make(chan error, 1)
+	requireOK(t, pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "SELECT 1 FROM wallet_users WHERE uid='u9' FOR NO KEY UPDATE"); err != nil {
+			return err
+		}
+		go func() {
+			_, err := two.send(t, ops.Request{Command: verdict("fu9", "AGREE", "heard it too")})
+			result <- err
+		}()
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			var waits bool
+			if err := tx.QueryRow(t.Context(), "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))").Scan(&waits); err != nil {
+				return err
+			}
+			if waits {
+				break
+			}
+			if time.Now().After(end) {
+				return errors.New("the decision does not wait")
+			}
+		}
+		_, err := tx.Exec(t.Context(), "UPDATE wallet_users SET identity_revision=2 WHERE uid='u9'")
+		return err
+	}))
+	if err := <-result; consoleCode(err) != kyc.Conflict {
+		t.Fatal(err)
+	}
+	expect(t, d.b, "(SELECT identity_revision=2 AND fund_revision IS NULL FROM wallet_users WHERE uid='u9') AND (SELECT status='PENDING_REVIEW' FROM wallet_recoveries WHERE uid='u9')")
+}
+
+func TestWalletRecoveryList(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings")
+	one, _ := d.reviewers(t, allSeen)
+	for i := 1; i <= 6; i++ {
+		uid := fmt.Sprintf("u%d", i)
+		d.run(t, strings.ReplaceAll(walletAuthUser, "UID", uid))
+		if i%2 == 0 {
+			d.loses(t, fmt.Sprintf("r%d", i), uid, true)
+		} else {
+			d.forgets(t, fmt.Sprintf("r%d", i), uid)
+		}
+	}
+	one.says(t, verdict("r1", "REFUSE", "no"), "")
+	d.run(t, "UPDATE wallet_recoveries SET status='REJECTED',decided_by='system:identity-change',decided_at=clock_timestamp(),reason='changed' WHERE recovery_id='r2'")
+	one.says(t, verdict("r3", "AGREE", "yes"), "")
+	// r4 and r5 came at the same moment, r6 a week ago.
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	for i, age := range []string{"3 days", "2 days", "36 hours", "1 day", "1 day", "168 hours"} {
+		d.past(t, fmt.Sprintf("UPDATE wallet_recoveries SET created_at=timestamptz '%s'-interval '%s' WHERE recovery_id='r%d'", today.Format(time.RFC3339), age, i+1))
+	}
+	viewer := d.staff(t, one.store, "viewer", id.OpsReader, id.WalletCustomers)
+	numbers := func(page ops.WalletRecoveryPage) string {
+		var out []string
+		for _, x := range page.Items {
+			out = append(out, x.RecoveryID)
+		}
+		return strings.Join(out, " ")
+	}
+	at := func(days int) string { return today.AddDate(0, 0, -days).Format("2006-01-02T15:04:05.000Z") }
+	for name, x := range map[string]struct {
+		q    ops.Query
+		want string
+	}{
+		"all": {ops.Query{}, "r5 r4 r3 r2 r1 r6"}, "waiting": {ops.Query{Status: "PENDING_REVIEW"}, "r5 r4 r3"}, "refused": {ops.Query{Status: "REJECTED"}, "r1"}, "over": {ops.Query{Status: "EXPIRED"}, "r6"}, "changed": {ops.Query{Status: "SUPERSEDED"}, "r2"}, "agreed": {ops.Query{Status: "APPROVED"}, ""},
+		"documents": {ops.Query{Kind: "LOST_TOTP"}, "r4 r2 r6"}, "passwords": {ops.Query{Kind: "LOST_FUND_PASSWORD"}, "r5 r3 r1"}, "customer": {ops.Query{Search: "u4"}, "r4"}, "number": {ops.Query{Search: "r4"}, "r4"}, "part": {ops.Query{Search: "r"}, ""},
+		"from": {ops.Query{From: at(1)}, "r5 r4"}, "until": {ops.Query{Until: at(1)}, "r3 r2 r1 r6"}, "together": {ops.Query{Status: "PENDING_REVIEW", Kind: "LOST_TOTP", From: at(2)}, "r4"},
+	} {
+		if got := numbers(viewer.recoveries(t, x.q)); got != x.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	var pages []string
+	for q := (ops.Query{Limit: 1}); ; {
+		page := viewer.recoveries(t, q)
+		pages = append(pages, numbers(page))
+		if q.Cursor = page.NextCursor; q.Cursor == "" {
+			break
+		}
+	}
+	if !slices.Equal(pages, []string{"r5", "r4", "r3", "r2", "r1", "r6"}) {
+		t.Error(pages)
+	}
+	for _, x := range viewer.recoveries(t, ops.Query{}).Items {
+		if x.Agreed != (x.RecoveryID == "r3") || (x.DecidedAt != nil) != (x.RecoveryID == "r1" || x.RecoveryID == "r2") {
+			t.Errorf("%+v", x)
+		}
+	}
+}

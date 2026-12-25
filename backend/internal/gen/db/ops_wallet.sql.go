@@ -7,7 +7,34 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const sameRecoveryReason = `-- name: SameRecoveryReason :one
+SELECT (CASE WHEN $1::boolean THEN review_reason ELSE reason END = $2::text)::boolean AS same
+FROM wallet_recoveries WHERE entity_id = $3 AND recovery_id = $4
+`
+
+type SameRecoveryReasonParams struct {
+	First      bool
+	Reason     string
+	Entity     string
+	RecoveryID string
+}
+
+// Whether the first or the last person has said exactly this. It never leaves the database.
+func (q *Queries) SameRecoveryReason(ctx context.Context, arg SameRecoveryReasonParams) (bool, error) {
+	row := q.db.QueryRow(ctx, sameRecoveryReason,
+		arg.First,
+		arg.Reason,
+		arg.Entity,
+		arg.RecoveryID,
+	)
+	var same bool
+	err := row.Scan(&same)
+	return same, err
+}
 
 const walletApplication = `-- name: WalletApplication :one
 SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, a.uid, a.version, a.applicant_type, a.schema_version, a.purpose, a.status, a.revision, a.refusal_final, (a.released_at IS NOT NULL)::boolean AS released,
@@ -292,4 +319,190 @@ func (q *Queries) WalletPapers(ctx context.Context, arg WalletPapersParams) ([]W
 		return nil, err
 	}
 	return items, nil
+}
+
+const walletRecoveries = `-- name: WalletRecoveries :many
+SELECT r.recovery_id, r.uid, u.email_masked, r.kind, s.state, (r.reviewed_by IS NOT NULL)::boolean AS agreed, (extract(epoch FROM r.created_at) * 1000000)::bigint AS submitted_us,
+    ((extract(epoch FROM r.created_at) * 1000000)::bigint + $1::bigint)::bigint AS due_us, coalesce(extract(epoch FROM r.decided_at) * 1000000, 0)::bigint AS decided_us
+FROM wallet_recoveries r JOIN wallet_users u USING (entity_id, uid) CROSS JOIN LATERAL (SELECT CASE WHEN r.decided_by = 'system:expired' OR r.status = 'PENDING_REVIEW' AND r.created_at + $1::bigint * interval '1 microsecond' <= clock_timestamp() THEN 'EXPIRED'
+    WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS state) s
+WHERE r.entity_id = $2
+    AND ($3::text = '' OR s.state = $3::text) AND ($4::text = '' OR r.kind = $4::text)
+    AND ($5::text = '' OR r.uid = $5::text OR r.recovery_id = $5::text)
+    AND (extract(epoch FROM r.created_at) * 1000000)::bigint >= $6::bigint AND (extract(epoch FROM r.created_at) * 1000000)::bigint < $7::bigint
+    AND ((extract(epoch FROM r.created_at) * 1000000)::bigint, r.recovery_id) < ($8::bigint, $9::text)
+ORDER BY submitted_us DESC, r.recovery_id DESC LIMIT $10::integer
+`
+
+type WalletRecoveriesParams struct {
+	LifeUs   int64
+	Entity   string
+	Status   string
+	Kind     string
+	Search   string
+	SinceUs  int64
+	UntilUs  int64
+	BeforeUs int64
+	BeforeID string
+	MaxRows  int32
+}
+
+type WalletRecoveriesRow struct {
+	RecoveryID  string
+	Uid         string
+	EmailMasked string
+	Kind        string
+	State       string
+	Agreed      bool
+	SubmittedUs int64
+	DueUs       int64
+	DecidedUs   int64
+}
+
+// Whoever sees this list learns that somebody has agreed, but not who or why. A
+// request that nobody has decided in time is over, also before anything says so.
+func (q *Queries) WalletRecoveries(ctx context.Context, arg WalletRecoveriesParams) ([]WalletRecoveriesRow, error) {
+	rows, err := q.db.Query(ctx, walletRecoveries,
+		arg.LifeUs,
+		arg.Entity,
+		arg.Status,
+		arg.Kind,
+		arg.Search,
+		arg.SinceUs,
+		arg.UntilUs,
+		arg.BeforeUs,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalletRecoveriesRow
+	for rows.Next() {
+		var i WalletRecoveriesRow
+		if err := rows.Scan(
+			&i.RecoveryID,
+			&i.Uid,
+			&i.EmailMasked,
+			&i.Kind,
+			&i.State,
+			&i.Agreed,
+			&i.SubmittedUs,
+			&i.DueUs,
+			&i.DecidedUs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walletRecoveryCase = `-- name: WalletRecoveryCase :one
+SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, r.uid, u.email_masked, u.status AS user_status, (u.identity_revision = r.identity_revision)::boolean AS current, r.kind, r.status, r.fund_revision,
+    CASE WHEN r.decided_by = 'system:expired' OR r.status = 'PENDING_REVIEW' AND r.created_at + $1::bigint * interval '1 microsecond' <= clock_timestamp() THEN 'EXPIRED'
+    WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS progress,
+    (extract(epoch FROM r.created_at) * 1000000)::bigint AS submitted_us, ((extract(epoch FROM r.created_at) * 1000000)::bigint + $1::bigint)::bigint AS due_us,
+    coalesce(r.reviewed_by, '')::text AS reviewed_by, coalesce(extract(epoch FROM r.reviewed_at) * 1000000, 0)::bigint AS reviewed_us, CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text AS review_reason,
+    coalesce(r.decided_by, '')::text AS decided_by, coalesce(extract(epoch FROM r.decided_at) * 1000000, 0)::bigint AS decided_us, r.reason,
+    coalesce(a.attachment_id, '')::text AS attachment_id, coalesce(a.slot, '')::text AS slot, coalesce(a.media_type, '')::text AS media_type, coalesce(a.size_bytes, 0)::integer AS size_bytes,
+    CASE WHEN a.purged_at IS NOT NULL THEN 'PURGED' ELSE coalesce(a.scan_status, '') END::text AS state, coalesce(extract(epoch FROM a.created_at) * 1000000, 0)::bigint AS uploaded_us,
+    coalesce(extract(epoch FROM a.scanned_at) * 1000000, 0)::bigint AS scanned_us, coalesce(extract(epoch FROM a.purged_at) * 1000000, 0)::bigint AS purged_us,
+    coalesce(k.application_id, '')::text AS application_id, coalesce(k.version, 0)::bigint AS version, coalesce(k.status, '')::text AS application_status
+FROM wallet_recoveries r JOIN wallet_users u USING (entity_id, uid)
+    LEFT JOIN kyc_attachments a ON a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id
+    LEFT JOIN LATERAL (SELECT v.application_id, v.version, v.status FROM kyc_applications v
+        WHERE v.entity_id = r.entity_id AND v.uid = r.uid
+            AND EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = v.entity_id AND e.application_id = v.application_id AND e.version = v.version AND e.to_status = 'APPROVED_INTERNAL')
+            AND EXISTS (SELECT FROM kyc_application_attachments b JOIN kyc_attachments p USING (entity_id, uid, attachment_id)
+                WHERE b.entity_id = v.entity_id AND b.application_id = v.application_id AND b.version = v.version AND p.slot = ANY ($2::text[]) AND p.purged_at IS NULL)
+        ORDER BY v.submitted_at DESC, v.version DESC LIMIT 1) k ON true
+WHERE r.entity_id = $3 AND r.recovery_id = $4
+`
+
+type WalletRecoveryCaseParams struct {
+	LifeUs     int64
+	Slots      []string
+	Entity     string
+	RecoveryID string
+}
+
+type WalletRecoveryCaseRow struct {
+	NowUs             int64
+	Uid               string
+	EmailMasked       string
+	UserStatus        string
+	Current           bool
+	Kind              string
+	Status            string
+	FundRevision      pgtype.Int8
+	Progress          string
+	SubmittedUs       int64
+	DueUs             int64
+	ReviewedBy        string
+	ReviewedUs        int64
+	ReviewReason      string
+	DecidedBy         string
+	DecidedUs         int64
+	Reason            string
+	AttachmentID      string
+	Slot              string
+	MediaType         string
+	SizeBytes         int32
+	State             string
+	UploadedUs        int64
+	ScannedUs         int64
+	PurgedUs          int64
+	ApplicationID     string
+	Version           int64
+	ApplicationStatus string
+}
+
+// A decision reads it under the lock of the user, which every change of it takes
+// first. While it waits, the reason of the first person stays here. The document
+// of the request is compared with the last version that passed the internal review
+// and still has one of these documents.
+func (q *Queries) WalletRecoveryCase(ctx context.Context, arg WalletRecoveryCaseParams) (WalletRecoveryCaseRow, error) {
+	row := q.db.QueryRow(ctx, walletRecoveryCase,
+		arg.LifeUs,
+		arg.Slots,
+		arg.Entity,
+		arg.RecoveryID,
+	)
+	var i WalletRecoveryCaseRow
+	err := row.Scan(
+		&i.NowUs,
+		&i.Uid,
+		&i.EmailMasked,
+		&i.UserStatus,
+		&i.Current,
+		&i.Kind,
+		&i.Status,
+		&i.FundRevision,
+		&i.Progress,
+		&i.SubmittedUs,
+		&i.DueUs,
+		&i.ReviewedBy,
+		&i.ReviewedUs,
+		&i.ReviewReason,
+		&i.DecidedBy,
+		&i.DecidedUs,
+		&i.Reason,
+		&i.AttachmentID,
+		&i.Slot,
+		&i.MediaType,
+		&i.SizeBytes,
+		&i.State,
+		&i.UploadedUs,
+		&i.ScannedUs,
+		&i.PurgedUs,
+		&i.ApplicationID,
+		&i.Version,
+		&i.ApplicationStatus,
+	)
+	return i, err
 }

@@ -168,7 +168,6 @@ type Store interface {
 	Confirm(ctx context.Context, from Origin, who Session, token, device []byte) (EmailChange, error)
 	Recover(context.Context, Origin, Challenge, Request) (Recovery, error)
 	Recovery(ctx context.Context, uid string) (Recovery, error)
-	Review(context.Context, Origin, Review) (Recovery, error)
 }
 
 // Service has no letters while no mail server is configured. Then nobody can

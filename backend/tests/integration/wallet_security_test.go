@@ -625,7 +625,7 @@ func TestWalletEmailChangeKeys(t *testing.T) {
 }
 
 func TestWalletRecovery(t *testing.T) {
-	d := openTables(t, "00043_wallet_recon")
+	d := openTables(t, "00044_hedge_endings")
 	c, ctx := openCustomers(t, d.a, walletKey(1)), t.Context()
 	p := c.client(t, d, 1, "person@example.test")
 	p.fund(t)
@@ -681,28 +681,29 @@ func TestWalletRecovery(t *testing.T) {
 	if answered(t, err, ""); seen.Status != "PENDING_REVIEW" || !seen.DecidedAt.IsZero() {
 		t.Fatal("wrong request")
 	}
-	review := func(id, by string, approve bool) error {
-		_, err := c.ReviewRecovery(ctx, from(8), walletauth.Review{ID: id, By: by, Approve: approve, Reason: "checked by " + by})
-		return err
+	one, two := d.reviewers(t, allSeen)
+	review := func(id string, by *staff, consent, want string) {
+		t.Helper()
+		by.says(t, verdict(id, consent, "checked by "+by.user.Principal), want)
 	}
-	answered(t, review("nothing", "ops-1", true), "NOT_FOUND")
+	review("nothing", one, "AGREE", "NOT_FOUND")
+	d.enrolled(t, "app1", uid, "APPROVED_INTERNAL")
 	// Nobody has seen a document that the scanner has not let through. Another
 	// customer may use the same number.
 	other := c.client(t, d, 2, "other@example.test").pass.Session.UID
 	d.run(t, "INSERT INTO kyc_attachments(entity_id,attachment_id,uid,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version) VALUES('issuer',@a1@,'"+other+"','recoveryIdentity','image/png',10,#a1#,'other',~a1~,1)")
 	const passed = "UPDATE kyc_attachments SET scan_status='CLEAN',scan_report='x',scanned_at=now() WHERE attachment_id=@a1@ AND uid"
 	d.run(t, passed+"='"+other+"'")
-	answered(t, review(seen.ID, "ops-1", true), "ATTACHMENT_INVALID")
+	review(seen.ID, one, "AGREE", "ATTACHMENT_NOT_READY")
 	d.run(t, passed+"='"+uid+"'")
-	answered(t, review(seen.ID, "ops-1", true), "")
-	// One person stays one, however the number is written.
-	for _, same := range []string{"ops-1", "OPS-1", " Ops-1 "} {
-		answered(t, review(seen.ID, same, true), "FORBIDDEN")
-	}
+	review(seen.ID, one, "AGREE", "")
+	review(seen.ID, one, "AGREE", "FORBIDDEN")
 	p.read(t)
-	answered(t, review(seen.ID, "ops-2", true), "")
-	answered(t, review(seen.ID, "ops-2", true), "CONFLICT")
-	expect(t, d.b, "(SELECT (reviewed_by,review_reason,decided_by,reason)=('ops-1','checked by ops-1','ops-2','checked by ops-2') FROM wallet_recoveries)")
+	review(seen.ID, two, "AGREE", "")
+	review(seen.ID, two, "AGREE", "CONFLICT")
+	expect(t, d.b, "(SELECT (reviewed_by,review_reason,decided_by,reason)=('compliance-a','checked by compliance-a','compliance-b','checked by compliance-b') FROM wallet_recoveries)")
+	// The customer has done none of this, and his log does not say where the staff are.
+	expect(t, d.b, "(SELECT array_agg(kind||':'||reason_code ORDER BY event_id)=ARRAY['RECOVERY_REVIEW:','RECOVERY:'] AND bool_and(num_nonnulls(ip_hmac,ip_hmac_key_version,email_hmac,email_hmac_key_version)=0) FROM wallet_security_events WHERE kind IN ('RECOVERY_REVIEW','RECOVERY'))")
 	p.gone(t)
 	_, err = c.Read(ctx, rescue.Ticket)
 	answered(t, err, "UNAUTHENTICATED")
@@ -723,14 +724,14 @@ func TestWalletRecovery(t *testing.T) {
 	answered(t, start(p.pass.Session, forgot), "")
 	seen, err = c.ReadRecovery(ctx, p.pass.Session)
 	answered(t, err, "")
-	answered(t, review(seen.ID, "ops-1", true), "")
+	review(seen.ID, one, "AGREE", "")
 	set := walletauth.FundPasswordChange{Login: ports.NewSecret(customerPassword), Current: forgot.Fund, Next: ports.NewSecret("the third secret for the money")}
 	_, err = c.SetFundPassword(ctx, from(1), p.pass.Session, set)
 	answered(t, err, "FUND_PASSWORD_INVALID")
 	set.Current = ports.NewSecret(fundPassword)
 	p.pass, err = c.SetFundPassword(ctx, from(1), p.pass.Session, set)
 	answered(t, err, "")
-	answered(t, review(seen.ID, "ops-2", true), "CONFLICT")
+	review(seen.ID, two, "AGREE", "CONFLICT")
 	expect(t, d.b, "(SELECT status='REJECTED' AND decided_by='system:identity-change' FROM wallet_recoveries WHERE kind='LOST_FUND_PASSWORD')")
 
 	rescue = p.pass
@@ -738,7 +739,7 @@ func TestWalletRecovery(t *testing.T) {
 	answered(t, start(p.pass.Session, forgot), "")
 	seen, err = c.ReadRecovery(ctx, p.pass.Session)
 	answered(t, err, "")
-	answered(t, review(seen.ID, "ops-1", false), "")
+	review(seen.ID, one, "REFUSE", "")
 
 	// A request is good for a week, up to the last moment of it.
 	ask := func() {
@@ -747,7 +748,7 @@ func TestWalletRecovery(t *testing.T) {
 		answered(t, start(p.pass.Session, forgot), "")
 		seen, err = c.ReadRecovery(ctx, p.pass.Session)
 		answered(t, err, "")
-		answered(t, review(seen.ID, "ops-1", true), "")
+		review(seen.ID, one, "AGREE", "")
 	}
 	old := func(age string) {
 		t.Helper()
@@ -761,14 +762,16 @@ func TestWalletRecovery(t *testing.T) {
 	if answered(t, err, ""); late.ID != seen.ID || late.Status != "REJECTED" || !late.DecidedAt.Equal(late.SubmittedAt.Add(168*time.Hour)) {
 		t.Fatal("still open", late)
 	}
-	answered(t, review(seen.ID, "ops-2", true), "CONFLICT")
-	expect(t, d.b, "(SELECT status='REJECTED' AND decided_by='system:expired' AND reviewed_by='ops-1' FROM wallet_recoveries WHERE recovery_id='"+seen.ID+"') AND (SELECT count(*)=1 FROM wallet_security_events WHERE kind='RECOVERY_REVIEW' AND reason_code='EXPIRED')")
+	if got := two.says(t, verdict(seen.ID, "AGREE", "too late"), ""); got.Status != "SECOND_REVIEW_EXPIRED" {
+		t.Fatal(got.Status)
+	}
+	expect(t, d.b, "(SELECT status='REJECTED' AND decided_by='system:expired' AND reviewed_by='compliance-a' FROM wallet_recoveries WHERE recovery_id='"+seen.ID+"') AND (SELECT count(*)=1 FROM wallet_security_events WHERE kind='RECOVERY_REVIEW' AND reason_code='EXPIRED')")
 	ask()
 	old("0")
 	ask() // The one before is no obstacle, though nobody has closed it.
 	d.past(t, "UPDATE wallet_login_guards SET failures=0 WHERE kind LIKE 'FUND%'")
 	old("20 seconds")
-	answered(t, review(seen.ID, "ops-2", true), "")
+	review(seen.ID, two, "AGREE", "")
 	p.gone(t)
 	p.signIn(t, customerPassword)
 	set.Current, set.Next = forgot.Fund, ports.NewSecret("the fourth secret for the money")
