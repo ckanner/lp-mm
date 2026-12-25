@@ -89,6 +89,18 @@ func TestConversionPosition(t *testing.T) {
 	if p := find(r); p.Net != "-5000" || p.Unrealized == nil || *p.Unrealized != "5" || p.Sendable == nil || *p.Sendable != "0" {
 		t.Fatal("wrong valuation of the coin", p)
 	}
+	// Held alone it brings no book of its own. The range comes from another pair.
+	tx, err := d.a.Begin(ctx)
+	requireOK(t, err)
+	for _, change := range []string{"SET LOCAL session_replication_role=replica", "DELETE FROM position_heads WHERE instrument<>'USDT/USD'"} {
+		_, err = tx.Exec(ctx, change)
+		requireOK(t, err)
+	}
+	requireOK(t, tx.Commit(ctx))
+	r = view()
+	if p := find(r); len(r.Positions) != 1 || p.Unrealized == nil || *p.Unrealized != "5" {
+		t.Fatal("the coin alone has no value", r.Positions)
+	}
 	execute(t, d.a, "UPDATE market_heads SET active=false")
 	if p := find(view()); p.Unrealized != nil {
 		t.Fatal("coin valued without a range", p)
