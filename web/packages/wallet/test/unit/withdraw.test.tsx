@@ -369,6 +369,13 @@ test("受理的内容与确认的不同：只留刷新与客服，没有再提�
   await step("withdraw.order");
   await only();
   expect(inputs()).toHaveLength(1);
+  // Once it has ended, the next one can do no harm.
+  funds.move("FAILED_REFUNDED", { refundedAmount: "100.000000" });
+  await press("withdraw.refresh");
+  expect(await screen.findByText(/这笔提现已结束/)).toHaveTextContent(brand.supportEmail);
+  await press("withdraw.another");
+  await step("withdraw.choose");
+  expect(localStorage.getItem(key)).toBeNull();
 });
 
 test("两个标签页共用编号：本页答 RATE_LIMITED 时先查，查到就显示那一笔，不只说受限", async () => {
@@ -905,4 +912,12 @@ test("取费用的途中不能更换收款方式", async () => {
   await step("withdraw.fill");
   await release();
   await alarm("withdraw.previewUnknown");
+});
+
+test("浏览器没有锁时与存不了编号一样，不许提现", async () => {
+  Reflect.deleteProperty(navigator, "locks");
+  open({}, saved());
+  expect(await see("form.locks")).toBeVisible();
+  gone("withdraw.storage");
+  expect(screen.queryByRole("button", { name: zh("withdraw.new") })).toBeNull();
 });

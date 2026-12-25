@@ -293,6 +293,7 @@ async function proxy(config, req, res) {
     for (const key of [
       "content-type",
       "content-disposition",
+      "content-digest",
       "x-request-id",
       "content-length",
       "retry-after",

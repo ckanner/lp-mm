@@ -4,6 +4,8 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +97,31 @@ func swapped(sql string, pairs ...string) string {
 	return strings.NewReplacer(pairs...).Replace(sql)
 }
 
+// The examples that the customer's page checks a quote against, judged by the table itself.
+func (d *walletTables) sharedRounding(t *testing.T) {
+	t.Helper()
+	raw, err := os.ReadFile("../../../contracts/examples/convert.json")
+	var rows []struct {
+		Name, FromCurrency, FromAmount, Rate, FeeAmount, ToAmount string
+		Valid                                                     bool
+	}
+	if err != nil || json.Unmarshal(raw, &rows) != nil || len(rows) < 20 {
+		t.Fatal("shared conversions", err)
+	}
+	var rule string
+	if err := d.b.QueryRow(t.Context(), "SELECT pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname='wallet_quote_rounding' AND conrelid='wallet_convert_quotes'::regclass").Scan(&rule); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		side := map[string]string{"USD": "BUY", "USDT": "SELL"}[row.FromCurrency]
+		var valid bool
+		if err := d.b.QueryRow(t.Context(), "SELECT "+rule+" FROM (VALUES('USDT/USD',$1::text,$2::numeric,$3::numeric,$4::numeric,$5::numeric)) q(pair,side,from_amount,rate,fee_amount,to_amount)",
+			side, row.FromAmount, row.Rate, row.FeeAmount, row.ToAmount).Scan(&valid); err != nil || valid != row.Valid {
+			t.Error(row.Name, valid, err)
+		}
+	}
+}
+
 func TestWalletConvertTables(t *testing.T) {
 	d := openConversions(t)
 	buy := convertQuote("q1", "w1", "BUY", "200")
@@ -111,6 +138,7 @@ func TestWalletConvertTables(t *testing.T) {
  AND NOT EXISTS(SELECT FROM position_events) AND NOT EXISTS(SELECT FROM capacity_holds) AND NOT EXISTS(SELECT FROM obligations) AND NOT EXISTS(SELECT FROM hedge_tasks) AND NOT EXISTS(SELECT FROM customer_trades)
  AND (SELECT sum(balance)=0 FROM ledger_accounts WHERE currency='USD') AND (SELECT sum(balance)=0 FROM ledger_accounts WHERE currency='USDT')`)
 	walletBalance(t, d.database, "wallet:inventory", "USD", "-0.31") // -200 paid in, 199.69 paid out
+	d.sharedRounding(t)
 	terms := convertTerms("BUY", "2")
 	d.refuse(t, []refusal{
 		{"terms that skip a version", "LP013", convertTerms("BUY", "3")},

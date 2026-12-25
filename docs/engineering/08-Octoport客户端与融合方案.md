@@ -409,6 +409,7 @@ type Provider interface {
   - `scripts/contracts.py` 扩展钱包契约生成，支持 `GET / POST / PUT / DELETE` 路由校验；KYC 附件上传走独立受控流式/分块端点（限制单文件 5MB、魔数与 MIME 双检），**不放大全站 Hertz 普通 JSON 请求体上限**。
 - **交易记录完整投影契约（对齐原 Octo PRD）**：
   - `/wallet/v1/transactions` 每条记录明确映射：`transaction_id`、`transaction_type`（`DEPOSIT` / `WITHDRAWAL` / `CONVERT`）、`requested_amount` / `requested_currency`、`actual_amount` / `actual_currency`、`fee_amount` / `fee_currency`、`created_at`、`completed_at`、`display_status`（`PROCESSING` / `COMPLETED` / `FAILED`）、`detail_status`（含 `UNKNOWN_RECONCILING`、`PARTIAL_SETTLED`、`COMPLIANCE_HOLD`）、`failure_reason_code`；
+  - 另带提现的实收手续费、退回余额，提现与充值的已退回金额，兑换的汇率。规则、排序与导出口径见[后端模块与接口](02-后端模块与接口.md)，页面见 [OC19 交付记录](../delivery/OC19.md)；
   - **关键前端铁律**：`UNKNOWN_RECONCILING` 对客户展示「处理中 / 核查中」，**严禁展示为失败或引导重新提交**。
 - **运营后台独立权限矩阵（与既有人工记账权限严格分离）**：
 
