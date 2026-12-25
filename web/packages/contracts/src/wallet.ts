@@ -18,6 +18,7 @@ import {
 import { checksummed } from "./checksum";
 
 export * from "../gen/wallet_pb";
+export { keccak } from "./checksum";
 export { brand, kycFields, queries, walletValues };
 
 type Values = typeof walletValues;

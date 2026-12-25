@@ -872,6 +872,8 @@ python3 -B deploy/seoul/check_container.py --subnet 172.28.25.0/24 --backend <ba
 
 没有容器时可用 `LPMM_TEST_PG_BIN=/absolute/path/to/pg19/bin python3 -B deploy/seoul/check_memory.py` 测本机进程的驻留内存。它同样使用已登录客户与存储替身。macOS arm64 上 40 并发时站点最高 94，API 最高 92，均低于 112。去掉 4 个的上限后，40 并发时 API 直连峰值从 91 升到 448（改为先登录之前的数据）。
 
+负载脚本给每个请求设了时限：附件 35 秒，登录与普通请求 15 秒，都长于程序自己的时限。**超时单独计数，出现一个即失败**，不重试、不换更大的限额，报出直连的服务、限额、并发、哪类请求停在哪一步、各容器状态、`memory.events`、`memory.pressure`、`memory.stat` 的缺页与回填，以及数据库连接按状态与等待的计数，不含查询文本。取现场的每条命令限 10 秒，取不到的写「读不到」，其余照报。准备测试客户超过 120 秒也失败，并报出停在第几位客户的哪个请求。只有容器被 `OOMKilled` 时才算内存不足。
+
 一个来源占满 2 个名额只影响自己。**目前首尔入口只报一个地址，全部客户算同一来源，全站同时只能传 2 个附件**，须先让入口传递真实地址。
 
 ### 启用钱包配置
@@ -884,7 +886,7 @@ python3 -B deploy/seoul/check_container.py --subnet 172.28.25.0/24 --backend <ba
    python3 -B deploy/seoul/check_container.py --native --accounts --subnet 172.28.25.0/24 --backend <backend 镜像> --wallet <wallet 镜像>
    ```
 
-   它以合成密钥启动 API，让陌生人登录与已登录客户上传附件同时进行，附件经加密写入脚本自带的存储替身，**一个值同时覆盖登录散列与附件**。从 112 MiB 起每次加 16，打印每档实测与够用的最小值。**够用的值大于 112 时，节点可见内存须比 7840 MiB 多出同样的差额**，不足先扩容。定下后加 `--api-memory <该值>` 再跑一次，须通过。
+   它以合成密钥启动 API，让陌生人登录与已登录客户上传附件同时进行，附件经加密写入脚本自带的存储替身，**一个值同时覆盖登录散列与附件**。从 112 MiB 起每次加 16，打印每档实测与够用的最小值。**够用的值大于 112 时，节点可见内存须比 7840 MiB 多出同样的差额**，不足先扩容。定下后加 `--api-memory <该值>` 再跑一次，须通过。CI 用 `--api-memory job` 只核对作业的缺省值，不足即失败，不会换更大的值通过。
 2. 执行 W6，另存加密备份。
 3. `images.vars` 加 `wallet_file = true` 与 `wallet_api_memory = <该值>`，不设 `wallet_smtp_host`。validate、plan，只应改动 wallet-api，核对后发布。
 4. 核对：未登录的 `/wallet/v1/session` 由 503 变为 401，任意邮箱登录答 401 `INVALID_CREDENTIALS`，注册仍为 503 `UNAVAILABLE`。注册、重发、找回密码、换邮箱与恢复都要发信，**没有发信参数时一律 `UNAVAILABLE`，登录与修改密码可用**。此时库中没有客户，没有人能登录成功。

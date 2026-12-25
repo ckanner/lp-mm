@@ -141,6 +141,15 @@ test("不合契约的输入不发送，答复正文多或少都不当作成功�
   await expect(gateway.call("sendVerification", {})).rejects.toMatchObject({
     code: "RATE_LIMITED",
     retryAt,
+    limit: undefined,
+  });
+  const limits = { limitAmount: "10.00", limitCurrency: "USD" };
+  mock.mockResolvedValueOnce(answer(422, { ...problem("AMOUNT_BELOW_MINIMUM"), ...limits }));
+  await expect(
+    gateway.call("previewWithdrawal", { rail: "USD_ABA", amount: "1" }),
+  ).rejects.toMatchObject({
+    code: "AMOUNT_BELOW_MINIMUM",
+    limit: { amount: "10.00", currency: "USD" },
   });
 });
 

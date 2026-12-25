@@ -19,6 +19,10 @@ message WalletProblem {
   repeated string fields = 3;
   // Present only when a later retry of the same action may succeed.
   optional string retry_at = 4;
+  // The limit that the requested amount broke. Both or neither, and only with
+  // AMOUNT_BELOW_MINIMUM (the minimum) and AMOUNT_ABOVE_MAXIMUM (the maximum).
+  optional string limit_amount = 5;
+  optional string limit_currency = 6;
 }
 
 // ---- Identity ---------------------------------------------------------------
@@ -381,6 +385,7 @@ message WithdrawalPreview {
   string requested_amount = 3;
   string fee_amount = 4;
   string net_amount = 5;
+  // Both limits apply to requested_amount. A refusal over one of them names it too.
   string minimum = 6;
   string maximum = 7;
   // The submission must repeat this revision. A changed fee needs a new consent.
@@ -395,6 +400,15 @@ message WithdrawalPreview {
 // is found, in whatever state, does the next withdrawal take a new number.
 // The replay digest leaves out fund_password, otp and mail_token. The same content sent
 // again brings the first order. Replay is judged before any secret, under the same lock.
+// Once there is an order under the number, only these answers are possible: that order,
+// CONFLICT, RESULT_UNKNOWN, or RATE_LIMITED after too many conflicts, also for the same
+// content. Those may have come from another tab, which shares the number. So RATE_LIMITED
+// never says that there is no withdrawal, even to a page whose every answer was clear, and
+// after a submission whose outcome is unknown no refusal under the same number does: look
+// it up first, and only then report the refusal.
+// OUTSTANDING_DUE, here and for a preview: the account owes something that is still being
+// checked. A retry does not help, support does. SECURITY_COOLDOWN also refuses to add a
+// payout method.
 // A new destination always gets a record of its own, with the holder and bank typed for
 // this withdrawal, and the payout uses that record only. "Saved" is a mark on a record: a
 // list shows saved ones that are not deleted, and one destination has one of them at most.
@@ -440,11 +454,13 @@ message Withdrawal {
   string display_status = 10;
   string detail_status = 11;
   string created_at = 12;
+  // Present exactly when the withdrawal has ended: display_status is not PROCESSING.
   optional string completed_at = 13;
   optional string failure_reason_code = 14;
   // Never paid out and returned to the balance.
   string refunded_amount = 15;
-  // Paid out and later sent back by the bank, credited to the customer again.
+  // Paid out and later sent back by the bank. It is back in the account, but may be held
+  // until it has been checked.
   // Only BOUNCED_RECORDED (required) and PARTIAL_REFUNDED (optional) carry it.
   string returned_amount = 16;
   // Present for USD_SWIFT only.
@@ -535,10 +551,11 @@ message Transaction {
   optional string actual_amount = 5;
   optional string actual_currency = 6;
   // Withdrawal: the consented fee, not the collected one. Deposit and conversion:
-  // the fee taken from the amount.
+  // the fee taken from the amount. A withdrawal has a fee below requested_amount.
   string fee_amount = 7;
   string fee_currency = 8;
   string created_at = 9;
+  // Withdrawal: present exactly when it has ended, that is, not PROCESSING.
   optional string completed_at = 10;
   string display_status = 11;
   string detail_status = 12;

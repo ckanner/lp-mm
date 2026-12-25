@@ -1,4 +1,5 @@
 import {
+  type Currency,
   decodeWallet,
   encodeWallet,
   messageBytes,
@@ -95,7 +96,9 @@ export async function send(route: WalletRoute, options: Options): Promise<string
   const problem = decodeWallet(WalletProblemSchema, reply.body);
   const code = problem.code as ProblemCode;
   if (problemStatus(code) !== response.status) throw new TypeError("unexpected reply status");
-  throw new WalletFailure(code, problem.retryAt ?? resumes, problem.fields);
+  const { retryAt = resumes, limitAmount: amount, limitCurrency: currency } = problem;
+  const limit = amount && currency ? { amount, currency: currency as Currency } : undefined;
+  throw new WalletFailure(code, retryAt, problem.fields, limit);
 }
 
 /** Writes a message, or refuses it on this side, so that it is certainly not sent. */

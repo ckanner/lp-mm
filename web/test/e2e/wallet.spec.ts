@@ -78,7 +78,11 @@ for (const width of [375, 1280]) {
             ? page.getByText(translate(locale, "account.recipientsHint"), { exact: true })
             : ["assets", "deposit"].includes(hash)
               ? page.getByText(translate(locale, "problem.NOT_FOUND"), { exact: true })
-              : page.getByRole("heading", { name: closed }),
+              : hash === "withdraw"
+                ? page.getByText(translate(locale, "problem.FUND_PASSWORD_REQUIRED"), {
+                    exact: true,
+                  })
+                : page.getByRole("heading", { name: closed }),
         ).toBeVisible();
         if (hash !== "account")
           expect(await page.getByRole("main").textContent()).not.toMatch(/\d|USDT?|0x/);

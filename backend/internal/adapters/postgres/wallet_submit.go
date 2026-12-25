@@ -21,7 +21,7 @@ func (s *WalletAuth) Submit(ctx context.Context, who kyc.Customer, in kyc.Reques
 	var wrong error
 	first := false
 	err := s.conclude(ctx, "submit application", &first, func(f *Facts) (walletauth.Refusal, error) {
-		out, wrong, first = kyc.Standing{}, nil, false
+		out, wrong = kyc.Standing{}, nil
 		user, err := f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.entity, Uid: who.UID})
 		if err != nil {
 			return granted, err
