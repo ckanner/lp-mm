@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 if __package__:
     from . import check_infra, replay_pressure
@@ -78,6 +79,10 @@ def payload(directory):
         stderr=subprocess.DEVNULL, timeout=900)
     for binary in ("integration.test", "bootstrap.test"):
         (directory / binary).chmod(0o555)
+
+
+# Against a hang, not a performance goal. The evidence trial waits for its second look by design.
+LIMIT, TESTNET_LIMIT = 360, 180
 
 
 def docker_args(directory, *, testnet=False):
@@ -157,8 +162,14 @@ def validate(lines):
 
 
 def run_suite(directory, *, testnet=False):
-    result = subprocess.run(docker_args(directory, testnet=testnet), check=True,
-                            capture_output=True, timeout=90 if testnet else 360)
+    start = time.monotonic()
+    try:
+        result = subprocess.run(docker_args(directory, testnet=testnet), check=True,
+                                capture_output=True, timeout=TESTNET_LIMIT if testnet else LIMIT)
+    finally:
+        # Standard output is the report. The workflow log keeps the time, also of a failure.
+        if testnet:
+            print(f"Testnet suite: {time.monotonic() - start:.0f} s of {TESTNET_LIMIT} s", file=sys.stderr, flush=True)
     events = subprocess.run(["go", "tool", "test2json"], input=result.stdout,
                             check=True, capture_output=True, timeout=30)
     return events.stdout.splitlines()

@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from pathlib import Path
@@ -211,6 +212,22 @@ class TestIsolatedPostgres(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 ci.run()
         self.assertEqual(calls, ["docker"])
+
+    def test_a_hanging_suite_fails_and_the_time_is_told(self):
+        self.assertEqual((ci.LIMIT, ci.TESTNET_LIMIT), (360, 180))
+        done = subprocess.CompletedProcess([], 0, b"")
+        for testnet, limit in ((True, 180), (False, 360)):
+            with self.subTest(testnet=testnet), patch.object(ci.subprocess, "run", return_value=done) as run, \
+                    patch.object(ci.sys, "stderr", io.StringIO()) as told:
+                ci.run_suite(Path("/payload"), testnet=testnet)
+                self.assertEqual(run.call_args_list[0].kwargs["timeout"], limit)
+                self.assertRegex(told.getvalue(), r"^Testnet suite: 0 s of 180 s\n$" if testnet else "^$")
+        # A container that prints a pass and then hangs is stopped and fails.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ci, "TESTNET_LIMIT", 1), \
+                patch.object(ci, "docker_args", return_value=["/bin/sh", "-c", "echo PASS; exec sleep 30"]), \
+                patch.object(ci.sys, "stderr", io.StringIO()) as told, self.assertRaises(subprocess.TimeoutExpired):
+            ci.run_suite(Path(tmp), testnet=True)
+        self.assertRegex(told.getvalue(), r"^Testnet suite: [12] s of 1 s\n$")
 
     def explain(self, items, *, stderr=b"", error=None):
         text = "\n".join(x if isinstance(x, str) else json.dumps(x) for x in items).encode()
