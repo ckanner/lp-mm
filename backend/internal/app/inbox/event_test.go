@@ -45,7 +45,10 @@ type desk struct {
 
 func newDesk() desk {
 	m := inboxmem.New()
-	return desk{m, service(m, book)}
+	s, l := service(m, book), listens(nothing)
+	l.Environment = ports.Simulated
+	s.Service = must(inbox.New(m, s.merger, l))
+	return desk{m, s}
 }
 
 func book(_ context.Context, tx memTx, c inbox.Change) (string, error) {

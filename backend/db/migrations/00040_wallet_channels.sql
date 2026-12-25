@@ -352,7 +352,9 @@ CREATE TABLE channel_lookups (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     provider text NOT NULL CHECK (provider ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     environment text NOT NULL CHECK (environment ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    kind text NOT NULL CHECK (kind IN ('DECISION', 'ACCOUNT', 'PAYOUT', 'TRANSFER', 'SCREENING')),
+    -- The answer about a transfer says also how it was screened, so there is no
+    -- question about the screening alone.
+    kind text NOT NULL CHECK (kind IN ('DECISION', 'ACCOUNT', 'PAYOUT', 'TRANSFER', 'REVERSAL')),
     -- The number of a request, a payout or an account, or the key of a transfer.
     reference text NOT NULL CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     -- There is a record of ours behind it. Those are asked about first, and only
@@ -374,6 +376,16 @@ CREATE TABLE channel_lookups (
     ended_at timestamptz,
     -- CLOSED means that nobody needs the answer any more.
     result text CHECK (result IN ('FINAL', 'NOT_FOUND', 'MISMATCH', 'DIVERGENT', 'EXHAUSTED', 'CLOSED')),
+    -- Which movement it is about. The reference is a digest and cannot be asked for.
+    provider_account text CHECK (provider_account ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    asset text CHECK (asset ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    network text CHECK (network ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    external_tx_id text CHECK (external_tx_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    line_index integer CHECK (line_index >= 0),
+    CONSTRAINT channel_lookup_movement CHECK (num_nonnulls(provider_account, asset, network, external_tx_id, line_index)
+        = CASE WHEN kind IN ('TRANSFER', 'REVERSAL') THEN 5 ELSE 0 END),
+    -- Nobody gives up on something that is on our books.
+    CONSTRAINT channel_lookup_patience CHECK (NOT recorded OR result NOT IN ('NOT_FOUND', 'MISMATCH', 'EXHAUSTED')),
     CONSTRAINT channel_lookup_heard CHECK (claimed_triggers <= triggers),
     CONSTRAINT channel_lookup_asked CHECK ((attempts = 0) = (asked_at IS NULL)),
     CONSTRAINT channel_lookup_claim CHECK (num_nonnulls(claimed_by, claimed_until) = CASE WHEN claimed_by IS NULL THEN 0 ELSE 2 END

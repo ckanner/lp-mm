@@ -599,8 +599,82 @@ func TestInboxFact(t *testing.T) {
 
 // A message registers its question behind the guard. The answer to it is the last
 // write, and whoever has lost the question loses the whole answer.
+// A worker gets one question at a time, and its answer counts while nobody else has
+// taken the question over.
+func TestInboxNextQuestion(t *testing.T) {
+	yes := true
+	of := Wanted{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Recorded: &yes}
+	until := time.Date(2026, 12, 25, 1, 2, 3, 0, time.UTC)
+	claimed := rowOf("ClaimChannelLookup", int32(4), stamp(until))
+	id := ports.TransferID{Env: "sandbox", ProviderAccount: "vault", Asset: "USDT", Network: "TRC20", ExternalTxID: "abc", LineIndex: 2}
+	want := inbox.Question{Lookup: inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: "T1", Recorded: true, Transfer: id}, ID: 7, Owner: "w1", Attempt: 4, Until: until}
+	s, source := scriptInbox(t, run(rowOf("NextChannelLookup", int64(7), "T1", true, "vault", "USDT", "TRC20", "abc", int32(2)), claimed))
+	if got, found, err := s.Question(t.Context(), "w1", of, time.Minute); err != nil || !found || got != want {
+		t.Error(got, found, err)
+	}
+	source.done(true)
+	if got := source.args["NextChannelLookup"]; !slices.Equal(got, []any{"issuer", "sim", "sandbox", "TRANSFER", pgtype.Bool{Bool: true, Valid: true}}) {
+		t.Error(got)
+	}
+	if got := source.args["ClaimChannelLookup"]; !slices.Equal(got, []any{"w1", time.Minute.Microseconds(), int64(7)}) {
+		t.Error(got)
+	}
+	of.Kind, of.Recorded = ports.EventPayout, nil
+	s, source = scriptInbox(t, run(rowOf("NextChannelLookup", int64(8), "P1", false, "", "", "", "", int32(0)), claimed))
+	if got, found, err := s.Question(t.Context(), "w1", of, time.Minute); err != nil || !found || got.Transfer != (ports.TransferID{}) || got.Recorded || got.Reference != "P1" {
+		t.Error(got, found, err)
+	}
+	source.done(true)
+	if got := source.args["NextChannelLookup"][4]; got != (pgtype.Bool{}) {
+		t.Error(got)
+	}
+	for name, c := range map[string]struct {
+		steps  []sqlStep
+		want   error
+		commit bool
+	}{
+		"nothing is due": {[]sqlStep{sqlError("NextChannelLookup", pgx.ErrNoRows)}, nil, true},
+		"no answer":      {[]sqlStep{sqlError("NextChannelLookup", io.EOF)}, io.EOF, false},
+		"no claim":       {[]sqlStep{rowOf("NextChannelLookup", int64(8), "P1", false, "", "", "", "", int32(0)), sqlError("ClaimChannelLookup", io.EOF)}, io.EOF, false},
+	} {
+		s, source := scriptInbox(t, run(c.steps...))
+		if got, found, err := s.Question(t.Context(), "w1", of, time.Minute); !errors.Is(err, c.want) || (err == nil) != (c.want == nil) || found || got != (inbox.Question{}) {
+			t.Error(name, got, found, err)
+		}
+		source.done(c.commit)
+	}
+	for _, bad := range []struct {
+		worker string
+		lease  time.Duration
+	}{{"", time.Minute}, {"w1", 0}} {
+		s, source := scriptInbox(t)
+		if _, found, err := s.Question(t.Context(), bad.worker, of, bad.lease); found || !errors.Is(err, inbox.ErrInvalid) {
+			t.Error(bad, err)
+		}
+		source.done()
+	}
+	for rows, want := range map[int64]error{1: nil, 0: inbox.ErrTaken} {
+		s, source := scriptInbox(t, run(countOf("SettleChannelLookup", rows)))
+		// Whoever ignores it still writes nothing.
+		err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error {
+			_ = x.Settle(ctx, inbox.Question{ID: 7, Owner: "w1", Attempt: 4}, "FINAL", time.Minute)
+			return nil
+		})
+		if !errors.Is(err, want) || (err == nil) != (want == nil) {
+			t.Error(rows, err)
+		}
+		source.done(rows == 1)
+		if got := source.args["SettleChannelLookup"]; !slices.Equal(got, []any{pgtype.Text{String: "FINAL", Valid: true}, time.Minute.Microseconds(), inbox.Gap.Microseconds(), int64(7), "w1", int32(4)}) {
+			t.Error(got)
+		}
+	}
+}
+
 func TestInboxQuestions(t *testing.T) {
-	about := inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: "T1", Recorded: true}
+	id := ports.TransferID{Env: "sandbox", ProviderAccount: "vault", Asset: "USDT", Network: "TRC20", ExternalTxID: "ABC", LineIndex: 2}
+	about := inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: "T1", Recorded: true, Transfer: id}
+	columns := []any{pgtype.Text{String: "vault", Valid: true}, pgtype.Text{String: "USDT", Valid: true}, pgtype.Text{String: "TRC20", Valid: true},
+		pgtype.Text{String: "abc", Valid: true}, pgtype.Int4{Int32: 2, Valid: true}}
 	for _, c := range []struct {
 		rows int64
 		want bool
@@ -622,13 +696,32 @@ func TestInboxQuestions(t *testing.T) {
 		if got := source.args["GuardChannel"]; !slices.Equal(got, []any{"issuer", "deposit/T1"}) {
 			t.Error(got)
 		}
-		if got := source.args["AskChannelLookup"]; !slices.Equal(got, []any{"issuer", "sim", "sandbox", "TRANSFER", "T1", true, int32(1), int64(0), inbox.Gap.Microseconds(), int32(1 << 30)}) {
+		if got := source.args["AskChannelLookup"]; !slices.Equal(got, slices.Concat([]any{"issuer", "sim", "sandbox", "TRANSFER", "T1", true, int32(1), int64(0), inbox.Gap.Microseconds()}, columns, []any{int32(1 << 30)})) {
 			t.Error(got)
 		}
 	}
+	s, source := scriptInbox(t, run(countOf("AskChannelLookup", 1)))
+	if err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error {
+		return x.Ask(ctx, inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventPayout, Reference: "P1"}, time.Minute)
+	}); err != nil {
+		t.Error(err)
+	}
+	source.done(true)
+	if got := source.args["AskChannelLookup"]; !slices.Equal(got, []any{"issuer", "sim", "sandbox", "PAYOUT", "P1", true, int32(0), time.Minute.Microseconds(), inbox.Gap.Microseconds(),
+		pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, pgtype.Int4{}, int32(0)}) {
+		t.Error(got)
+	}
+	about.Transfer.LineIndex = 1 << 31
+	s, source = scriptInbox(t, run())
+	if err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error { return x.Ask(ctx, about, 0) }); !errors.Is(err, ErrInvalid) {
+		t.Error("another line would be asked for", err)
+	}
+	source.done(false)
+	about.Transfer = id
 	for name, do := range map[string]func(context.Context, *InboxTx) error{
-		"GuardChannel":     func(ctx context.Context, x *InboxTx) error { return x.Guard(ctx, "deposit/T1") },
-		"AskChannelLookup": func(ctx context.Context, x *InboxTx) error { _, err := x.Trigger(ctx, about, 1); return err },
+		"GuardChannel":        func(ctx context.Context, x *InboxTx) error { return x.Guard(ctx, "deposit/T1") },
+		"AskChannelLookup":    func(ctx context.Context, x *InboxTx) error { _, err := x.Trigger(ctx, about, 1); return err },
+		"SettleChannelLookup": func(ctx context.Context, x *InboxTx) error { return x.Settle(ctx, inbox.Question{}, "FINAL", 0) },
 	} {
 		s, source := scriptInbox(t, run(sqlError(name, io.EOF)))
 		// A listener that ignores the failure still commits nothing.

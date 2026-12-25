@@ -639,6 +639,68 @@ func TestStrangers(t *testing.T) {
 	}
 }
 
+// A message about a movement, or about its screening, asks for the movement by the
+// whole of its identity. If a part is missing or belongs elsewhere, nobody could ask.
+func TestMovementsAreAskedInFull(t *testing.T) {
+	id := ports.TransferID{Env: "SIMULATED", ProviderAccount: "vault", Asset: "USDT", Network: "TRC20", ExternalTxID: "0xabc", LineIndex: 7}
+	line := func(change func(*ports.Transfer)) ports.Transfer {
+		x := ports.Transfer{ID: id, Kind: ports.Deposit, Status: ports.Booked, Risk: ports.RiskClear, Amount: dec("100"), Destination: "to", At: clock()}
+		change(&x)
+		return x
+	}
+	same := func(*ports.Transfer) {}
+	ask := inbox.Lookup{Provider: "sim", Environment: "SIMULATED", Kind: ports.EventTransfer, Reference: id.Key(), Transfer: id, Recorded: true}
+	for name, c := range map[string]struct {
+		kind   ports.EventKind
+		change func(*inbox.Event)
+		of     func(*ports.Transfer)
+		want   bool
+	}{
+		"transfer":            {kind: ports.EventTransfer, want: true},
+		"screening":           {kind: ports.EventScreening, want: true},
+		"no line":             {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.LineIndex = 0 }, change: func(e *inbox.Event) { delete(e.Detail, "line_index") }},
+		"line beyond a table": {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.LineIndex = 1 << 31 }},
+		"other environment":   {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.Env, x.ID.ExternalTxID = "PRODUCTION", strings.Repeat("ab", 32) }},
+		"other number":        {kind: ports.EventTransfer, change: func(e *inbox.Event) { e.Detail["external_tx_id"] = "0xabd" }},
+		"impossible account":  {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ProviderAccount = "my vault" }},
+		"impossible asset":    {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.Asset = "US DT" }},
+		"impossible network":  {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.Network = "TRC 20" }},
+		"impossible number":   {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ExternalTxID = "0x abc" }},
+		"no account":          {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ProviderAccount = "" }},
+	} {
+		if c.of == nil {
+			c.of = same
+		}
+		e := inbox.Event{Key: inbox.Key{Provider: "sim", EventID: "e1"}, Digest: sha256.Sum256([]byte(name)), Kind: c.kind, Raw: []byte(name), Evidence: inbox.Transfer("sim", line(c.of))}
+		if c.kind == ports.EventScreening {
+			e.Evidence = inbox.Screening("sim", line(c.of))
+		}
+		if c.change != nil {
+			c.change(&e)
+		}
+		m := inboxmem.New()
+		l := listens(nothing)
+		l.Environment = "SIMULATED"
+		r, err := must(inbox.New(m, must(inbox.NewMerger(sealer(1), post, unheard)), l)).Accept(t.Context(), e)
+		asked, disposition := map[inbox.Lookup]int{}, inbox.UnknownReference
+		if c.want {
+			asked[ask], disposition = 1, inbox.Triggered
+		}
+		if got := m.Questions(); err != nil || r.Result.Disposition != disposition || !maps.Equal(got, asked) {
+			t.Error(name, r.Result, got, err)
+		}
+	}
+	real := id
+	real.Env, real.ExternalTxID = "PRODUCTION", "0xabc" // No transaction on that chain has this form.
+	l := listens(nothing)
+	l.Environment = "PRODUCTION"
+	e := inbox.Event{Key: inbox.Key{Provider: "sim", EventID: "e1"}, Kind: ports.EventTransfer, Raw: []byte("x"), Digest: sha256.Sum256([]byte("x")),
+		Evidence: inbox.Transfer("sim", line(func(x *ports.Transfer) { x.ID = real }))}
+	if r, err := must(inbox.New(inboxmem.New(), must(inbox.NewMerger(sealer(1), post, unheard)), l)).Accept(t.Context(), e); err != nil || r.Result.Disposition != inbox.UnknownReference {
+		t.Error("impossible transaction", r.Result, err)
+	}
+}
+
 // torn is a transaction in which one step fails.
 type torn struct {
 	broken

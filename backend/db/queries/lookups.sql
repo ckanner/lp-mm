@@ -9,10 +9,12 @@ SELECT pg_advisory_xact_lock(hashtextextended('channel/' || sqlc.arg(entity_id):
 -- A message counts as one trigger, and a question of our own as none. An open
 -- question only becomes due sooner, and never at once after the last one about the
 -- same thing, also if that has ended. No row means that there is no room.
-INSERT INTO channel_lookups AS l (entity_id, provider, environment, kind, reference, recorded, triggers, due_at)
+INSERT INTO channel_lookups AS l (entity_id, provider, environment, kind, reference, recorded, triggers, due_at,
+    provider_account, asset, network, external_tx_id, line_index)
 SELECT sqlc.arg(entity_id), sqlc.arg(provider), sqlc.arg(environment), sqlc.arg(kind), sqlc.arg(reference), sqlc.arg(recorded)::boolean, sqlc.arg(triggers)::integer,
     greatest(clock_timestamp() + sqlc.arg(wait_us)::bigint * interval '1 microsecond', (SELECT max(o.asked_at) FROM channel_lookups o WHERE o.entity_id = sqlc.arg(entity_id)
-        AND o.provider = sqlc.arg(provider) AND o.environment = sqlc.arg(environment) AND o.kind = sqlc.arg(kind) AND o.reference = sqlc.arg(reference)) + sqlc.arg(gap_us)::bigint * interval '1 microsecond')
+        AND o.provider = sqlc.arg(provider) AND o.environment = sqlc.arg(environment) AND o.kind = sqlc.arg(kind) AND o.reference = sqlc.arg(reference)) + sqlc.arg(gap_us)::bigint * interval '1 microsecond'),
+    sqlc.narg(provider_account)::text, sqlc.narg(asset)::text, sqlc.narg(network)::text, sqlc.narg(external_tx_id)::text, sqlc.narg(line_index)::integer
 WHERE sqlc.arg(recorded)::boolean
     OR EXISTS (SELECT FROM channel_lookups o WHERE o.entity_id = sqlc.arg(entity_id) AND o.provider = sqlc.arg(provider) AND o.environment = sqlc.arg(environment)
         AND o.kind = sqlc.arg(kind) AND o.reference = sqlc.arg(reference) AND o.ended_at IS NULL)
@@ -20,6 +22,17 @@ WHERE sqlc.arg(recorded)::boolean
         AND o.kind = sqlc.arg(kind) AND NOT o.recorded AND o.ended_at IS NULL) < sqlc.arg(room)::integer
 ON CONFLICT (entity_id, provider, environment, kind, reference) WHERE ended_at IS NULL
 DO UPDATE SET triggers = l.triggers + excluded.triggers, recorded = l.recorded OR excluded.recorded, due_at = least(l.due_at, excluded.due_at);
+
+-- name: NextChannelLookup :one
+-- What has a record of ours comes first, and then what has waited longest. The
+-- caller may ask for one of the two only, to give each a pace of its own.
+SELECT lookup_id, reference, recorded, coalesce(provider_account, '') AS provider_account, coalesce(asset, '') AS asset, coalesce(network, '') AS network,
+    coalesce(external_tx_id, '') AS external_tx_id, coalesce(line_index, 0)::integer AS line_index
+FROM channel_lookups
+WHERE entity_id = sqlc.arg(entity_id) AND provider = sqlc.arg(provider) AND environment = sqlc.arg(environment) AND kind = sqlc.arg(kind)
+    AND ended_at IS NULL AND due_at <= clock_timestamp() AND (claimed_until IS NULL OR claimed_until <= clock_timestamp())
+    AND recorded = coalesce(sqlc.narg(recorded)::boolean, recorded)
+ORDER BY recorded DESC, due_at, lookup_id LIMIT 1 FOR UPDATE SKIP LOCKED;
 
 -- name: ClaimChannelLookup :one
 -- The caller has locked the row and found it due, without a lease that still runs.

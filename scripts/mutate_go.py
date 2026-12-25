@@ -974,6 +974,11 @@ def kyc_review():
     # A process that has lost its question leaves nothing of the answer.
     detect(store, "lookups.go", "if err == nil && n != 1 {", "if err == nil && n != 1 && false {", "TestKycLearn")
     detect(store, "lookups.go", "err = withdrawn{walletauth.ErrConflict}", "err = walletauth.ErrConflict", "TestKycLearn")
+    detect(store, "lookups.go", "\t\terr = inbox.ErrTaken\n", "\t\terr = nil\n", "TestInboxNextQuestion")
+    detect(store, "lookups.go", "if id.LineIndex > math.MaxInt32 {", "if id.LineIndex > math.MaxUint32-1 {", "TestInboxQuestions")
+    detect(store, "lookups.go", "text(ports.TransactionID(id.Network, id.ExternalTxID))", "text(id.ExternalTxID)", "TestInboxQuestions")
+    detect(store, "lookups.go", "{Recorded: true, WaitUs: wait.Microseconds()}", "{Recorded: q.Recorded, WaitUs: wait.Microseconds()}", "TestInboxQuestions")
+    detect(store, "lookups.go", "|| lease <= 0 {", "{", "TestInboxNextQuestion")
     detect(store, "lookups.go", "return n == 1, x.fail(err)", "return n >= 0, x.fail(err)", "TestInboxQuestions")
     detect(store, "lookups.go", "return x.fail(x.guard(ctx, x.entity, name))", "return x.guard(ctx, x.entity, name)", "TestInboxQuestions")
     detect(store, "kyc_channel.go", "int64(d.Version) != job.Version || ", "", "TestKycLearn")
@@ -1164,6 +1169,22 @@ def wallet_channels():
         ("internal/app/inbox", "service.go", ", Unasked: NeedsPerson}", "}", "TestStrangers"),
         ("internal/app/inbox", "lookup.go", "ask.Recorded = standing == Recorded", "ask.Recorded = true", "TestStrangers"),
         ("internal/app/inbox", "lookup.go", "if !noted {", "if !noted && false {", "TestStrangers"),
+        # A movement is asked for by the whole of its identity, in this environment.
+        ("internal/app/inbox", "lookup.go", "q.Kind, q.Transfer = ports.EventTransfer, id", "q.Transfer = id", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", " || e.Kind == ports.EventScreening {", " {", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "named && err == nil && id.Env", "named && (err == nil || true) && id.Env", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "id.Env == l.Environment && ", "", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "id.Valid() && ", "", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "id.Key() == number &&", "true &&", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "{id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID}", "{id.ProviderAccount}", "TestMovementsAreAskedInFull"),
+        ("internal/app/inbox", "lookup.go", "{id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID}", "{id.Asset, id.Network, id.ExternalTxID}", "TestMovementsAreAskedInFull"),
+        # Only what nobody here has a record of is given up, after the configured number.
+        ("internal/app/deposits", "patience.go", "case q.Recorded:\n", "case false:\n", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "int(q.Attempt) >= p.pace.Limit", "int(q.Attempt) > p.pace.Limit", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "case found == Missing && last:", "case found == Missing:", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "case found == Pending && last:", "case last:", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "return Mismatch, 0", "return Final, 0", "TestPatience"),
+        ("internal/app/deposits", "patience.go", "if !pace.Valid() {", "if pace.Limit < 0 {", "TestPatienceNeedsALimit"),
         ("internal/app/inbox", "lookup.go", "kind == ports.EventUnreadable || ", 'kind == "" || ', "TestUnconfigured"),
         ("internal/app/inbox", "lookup.go", " || r.Room < 0 {", " {", "TestUnconfigured"),
         ("internal/app/inbox", "lookup.go", "if err := tx.Guard(ctx, lock); err != nil {", "if err := tx.Guard(ctx, lock); err != nil && false {", "TestQuestionFailures"),

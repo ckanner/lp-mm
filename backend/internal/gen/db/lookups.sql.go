@@ -12,30 +12,37 @@ import (
 )
 
 const askChannelLookup = `-- name: AskChannelLookup :execrows
-INSERT INTO channel_lookups AS l (entity_id, provider, environment, kind, reference, recorded, triggers, due_at)
+INSERT INTO channel_lookups AS l (entity_id, provider, environment, kind, reference, recorded, triggers, due_at,
+    provider_account, asset, network, external_tx_id, line_index)
 SELECT $1, $2, $3, $4, $5, $6::boolean, $7::integer,
     greatest(clock_timestamp() + $8::bigint * interval '1 microsecond', (SELECT max(o.asked_at) FROM channel_lookups o WHERE o.entity_id = $1
-        AND o.provider = $2 AND o.environment = $3 AND o.kind = $4 AND o.reference = $5) + $9::bigint * interval '1 microsecond')
+        AND o.provider = $2 AND o.environment = $3 AND o.kind = $4 AND o.reference = $5) + $9::bigint * interval '1 microsecond'),
+    $10::text, $11::text, $12::text, $13::text, $14::integer
 WHERE $6::boolean
     OR EXISTS (SELECT FROM channel_lookups o WHERE o.entity_id = $1 AND o.provider = $2 AND o.environment = $3
         AND o.kind = $4 AND o.reference = $5 AND o.ended_at IS NULL)
     OR (SELECT count(*) FROM channel_lookups o WHERE o.entity_id = $1 AND o.provider = $2 AND o.environment = $3
-        AND o.kind = $4 AND NOT o.recorded AND o.ended_at IS NULL) < $10::integer
+        AND o.kind = $4 AND NOT o.recorded AND o.ended_at IS NULL) < $15::integer
 ON CONFLICT (entity_id, provider, environment, kind, reference) WHERE ended_at IS NULL
 DO UPDATE SET triggers = l.triggers + excluded.triggers, recorded = l.recorded OR excluded.recorded, due_at = least(l.due_at, excluded.due_at)
 `
 
 type AskChannelLookupParams struct {
-	EntityID    string
-	Provider    string
-	Environment string
-	Kind        string
-	Reference   string
-	Recorded    bool
-	Triggers    int32
-	WaitUs      int64
-	GapUs       int64
-	Room        int32
+	EntityID        string
+	Provider        string
+	Environment     string
+	Kind            string
+	Reference       string
+	Recorded        bool
+	Triggers        int32
+	WaitUs          int64
+	GapUs           int64
+	ProviderAccount pgtype.Text
+	Asset           pgtype.Text
+	Network         pgtype.Text
+	ExternalTxID    pgtype.Text
+	LineIndex       pgtype.Int4
+	Room            int32
 }
 
 // A message counts as one trigger, and a question of our own as none. An open
@@ -52,6 +59,11 @@ func (q *Queries) AskChannelLookup(ctx context.Context, arg AskChannelLookupPara
 		arg.Triggers,
 		arg.WaitUs,
 		arg.GapUs,
+		arg.ProviderAccount,
+		arg.Asset,
+		arg.Network,
+		arg.ExternalTxID,
+		arg.LineIndex,
 		arg.Room,
 	)
 	if err != nil {
@@ -118,6 +130,59 @@ type GuardChannelParams struct {
 func (q *Queries) GuardChannel(ctx context.Context, arg GuardChannelParams) error {
 	_, err := q.db.Exec(ctx, guardChannel, arg.EntityID, arg.Name)
 	return err
+}
+
+const nextChannelLookup = `-- name: NextChannelLookup :one
+SELECT lookup_id, reference, recorded, coalesce(provider_account, '') AS provider_account, coalesce(asset, '') AS asset, coalesce(network, '') AS network,
+    coalesce(external_tx_id, '') AS external_tx_id, coalesce(line_index, 0)::integer AS line_index
+FROM channel_lookups
+WHERE entity_id = $1 AND provider = $2 AND environment = $3 AND kind = $4
+    AND ended_at IS NULL AND due_at <= clock_timestamp() AND (claimed_until IS NULL OR claimed_until <= clock_timestamp())
+    AND recorded = coalesce($5::boolean, recorded)
+ORDER BY recorded DESC, due_at, lookup_id LIMIT 1 FOR UPDATE SKIP LOCKED
+`
+
+type NextChannelLookupParams struct {
+	EntityID    string
+	Provider    string
+	Environment string
+	Kind        string
+	Recorded    pgtype.Bool
+}
+
+type NextChannelLookupRow struct {
+	LookupID        int64
+	Reference       string
+	Recorded        bool
+	ProviderAccount string
+	Asset           string
+	Network         string
+	ExternalTxID    string
+	LineIndex       int32
+}
+
+// What has a record of ours comes first, and then what has waited longest. The
+// caller may ask for one of the two only, to give each a pace of its own.
+func (q *Queries) NextChannelLookup(ctx context.Context, arg NextChannelLookupParams) (NextChannelLookupRow, error) {
+	row := q.db.QueryRow(ctx, nextChannelLookup,
+		arg.EntityID,
+		arg.Provider,
+		arg.Environment,
+		arg.Kind,
+		arg.Recorded,
+	)
+	var i NextChannelLookupRow
+	err := row.Scan(
+		&i.LookupID,
+		&i.Reference,
+		&i.Recorded,
+		&i.ProviderAccount,
+		&i.Asset,
+		&i.Network,
+		&i.ExternalTxID,
+		&i.LineIndex,
+	)
+	return i, err
 }
 
 const settleChannelLookup = `-- name: SettleChannelLookup :execrows
