@@ -12,9 +12,9 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
-// The site sends what "sent" says, and the server compares what "key" says.
+// The site sends what "sent" says, and the server compares what "compared" says.
 func TestWalletTargets(t *testing.T) {
-	var rows []struct{ Name, Part, Typed, Sent, Key string }
+	var rows []struct{ Name, Part, Typed, Sent, Compared string }
 	src, err := os.ReadFile("../../../../contracts/examples/targets.json")
 	if err != nil || json.Unmarshal(src, &rows) != nil || len(rows) < 37 {
 		t.Fatal("fixture inventory", err)
@@ -23,11 +23,11 @@ func TestWalletTargets(t *testing.T) {
 	descriptor := new(pb.ChainTarget).ProtoReflect().Descriptor()
 	for _, row := range rows {
 		t.Run(row.Name, func(t *testing.T) {
-			if got := targetKey(row.Part, row.Sent); got != row.Key || targetKey(row.Part, got) != got {
+			if got := targetKey(row.Part, row.Sent); got != row.Compared || targetKey(row.Part, got) != got {
 				t.Errorf("%q", got)
 			}
 			if row.Part == "name" {
-				if got := targetKey(row.Part, row.Typed); got != row.Key {
+				if got := targetKey(row.Part, row.Typed); got != row.Compared {
 					t.Errorf("%q", got)
 				}
 				return

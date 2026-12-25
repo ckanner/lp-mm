@@ -606,7 +606,7 @@
   "notice.handedOver": "邮箱已确认，请回到原来的页面继续。本页可以关闭。",
   "recipients.labelInvalid": "名称过长，或含有网址、花括号或不可见字符（部分表情符号带有不可见字符）",
   "notice.recipientFound": "收款方式已保存，请在列表中核对。",
-  "notice.recipientEarlier": "较早提交的一个收款方式已有结果，本次填写的还没有提交。核对列表后如仍需要，请再次提交。",
+  "notice.recipientEarlier": "较早提交的一个收款方式已有结果，本次填写的可能还没有保存。核对列表后如仍需要，请再次提交。",
   "notice.recipientGone": "这个收款方式保存后已被删除。如仍需要，请重新添加。",
   "recipients.stuck": "这次提交已有对应的记录，但暂时查不到。请稍后再查一次，仍查不到时请联系 {supportEmail}。",
   "recipients.lookup": "再查一次"

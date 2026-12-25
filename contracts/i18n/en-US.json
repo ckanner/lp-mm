@@ -606,7 +606,7 @@
   "notice.handedOver": "Your email is confirmed. Go back to the page you started on to continue. You can close this one.",
   "recipients.labelInvalid": "The name is too long, or has a web address, braces or invisible characters. Some emoji contain invisible characters.",
   "notice.recipientFound": "The recipient has been saved. Please check it in the list.",
-  "notice.recipientEarlier": "An earlier recipient has already been processed. What you entered this time has not been submitted. Check your list and submit again if you still need it.",
+  "notice.recipientEarlier": "An earlier recipient has already been processed. What you entered this time may not have been saved. Check your list and submit again if you still need it.",
   "notice.recipientGone": "This recipient was saved and then deleted. Add it again if you still need it.",
   "recipients.stuck": "There is already a record for this submission, but we cannot find it right now. Look it up again in a moment. If that does not help, contact {supportEmail}.",
   "recipients.lookup": "Look it up again"

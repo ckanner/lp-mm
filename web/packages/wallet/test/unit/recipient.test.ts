@@ -328,6 +328,82 @@ test("迟到落库的首次请求不会变成两条：同编号再次提交答�
   expect(numbers[2]).not.toBe(numbers[0]);
 });
 
+const bankOf = (part: Record<string, string> = {}, rail: "USD_ABA" | "USD_SWIFT" = "USD_ABA") =>
+  wantedOf(rail, {
+    label: "Payroll",
+    [`${rail}.holderName`]: "Ada Lovelace",
+    [`${rail}.bankName`]: "Example Bank",
+    [`${rail}.accountNumber`]: "120045678",
+    "USD_ABA.routingNumber": "021000021",
+    "USD_SWIFT.swiftCode": "EXMPUS33",
+    ...part,
+  });
+test.each([
+  ["较早一笔晚落库，本次没有送到", false],
+  ["较早一笔已落库，本次答冲突但答复丢失", true],
+])("按编号查到的不是本次填写的：%s", async (_, arrived) => {
+  const first = bankOf();
+  for (const next of [
+    wanted,
+    bankOf({}, "USD_SWIFT"),
+    bankOf({ label: "Rent" }),
+    bankOf({ "USD_ABA.holderName": "Ada Byron" }),
+    bankOf({ "USD_ABA.bankName": "Other Bank" }),
+    bankOf({ "USD_ABA.accountNumber": "120045679" }),
+    // The record shows neither of these two.
+    bankOf({ "USD_ABA.accountNumber": "210045678" }),
+    bankOf({ "USD_ABA.routingNumber": "011000015" }),
+  ]) {
+    const { recipient, gateway, funds, handlers, inputs, confirmed, lose } = start();
+    await confirmed(first);
+    const mailToken = funds.token;
+    lose(false);
+    await expect(recipient.add(first, secrets, account)).rejects.toBe(lost);
+    recipient.edit();
+    await confirmed(next);
+    gateway.call.mockImplementationOnce(async (_name, input) => {
+      handlers.addBeneficiary({ ...(inputs()[0] as Input<"addBeneficiary">), mailToken });
+      if (arrived)
+        expect(() => handlers.addBeneficiary(input as Input<"addBeneficiary">)).toThrow("CONFLICT");
+      throw lost;
+    });
+    expect(await recipient.add(next, secrets, account)).toBe("earlier");
+    expect(recipient.read()).toMatchObject({ open: true, wanted: next, token: funds.token });
+    expect(funds.saved).toHaveLength(1);
+    await recipient.add(next, secrets, account).catch(() => undefined);
+    const numbers = inputs().map((input) => input.clientBeneficiaryId);
+    expect(numbers[1]).toBe(numbers[0]);
+    expect(numbers[2]).not.toBe(numbers[0]);
+  }
+});
+
+test("改过内容又改回来，查到的正是本次填写的；答冲突或看不出尾号时不算已保存", async () => {
+  const { recipient, gateway, handlers, funds, confirmed, lose } = start();
+  for (const target of [wanted, other]) {
+    await confirmed(target);
+    lose(false);
+    await expect(recipient.add(target, secrets, account)).rejects.toBe(lost);
+  }
+  await confirmed();
+  lose(true);
+  expect(await recipient.add(wanted, secrets, account)).toBe("found");
+  const next = bankOf();
+  const keep = (input: unknown) => handlers.addBeneficiary(input as Input<"addBeneficiary">);
+  await confirmed(next);
+  gateway.call.mockImplementationOnce(async (_, input) => {
+    keep(input);
+    throw refuse("CONFLICT");
+  });
+  expect(await recipient.add(next, secrets, account)).toBe("earlier");
+  funds.saved = [];
+  await confirmed(next);
+  gateway.call.mockImplementationOnce(async (_, input) => {
+    funds.saved = [{ ...keep(input), displayTarget: "****" }];
+    throw lost;
+  });
+  expect(await recipient.add(next, secrets, account)).toBe("earlier");
+});
+
 test("冲突而又查不到原来那条：不算被拒，保留编号与内容，可以再查，查到后才换编号", async () => {
   const { recipient, gateway, handlers, inputs, confirmed } = start();
   await confirmed();

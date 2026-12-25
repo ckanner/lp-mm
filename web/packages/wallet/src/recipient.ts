@@ -94,6 +94,20 @@ export function wantedOf(rail: Rail, typed: Values): Wanted {
   return { rail, values, request: requestOf(rail, `${values.label}`, Object.fromEntries(parts)) };
 }
 
+/** Whether this is the record of that request, as far as a masked record can show. */
+function isOf(saved: Output<"addBeneficiary">, { rail, values }: Wanted) {
+  const value = (part: string) => values[`${rail}.${part}`] ?? "";
+  const tail = /\w+$/.exec(saved.displayTarget)?.[0];
+  return (
+    saved.rail === rail &&
+    saved.label === values.label &&
+    saved.holderName === value("holderName") &&
+    saved.bankName === value("bankName") &&
+    tail !== undefined &&
+    (value("accountNumber") || value("address")).endsWith(tail)
+  );
+}
+
 export type Recipient = Readonly<{
   read: () => Adding;
   subscribe: (listener: () => void) => () => void;
@@ -142,6 +156,8 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
   // Kept until something is found under it. No refusal proves that an earlier request
   // was not accepted, so none of them allows a new number.
   let number: string | undefined;
+  // What has been sent under it so far.
+  let tried: readonly Wanted[] = [];
   let offer: Readonly<{ id: string; timer: ReturnType<typeof setTimeout> }> | undefined;
   let peers: BroadcastChannel | undefined;
   const listeners = new Set<() => void>();
@@ -160,7 +176,9 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
   }
   /** The next one takes a new number. */
   function free(id: string) {
-    if (number === id) number = undefined;
+    if (number !== id) return;
+    number = undefined;
+    tried = [];
   }
   function hear({ data }: MessageEvent<Word>) {
     if ("taken" in data) {
@@ -190,6 +208,7 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
       if (uid === customer) return;
       customer = uid;
       number = undefined;
+      tried = [];
       clear();
     },
     open: () => publish({ open: true }),
@@ -230,6 +249,9 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
       const clientBeneficiaryId = number;
       const request = { ...wanted.request, clientBeneficiaryId, fundPassword, otp };
       const token = `${state.token}`;
+      const sent = JSON.stringify(wanted.request);
+      const others = tried.filter((one) => JSON.stringify(one.request) !== sent);
+      tried = [...tried, wanted];
       let saved: Output<"addBeneficiary"> | undefined;
       let code: string | undefined;
       try {
@@ -243,8 +265,13 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
         const found = saved !== undefined;
         if (found) free(clientBeneficiaryId);
         if (turn !== life) throw error;
+        // The record may be that of a request before. It does not show the whole target, so
+        // one that fits another request just as well proves nothing about this one.
+        const record = saved;
+        const done =
+          !code && record && isOf(record, wanted) && !others.some((one) => isOf(record, one));
         // What was typed stays for another try, except for a link that is of no use.
-        if (!found || code)
+        if (!done)
           publish({
             wanted,
             stuck: false,
@@ -256,7 +283,7 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
           // There is a record, and no telling which. That is no refusal.
           throw new Error("lookup");
         }
-        if (code) return "earlier";
+        if (!done) return "earlier";
         code = "RESULT_UNKNOWN";
       }
       free(clientBeneficiaryId);

@@ -460,6 +460,48 @@ test("新标签页：原页面还在等待时交回令牌，本页说明可以�
   vi.unstubAllGlobals();
 });
 
+test("新标签页：原页面在后台时也接收令牌，切回来即可继续", async () => {
+  const waiting: ((event: { data: unknown }) => void)[] = [];
+  const said = vi.fn();
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      readonly name: string;
+      constructor(name: string) {
+        this.name = name;
+      }
+      set onmessage(heard: (event: { data: unknown }) => void) {
+        if (this.name.includes("recipient")) waiting.push(heard);
+      }
+      postMessage(data: unknown) {
+        if (this.name.includes("recipient")) said(data);
+      }
+      close() {}
+    },
+  );
+  const { funds, asked } = open("/recipients");
+  await screen.findByText(zh("recipients.empty"));
+  await press("recipients.new");
+  await pick("TRC20");
+  await type("recipients.label", "Cold wallet");
+  await type("recipients.address", address);
+  await press("recipients.send");
+  await step("sent.title");
+  await look(true);
+  expect(document.body.textContent).not.toContain(address);
+  act(() => {
+    for (const heard of waiting) heard({ data: { id: "1", uid: own.uid, token: funds.token } });
+  });
+  expect(said).toHaveBeenCalledWith({ taken: "1" });
+  await look(false);
+  await step("recipients.confirm");
+  expect(screen.getByText(address)).toBeVisible();
+  await prove();
+  expect(await see("notice.recipientAdded")).toBeVisible();
+  expect(asked("sendBeneficiaryMail")).toHaveLength(1);
+  vi.unstubAllGlobals();
+});
+
 test("未登录打开链接时先登录，再继续；开户未完成的账户不采用", async () => {
   window.history.replaceState(null, "", `/app#/recipients?token=${token}`);
   const { handlers } = fundsServer((name) => new WalletFailure(name));

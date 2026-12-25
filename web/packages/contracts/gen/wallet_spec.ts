@@ -1931,7 +1931,7 @@ export const zhCN = {
   "notice.handedOver": "邮箱已确认，请回到原来的页面继续。本页可以关闭。",
   "recipients.labelInvalid": "名称过长，或含有网址、花括号或不可见字符（部分表情符号带有不可见字符）",
   "notice.recipientFound": "收款方式已保存，请在列表中核对。",
-  "notice.recipientEarlier": "较早提交的一个收款方式已有结果，本次填写的还没有提交。核对列表后如仍需要，请再次提交。",
+  "notice.recipientEarlier": "较早提交的一个收款方式已有结果，本次填写的可能还没有保存。核对列表后如仍需要，请再次提交。",
   "notice.recipientGone": "这个收款方式保存后已被删除。如仍需要，请重新添加。",
   "recipients.stuck": "这次提交已有对应的记录，但暂时查不到。请稍后再查一次，仍查不到时请联系 {supportEmail}。",
   "recipients.lookup": "再查一次"
@@ -2544,7 +2544,7 @@ export const enUS = {
   "notice.handedOver": "Your email is confirmed. Go back to the page you started on to continue. You can close this one.",
   "recipients.labelInvalid": "The name is too long, or has a web address, braces or invisible characters. Some emoji contain invisible characters.",
   "notice.recipientFound": "The recipient has been saved. Please check it in the list.",
-  "notice.recipientEarlier": "An earlier recipient has already been processed. What you entered this time has not been submitted. Check your list and submit again if you still need it.",
+  "notice.recipientEarlier": "An earlier recipient has already been processed. What you entered this time may not have been saved. Check your list and submit again if you still need it.",
   "notice.recipientGone": "This recipient was saved and then deleted. Add it again if you still need it.",
   "recipients.stuck": "There is already a record for this submission, but we cannot find it right now. Look it up again in a moment. If that does not help, contact {supportEmail}.",
   "recipients.lookup": "Look it up again"

@@ -1560,15 +1560,22 @@ CASES = [
     ("packages/wallet/src/recipient.ts", "        if (found) free(clientBeneficiaryId);", "        free(clientBeneficiaryId);", "packages/wallet/test/unit/recipient.test.ts", "任何拒绝都不换编号"),
     ("packages/wallet/src/recipient.ts", "        if (found) free(clientBeneficiaryId);", "        if (found || code) free(clientBeneficiaryId);", "packages/wallet/test/unit/recipient.test.ts", "任何拒绝都不换编号"),
     ("packages/wallet/src/recipient.ts", "        if (found) free(clientBeneficiaryId);\n        if (turn !== life) throw error;", "        if (turn !== life) throw error;\n        if (found) free(clientBeneficiaryId);", "packages/wallet/test/unit/recipient.test.ts", "离开后才得知原来那次已保存"),
-    ("packages/wallet/src/recipient.ts", "    if (number === id) number = undefined;", "    number = undefined;", "packages/wallet/test/unit/recipient.test.ts", "上一位客户晚到的成功"),
+    ("packages/wallet/src/recipient.ts", "    if (number !== id) return;\n", "", "packages/wallet/test/unit/recipient.test.ts", "上一位客户晚到的成功"),
     ("packages/wallet/src/recipient.ts", "      customer = uid;\n      number = undefined;", "      customer = uid;", "packages/wallet/test/unit/recipient.test.ts", "提交途中换了客户"),
     ("packages/wallet/src/recipient.ts", "if (!code || code === \"CONFLICT\")", "if (code === \"CONFLICT\")", "packages/wallet/test/unit/recipient.test.ts", "答复丢失：先按编号查"),
     ("packages/wallet/src/recipient.ts", "if (!code || code === \"CONFLICT\")", "if (!code)", "packages/wallet/test/unit/recipient.test.ts", "迟到落库的首次请求不会变成两条"),
-    ("packages/wallet/src/recipient.ts", "        if (code) return \"earlier\";\n", "", "packages/wallet/test/unit/recipient.test.ts", "迟到落库的首次请求不会变成两条"),
+    ("packages/wallet/src/recipient.ts", "        if (!done) return \"earlier\";\n", "", "packages/wallet/test/unit/recipient.test.ts", "迟到落库的首次请求不会变成两条"),
+    ("packages/wallet/src/recipient.ts", "isOf(record, wanted) && !others.some((one) => isOf(record, one))", "true", "packages/wallet/test/unit/recipient.test.ts", "按编号查到的不是本次填写的"),
+    ("packages/wallet/src/recipient.ts", "isOf(record, wanted) &&", "", "packages/wallet/test/unit/recipient.test.ts", "改过内容又改回来"),
+    ("packages/wallet/src/recipient.ts", "!others.some((one) => isOf(record, one))", "true", "packages/wallet/test/unit/recipient.test.ts", "按编号查到的不是本次填写的"),
+    ("packages/wallet/src/recipient.ts", "          !code && record &&", "          record &&", "packages/wallet/test/unit/recipient.test.ts", "改过内容又改回来"),
+    ("packages/wallet/src/recipient.ts", "JSON.stringify(one.request) !== sent", "true", "packages/wallet/test/unit/recipient.test.ts", "改过内容又改回来"),
+    ("packages/wallet/src/recipient.ts", "    tail !== undefined &&\n    (value(\"accountNumber\") || value(\"address\")).endsWith(tail)", "    (value(\"accountNumber\") || value(\"address\")).endsWith(`${tail ?? \"\"}`)", "packages/wallet/test/unit/recipient.test.ts", "改过内容又改回来"),
+    ("packages/wallet/src/recipient.ts", "    } else if (state.wanted &&", "    } else if (!document.hidden && state.wanted &&", "packages/wallet/test/unit/funds.test.tsx", "新标签页：原页面在后台时也接收令牌"),
     ("packages/wallet/src/recipient.ts", "code === \"TOKEN_INVALID\" ? { token: undefined } : {}", "code ? { token: undefined } : {}", "packages/wallet/test/unit/recipient.test.ts", "任何拒绝都不换编号"),
     ("packages/wallet/src/recipient.ts", "code === \"TOKEN_INVALID\" ? { token: undefined } : {}", "{}", "packages/wallet/test/unit/recipient.test.ts", "任何拒绝都不换编号"),
     ("packages/wallet/src/recipient.ts", "      if (saved.deletedAt) return \"gone\";\n", "", "packages/wallet/test/unit/recipient.test.ts", "保存后已被删除的"),
-    ("packages/wallet/src/recipient.ts", "        if (turn !== life) throw error;\n        // What was", "        // What was", "packages/wallet/test/unit/recipient.test.ts", "提交途中换了客户"),
+    ("packages/wallet/src/recipient.ts", "        if (turn !== life) throw error;\n        // The record", "        // The record", "packages/wallet/test/unit/recipient.test.ts", "提交途中换了客户"),
     ("packages/wallet/src/recipient.ts", "      if (turn === life) clear();\n      if (saved", "      clear();\n      if (saved", "packages/wallet/test/unit/recipient.test.ts", "提交途中换了客户"),
     ("packages/wallet/src/recipient.ts", "          throw new Error(\"lookup\");\n        }", "          throw error;\n        }", "packages/wallet/test/unit/recipient.test.ts", "冲突而又查不到原来那条"),
     ("packages/wallet/src/recipient.ts", "throw refusalOf(error)?.code === \"NOT_FOUND\" ? new Error(\"lookup\") : error;", "throw error;", "packages/wallet/test/unit/recipient.test.ts", "冲突而又查不到原来那条"),
@@ -1609,7 +1616,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1523
+EXPECTED = 1530
 
 
 def plan(part):
