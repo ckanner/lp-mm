@@ -50,7 +50,7 @@ var openRoutes = []string{registerRoute, signInRoute,
 // numbered routes write something under a number that the customer keeps until it is
 // found, so UNAVAILABLE there promises that nothing was accepted under it. Withdrawals
 // and conversions join with their use cases.
-var numbered = []string{submitRoute}
+var numbered = []string{submitRoute, addPayeeRoute}
 
 func instant(t time.Time) string {
 	if t.IsZero() {
@@ -128,7 +128,7 @@ func (w Wallet) answer(ctx context.Context, c *app.RequestContext, r id.Request,
 	if call == nil {
 		return nil, auth.ErrUnavailable
 	}
-	if len(c.URI().QueryString()) != 0 || !c.IsGet() && string(c.Method()) != "DELETE" && !sentJSON(c) {
+	if len(c.URI().QueryString()) != 0 && routes.Queries[route] == nil || !c.IsGet() && string(c.Method()) != "DELETE" && !sentJSON(c) {
 		return nil, auth.ErrInvalid
 	}
 	return call(ctx, c, from, ticket, who)
@@ -145,6 +145,7 @@ func (w Wallet) calls() map[string]walletCall {
 		enrollRoute: w.enrollTotp, bindRoute: w.confirmTotp, recoveryMailRoute: w.sendRecoveryMail, recoverRoute: w.startRecovery, readRecoveryRoute: w.readRecovery,
 		localeRoute: w.setLocale, readDraftRoute: w.readDraft, saveDraftRoute: w.saveDraft, dropPaperRoute: w.dropPaper,
 		submitRoute: w.submit, progressRoute: w.readProgress,
+		payeeMailRoute: w.mailPayee, addPayeeRoute: w.addPayee, payeesRoute: w.listPayees, findPayeeRoute: w.findPayee, deletePayeeRoute: w.deletePayee,
 	}
 }
 

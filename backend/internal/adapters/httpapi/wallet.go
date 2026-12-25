@@ -50,12 +50,13 @@ type Wallet struct {
 	// no route has a use case, and the rest is not needed.
 	Accounts     Accounts
 	Applications Applications
+	Payees       Payees
 	Decode       func([]byte, proto.Message) error
 	Encode       func(proto.Message) ([]byte, error)
 }
 
 func (w Wallet) Bind(h *server.Hertz) error {
-	if !w.valid() || w.Site != id.Wallet || w.Problem == nil || w.Accounts != nil && (w.Applications == nil || w.Decode == nil || w.Encode == nil) {
+	if !w.valid() || w.Site != id.Wallet || w.Problem == nil || w.Accounts != nil && (w.Applications == nil || w.Payees == nil || w.Decode == nil || w.Encode == nil) {
 		return id.ErrInvalid
 	}
 	found := false

@@ -897,7 +897,7 @@ def wallet_kyc(probe):
     probe(store, "inbox_vault.go", '"octoport-payout-review/v1"', '"octoport-kyc/v1"', "TestWalletNewKeyChannels")
     probe(store, "channel_seals.go", "entity, kind, subject, hex.EncodeToString(sum[:]))", "entity, kind, hex.EncodeToString(sum[:]))", "TestWalletNewKeyChannels")
     probe(store, "channel_seals.go", "EvidenceCipher: evidence, ReplacedCipher: replaced})", "EvidenceCipher: evidence, ReplacedCipher: append(replaced[:0:0], row.ReplacedCipher...)})", "TestWalletNewKeyChannels")
-    probe(sql, "wallet_rekey.sql.go", "THEN $2::integer END", "THEN replaced_key_version END", "TestWalletNewKeyChannels")
+    probe(sql, "wallet_rekey.sql.go", "replaced_key_version = CASE WHEN $4::bytea IS NOT NULL THEN $2::integer END", "replaced_key_version = CASE WHEN $4::bytea IS NOT NULL THEN replaced_key_version END", "TestWalletNewKeyChannels")
     probe(store, "facts.go", "locked != int64(len(accounts))", "locked > int64(len(accounts))", "TestWalletJournalLocks")
     probe(sql, "wallet_auth.sql.go", "AND detached_at IS NULL AND scan_status", "AND scan_status", "TestWalletRecovery")
     probe('internal/adapters/postgres', 'ops_recovery.go', 'lost && at.State != kyc.Passed', 'false', 'TestWalletRecoveryGuards')
@@ -1154,6 +1154,37 @@ def wallet_reports(probe):
     probe(sql, 'wallet_rekey.sql.go', 'least(a.payload_key_version, a.content_hmac_key_version) < $3', 'a.payload_key_version < $3', 'TestWalletNewKeyHalves')
 
 
+def wallet_payees(probe):
+    """OC09: what two processes, two keys and two customers do to the payout targets."""
+    sql, store = "internal/gen/db", "internal/adapters/postgres"
+    probe(sql, "wallet_payees.sql.go", "a.uid = $2 AND b.client_beneficiary_id", "$2::text <> '' AND b.client_beneficiary_id", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "a.uid = $2 AND b.saved AND b.deleted_at IS NULL", "$2::text <> '' AND b.saved AND b.deleted_at IS NULL", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "a.uid = $2 AND b.saved AND b.deleted_at IS NULL", "a.uid = $2 AND b.deleted_at IS NULL", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "a.uid = $2 AND b.saved AND b.deleted_at IS NULL", "a.uid = $2 AND b.saved", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "a.uid = $2\n    AND b.beneficiary_id", "$2::text <> ''\n    AND b.beneficiary_id", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "b.beneficiary_id = $3 AND b.saved AND", "b.beneficiary_id = $3 AND", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "b.wallet_account_id = $4 AND b.saved AND b.deleted_at IS NULL", "b.wallet_account_id = $4 AND b.deleted_at IS NULL", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "b.wallet_account_id = $4 AND b.saved AND b.deleted_at IS NULL", "b.wallet_account_id = $4 AND b.saved", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "interval '1 hour' > clock_timestamp())", "interval '1 hour' > clock_timestamp() + interval '1 day')", "TestWalletPayeeRefused")
+    probe(sql, "wallet_payees.sql.go", "t.consumed_at IS NULL AND", "", "TestWalletPayeeRefused")
+    probe(sql, "wallet_payees.sql.go", "t.expires_at > clock_timestamp()", "t.expires_at IS NOT NULL", "TestWalletPayeeRefused")
+    probe(sql, "wallet_payees.sql.go", "last_step < $4", "last_step < 9000000000 + $4", "TestWalletPayeeRefused")
+    probe(sql, "wallet_rekey.sql.go", "FROM wallet_beneficiaries WHERE entity_id = $1 AND beneficiary_id > $2", "FROM wallet_beneficiaries WHERE deleted_at IS NULL AND entity_id = $1 AND beneficiary_id > $2", "TestWalletPayeeKeys")
+    probe(sql, "wallet_rekey.sql.go", "intent_hmac_key_version = CASE WHEN $4::bytea IS NOT NULL THEN $2::integer END", "intent_hmac_key_version = intent_hmac_key_version", "TestWalletPayeeKeys")
+    probe(store, "wallet_payees.go", "return out, true, walletauth.ErrConflict, s.log(ctx, f, from, uid, payeeAdded, \"NUMBER_REUSED\")", "return out, true, granted, withdrawn{walletauth.ErrConflict}", "TestWalletPayeeNumbers")
+    probe(store, "wallet_payees.go", "walletauth.ErrToken, s.mistake(ctx, f, from, who.UID, wrong)", "walletauth.ErrToken, nil", "TestWalletPayeeNumbers")
+    probe(store, "wallet_payees.go", "int(row.Failures) == c.allowed {", "int(row.Failures) > c.allowed {", "TestWalletPayeeNumbers")
+    probe(store, "wallet_payees.go", "Digests: places.all,", "Digests: [][]byte{places.current},", "TestWalletPayeeKeys")
+    probe(store, "wallet_payees.go", "Held: s.vault.versions()", "Held: append(s.vault.versions(), 2)", "TestWalletPayeeKeys")
+    probe(store, "wallet_payees.go", "key, missing := s.vault.key(int32(number))", "key, missing := s.vault.key(s.vault.current)", "TestWalletPayeeKeys")
+    probe(store, "wallet_payees.go", "\t\tif hmac.Equal([]byte(payeeLink(", "\t\tif true || hmac.Equal([]byte(payeeLink(", "TestWalletPayeeRefused")
+    probe(store, "wallet_payees.go", "\tif proof.Refusal != granted {", "\tif proof.Refusal != granted && errors.Is(e.Wrong, walletauth.ErrUnavailable) {", "TestWalletPayeeRefused")
+    probe(store, "wallet_payees.go", "\tcase row.Saved:", "\tcase false:", "TestWalletPayeeRefused")
+    probe(store, "wallet_payees.go", "guardTarget + daily, s.rules.Targets,", "guardTarget + daily, 1000,", "TestWalletPayeeMail")
+    probe(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "!*first {", "TestWalletPayeeCommitLost")
+    probe(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "errors.Is(err, ErrCommitUnknown) {", "TestWalletPayeeWaits")
+
+
 def wallet_console(probe):
     """OC07: the list, one application, and a decision with everything that belongs to it."""
     store, ops, sql = "internal/adapters/postgres", "internal/app/operations", "internal/gen/db"
@@ -1240,6 +1271,7 @@ def register(probe):
     wallet_deposits(probe)
     wallet_decisions(probe)
     wallet_reports(probe)
+    wallet_payees(probe)
     wallet_console(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")

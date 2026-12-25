@@ -101,7 +101,7 @@ lpmm --runtime /srv/lpmm --action seed
 
 首次部署不登记任何版本，新写入的行直接使用当前密钥。以后更换摘要或加密密钥时，服务只能把已有行换到属主登记过的版本。流程见[带密钥摘要的换密钥](../docs/delivery/OC02.md#带密钥摘要的换密钥)，登记与关闭由数据库属主在本机专用套接字上执行，不用 `lpmm_app`，两人复核。
 
-**客户认证与开户资料的表**（用户、换邮箱单、邮件链接、动态码、发件箱，草稿、申请、受益人、两人复核单、审核备注、附件数据密钥）用一条命令完成登记、替换与关闭。先按下文“启用新密钥分两步”让全部钱包进程**和运营端**改用新版本，运营端用重新派生的[复核密钥](#运营端开户复核密钥)，再在数据库所在主机上执行：
+**客户认证与开户资料的表**（用户、换邮箱单、邮件链接、动态码、发件箱，草稿、申请、受益人、两人复核单、审核备注、附件数据密钥）与**收款方式**（含已删除的）用一条命令完成登记、替换与关闭。先按下文“启用新密钥分两步”让全部钱包进程**和运营端**改用新版本，运营端用重新派生的[复核密钥](#运营端开户复核密钥)，再在数据库所在主机上执行：
 
 ```sh
 lpmm --runtime /srv/lpmm --action wallet-rekey --wallet-file /srv/lpmm/wallet.json --operator <登记人> --reference <工单号>
@@ -113,18 +113,18 @@ lpmm --runtime /srv/lpmm --action wallet-rekey --wallet-file /srv/lpmm/wallet.js
 - 开户资料要保存多年，六张表的 `kept` 恒为 0。附件只重新加密数据密钥，对象不动。
 - 其余表只要有其他密钥版本的行，命令就列出表名与行数并以失败结束，此时旧密钥必须保留。已接入的表已经替换并关闭登记，不必重做；其余表接入后再跑一次，直到命令成功。
 - 报告有行没有替换时，该组登记保持打开。先查明，再用同一条命令重跑。报告替换记录与本次行数不符，说明期间有别的程序替换过，须按安全事件处理。
-- **移除旧密钥之前**，先确认全部钱包进程的 `currentKey` 与运营端的复核密钥都已是新版本并已重启，再原样跑一次命令。须退出 0，且每张表 `replaced=0`、`left=0`。命令核对之后才写入的行只有这一次能发现，不要省略。
+- **移除旧密钥之前**，先确认全部钱包进程的 `currentKey` 与运营端的复核密钥都已是新版本并已重启，并等满 30 分钟（确认链接的有效期），再原样跑一次命令。须退出 0，且每张表 `replaced=0`、`left=0`。命令核对之后才写入的行只有这一次能发现，不要省略。
 - 命令报「登记已关闭」，说明关闭之后又有进程写了旧版本的行。先找出并停掉该进程，再启用更高的版本：按下文分两步发到全部进程，然后重跑。登记不得重开，也不得手工改写；完成之前旧密钥一直保留。
 - 登录计数在 15 分钟后不再用到旧密钥。`kept` 不为 0，或仍要核对安全事件里的旧来源摘要时，旧密钥须另行保管，不要销毁。
 
-**其余表**由启用它的版本接入同一命令；接入之前由属主逐表登记，每个表与版本列各一行。以收款目标的摘要密钥升到版本 2 为例：
+**其余表**由启用它的版本接入同一命令；接入之前由属主逐表登记，每个表与版本列各一行。以银行收款账户的摘要密钥升到版本 2 为例：
 
 ```sql
 INSERT INTO wallet_key_versions (table_name, key_column, key_version, registered_by, reference)
-VALUES ('wallet_beneficiaries', 'target_hmac_key_version', 2, '<登记人>', '<工单号>');
+VALUES ('wallet_virtual_accounts', 'account_hmac_key_version', 2, '<登记人>', '<工单号>');
 -- 该表替换完成后立即关闭，再核对行数。关闭后不能重新打开。
 UPDATE wallet_key_versions SET closed_at = now()
-WHERE table_name = 'wallet_beneficiaries' AND key_column = 'target_hmac_key_version' AND key_version = 2;
+WHERE table_name = 'wallet_virtual_accounts' AND key_column = 'account_hmac_key_version' AND key_version = 2;
 SELECT table_name, count(*) FROM wallet_rekeys GROUP BY table_name;
 ```
 
@@ -190,14 +190,19 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet --wallet 1
   "keys": [{"version": 1, "secret": "<base64>"}],
   "supportEmail": "help@example.test",
   "smtp": {"host": "mail.example.test", "port": 465, "security": "tls", "username": "<账号>", "password": "<密码>",
-           "sender": "no-reply@example.test", "senderName": "<发件人名称>", "authorityFile": ""}
+           "sender": "no-reply@example.test", "senderName": "<发件人名称>", "authorityFile": ""},
+  "tokenContracts": {"ERC20": "<该网络的 USDT 合约地址>", "TRC20": "<同上>", "SOL": "<铸币地址>"}
 }
 ```
 
 - 密钥丢失后，客户邮箱无法解密，也无法再登录。须与数据库备份分开保管。旧版本密钥在换密钥完成并关闭登记之前不得从文件中移除。
+- 移除旧密钥前，还须等满 30 分钟：从**最后一个**钱包进程改用新的 `currentKey` 并重启算起。这是收款方式确认链接的有效期，提前移除会让客户手里未用的链接答 `TOKEN_INVALID`。
 - 启用新密钥分两步，**每一步都包含运营端**，它的文件须[重新派生](#运营端开户复核密钥)。先在每个钱包进程的 `keys` 里加入新版本，`currentKey` 不变，全部重启。确认没有遗漏后，再把 `currentKey` 改为新版本并逐个重启。跳过第一步时，读不到新版本的进程对注册答 `UNAVAILABLE`，用新密钥登记的客户在那里也登录不了。
 - `security` 只能是 `tls`（通常 465）或 `starttls`（通常 587），没有明文方式。`authorityFile` 为空时使用系统信任的证书机构。缺少整段 `smtp` 时，注册、重发、找回密码、换邮箱与恢复不可用，已有客户仍可登录和修改密码。
 - 钱包 API 需能访问发信服务器。它必须能取得真实的客户来源地址，否则按来源的限流会由全部客户共用。
+- `tokenContracts` 供保存收款方式时拒绝合约地址，测试网与正式网不同，须向部署方核实后填写。缺少某个网络时，该网络的收款方式答 `UNAVAILABLE`，银行收款方式不受影响；全部缺少时启动日志提示「钱包未配置代币合约地址」。ERC20 地址须为 EIP-55 大小写，照抄全小写的地址也会被拒绝。地址与网络不符则拒绝启动，报错写明是哪个网络，例如 `tokenContracts.TRC20`。
+- 旧密钥撤得过早时，日志出现「收款方式所用的密钥版本读不到」，`wallet_security_events` 出现原因 `KEY_UNREADABLE`。此时把旧版本加回文件并重启，再重跑换密钥命令。
+- 日志出现「收款方式的密文打不开」，说明密钥在、内容却对不上，加回密钥没有用。按日志里的记录编号 `record` 核对该行是否被改动或搬动过。
 - 除钱包 API、`wallet-documents`、`wallet-channels` 与换密钥命令外，其他进程带上这个参数会拒绝启动。
 
 ### 附件存储与病毒扫描

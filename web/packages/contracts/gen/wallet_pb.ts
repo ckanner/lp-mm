@@ -1243,8 +1243,8 @@ export const ChainTargetSchema: GenMessage<ChainTarget> = /*@__PURE__*/
 /**
  * Asks for the letter that confirms one destination. The letter carries the label on a
  * line of its own, as typed by whoever asked, and "mail.target.bank" or
- * "mail.target.chain": a full chain address, or the rail, holder, bank and last four
- * characters. All placeholders are filled in one pass. The link opens the page of
+ * "mail.target.chain": a full chain address, or the rail, holder, bank and the end of
+ * the account number. All placeholders are filled in one pass. The link opens the page of
  * VERIFY_BENEFICIARY in "letterPages" (wallet-values.json). The token fits this
  * customer, rail and normalized destination only, both here and on a withdrawal that
  * saves its destination. Any other use is TOKEN_INVALID, does not tell what differed
@@ -1397,7 +1397,8 @@ export type Beneficiary = Message<"octoport.wallet.v1.Beneficiary"> & {
   /**
    * Ends with the last characters of the account number or address, as they were
    * given and in the same case: the page tells by them whether a record is the one
-   * it asked for. Bank accounts show the last four characters only.
+   * it asked for. Bank accounts show the last four characters only, and the last two
+   * when the number has fewer than eight.
    *
    * @generated from field: string display_target = 7;
    */

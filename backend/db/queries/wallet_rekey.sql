@@ -24,6 +24,9 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
     UNION ALL SELECT 'channel_transfers', count(*), 0 FROM channel_transfers WHERE counterparty_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_cases', count(*), 0 FROM channel_cases WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR evidence_key_version <> sqlc.arg(key_version)::integer
         OR replaced_key_version <> sqlc.arg(key_version)::integer
+    -- Withdrawals name a payout target for ever, also a deleted one.
+    UNION ALL SELECT 'wallet_beneficiaries', count(*), 0 FROM wallet_beneficiaries WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer OR target_key_version <> sqlc.arg(key_version)::integer
+        OR target_hmac_key_version <> sqlc.arg(key_version)::integer
 ) held WHERE held.table_name = ANY(sqlc.arg(tables)::text[]) ORDER BY array_position(sqlc.arg(tables)::text[], held.table_name);
 
 -- name: OtherWalletKeys :many
@@ -32,7 +35,6 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
 -- list with the columns of the database.
 SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
     SELECT 'wallet_virtual_accounts' AS table_name, count(*) AS rows FROM wallet_virtual_accounts WHERE details_key_version <> sqlc.arg(key_version)::integer OR account_hmac_key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'wallet_beneficiaries', count(*) FROM wallet_beneficiaries WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer OR target_key_version <> sqlc.arg(key_version)::integer OR target_hmac_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer OR evidence_key_version <> sqlc.arg(key_version)::integer OR counterparty_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> sqlc.arg(key_version)::integer OR raw_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> sqlc.arg(key_version)::integer
@@ -184,3 +186,14 @@ WHERE entity_id = sqlc.arg(entity_id) AND case_id > sqlc.arg(after) AND least(co
 UPDATE channel_cases SET content_hmac = sqlc.arg(content_hmac), content_hmac_key_version = sqlc.arg(key_version)::integer, evidence_cipher = sqlc.arg(evidence_cipher), evidence_key_version = sqlc.arg(key_version)::integer,
     replaced_cipher = sqlc.narg(replaced_cipher)::bytea, replaced_key_version = CASE WHEN sqlc.narg(replaced_cipher)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END
 WHERE entity_id = sqlc.arg(entity_id) AND case_id = sqlc.arg(case_id);
+
+-- name: NextWalletPayeeKey :one
+-- One that a withdrawal has saved along the way has no intent.
+SELECT beneficiary_id, wallet_account_id, rail, display_target, intent_hmac, coalesce(intent_hmac_key_version, 0)::integer AS intent_hmac_key_version, target_cipher, target_key_version, target_hmac, target_hmac_key_version
+FROM wallet_beneficiaries WHERE entity_id = sqlc.arg(entity_id) AND beneficiary_id > sqlc.arg(after)
+    AND least(intent_hmac_key_version, target_key_version, target_hmac_key_version) < sqlc.arg(key_version)::integer ORDER BY beneficiary_id LIMIT 1 FOR NO KEY UPDATE;
+
+-- name: RekeyWalletPayee :exec
+UPDATE wallet_beneficiaries SET target_cipher = sqlc.arg(target_cipher), target_key_version = sqlc.arg(key_version)::integer, target_hmac = sqlc.arg(target_hmac), target_hmac_key_version = sqlc.arg(key_version)::integer,
+    intent_hmac = sqlc.narg(intent_hmac)::bytea, intent_hmac_key_version = CASE WHEN sqlc.narg(intent_hmac)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END
+WHERE entity_id = sqlc.arg(entity_id) AND beneficiary_id = sqlc.arg(beneficiary_id);

@@ -256,6 +256,7 @@ func TestWalletConvertTables(t *testing.T) {
 			"'USDT/USD',h.", "'USDT/EUR',h.", "h.instrument='USDT/USD'", "h.instrument='USDT/EUR'") + x.order},
 		{"order rewritten", "LP003", "UPDATE wallet_convert_orders SET to_amount=to_amount+1"},
 		{"order moved to another journal", "LP003", "UPDATE wallet_convert_orders SET journal_id=(SELECT id FROM journals WHERE reference='cash-1') WHERE order_id='o1'"},
+		{"order number with a slash", "23514 wallet_convert_orders_client_order_id_check", "SET LOCAL session_replication_role=replica;UPDATE wallet_convert_orders SET client_order_id='c/1' WHERE order_id='o1'"},
 		{"order erased", "LP003", "DELETE FROM wallet_convert_orders WHERE order_id='o1'"},
 		{"unknown kind of event", "23514 risk_events_kind_check", "INSERT INTO risk_events(entity_id,kind,reference,confirmed_us,payload) VALUES('issuer','OTHER','x',1000,'{}')"},
 	})
