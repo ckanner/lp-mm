@@ -288,6 +288,22 @@ func TestExpiredBeforeConsume(t *testing.T) {
 	}
 }
 
+// A name is resolved even for a call that was canceled before it began, and the
+// question outlives the call.
+func TestCanceledBeforeDial(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	dialed := 0
+	dial := func(context.Context, string, string) (net.Conn, error) { dialed++; return nil, io.EOF }
+	s := Stream{Port: 7, ReadTimeout: time.Second, Now: time.Now, dial: dial}
+	if err := s.Read(ctx, "BTC/USDT", 1, nilBook(t)); err != venue.ErrUnavailable || dialed != 0 {
+		t.Fatal("stream", err, dialed)
+	}
+	if err := newExchange(t, nil, nil).client.state.follow(ctx, dial, nil, 1, nilBook(t)); err != venue.ErrUnavailable || dialed != 0 {
+		t.Fatal("testnet", err, dialed)
+	}
+}
+
 func TestBinanceReadOnlyDepth(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

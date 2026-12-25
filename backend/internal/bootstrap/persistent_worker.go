@@ -35,7 +35,7 @@ func (r persistentService) depth(ctx context.Context, mode string, generation ui
 	if mode == "testnet" && r.sandbox != nil {
 		return r.sandbox.Depth(ctx, generation, consume)
 	}
-	return liveDepth(ctx, mode, generation, consume)
+	return r.public(ctx, mode, generation, consume)
 }
 
 func (r persistentService) runFeed(ctx context.Context, ready func(context.Context) error, read depthReader) error {
