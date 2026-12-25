@@ -321,6 +321,9 @@ func TestPolicyProposals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			before := q
 			defer func() { q = before }()
+			if name != "cursor of another list" {
+				q.Cursor = ""
+			}
 			change(&q)
 			deskFail(t, nil, read, "INVALID_CONFIG")
 		})

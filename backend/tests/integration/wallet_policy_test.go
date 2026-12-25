@@ -121,6 +121,7 @@ func TestPolicyTables(t *testing.T) {
 		// People.
 		{"decided by its author", "23514 wallet_policy_proposal_people", "SELECT test_decide('admin','open')"},
 		{"decided by its author in capitals", "23514 wallet_policy_proposals_decided_by_check", "SELECT test_decide('Admin','open')"},
+		{"decided under the number of the proposal", "23514 wallet_policy_proposal_people", "UPDATE wallet_policy_proposals SET decided_by='lead',decided_at=now(),decision_id='open',decision_reason='checked' WHERE proposal_id='open'"},
 		{"decided by nobody", "23514 wallet_policy_proposal_decision", "UPDATE wallet_policy_proposals SET status='REJECTED' WHERE proposal_id='open'"},
 		{"decided and left", "LP013 not carried out", "SELECT test_decide('lead','open')"},
 		{"decided twice", "LP013 was already decided", "SELECT test_decide('lead','open');SELECT test_command('other','open-no');UPDATE wallet_policy_proposals SET decided_by='other',decision_id='open-no' WHERE proposal_id='open'"},
@@ -154,6 +155,14 @@ func TestPolicyTables(t *testing.T) {
 		{"a stop of nothing", "LP013 one person may stop, and change nothing else", "SELECT test_stop('s1','WALLET_CONTROL','WITHDRAWAL','{\"halted\":\"true\"}')"},
 		{"a stop of a fee", "23502", "SELECT test_stop('s1','WITHDRAW_FEES','TRC20'," + fees + ")"},
 		{"a stop that is refused", "23514 wallet_policy_proposal_stop", command + "INSERT INTO wallet_policy_proposals(entity_id,proposal_id,kind,key,expected_version,content,stop,reason,requested_by,expires_at) VALUES('issuer','c0','WITHDRAW_LIMITS','USDT',1,'{\"a\":\"1\"}',true,'case','admin',now()+interval '1 day')"},
+		// Fees that make no sense, whoever has approved them.
+		{"a fee that leaves nothing", "23514 withdraw_fee_net", "SELECT test_publish('p1','WITHDRAW_FEES','TRC20'," + policyFees("9", "0.1", "10", "50000") + ")"},
+		{"a fee that rounds up to everything", "23514 withdraw_fee_net", "SELECT test_publish('p1','WITHDRAW_FEES','TRC20'," + policyFees("9.999999", "0.00000001", "10", "50000") + ")"},
+		{"a fee without a range", "23514 withdraw_fee_range", "SELECT test_publish('p1','WITHDRAW_FEES','TRC20'," + policyFees("1", "0.001", "10", "9.999999") + ")"},
+		{"a chain with a bearer", "23514 withdraw_fee_bearer", decided("p1", feesKind, "TRC20", fees, `{"charge_bearer":"SHA"}`)},
+		{"a fee by one person", "23514 withdraw_fee_two_people", decided("p1", feesKind, "TRC20", fees, `{"approved_by":"admin"}`)},
+		{"a switch by one person", "23514 wallet_control_two_people", decided("p1", controlKind, "PAYOUT", "'{\"halted\":\"true\"}'", `{"approved_by":"admin"}`)},
+		{"a fee changed", "LP003", "UPDATE withdraw_fee_policies SET fixed_fee=2"},
 		// A column that comes later belongs to the content at once.
 		{"a new column", "LP013 this is not what was proposed", "ALTER TABLE withdraw_auto_policies ADD weekend_limit numeric;SELECT test_publish('p1','WITHDRAW_LIMITS','USDT'," + limitsOf("900") + ")"},
 		{"a new column of a switch", "LP013 this is not what was proposed", "ALTER TABLE wallet_controls ADD note text;" + switched("p1", "PAYOUT", "true")},
@@ -179,6 +188,24 @@ func TestPolicyTables(t *testing.T) {
 
 func stopNow(number string) string {
 	return "SELECT test_stop('" + number + "','WITHDRAW_LIMITS','USDT'," + policyLimits("0", "0", "0", "0", "24", "'2000'") + ")"
+}
+
+// Whoever writes a version is alone with it until the end of the transaction, and whoever
+// acts under a switch shares it. These names are also those of the program.
+func TestPolicyLocks(t *testing.T) {
+	d := openTables(t, "00041_wallet_cashflows")
+	d.cashflows(t)
+	has := func(lock, mode, sql string) refusal {
+		return refusal{lock + " as " + mode, "P0001 has its lock", sql + ";DO $a$ BEGIN IF EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory' AND granted AND mode='" + mode + "' AND (classid::bigint<<32|objid::bigint)=hashtextextended('" + lock + "',0)) THEN RAISE EXCEPTION 'has its lock'; END IF; END $a$"}
+	}
+	request := strings.TrimSuffix(walletRequest("x1", "client-x1"), ";")
+	d.refuse(t, []refusal{
+		has("withdraw/quota/issuer/USD", "ExclusiveLock", "SELECT test_publish('a1','WITHDRAW_LIMITS','USD',"+limitsOf("900")+")"),
+		has("withdraw/fees/issuer", "ExclusiveLock", "SELECT test_publish('a2','WITHDRAW_FEES','SOL',"+policyFees("1", "0.001", "10", "50000")+")"),
+		has("wallet/halt/issuer/WITHDRAWAL", "ExclusiveLock", halted("a3", "WITHDRAWAL")), has("wallet/halt/issuer/PAYOUT", "ExclusiveLock", halted("a4", "PAYOUT")),
+		has("wallet/halt/issuer/WITHDRAWAL", "ShareLock", request),
+		has("wallet/halt/issuer/PAYOUT", "ShareLock", strings.Join([]string{request, walletStep("withdrawal", "x1", "PENDING_PAYOUT", ""), walletPayout("p1", "x1"), walletStep("withdrawal", "x1", "DISPATCHING", ""), walletSend("p1")}, ";")),
+	})
 }
 
 // The kinds of the program and the triggers of the database are the same, with the same
@@ -222,7 +249,7 @@ func TestPolicyFeeRule(t *testing.T) {
 		key, least, fixed, rate, fee string
 	}{
 		{kind, "TRC20", "10", "1", "0.001", "1.01"}, {kind, "TRC20", "10.000001", "0", "0.00000001", "0.000001"}, {kind, "TRC20", "1.000001", "1", "0", "1"},
-		{wire, "USD_ABA", "26.01", "26", "0", "26"}, {wire, "USD_ABA", "33.33", "1.5", "0.0015", "1.55"},
+		{wire, "USD_ABA", "26.01", "26", "0", "26"}, {wire, "USD_ABA", "33.33", "1.5", "0.0015", "1.55"}, {wire, "USD_ABA", "100.01", "1.5", "0.0015", "1.66"},
 	} {
 		var asset, fee string
 		asset = "USDT"
@@ -358,6 +385,9 @@ func TestPolicyPeople(t *testing.T) {
 	if got := d.viewer.policy(t, limitsKind, "USD"); got.Version != "1" || got.Content.Text() != limitsJSON {
 		t.Fatalf("%+v", got)
 	}
+	if got := d.viewer.proposals(t, ops.Query{Kind: feesKind, ResourceID: "SOL"}).Items; len(got) != 1 || got[0].Key != "SOL" || got[0].PublishedVersion != "2" {
+		t.Fatalf("%+v", got)
+	}
 	d.ben.does(t, answerTo("nothing", ops.Agree), "NOT_FOUND")
 	expect(t, d.b, "(SELECT array_agg(revision||':'||rail||':'||coalesce(charge_bearer,'') ORDER BY revision)=ARRAY['1:USD_SWIFT:SHA','2:SOL:'] FROM withdraw_fee_policies) AND (SELECT NOT halted AND approved_by='policy-b' FROM wallet_controls)")
 }
@@ -478,6 +508,20 @@ func TestPolicyStale(t *testing.T) {
 			return err
 		})
 		if won != nil || consoleCode(lost) != "VERSION_CONFLICT" {
+			t.Fatal(won, lost)
+		}
+	}
+	// One proposal, which another person publishes while its author takes it back.
+	for i := range 5 {
+		in := proposed(t, limitsKind, "USDT", d.viewer.policy(t, limitsKind, "USDT").Version, strings.Replace(limitsJSON, "1000.5", fmt.Sprint(i+1), 1))
+		d.ann.does(t, in, ops.PolicyProposed)
+		if won, lost := both(func() error {
+			_, err := d.ben.send(t, ops.Request{Command: answerTo(in.OperationID, ops.Agree)})
+			return err
+		}, func() error {
+			_, err := d.ann.send(t, ops.Request{Command: answerTo(in.OperationID, ops.Refuse)})
+			return err
+		}); won != nil || consoleCode(lost) != ops.PolicyDecided {
 			t.Fatal(won, lost)
 		}
 	}
