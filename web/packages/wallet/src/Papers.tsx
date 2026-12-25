@@ -42,7 +42,9 @@ function Paper({ visit, session, state, blocked, slot, ownerId, must, extra }: P
   const issue = upload?.issue;
   const refused = issue?.kind === "refused" ? issue : undefined;
   const again = !refused || !final.has(refused.code);
-  const full = refused?.code === "UNAVAILABLE" && !upload?.faults;
+  // The time is that of the server only when nothing has gone wrong there. The draft
+  // before the file may be refused as well, and that has no time at all.
+  const full = refused?.code === "UNAVAILABLE" && refused.until !== undefined && !upload?.faults;
   const said = full ? "kyc.paper.busy" : refused?.code === "UPLOADS_CLOSED" && "kyc.paper.closed";
   const left = useLeft(visit.desk, refused?.until);
   let now = t("kyc.paper.missing");

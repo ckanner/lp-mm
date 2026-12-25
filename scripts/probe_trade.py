@@ -1458,7 +1458,7 @@ CASES = [
     ("packages/wallet/src/application.ts", "if (turn === life) accept(found);", "accept(found);", "packages/wallet/test/unit/application.test.ts", "提交途中退出登录"),
     ("packages/wallet/src/application.ts", "older && settled() ? review() : fields", "fields", "packages/wallet/test/unit/application.test.ts", "提交被拒时标出服务端指出的项目"),
     ("packages/wallet/src/application.ts", "(older && state.flaws.length)", "older", "packages/wallet/test/unit/application.test.ts", "如实说明没有提交"),
-    ("packages/wallet/src/application.ts", "    clear();\n    return \"changed\" as const;", "    return \"changed\" as const;", "packages/wallet/test/unit/application.test.ts", "已保存的声明不会自动勾选"),
+    ("packages/wallet/src/application.ts", "    if (turn === life) clear();\n    return \"changed\" as const;", "    return \"changed\" as const;", "packages/wallet/test/unit/application.test.ts", "已保存的声明不会自动勾选"),
     ("packages/wallet/src/application.ts", "const known = (mediaTypes as readonly string[]).includes(file.type) && file.size > 0;", "const known = file.size > 0;", "packages/wallet/test/unit/application.test.ts", "文件先在本机检查类型"),
     ("packages/wallet/src/application.ts", "known ? file.size > maxBytes &&", "known ? file.size >= maxBytes &&", "packages/wallet/test/unit/application.test.ts", "文件先在本机检查类型"),
     ("packages/wallet/src/application.ts", "if (uid === customer) return;", "", "packages/wallet/test/unit/application.test.ts", "同一客户不受影响"),
@@ -1522,7 +1522,8 @@ CASES = [
     ("packages/wallet/src/WalletApp.tsx", "  }, [page, hash]);", "  }, [page]);", "packages/wallet/test/unit/walletApp.test.tsx", "受限会话各自落点说明原因"),
     ("packages/wallet/src/desk.ts", "      application.clear();\n", "", "packages/wallet/test/unit/desk.test.ts", "退出先清除输入"),
     ("packages/wallet/src/desk.ts", "page !== left && application.unsaved()", "page !== left", "packages/wallet/test/unit/onboarding.test.tsx", "保存之后不再提醒"),
-    ("packages/wallet/src/Papers.tsx", "refused?.code === \"UNAVAILABLE\" && !upload?.faults", "refused?.code === \"UNAVAILABLE\"", "packages/wallet/test/unit/onboarding.test.tsx", "服务端故障不说成附件较多"),
+    ("packages/wallet/src/Papers.tsx", "refused.until !== undefined && !upload?.faults", "refused.until !== undefined", "packages/wallet/test/unit/onboarding.test.tsx", "服务端故障不说成附件较多"),
+    ("packages/wallet/src/Papers.tsx", "refused.until !== undefined && !upload?.faults", "!upload?.faults", "packages/wallet/test/unit/onboarding.test.tsx", "选附件前保存草稿失败"),
     ("packages/wallet/src/application.ts", "else if (older && settled() && state.draft === draft) await renew(draft, session, turn);", "", "packages/wallet/test/unit/application.test.ts", "旧草稿重新保存一次但不带声明"),
     ("packages/wallet/src/application.ts", " && state.draft === draft) await renew", ") await renew", "packages/wallet/test/unit/application.test.ts", "如实说明没有提交"),
     ("packages/wallet/src/application.ts", "!declarations.some((row) => row.id === id)", "true", "packages/wallet/test/unit/application.test.ts", "旧草稿重新保存一次但不带声明"),
@@ -1542,12 +1543,15 @@ CASES = [
     ("packages/wallet/src/application.ts", "        unanswered = true;\n", "", "packages/wallet/test/unit/application.test.ts", "被拒后的新尝试换新编号"),
     ("packages/wallet/src/application.ts", "5000 * 2 ** Math.min(faults - 1, 6)", "5000", "packages/wallet/test/unit/application.test.ts", "同一编号逐次多等"),
     ("packages/wallet/src/application.ts", "fail([{ ...row, faults: 0 }], issue);", "fail([row], issue);", "packages/wallet/test/unit/application.test.ts", "名额已满则照它给的时刻"),
+    ("packages/wallet/src/application.ts", "if (!(await push(session, true)) || turn !== life)", "if (!(await push(session, true)))", "packages/wallet/test/unit/application.test.ts", "提交前的保存晚到时"),
+    ("packages/wallet/src/application.ts", "if (turn !== life || refusalOf(error)?.code !== \"NOT_FOUND\") throw error;", "if (refusalOf(error)?.code !== \"NOT_FOUND\") throw error;", "packages/wallet/test/unit/application.test.ts", "换了客户后才得知草稿已不存在"),
+    ("packages/wallet/src/application.ts", "    if (turn === life) clear();\n    return \"changed\" as const;", "    clear();\n    return \"changed\" as const;", "packages/wallet/test/unit/application.test.ts", "提交前的保存晚到时"),
 ]
 
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1461
+EXPECTED = 1465
 
 
 def plan(part):

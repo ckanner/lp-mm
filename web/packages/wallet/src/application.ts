@@ -232,11 +232,12 @@ export function createApplication(gateway: Gateway, check: () => void) {
   }
   /** Another revision, or another version of the questions. */
   async function catchUp(session: Session) {
+    const turn = life;
     try {
       await read(session);
     } catch (error) {
       // Nothing was saved, so it cannot be the revision.
-      if (refusalOf(error)?.code !== "NOT_FOUND") throw error;
+      if (turn !== life || refusalOf(error)?.code !== "NOT_FOUND") throw error;
       publish({ outdated: true });
     }
   }
@@ -368,7 +369,8 @@ export function createApplication(gateway: Gateway, check: () => void) {
   }
 
   async function hand(session: Session, turn: AbortController) {
-    if (!(await push(session, true))) return "same" as const;
+    // By now this page may belong to another customer.
+    if (!(await push(session, true)) || turn !== life) return "same" as const;
     // What came in from elsewhere may lack something, first of all the declaration.
     const wrong = review();
     if (wrong.length) {
@@ -413,7 +415,7 @@ export function createApplication(gateway: Gateway, check: () => void) {
       throw error;
     }
     // Nothing of it is needed here any more. Every tab reads the progress anew.
-    clear();
+    if (turn === life) clear();
     return "changed" as const;
   }
 
