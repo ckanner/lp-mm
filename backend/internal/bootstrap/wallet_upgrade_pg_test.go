@@ -245,7 +245,7 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	under := func(current int) *walletSetup {
 		setup, err := readWallet(walletSettingsFile(t, root, map[string]any{"currentKey": current, "keys": keys}), walletSite)
 		checkLocal(t, err)
-		setup.letters = &walletauth.Letters{Origin: walletSite, Brand: "Sample", Support: "help@example.test", Text: func(_, key string) string { return key + " {link}" }}
+		setup.letters = &walletauth.Letters{Origin: walletSite, Brand: "Sample", Support: "help@example.test", Pages: sharedLetters(walletSite, "help@example.test").Pages, Text: func(_, key string) string { return key + " {link}" }}
 		return setup
 	}
 	vault := under(2).vault

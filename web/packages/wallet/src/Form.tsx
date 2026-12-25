@@ -196,7 +196,7 @@ export function Detour({ visit, press }: { visit: Visit; press: () => Promise<vo
 }
 
 const isOpen = ({ kind }: Field) => kind === "email";
-const isHidden = ({ kind }: Field) => kind !== "email" && kind !== "code";
+const isHidden = ({ kind }: Field) => ["secret", "fresh", "repeat"].includes(kind);
 
 function Entry({
   visit,
@@ -217,29 +217,49 @@ function Entry({
   const { name, kind, hint } = field;
   const secret = isHidden(field);
   const described = [hint && `${id}-hint`, wrong && `${id}-wrong`].filter(Boolean).join(" ");
+  const shared = {
+    id,
+    name,
+    autoComplete: field.auto,
+    "aria-invalid": wrong !== undefined,
+    "aria-describedby": described || undefined,
+    // A value prop would copy what is typed into the document. This page
+    // comes back after a look at another app, and so does what was typed.
+    ref: (control: HTMLInputElement | HTMLSelectElement | null) => {
+      if (control && !control.value) control.value = desk.draft(work.view, name);
+    },
+    onInput: (event: { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
+      desk.type(work.view, name, event.currentTarget.value, isOpen(field));
+      changed();
+    },
+    // The customer sees what is going to be sent before it is.
+    onBlur: ({ currentTarget }: { currentTarget: HTMLInputElement | HTMLSelectElement }) => {
+      if (kind !== "text") return;
+      currentTarget.value = clean(field, currentTarget.value);
+      desk.type(work.view, name, currentTarget.value);
+    },
+  };
   return (
     <div className="wallet-field">
       <label htmlFor={id}>{t(field.label)}</label>
-      <input
-        id={id}
-        name={name}
-        type={secret && !shown ? "password" : kind === "email" ? "email" : "text"}
-        inputMode={kind === "code" ? "numeric" : undefined}
-        autoComplete={field.auto}
-        autoCapitalize="none"
-        spellCheck={false}
-        aria-invalid={wrong !== undefined}
-        aria-describedby={described || undefined}
-        // A value prop would copy what is typed into the document. This page
-        // comes back after a look at another app, and so does what was typed.
-        ref={(input) => {
-          if (input && !input.value) input.value = desk.draft(work.view, name);
-        }}
-        onInput={(event) => {
-          desk.type(work.view, name, event.currentTarget.value, isOpen(field));
-          changed();
-        }}
-      />
+      {field.kind === "choice" ? (
+        <select {...shared}>
+          <option value="">{t("form.choose")}</option>
+          {field.options.map(([value, text]) => (
+            <option key={value} value={value}>
+              {t(text)}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input
+          {...shared}
+          type={secret && !shown ? "password" : kind === "email" ? "email" : "text"}
+          inputMode={kind === "code" ? "numeric" : undefined}
+          autoCapitalize="none"
+          spellCheck={false}
+        />
+      )}
       {hint && <small id={`${id}-hint`}>{t(hint)}</small>}
       {wrong && (
         <small id={`${id}-wrong`} className="wallet-wrong">
@@ -307,7 +327,7 @@ export function Form<N extends string>(props: FormProps<N>) {
     const first = fields.find((field) => found[field.name]);
     if (first) return input(first.name).focus();
     for (const field of fields)
-      if (field.kind === "code") {
+      if (field.once) {
         // Good for one use, whatever the answer.
         desk.type(work.view, field.name, "");
         input(field.name).value = "";

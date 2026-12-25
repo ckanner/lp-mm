@@ -1,5 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { translate } from "../../packages/contracts/src/wallet";
 import { buttonTab } from "./buttonTab";
 
 const sample = "http://127.0.0.1:4177";
@@ -35,7 +36,7 @@ const title = (page: Page, name: string) =>
   expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
 
 for (const width of [375, 1280]) {
-  for (const locale of ["zh-CN", "en-US"]) {
+  for (const locale of ["zh-CN", "en-US"] as const) {
     const say = ([zh, en]: Names) => (locale === "zh-CN" ? zh : en);
     test(`钱包框架 · ${width} px · ${locale} · 各守卫落点与占位页`, async ({ page }) => {
       // Twelve full accessibility scans. One slow engine must not cut them short.
@@ -71,11 +72,13 @@ for (const width of [375, 1280]) {
         await expect(page).toHaveURL(new RegExp(`#/${hash}$`));
         await expect(link).toHaveAttribute("aria-current", "page");
         const closed = say(["尚未开放", "Not available yet"]);
-        // The account page is open. Only its saved recipients are not.
+        // The sample has no server, so nothing is found. It never makes up an amount.
         await expect(
           hash === "account"
-            ? page.getByText(closed, { exact: true })
-            : page.getByRole("heading", { name: closed }),
+            ? page.getByText(translate(locale, "account.recipientsHint"), { exact: true })
+            : ["assets", "deposit"].includes(hash)
+              ? page.getByText(translate(locale, "problem.NOT_FOUND"), { exact: true })
+              : page.getByRole("heading", { name: closed }),
         ).toBeVisible();
         if (hash !== "account")
           expect(await page.getByRole("main").textContent()).not.toMatch(/\d|USDT?|0x/);

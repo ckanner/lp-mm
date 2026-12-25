@@ -62,11 +62,13 @@ func walletMessage(t *testing.T, name string) proto.Message {
 		new(pb.DepositInstructions),
 		new(pb.BankTarget),
 		new(pb.ChainTarget),
+		new(pb.BeneficiaryMailRequest),
 		new(pb.BeneficiaryRequest),
 		new(pb.Beneficiary),
 		new(pb.BeneficiaryFilter),
 		new(pb.BeneficiaryPage),
 		new(pb.BeneficiaryLookup),
+		new(pb.ClientBeneficiaryLookup),
 		new(pb.WithdrawalPreviewRequest),
 		new(pb.WithdrawalPreview),
 		new(pb.WithdrawalRequest),
@@ -239,6 +241,11 @@ func conditionPaths(rules ...cond) (paths []string) {
 			}
 		}
 		paths = append(paths, conditionPaths(children...)...)
+		if c.Every != nil {
+			for _, path := range conditionPaths(*c.Every) {
+				paths = append(paths, c.Field+"."+path)
+			}
+		}
 	}
 	return paths
 }
@@ -316,7 +323,7 @@ func TestWalletBoundaries(t *testing.T) {
 	for _, message := range []proto.Message{
 		&pb.MailRequest{Email: "not-an-address"},
 		&pb.MailRequest{Email: string([]byte{0xff})},
-		&pb.DepositInstructions{},
+		&pb.DepositInstructions{Wire: &pb.WireInstructions{}},
 		&pb.TransactionLookup{TransactionId: strings.Repeat("a", maxBytes)},
 	} {
 		if b, err := EncodeWallet(message); !errors.Is(err, ErrWalletMessage) || b != nil {
@@ -341,14 +348,19 @@ func TestWalletTableLoading(t *testing.T) {
 		_, err := loadWallet(`{`+head+`,"fields":{"A.b":`+field+`},"rules":{"A":[`+rule+`]}}`, good[1], good[2], good[3])
 		return err
 	}
-	head, field, rule := `"emailPattern":"a","pageSize":1,"limits":{"default":1}`, `{"format":"id"}`, `{"field":"a","present":true}`
+	head, field, rule := `"emailPattern":"a","labelDeny":"a","nameDeny":"a","nameBlank":"a","pageSize":1,"limits":{"default":1}`, `{"format":"id"}`, `{"field":"a","present":true}`
 	if err := load(head, field, rule); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{`"pageSize":1,"limits":{"default":1}`, `"emailPattern":"(","pageSize":1,"limits":{"default":1}`,
-		`"emailPattern":"a","pageSize":1,"limits":{}`, `"emailPattern":"a","limits":{"default":1}`} {
-		if load(bad, field, rule) == nil {
-			t.Error("accepted", bad)
+	for _, part := range []string{`"emailPattern":"a"`, `"labelDeny":"a"`, `"nameDeny":"a"`, `"nameBlank":"a"`, `"pageSize":1`, `"default":1`} {
+		broken := map[string]string{"missing": strings.Replace(strings.Replace(head, part+",", "", 1), part, "", 1)}
+		if strings.HasSuffix(part, `"a"`) {
+			broken["not a pattern"] = strings.Replace(head, part, strings.Replace(part, `"a"`, `"("`, 1), 1)
+		}
+		for how, bad := range broken {
+			if bad == head || load(bad, field, rule) == nil {
+				t.Error("accepted", how, bad)
+			}
 		}
 	}
 	for _, bad := range []string{`{"format":"unknown"}`, `{"format":"enum"}`, `{"format":"enum","values":["nope"]}`,
@@ -360,7 +372,7 @@ func TestWalletTableLoading(t *testing.T) {
 	for _, bad := range []string{`{}`, `{"present":true}`, `{"field":"a","zero":true,"positive":true}`,
 		`{"field":"a","not":{"field":"a","zero":true}}`, `{"if":{"field":"a","zero":true}}`,
 		`{"iff":[{"field":"a","zero":true}]}`, `{"field":"a","statusOf":"b","table":"nope"}`,
-		`{"all":[{}]}`, `{"not":{}}`,
+		`{"all":[{}]}`, `{"not":{}}`, `{"field":"a","every":{}}`, `{"every":{"field":"a","zero":true}}`,
 		`{"sum":["a","b"],"zero":true}`, `{"sum":["a"],"equals":"b"}`, `{"field":"a","sum":["a","b"],"atMost":"c"}`,
 		`{"equals":"b"}`, `{"sum":["a","b"],"not":{"field":"a","zero":true}}`} {
 		if load(head, field, bad) == nil {
@@ -486,7 +498,7 @@ func TestWalletFullPage(t *testing.T) {
 			FailureReasonCode: &reason, Rail: "INTERNAL"})
 		saved.Items = append(saved.Items, &pb.Beneficiary{BeneficiaryId: id, Label: wide(64), Currency: "USDT",
 			Rail: "USD_SWIFT", HolderName: wide(200), BankName: wide(200), DisplayTarget: wide(128),
-			Verified: false, CreatedAt: when})
+			Verified: false, CreatedAt: when, ClientBeneficiaryId: &id})
 	}
 	for _, page := range []proto.Message{history, saved} {
 		body, err := EncodeWallet(page)

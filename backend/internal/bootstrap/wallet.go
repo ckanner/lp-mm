@@ -144,7 +144,7 @@ func authorities(path string) ([]byte, error) {
 	return out, nil
 }
 
-// sharedLetters uses the texts of the contract. The site and the support address
+// sharedLetters uses the texts and the pages of the contract. The site and the support address
 // belong to the installation, not to the samples of the contract.
 func sharedLetters(origin, support string) *walletauth.Letters {
 	texts := map[string]map[string]string{"zh-CN": {}, "en-US": {}}
@@ -152,7 +152,9 @@ func sharedLetters(origin, support string) *walletauth.Letters {
 	for source, target := range map[string]any{walletspec.ZhCN: &zh, walletspec.EnUS: &en} {
 		_ = json.Unmarshal([]byte(source), target) // Generated from checked files.
 	}
-	return &walletauth.Letters{Origin: origin, Brand: walletBrand(), Support: support, Text: func(locale, key string) string { return texts[locale][key] }}
+	var shared struct{ LetterPages map[string]string }
+	_ = json.Unmarshal([]byte(walletspec.WalletValues), &shared) // Generated from a checked file.
+	return &walletauth.Letters{Origin: origin, Brand: walletBrand(), Support: support, Pages: shared.LetterPages, Text: func(locale, key string) string { return texts[locale][key] }}
 }
 
 func walletBrand() string {

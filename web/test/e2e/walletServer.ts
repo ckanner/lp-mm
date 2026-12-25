@@ -18,6 +18,7 @@ import {
   type Session,
   upload,
 } from "../../packages/wallet/src/api";
+import { fundsServer } from "../../packages/wallet/test/funds";
 
 export const origin = "http://127.0.0.1:4178";
 export const customer = "customer@example.test";
@@ -44,6 +45,9 @@ export class Refusal extends Error {
   }
 }
 
+/** The names in the path of a route, or nothing when it is another route. */
+const pathOf = (route: string, name: string) =>
+  new RegExp(`^${route.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`).exec(name);
 type Handlers = { [N in CallName]: (input: Input<N>) => Output<N> };
 
 /**
@@ -56,7 +60,9 @@ export class WalletServer {
   readonly requests: string[] = [];
   readonly outside: string[] = [];
   /** Answers once instead of the customer record. */
-  readonly next = new Map<CallName, () => never | "drop">();
+  readonly next = new Map<CallName, (input: unknown) => never | "drop">();
+  /** Balances, instructions and payout methods, by the rules that the unit tests use. */
+  readonly bank = fundsServer((code) => new Refusal(code));
   /** The letters by page. */
   readonly letters = new Map<string, string>();
   account = {
@@ -309,6 +315,12 @@ export class WalletServer {
       this.kyc.draft = { ...draft, attachments };
       return {};
     },
+    ...this.bank.handlers,
+    sendBeneficiaryMail: (target) => {
+      const { resendAt } = this.bank.handlers.sendBeneficiaryMail(target);
+      this.letters.set("recipients", this.bank.funds.token);
+      return { resendAt };
+    },
   };
 
   /** The body is the file. Everything else is in the address. */
@@ -365,16 +377,16 @@ export class WalletServer {
     }
     const place = /^(\w+) \/wallet\/v1\/kyc\/attachments\/([\w-]+)$/.exec(name);
     if (place?.[1] === "PUT") return this.store(route, request, place[2] ?? "");
-    const known = place ? calls.deleteAttachment.route : name;
-    const found = Object.entries(calls).find(([, call]) => call.route === known);
+    const found = Object.entries(calls).find(([, call]) => pathOf(call.route, name));
     if (!found) throw new Error(`unexpected ${name}`);
     const [key, call] = found as [CallName, (typeof calls)[CallName]];
     const body = request.postData();
-    const path = place ? { attachmentId: place[2] } : {};
-    const input = body === null ? path : decodeWallet(call.input, body);
+    const { searchParams } = new URL(request.url());
+    const path = { ...pathOf(call.route, name)?.groups, ...Object.fromEntries(searchParams) };
+    const input = decodeWallet(call.input, body ?? JSON.stringify(path));
     const once = this.next.get(key);
     this.next.delete(key);
-    if (once?.() === "drop") return route.abort("connectionreset");
+    if (once?.(input) === "drop") return route.abort("connectionreset");
     const handler = this.handlers[key] as (input: unknown) => unknown;
     const output = handler(input);
     if (call.output.name === "Nothing") return route.fulfill({ status: 204 });
@@ -423,6 +435,6 @@ export class WalletServer {
     return `${origin}/app#/${page}?token=${token}`;
   }
   sent(name: CallName) {
-    return this.requests.filter((request) => request === calls[name].route).length;
+    return this.requests.filter((request) => pathOf(calls[name].route, request)).length;
   }
 }
