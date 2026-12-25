@@ -3,6 +3,7 @@
   "rateScale": 12,
   "pageSize": 20,
   "emailPattern": "^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+([A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{0,57}[A-Za-z0-9])$",
+  "labelDeny": "[{}\u061c\u200e\u200f]|[:：]//|(^|[^\\p{L}\\p{N}])[wWｗＷ]{3}[.．。｡]|[\\p{L}\\p{N}-][.．｡]\\p{L}{2}|[\\p{L}\\p{N}-]。[A-Za-z]{2}",
   "limits": {
     "default": 65536,
     "KycDraftRequest": 262144,
@@ -115,13 +116,13 @@
     "ChainTarget.network": {"format":"enum","values":"networks"},
     "ChainTarget.address": {"format":"address"},
     "BeneficiaryRequest.client_beneficiary_id": {"format":"id"},
-    "BeneficiaryMailRequest.label": {"format":"text","max":64},
-    "BeneficiaryRequest.label": {"format":"text","max":64},
+    "BeneficiaryMailRequest.label": {"format":"label","max":64},
+    "BeneficiaryRequest.label": {"format":"label","max":64},
     "BeneficiaryRequest.fund_password": {"format":"secret","max":128},
     "BeneficiaryRequest.otp": {"format":"otp"},
     "BeneficiaryRequest.mail_token": {"format":"token"},
     "Beneficiary.beneficiary_id": {"format":"id"},
-    "Beneficiary.label": {"format":"text","max":64},
+    "Beneficiary.label": {"format":"label","max":64},
     "Beneficiary.currency": {"format":"enum","values":"currencies"},
     "Beneficiary.rail": {"format":"enum","values":"rails"},
     "Beneficiary.holder_name": {"format":"text","max":200,"allowEmpty":true},
@@ -131,6 +132,7 @@
     "BeneficiaryFilter.cursor": {"format":"token","min":1},
     "BeneficiaryPage.next_cursor": {"format":"token","min":1,"allowEmpty":true},
     "Beneficiary.client_beneficiary_id": {"format":"id"},
+    "Beneficiary.deleted_at": {"format":"instant"},
     "BeneficiaryLookup.beneficiary_id": {"format":"id"},
     "ClientBeneficiaryLookup.client_beneficiary_id": {"format":"id"},
     "WithdrawalPreviewRequest.rail": {"format":"enum","values":"rails"},
@@ -230,12 +232,15 @@
     "WithdrawalPreview.charge_bearer": {"format":"enum","values":"chargeBearers"},
     "WithdrawalRequest.charge_bearer": {"format":"enum","values":"chargeBearers"},
     "Withdrawal.charge_bearer": {"format":"enum","values":"chargeBearers"},
-    "WithdrawalRequest.label": {"format":"text","max":64},
+    "WithdrawalRequest.label": {"format":"label","max":64},
     "WithdrawalRequest.mail_token": {"format":"token"},
     "Withdrawal.refunded_amount": {"format":"money","by":"currency","allowZero":true},
     "Withdrawal.returned_amount": {"format":"money","by":"currency","allowZero":true}
   },
   "rules": {
+    "WireInstructions": [
+      {"not":{"all":[{"field":"routing_number","in":[""]},{"field":"swift_code","in":[""]}]}}
+    ],
     "BankTarget": [
       {"iff":[{"field":"routing_number","present":true},{"field":"rail","in":["USD_ABA"]}]},
       {"iff":[{"field":"swift_code","present":true},{"field":"rail","in":["USD_SWIFT"]}]}

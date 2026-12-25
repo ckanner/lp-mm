@@ -260,11 +260,15 @@ describe("中英双语文案", () => {
           : expect.arrayContaining(["link", "minutes"]),
       );
     }
-    // The customer compares the destination before opening the link.
-    for (const table of [zhCN, enUS])
-      expect(placeholders(table["mail.verifyBeneficiary.body"])).toEqual(
-        expect.arrayContaining(["label", "target"]),
-      );
+    // The customer compares the destination before opening the link. The label is
+    // typed by whoever asked, so it stands alone and says so.
+    for (const table of [zhCN, enUS]) {
+      const lines = table["mail.verifyBeneficiary.body"].split("\n");
+      expect(lines).toContain("{label}");
+      expect(lines).toContain("{target}");
+      expect(placeholders(table["mail.target.bank"])).toEqual(["bank", "holder", "last4", "rail"]);
+      expect(placeholders(table["mail.target.chain"])).toEqual(["address", "rail"]);
+    }
   });
 
   test("未知出款只说核查中，登录失败统一答复", () => {
@@ -447,6 +451,7 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
     verified: false,
     createdAt,
     clientBeneficiaryId: id,
+    deletedAt: createdAt,
   };
   const pages: [DescMessage, object][] = [
     [TransactionPageSchema, { items: full(transaction), nextCursor }],

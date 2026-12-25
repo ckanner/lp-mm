@@ -145,6 +145,12 @@ const control = /\p{Cc}/u;
 const blank = /^\p{Zs}*$/u;
 const surrogate = /\p{Surrogate}/u;
 const email = new RegExp(walletFormats.emailPattern);
+// A label goes into a letter. It must not look like a link, or hide what it says.
+const label = {
+  fits: new RegExp(kycFields.types.text.pattern, "u"),
+  blank: new RegExp(kycFields.blank, "u"),
+  deny: new RegExp(walletFormats.labelDeny, "u"),
+};
 // The server also refuses 1.0, 1e0 or -0: an integer has one spelling.
 const integer = /^(0|[1-9][0-9]*)$/;
 
@@ -416,6 +422,13 @@ function text(rule: Rule, value: unknown, parent: Json, schema: DescMessage) {
     case "text":
       return requireField(
         length <= (rule.max as number) && !control.test(value) && !blank.test(value),
+      );
+    case "label":
+      return requireField(
+        length <= (rule.max as number) &&
+          label.fits.test(value) &&
+          !label.blank.test(value) &&
+          !label.deny.test(value),
       );
     case "mediaType":
       return requireField(media.includes(value));

@@ -343,12 +343,13 @@ func TestWalletTableLoading(t *testing.T) {
 		_, err := loadWallet(`{`+head+`,"fields":{"A.b":`+field+`},"rules":{"A":[`+rule+`]}}`, good[1], good[2], good[3])
 		return err
 	}
-	head, field, rule := `"emailPattern":"a","pageSize":1,"limits":{"default":1}`, `{"format":"id"}`, `{"field":"a","present":true}`
+	head, field, rule := `"emailPattern":"a","labelDeny":"a","pageSize":1,"limits":{"default":1}`, `{"format":"id"}`, `{"field":"a","present":true}`
 	if err := load(head, field, rule); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{`"pageSize":1,"limits":{"default":1}`, `"emailPattern":"(","pageSize":1,"limits":{"default":1}`,
-		`"emailPattern":"a","pageSize":1,"limits":{}`, `"emailPattern":"a","limits":{"default":1}`} {
+	for _, bad := range []string{`"labelDeny":"a","pageSize":1,"limits":{"default":1}`, `"emailPattern":"(","labelDeny":"a","pageSize":1,"limits":{"default":1}`,
+		`"emailPattern":"a","pageSize":1,"limits":{"default":1}`, `"emailPattern":"a","labelDeny":"(","pageSize":1,"limits":{"default":1}`,
+		`"emailPattern":"a","labelDeny":"a","pageSize":1,"limits":{}`, `"emailPattern":"a","labelDeny":"a","limits":{"default":1}`} {
 		if load(bad, field, rule) == nil {
 			t.Error("accepted", bad)
 		}
@@ -488,7 +489,7 @@ func TestWalletFullPage(t *testing.T) {
 			FailureReasonCode: &reason, Rail: "INTERNAL"})
 		saved.Items = append(saved.Items, &pb.Beneficiary{BeneficiaryId: id, Label: wide(64), Currency: "USDT",
 			Rail: "USD_SWIFT", HolderName: wide(200), BankName: wide(200), DisplayTarget: wide(128),
-			Verified: false, CreatedAt: when, ClientBeneficiaryId: id})
+			Verified: false, CreatedAt: when, ClientBeneficiaryId: &id, DeletedAt: &when})
 	}
 	for _, page := range []proto.Message{history, saved} {
 		body, err := EncodeWallet(page)

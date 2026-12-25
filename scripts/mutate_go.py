@@ -668,6 +668,7 @@ def wallet_signin():
     detect(auth, "service.go", '} else if c.Factor.ID != "" {', "} else if false {", "TestSecondFactor")
     detect(auth, "service.go", "		scope = ScopeRecovery", "		scope = ScopeFull", "TestSignIn")
     detect(auth, "service.go", "	if who.Verified {", "	if false {", "TestSendVerification")
+    detect(auth, "letters.go", "Recover, SaveRecipient} {", "Recover} {", "TestLetters")
     detect(auth, "letters.go", 'if !strings.HasPrefix(l.Pages[kind.Purpose], "/") {', "if kind == (Kind{}) {", "TestLetters")
     detect(auth, "letters.go", "Template: kind.Template, To: to,", "Template: kind.Template, To: ports.NewSecret(token),", "TestLetters")
     detect(auth, "courier.go", "keep := context.WithoutCancel(ctx)", "keep := ctx", "TestCourierStops")
@@ -954,6 +955,9 @@ def wallet_codec():
         ("return holds(c.Iff[0]) == holds(c.Iff[1])", "return holds(c.Iff[0]) == holds(c.Iff[1]) || true", "R10_试算缺费用承担"),
         ("return fails(*c.If) || holds(*c.Then)", "return fails(*c.If) || holds(*c.Then) || true", "R6_缺新侧确认不得完成"),
         ("return !b.holds(rule, keys, descriptor)", "return !b.holds(rule, keys, descriptor) && false", "R5_保存缺名称"),
+        ("b.label.MatchString(s) && ", "", "B_标签含双向控制符"),
+        ("!b.labelBlank.MatchString(s) && ", "", "B_标签只有零宽字符"),
+        (" && !b.labelDeny.MatchString(s)", "", "B_标签含裸域名"),
         ("integer.MatchString(n.String())", "(integer.MatchString(n.String()) || true)", "R12_整数字面量_1.0"),
         ("strings.IndexByte(s, '@') <= 64", "strings.IndexByte(s, '@') <= 65", "R16_邮箱_本地部分_65"),
         ("len(body) <= wallet.limit(descriptor.Name())", "len(body) <= 4*wallet.limit(descriptor.Name())", "R9_其他消息仍是默认上限"),

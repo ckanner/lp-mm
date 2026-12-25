@@ -239,7 +239,8 @@ message AssetOverview {
   // Available and frozen together. Held is left out: it may go back to the sender.
   // Absent when no fresh reference price exists. Never an implicit zero.
   optional string estimated_usd = 2;
-  // The one instant at which the balances and the price were read together.
+  // The one instant at which the balances and the price were read together. Without an
+  // estimate it is that of the balances alone.
   string as_of = 3;
 }
 message WireInstructions {
@@ -247,11 +248,12 @@ message WireInstructions {
   string bank_name = 2;
   string bank_address = 3;
   string account_number = 4;
-  // Empty when no domestic or no international wire is taken.
+  // For a wire within the United States. Empty when none is taken.
   string routing_number = 5;
+  // For an international wire. Empty when none is taken. One of the two is always there.
   string swift_code = 6;
-  // Empty only when none is needed. A provider that asks for one never gets an
-  // empty answer through: the server refuses it.
+  // Empty only when none is needed. When the provider asks for one and it is missing,
+  // the server leaves the whole wire out and raises an alarm. The chains still stand.
   string reference = 7;
 }
 message ChainInstructions {
@@ -283,11 +285,23 @@ message ChainTarget {
   string network = 1;
   string address = 2;
 }
-// Asks for the letter that confirms one destination. It names the label and the masked
-// destination, and its link opens the page of VERIFY_BENEFICIARY in "letterPages"
-// (wallet-values.json). Its token fits this customer, rail and normalized destination
-// only, both here and on a withdrawal that saves its destination. Any other use is
-// TOKEN_INVALID and does not tell what differed. The label is not bound.
+// Asks for the letter that confirms one destination. The letter carries the label on a
+// line of its own, as typed by whoever asked, and "mail.target.bank" or
+// "mail.target.chain": a full chain address, or the rail, holder, bank and last four
+// characters. All placeholders are filled in one pass. The link opens the page of
+// VERIFY_BENEFICIARY in "letterPages" (wallet-values.json). The token fits this
+// customer, rail and normalized destination only, both here and on a withdrawal that
+// saves its destination. Any other use is TOKEN_INVALID, does not tell what differed
+// and leaves the token unused. The label is not bound. A destination that is saved
+// already gets the same answer.
+//
+// Normalized destination, for the token and for the replay of either request:
+//   ERC20            lower case hex. Mixed case must pass its checksum first.
+//   TRC20, SOL       as they are.
+//   account, ABA     without spaces.
+//   SWIFT            upper case, eight characters completed by XXX.
+//   holder, bank     NFC, trimmed, any run of white space as one space.
+// Whether a destination is saved already is judged without holder and bank.
 message BeneficiaryMailRequest {
   string label = 1;
   oneof target {
@@ -295,9 +309,11 @@ message BeneficiaryMailRequest {
     ChainTarget chain = 3;
   }
 }
-// The same client_beneficiary_id with the same label and target brings the first answer
-// again, before any secret is judged. Another password, code or token is no conflict;
-// another label or target is.
+// client_beneficiary_id is kept as on WithdrawalRequest: until the record is found under
+// it, whatever was refused before. The same label and target bring the first answer
+// again, before any secret is judged, also once it is deleted. Another password, code or
+// token is no conflict; another label or target is CONFLICT. A target that is saved under
+// another number is BENEFICIARY_EXISTS.
 message BeneficiaryRequest {
   string client_beneficiary_id = 1;
   string label = 2;
@@ -321,7 +337,10 @@ message Beneficiary {
   string display_target = 7;
   bool verified = 8;
   string created_at = 9;
-  string client_beneficiary_id = 10;
+  // Absent when a withdrawal has saved it along the way.
+  optional string client_beneficiary_id = 10;
+  // Only a replay and ClientBeneficiaryLookup show a deleted one. A list never does.
+  optional string deleted_at = 11;
 }
 // limit is capped by the server at pageSize (wallet-formats.json).
 message BeneficiaryFilter {
@@ -361,9 +380,14 @@ message WithdrawalPreview {
   // Present for USD_SWIFT only.
   optional string charge_bearer = 9;
 }
-// Keep client_withdrawal_id until a clear answer: one number is one withdrawal at most.
-// It may be sent again, also with everything typed anew. CONFLICT then means that it is
-// taken: look the order up. Only a refusal allows a new number.
+// Keep client_withdrawal_id until the order is found under it. No refusal allows a new
+// number: a refused request does not take one, and it does not prove that an earlier one
+// was not accepted. The number may be sent again, also with other content, and makes one
+// withdrawal at most. CONFLICT means that it has an order: look it up. Only once an order
+// is found, in whatever state, does the next withdrawal take a new number.
+// The replay digest leaves out fund_password, otp and mail_token. The same content sent
+// again brings the first order. Replay is judged before any secret, under the same lock.
+// Saving a destination that is saved already uses the one there and is no failure.
 message WithdrawalRequest {
   string client_withdrawal_id = 1;
   string amount = 2;
@@ -418,7 +442,7 @@ message WithdrawalLookup {
   string withdrawal_id = 1;
 }
 // NOT_FOUND only says that nothing was found at that moment. The request may still be on
-// its way, so this is no proof that it was not accepted.
+// its way, so this is no proof that it was not accepted. The number stays the same.
 message ClientWithdrawalLookup {
   string client_withdrawal_id = 1;
 }

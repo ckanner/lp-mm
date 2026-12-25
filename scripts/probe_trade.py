@@ -1546,12 +1546,15 @@ CASES = [
     ("packages/wallet/src/application.ts", "if (!(await push(session, true)) || turn !== life)", "if (!(await push(session, true)))", "packages/wallet/test/unit/application.test.ts", "提交前的保存晚到时"),
     ("packages/wallet/src/application.ts", "if (turn !== life || refusalOf(error)?.code !== \"NOT_FOUND\") throw error;", "if (refusalOf(error)?.code !== \"NOT_FOUND\") throw error;", "packages/wallet/test/unit/application.test.ts", "换了客户后才得知草稿已不存在"),
     ("packages/wallet/src/application.ts", "    if (turn === life) clear();\n    return \"changed\" as const;", "    clear();\n    return \"changed\" as const;", "packages/wallet/test/unit/application.test.ts", "提交前的保存晚到时"),
+    ("packages/contracts/src/wallet.ts", "          label.fits.test(value) &&\n", "", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 标签含双向控制符"),
+    ("packages/contracts/src/wallet.ts", "          !label.blank.test(value) &&\n", "", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 标签只有零宽字符"),
+    ("packages/contracts/src/wallet.ts", "          !label.deny.test(value),\n", "          true,\n", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 标签含裸域名"),
 ]
 
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1465
+EXPECTED = 1468
 
 
 def plan(part):

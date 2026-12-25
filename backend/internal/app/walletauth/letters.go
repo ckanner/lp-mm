@@ -18,6 +18,7 @@ var (
 	LeaveAddress  = Kind{"mail.changeEmailOld", "CHANGE_EMAIL"}
 	EnterAddress  = Kind{"mail.changeEmailNew", "CHANGE_EMAIL"}
 	Recover       = Kind{"mail.recovery", "RECOVERY"}
+	SaveRecipient = Kind{"mail.verifyBeneficiary", "VERIFY_BENEFICIARY"}
 	// accountExists goes to somebody who has an account already. Its link opens
 	// the site and proves nothing.
 	accountExists = Kind{Template: "mail.accountExists"}
@@ -42,7 +43,7 @@ type Letters struct {
 }
 
 func (l *Letters) Valid() bool {
-	for _, kind := range []Kind{VerifyEmail, ResetPassword, LeaveAddress, EnterAddress, Recover} {
+	for _, kind := range []Kind{VerifyEmail, ResetPassword, LeaveAddress, EnterAddress, Recover, SaveRecipient} {
 		if !strings.HasPrefix(l.Pages[kind.Purpose], "/") {
 			return false
 		}

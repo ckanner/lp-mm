@@ -115,6 +115,9 @@ type walletBook struct {
 	rateScale int
 	mapValue  int
 	pageSize  int
+
+	// A label goes into a letter. It must not look like a link, or hide what it says.
+	label, labelBlank, labelDeny *regexp.Regexp
 }
 
 type slot struct{ Slot string }
@@ -131,6 +134,7 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 		RateScale    int
 		PageSize     int
 		EmailPattern string
+		LabelDeny    string
 		Limits       map[string]int
 		Fields       map[string]fieldRule
 		Rules        map[string][]cond
@@ -143,7 +147,11 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 	}
 	var forms struct {
 		Upload struct{ MediaTypes []string }
-		Types  struct{ LongText struct{ Max int } }
+		Blank  string
+		Types  struct {
+			Text     struct{ Pattern string }
+			LongText struct{ Max int }
+		}
 		// Individual and business applicants share the attachment namespace.
 		Individual struct{ Attachments []slot }
 		Business   struct {
@@ -158,11 +166,17 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 		json.Unmarshal([]byte(countries), &iso)); err != nil {
 		return nil, err
 	}
-	email, err := regexp.Compile(table.EmailPattern)
-	if err != nil || table.EmailPattern == "" || table.Limits["default"] <= 0 || table.PageSize <= 0 {
-		return nil, errors.New("钱包格式表缺少邮箱规则、默认上限或单页上限")
+	var shapes [4]*regexp.Regexp
+	var broken error
+	for i, pattern := range []string{table.EmailPattern, forms.Types.Text.Pattern, forms.Blank, table.LabelDeny} {
+		shape, err := regexp.Compile(pattern)
+		shapes[i], broken = shape, errors.Join(broken, err)
 	}
-	b := &walletBook{fields: table.Fields, rules: table.Rules, limits: table.Limits, email: email,
+	if broken != nil || table.EmailPattern == "" || table.LabelDeny == "" || table.Limits["default"] <= 0 || table.PageSize <= 0 {
+		return nil, errors.New("钱包格式表缺少邮箱规则、标签规则、默认上限或单页上限")
+	}
+	b := &walletBook{fields: table.Fields, rules: table.Rules, limits: table.Limits, email: shapes[0],
+		label: shapes[1], labelBlank: shapes[2], labelDeny: shapes[3],
 		enums: map[string][]string{}, tables: map[string]map[string]any{}, scales: map[string]int{},
 		rails: money.Rails, problems: money.Problems, media: forms.Upload.MediaTypes, countries: iso.Codes,
 		kycSlots: slotNames(forms.Individual.Attachments, forms.Business.Attachments, forms.Business.Owners.Attachments),
@@ -237,7 +251,7 @@ func (b *walletBook) known(r fieldRule) bool {
 		return len(r.Values) != 0
 	case "money":
 		return r.Currency == "" || b.scales[r.Currency] != 0
-	case "instant", "secret", "text", "email", "mediaType", "kycSlot", "recoverySlot", "anySlot", "rate":
+	case "instant", "secret", "text", "label", "email", "mediaType", "kycSlot", "recoverySlot", "anySlot", "rate":
 		return true
 	}
 	return patterns[r.Format] != nil
@@ -480,6 +494,8 @@ func (b *walletBook) text(r fieldRule, s string, keys map[string]any, descriptor
 		return utf8.RuneCountInString(s) <= r.Max && !control.MatchString(s)
 	case "text":
 		return utf8.RuneCountInString(s) <= r.Max && !control.MatchString(s) && !blank.MatchString(s)
+	case "label":
+		return utf8.RuneCountInString(s) <= r.Max && b.label.MatchString(s) && !b.labelBlank.MatchString(s) && !b.labelDeny.MatchString(s)
 	case "mediaType":
 		return slices.Contains(b.media, s)
 	case "kycSlot":

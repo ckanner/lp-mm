@@ -133,7 +133,7 @@ func serviceFor(d *desk, waits *[]time.Duration) Service {
 
 func sample() *Letters {
 	return &Letters{Origin: "https://wallet.example.test", Brand: "Sample", Support: "help@example.test",
-		Pages: map[string]string{"VERIFY_EMAIL": "/verify-email", "RESET_PASSWORD": "/reset-password", "CHANGE_EMAIL": "/change-email", "RECOVERY": "/recovery"},
+		Pages: map[string]string{"VERIFY_EMAIL": "/verify-email", "RESET_PASSWORD": "/reset-password", "CHANGE_EMAIL": "/change-email", "RECOVERY": "/recovery", "VERIFY_BENEFICIARY": "/recipients"},
 		Text: func(locale, key string) string {
 			return locale + " " + key + " {brand} {minutes} {link}. {supportEmail}"
 		}}
@@ -358,7 +358,8 @@ func TestLetters(t *testing.T) {
 	for name, change := range map[string]func(*Letters){
 		"text": func(l *Letters) { l.Text = nil }, "origin": func(l *Letters) { l.Origin = "http://wallet.example.test" },
 		"brand": func(l *Letters) { l.Brand = "" }, "support": func(l *Letters) { l.Support = "nobody" },
-		"a page": func(l *Letters) { delete(l.Pages, "RECOVERY") },
+		"a page":                      func(l *Letters) { delete(l.Pages, "RECOVERY") },
+		"the page of a payout method": func(l *Letters) { delete(l.Pages, "VERIFY_BENEFICIARY") },
 	} {
 		bad := sample()
 		if change(bad); bad.Valid() || !sample().Valid() {

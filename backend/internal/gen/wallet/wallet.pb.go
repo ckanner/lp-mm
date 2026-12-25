@@ -2063,7 +2063,8 @@ type AssetOverview struct {
 	// Available and frozen together. Held is left out: it may go back to the sender.
 	// Absent when no fresh reference price exists. Never an implicit zero.
 	EstimatedUsd *string `protobuf:"bytes,2,opt,name=estimated_usd,json=estimatedUsd,proto3,oneof" json:"estimated_usd,omitempty"`
-	// The one instant at which the balances and the price were read together.
+	// The one instant at which the balances and the price were read together. Without an
+	// estimate it is that of the balances alone.
 	AsOf          string `protobuf:"bytes,3,opt,name=as_of,json=asOf,proto3" json:"as_of,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2126,11 +2127,12 @@ type WireInstructions struct {
 	BankName      string                 `protobuf:"bytes,2,opt,name=bank_name,json=bankName,proto3" json:"bank_name,omitempty"`
 	BankAddress   string                 `protobuf:"bytes,3,opt,name=bank_address,json=bankAddress,proto3" json:"bank_address,omitempty"`
 	AccountNumber string                 `protobuf:"bytes,4,opt,name=account_number,json=accountNumber,proto3" json:"account_number,omitempty"`
-	// Empty when no domestic or no international wire is taken.
+	// For a wire within the United States. Empty when none is taken.
 	RoutingNumber string `protobuf:"bytes,5,opt,name=routing_number,json=routingNumber,proto3" json:"routing_number,omitempty"`
-	SwiftCode     string `protobuf:"bytes,6,opt,name=swift_code,json=swiftCode,proto3" json:"swift_code,omitempty"`
-	// Empty only when none is needed. A provider that asks for one never gets an
-	// empty answer through: the server refuses it.
+	// For an international wire. Empty when none is taken. One of the two is always there.
+	SwiftCode string `protobuf:"bytes,6,opt,name=swift_code,json=swiftCode,proto3" json:"swift_code,omitempty"`
+	// Empty only when none is needed. When the provider asks for one and it is missing,
+	// the server leaves the whole wire out and raises an alarm. The chains still stand.
 	Reference     string `protobuf:"bytes,7,opt,name=reference,proto3" json:"reference,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2475,11 +2477,25 @@ func (x *ChainTarget) GetAddress() string {
 	return ""
 }
 
-// Asks for the letter that confirms one destination. It names the label and the masked
-// destination, and its link opens the page of VERIFY_BENEFICIARY in "letterPages"
-// (wallet-values.json). Its token fits this customer, rail and normalized destination
-// only, both here and on a withdrawal that saves its destination. Any other use is
-// TOKEN_INVALID and does not tell what differed. The label is not bound.
+// Asks for the letter that confirms one destination. The letter carries the label on a
+// line of its own, as typed by whoever asked, and "mail.target.bank" or
+// "mail.target.chain": a full chain address, or the rail, holder, bank and last four
+// characters. All placeholders are filled in one pass. The link opens the page of
+// VERIFY_BENEFICIARY in "letterPages" (wallet-values.json). The token fits this
+// customer, rail and normalized destination only, both here and on a withdrawal that
+// saves its destination. Any other use is TOKEN_INVALID, does not tell what differed
+// and leaves the token unused. The label is not bound. A destination that is saved
+// already gets the same answer.
+//
+// Normalized destination, for the token and for the replay of either request:
+//
+//	ERC20            lower case hex. Mixed case must pass its checksum first.
+//	TRC20, SOL       as they are.
+//	account, ABA     without spaces.
+//	SWIFT            upper case, eight characters completed by XXX.
+//	holder, bank     NFC, trimmed, any run of white space as one space.
+//
+// Whether a destination is saved already is judged without holder and bank.
 type BeneficiaryMailRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
@@ -2570,9 +2586,11 @@ func (*BeneficiaryMailRequest_Bank) isBeneficiaryMailRequest_Target() {}
 
 func (*BeneficiaryMailRequest_Chain) isBeneficiaryMailRequest_Target() {}
 
-// The same client_beneficiary_id with the same label and target brings the first answer
-// again, before any secret is judged. Another password, code or token is no conflict;
-// another label or target is.
+// client_beneficiary_id is kept as on WithdrawalRequest: until the record is found under
+// it, whatever was refused before. The same label and target bring the first answer
+// again, before any secret is judged, also once it is deleted. Another password, code or
+// token is no conflict; another label or target is CONFLICT. A target that is saved under
+// another number is BENEFICIARY_EXISTS.
 type BeneficiaryRequest struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	ClientBeneficiaryId string                 `protobuf:"bytes,1,opt,name=client_beneficiary_id,json=clientBeneficiaryId,proto3" json:"client_beneficiary_id,omitempty"`
@@ -2705,12 +2723,15 @@ type Beneficiary struct {
 	HolderName string `protobuf:"bytes,5,opt,name=holder_name,json=holderName,proto3" json:"holder_name,omitempty"`
 	BankName   string `protobuf:"bytes,6,opt,name=bank_name,json=bankName,proto3" json:"bank_name,omitempty"`
 	// Bank accounts show the last four characters only.
-	DisplayTarget       string `protobuf:"bytes,7,opt,name=display_target,json=displayTarget,proto3" json:"display_target,omitempty"`
-	Verified            bool   `protobuf:"varint,8,opt,name=verified,proto3" json:"verified,omitempty"`
-	CreatedAt           string `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	ClientBeneficiaryId string `protobuf:"bytes,10,opt,name=client_beneficiary_id,json=clientBeneficiaryId,proto3" json:"client_beneficiary_id,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	DisplayTarget string `protobuf:"bytes,7,opt,name=display_target,json=displayTarget,proto3" json:"display_target,omitempty"`
+	Verified      bool   `protobuf:"varint,8,opt,name=verified,proto3" json:"verified,omitempty"`
+	CreatedAt     string `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Absent when a withdrawal has saved it along the way.
+	ClientBeneficiaryId *string `protobuf:"bytes,10,opt,name=client_beneficiary_id,json=clientBeneficiaryId,proto3,oneof" json:"client_beneficiary_id,omitempty"`
+	// Only a replay and ClientBeneficiaryLookup show a deleted one. A list never does.
+	DeletedAt     *string `protobuf:"bytes,11,opt,name=deleted_at,json=deletedAt,proto3,oneof" json:"deleted_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Beneficiary) Reset() {
@@ -2807,8 +2828,15 @@ func (x *Beneficiary) GetCreatedAt() string {
 }
 
 func (x *Beneficiary) GetClientBeneficiaryId() string {
-	if x != nil {
-		return x.ClientBeneficiaryId
+	if x != nil && x.ClientBeneficiaryId != nil {
+		return *x.ClientBeneficiaryId
+	}
+	return ""
+}
+
+func (x *Beneficiary) GetDeletedAt() string {
+	if x != nil && x.DeletedAt != nil {
+		return *x.DeletedAt
 	}
 	return ""
 }
@@ -3181,9 +3209,14 @@ func (x *WithdrawalPreview) GetChargeBearer() string {
 	return ""
 }
 
-// Keep client_withdrawal_id until a clear answer: one number is one withdrawal at most.
-// It may be sent again, also with everything typed anew. CONFLICT then means that it is
-// taken: look the order up. Only a refusal allows a new number.
+// Keep client_withdrawal_id until the order is found under it. No refusal allows a new
+// number: a refused request does not take one, and it does not prove that an earlier one
+// was not accepted. The number may be sent again, also with other content, and makes one
+// withdrawal at most. CONFLICT means that it has an order: look it up. Only once an order
+// is found, in whatever state, does the next withdrawal take a new number.
+// The replay digest leaves out fund_password, otp and mail_token. The same content sent
+// again brings the first order. Replay is judged before any secret, under the same lock.
+// Saving a destination that is saved already uses the one there and is no failure.
 type WithdrawalRequest struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	ClientWithdrawalId string                 `protobuf:"bytes,1,opt,name=client_withdrawal_id,json=clientWithdrawalId,proto3" json:"client_withdrawal_id,omitempty"`
@@ -3600,7 +3633,7 @@ func (x *WithdrawalLookup) GetWithdrawalId() string {
 }
 
 // NOT_FOUND only says that nothing was found at that moment. The request may still be on
-// its way, so this is no proof that it was not accepted.
+// its way, so this is no proof that it was not accepted. The number stays the same.
 type ClientWithdrawalLookup struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	ClientWithdrawalId string                 `protobuf:"bytes,1,opt,name=client_withdrawal_id,json=clientWithdrawalId,proto3" json:"client_withdrawal_id,omitempty"`
@@ -4669,7 +4702,7 @@ const file_wallet_proto_rawDesc = "" +
 	"\x03otp\x18\x06 \x01(\tR\x03otp\x12\x1d\n" +
 	"\n" +
 	"mail_token\x18\a \x01(\tR\tmailTokenB\b\n" +
-	"\x06target\"\xce\x02\n" +
+	"\x06target\"\xa0\x03\n" +
 	"\vBeneficiary\x12%\n" +
 	"\x0ebeneficiary_id\x18\x01 \x01(\tR\rbeneficiaryId\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1a\n" +
@@ -4681,9 +4714,13 @@ const file_wallet_proto_rawDesc = "" +
 	"\x0edisplay_target\x18\a \x01(\tR\rdisplayTarget\x12\x1a\n" +
 	"\bverified\x18\b \x01(\bR\bverified\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\t \x01(\tR\tcreatedAt\x122\n" +
+	"created_at\x18\t \x01(\tR\tcreatedAt\x127\n" +
 	"\x15client_beneficiary_id\x18\n" +
-	" \x01(\tR\x13clientBeneficiaryId\"`\n" +
+	" \x01(\tH\x00R\x13clientBeneficiaryId\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"deleted_at\x18\v \x01(\tH\x01R\tdeletedAt\x88\x01\x01B\x18\n" +
+	"\x16_client_beneficiary_idB\r\n" +
+	"\v_deleted_at\"`\n" +
 	"\x11BeneficiaryFilter\x12\x1b\n" +
 	"\x06cursor\x18\x01 \x01(\tH\x00R\x06cursor\x88\x01\x01\x12\x19\n" +
 	"\x05limit\x18\x02 \x01(\rH\x01R\x05limit\x88\x01\x01B\t\n" +
@@ -4986,6 +5023,7 @@ func file_wallet_proto_init() {
 		(*BeneficiaryRequest_Bank)(nil),
 		(*BeneficiaryRequest_Chain)(nil),
 	}
+	file_wallet_proto_msgTypes[38].OneofWrappers = []any{}
 	file_wallet_proto_msgTypes[39].OneofWrappers = []any{}
 	file_wallet_proto_msgTypes[43].OneofWrappers = []any{}
 	file_wallet_proto_msgTypes[44].OneofWrappers = []any{}
