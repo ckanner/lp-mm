@@ -10,7 +10,7 @@ import tempfile
 import unittest
 import unittest.mock
 
-from check_egress import GATEWAY, domains
+from check_egress import GATEWAY, MAIL, POST, domains
 
 SEOUL = pathlib.Path(__file__).resolve().parent
 SOURCE = SEOUL / "nomad"
@@ -19,8 +19,8 @@ WALLET = {"wallet-api", "wallet-site"}
 SWITCHES = dict.fromkeys(("LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"), "true")
 
 
-def exits(groups, market):
-    """Raise unless the worker alone is sent to the proxy, for the names that it admits."""
+def exits(groups, market, mail=""):
+    """Raise unless the worker alone is sent to the proxy, for the names that it admits, and the wallet API to one mail server at most."""
     for name, group in groups.items():
         config = group["Tasks"][0]["Config"]
         if name == "worker":
@@ -31,7 +31,7 @@ def exits(groups, market):
                 raise ValueError("market source")
             if config.get("extra_hosts") != [f"{host}:{GATEWAY}" for host in domains(market)]:
                 raise ValueError("names differ from the proxy")
-        elif "extra_hosts" in config:
+        elif {k: v for k, v in config.items() if k == "extra_hosts"} != ({"extra_hosts": [f"{mail}:{POST}"]} if mail and name == "wallet-api" else {}):
             raise ValueError(name + " has an exit")
 
 
@@ -67,8 +67,9 @@ class TestSeoul(unittest.TestCase):
         self.assertNotIn("Error when parsing TLS", output)
         self.assertIn("Configuration is valid", output)
 
-    def job(self, success=True, override="", wallet=None, market="testnet", documents=None):
+    def job(self, success=True, override="", wallet=None, market="testnet", documents=None, **more):
         text = "images = " + json.dumps(self.images) + "\nops_backend = " + json.dumps(override)
+        text += "".join(f"\n{name} = {json.dumps(value)}" for name, value in more.items())
         if market is not None:
             text += "\nmarket = " + json.dumps(market)
         if wallet is not None:
@@ -152,6 +153,41 @@ class TestSeoul(unittest.TestCase):
         patched, _ = self.groups(wallet=True, override=patch)
         self.assertEqual({n for n, g in patched.items() if g["Tasks"][0]["Config"]["image"] == patch}, {"ops-api"})
 
+    def test_wallet_file_is_a_separate_change(self):
+        closed, opened = self.groups(), self.groups(wallet=True)
+        # Without the file, or without the wallet, the other values change nothing at all.
+        more = {"wallet_smtp_host": MAIL, "wallet_api_memory": 160}
+        self.assertEqual(self.groups(wallet=True, wallet_file=False, **more), opened)
+        self.assertEqual(self.groups(wallet_file=True, **more), closed)
+        for given, mail, memory in (({}, "", 112), ({"wallet_api_memory": 160}, "", 160), (more, MAIL, 160)):
+            with self.subTest(given=given):
+                groups, base = self.groups(wallet=True, wallet_file=True, **given)
+                self.assertEqual(base, opened[1])
+                expected = copy.deepcopy(opened[0])
+                task = expected["wallet-api"]["Tasks"][0]
+                # Only the path is named. What the file holds appears nowhere in the job.
+                task["Config"]["args"] += ["--wallet-file", "/srv/lpmm/wallet.json"]
+                task["Env"] = {"GOMEMLIMIT": "64MiB"}
+                task["Resources"]["MemoryMB"] = memory
+                if mail:
+                    task["Config"]["extra_hosts"] = [f"{mail}:{POST}"]
+                self.assertEqual(groups, expected)
+                exits(groups, "testnet", mail)
+                for other in {"", MAIL, "other.example.test"} - {mail}:
+                    with self.assertRaises(ValueError):
+                        exits(groups, "testnet", other)
+                changed = copy.deepcopy(groups)
+                changed["wallet-site"]["Tasks"][0]["Config"]["extra_hosts"] = [f"{MAIL}:{POST}"]
+                with self.assertRaises(ValueError):
+                    exits(changed, "testnet", mail)
+        for host in ("192.0.2.1", "mail", "Mail.example.test", "mail.example.test:465", "mail.example.test ", "a.example.test b.example.test", "-a.example.test",
+                     "*.example.test", "169.254.169.254", "https://mail.example.test"):
+            with self.subTest(host=host):
+                self.assertIn("Name one mail server", self.job(success=False, wallet=True, wallet_file=True, wallet_smtp_host=host))
+        for memory in (111, 257, 0):
+            with self.subTest(memory=memory):
+                self.assertIn("between 112 and 256", self.job(success=False, wallet=True, wallet_file=True, wallet_api_memory=memory))
+
     def test_documents_are_a_third_change(self):
         closed, _ = self.groups()
         opened, base = self.groups(wallet=True)
@@ -169,6 +205,11 @@ class TestSeoul(unittest.TestCase):
         self.assertEqual((task["User"], task["Env"] or {}, task["Resources"]["MemoryMB"]), ("65532:65532", {}, 112))
         # Its own directory, so that the API never sees the identity that reads the documents.
         self.assertEqual([(v["Source"], v["ReadOnly"]) for v in group["Volumes"].values()], [("wallet-documents", True)])
+        # The accounts of the API are another change. Neither touches the group of the other.
+        both, _ = self.groups(wallet=True, documents=True, wallet_file=True, wallet_api_memory=160, wallet_smtp_host=MAIL)
+        self.assertEqual({name for name in both if both[name] != checked[name]}, {"wallet-api"})
+        self.assertEqual(set(both), set(checked))
+        exits(both, "testnet", MAIL)
         exits(checked, "testnet")
 
     def test_topology(self):

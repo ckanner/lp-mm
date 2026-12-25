@@ -80,8 +80,9 @@ resource "aws_instance" "node" {
         data.aws_vpc.test.cidr_block == "10.20.0.0/16" &&
         data.aws_subnet.node.cidr_block == "10.20.10.0/24" &&
         !data.aws_subnet.node.map_public_ip_on_launch &&
-        length(data.aws_vpc_security_group_rules.node.ids) == 1 &&
-        alltrue([for r in data.aws_vpc_security_group_rule.node : r.is_egress && r.ip_protocol == "tcp" && r.from_port == 443 && r.to_port == 443 && r.cidr_ipv4 == "0.0.0.0/0"]) &&
+        # 465 only while the network root has smtp_egress on.
+        contains(["443", "443,465"], join(",", sort([for r in data.aws_vpc_security_group_rule.node : tostring(r.from_port)]))) &&
+        alltrue([for r in data.aws_vpc_security_group_rule.node : r.is_egress && r.ip_protocol == "tcp" && r.to_port == r.from_port && r.cidr_ipv4 == "0.0.0.0/0"]) &&
         data.aws_iam_instance_profile.node.role_name == "octoport-test-seoul-node"
       )
       error_message = "测试网络、实例身份或零入站边界不符。"

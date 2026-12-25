@@ -10,11 +10,17 @@ therefore runs with three quarters of each limit, and must survive as well.
 
 Nobody else gets as far as the body of an attachment, so four customers of this
 run register and sign in first. Mail and documents go to a container of the check.
+
+With --accounts others sign in while those customers upload, on the API alone.
+Nobody of them has an account, which costs the same hash as a wrong password.
+Without --api-memory it looks for the smallest limit that holds.
 """
 import argparse
 import base64
 from contextlib import contextmanager
 import copy
+import ipaddress
+import itertools
 import json
 import os
 from pathlib import Path
@@ -32,13 +38,19 @@ from local_demo import LocalError, require  # noqa: E402
 POSTGRES = re.search(r"^image=(\S+)$", (SEOUL / "access/ci.sh").read_text(), re.M)[1]
 NODE = re.search(r"^FROM (node:\S+) AS node$", (ROOT / "deploy/docker/site.Dockerfile").read_text(), re.M)[1]
 NAME = "lpmm-container-check"
-DATABASE = "172.28.24.11"
+# The job is rendered with the network that W3 builds. --subnet moves the whole check beside it.
+WALLET = "172.28.24."
+DATABASE = WALLET + "11"
 # Takes the documents and the mail of the API, and sends the load.
-STORE, LOADER = "172.28.24.41", "172.28.24.42"
+STORE, LOADER = WALLET + "41", WALLET + "42"
 HOLDER = "65532:65532"
 MIB = 1 << 20
 # Unreclaimable memory may take three quarters of a limit, never more.
 SHARE = (3, 4)
+# Attachments and sign-ins at once, the hardest first. Four attachments, one hash and eight
+# more in line are what the program admits, so ten of each already fill every place.
+MIXED = ((40, 40), (20, 20), (10, 10), (0, 40))
+LIMITS = range(112, 257, 16)
 DETAILS = False
 
 # Takes every document without keeping it, and hands out what the mails say.
@@ -118,20 +130,30 @@ console.log(JSON.stringify(customers));
 """
 SCHEMA = "3"
 
+# Every attempt names another address and comes from another /48, in every round of a run. The
+# counters of the API outlive its restarts, and only the limit of the hashes is to be met.
+WHO = r"""
+const who = (round, n) => {
+  const hex = (round * 2 ** 24 + n).toString(16).padStart(10, "0");
+  return [`nobody-${round}-${n}@example.test`, `fd${hex.slice(0, 2)}:${hex.slice(2, 6)}:${hex.slice(6)}::1`];
+};
+"""
+ROUNDS = itertools.count(1)
+
 # Runs next to the containers, because nothing outside the network can reach
 # them. All bodies stop one byte short for a moment, so that they overlap.
-LOAD = r"""
+LOAD = WHO + r"""
 import {request} from "node:https";
 import {readFileSync} from "node:fs";
 import {setTimeout as sleep} from "node:timers/promises";
-const [address, origin, count, seconds] = process.argv.slice(1);
+const [address, origin, count, seconds, logins, round] = process.argv.slice(1);
 const customers = JSON.parse(readFileSync("/srv/lpmm/customers"));
 const [hostname, port] = address.split(":");
 const {host, hostname: servername} = new URL(origin);
 const until = Date.now() + seconds * 1000;
 const body = Buffer.alloc(5 << 20, "a");
 body.write("%PDF-");
-const seen = {read: 0, refused: 0, closed: 0, slowest: 0, wrong: []};
+const seen = {read: 0, refused: 0, closed: 0, slowest: 0, judged: 0, busy: 0, wrong: []};
 const call = (method, path, headers, send) => new Promise(resolve => {
   const req = request({hostname, port, servername, ca: readFileSync("/srv/lpmm/ca"), agent: false, method, path,
     headers: {host, origin, ...headers}}, res => {
@@ -165,7 +187,20 @@ async function ordinary() {
     await sleep(100);
   }
 }
-await Promise.all([ordinary(), ...Array.from({length: +count}, visitor)]);
+let attempts = 0;
+async function stranger() {
+  while (Date.now() < until) {
+    const [email, from] = who(+round, ++attempts);
+    const text = JSON.stringify({email, password: "nobody has this one"});
+    const [res, answer] = await call("POST", "/wallet/v1/session/login",
+      {"content-type": "application/json", "content-length": Buffer.byteLength(text), "x-lpmm-client-ip": from}, req => req.end(text));
+    const code = res && JSON.parse(answer).code;
+    if (res?.statusCode === 401 && code === "INVALID_CREDENTIALS") seen.judged++;
+    else if (res?.statusCode === 503 && code === "UNAVAILABLE" && !res.headers["retry-after"]) seen.busy++;
+    else seen.wrong.push("stranger " + res?.statusCode + " " + code);
+  }
+}
+await Promise.all([ordinary(), ...Array.from({length: +count}, visitor), ...Array.from({length: +logins}, stranger)]);
 console.log(JSON.stringify(seen));
 """
 
@@ -189,6 +224,15 @@ print "$_ $top{$_}\n" for keys %top;
 """
 
 
+class Short(LocalError):
+    """The limit is too small. Everything else is a fault, which more memory would only hide."""
+
+
+def enough(value, message):
+    if not value:
+        raise Short(message)
+
+
 def detail(text):
     # Logs of a tool or container are for a terminal, never for a public run.
     return " " + (text.decode(errors="replace") if isinstance(text, bytes) else text)[-900:] if DETAILS else ""
@@ -200,21 +244,34 @@ def docker(*args, **options):
     return done.stdout.decode().strip()
 
 
+def subnet(text):
+    """The first three numbers of a /24 that no network of the node uses."""
+    try:
+        net = ipaddress.ip_network(text)
+    except ValueError:
+        net = None
+    used = [ipaddress.ip_network(n) for n in ("10.20.0.0/16", "172.17.0.0/16", "172.28.20.0/22", WALLET + "0/24")]
+    if net is None or net.version != 4 or net.prefixlen != 24 or not net.is_private or any(net.overlaps(n) for n in used):
+        raise argparse.ArgumentTypeError("须是节点未使用的私网 /24，例如 172.28.25.0/24")
+    return str(net.network_address).removesuffix("0")
+
+
 def job(images):
     # The reference is only read back from the job and replaced by a local image.
     text = {name: f"registry.example.test/{name}@sha256:" + "1" * 64 for name in ("backend", "platform", "ops", "wallet")}
-    done = subprocess.run(["nomad", "job", "run", "-output", "-var", "market=testnet", "-var", "wallet_enabled=true", "-var",
-                           "images=" + json.dumps(text), SEOUL / "nomad/lpmm.nomad.hcl"],
+    done = subprocess.run(["nomad", "job", "run", "-output", "-var", "market=testnet", "-var", "wallet_enabled=true", "-var", "wallet_file=true",
+                           "-var", "images=" + json.dumps(text), SEOUL / "nomad/lpmm.nomad.hcl"],
                           capture_output=True, text=True, check=True)
     tasks = {}
-    for group in json.loads(done.stdout)["Job"]["TaskGroups"]:
+    # Addresses stand in arguments and variables as well.
+    for group in json.loads(done.stdout.replace(WALLET, DATABASE.removesuffix("11")))["Job"]["TaskGroups"]:
         if group["Name"].startswith("wallet-"):
             task = group["Tasks"][0]
             role = next(name for name in images if text[name] == task["Config"]["image"])
             tasks[group["Name"].removeprefix("wallet-")] = {**task, "local": images[role]}
     require(set(tasks) == {"api", "site"}, "作业没有钱包的两个服务")
     # Uploads need accounts and a store. The load speaks for customers from several places.
-    tasks["api"]["Config"]["args"] += ["--wallet-file", "/srv/lpmm/wallet.json"]
+    require("--wallet-file" in tasks["api"]["Config"]["args"], "作业没有启用钱包配置")
     tasks["site"]["Env"]["LPMM_SITE_PROXY"] = LOADER
     return tasks
 
@@ -323,7 +380,8 @@ exec postgres -D data
         fill(volumes["api"], ["ca", "crt", "key", "client.crt", "client.key", "db", "wallet.json"], "cp /srv/lpmm/keys.json .")
         fill(volumes["site"], ["ca", "crt", "key"])
         docker(*node("store", STORE, volumes, detached=True), STUB)
-        start("api", tasks["api"], volumes["api"], platform)
+        # Room to spare: what the limit has to hold is measured afterwards.
+        start("api", {**tasks["api"], "Resources": {**tasks["api"]["Resources"], "MemoryMB": LIMITS[-1]}}, volumes["api"], platform)
         done = subprocess.run(["docker", *node("load", tasks["site"]["Config"]["ipv4_address"], volumes), CUSTOMERS, listening(tasks),
                                tasks["site"]["Env"]["LPMM_SITE_ORIGIN"], f"{STORE}:9443", SCHEMA], capture_output=True, timeout=120)
         require(done.returncode == 0, "测试客户没有注册成功" + detail(done.stderr))
@@ -395,12 +453,12 @@ def reduced(tasks):
 def judge(name, used, memory, whole=True):
     """The accepted standard: no kill, and a quarter of the limit left."""
     require(used["limit"] == memory * MIB and used["swap"] == 0, "容器限额与作业不符")
-    require(used["oom"] == used["oom_kill"] == 0, f"{name} 内存不足")
+    enough(used["oom"] == used["oom_kill"] == 0, f"{name} 内存不足")
     require(used["fixed"] > 0, f"{name} 没有采样到内存")
-    require(not whole or used["fixed"] * SHARE[1] <= used["limit"] * SHARE[0], f"{name} 不可回收内存超过限额的 75%")
+    enough(not whole or used["fixed"] * SHARE[1] <= used["limit"] * SHARE[0], f"{name} 不可回收内存超过限额的 75%")
 
 
-def measure(tasks, volumes, platform, target, count, seconds):
+def measure(tasks, volumes, platform, target, count, seconds, logins=0):
     """Fresh containers for each number, because a peak never goes back."""
     site = tasks["site"]["Config"]["ipv4_address"]
     # The API answers nobody but the site. To press it alone, speak as the site.
@@ -410,9 +468,9 @@ def measure(tasks, volumes, platform, target, count, seconds):
     docker("exec", f"{NAME}-postgres", "psql", "-h", "/srv/lpmm", "-p", "59871", "-U", "lpmm_test", "-d", "postgres", "-v", "ON_ERROR_STOP=1",
            "-qc", "SET session_replication_role=replica; DELETE FROM kyc_attachments")
 
-    def load(clients, duration):
+    def load(clients, duration, strangers):
         return subprocess.Popen(["docker", *node("load", place, volumes), LOAD, address, tasks["site"]["Env"]["LPMM_SITE_ORIGIN"],
-                                 str(clients), str(duration)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                 str(clients), str(duration), str(strangers), str(next(ROUNDS))], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def result(work):
         out, err = work.communicate(timeout=120)
@@ -425,7 +483,7 @@ def measure(tasks, volumes, platform, target, count, seconds):
             cold &= evict(tasks[name]["local"], {"api": "/lpmm", "site": "/usr/local/bin/node"}[name])
             start(name, tasks[name], volumes[name], platform)
         for _ in range(30):
-            seen = result(load(0, 0.1))
+            seen = result(load(0, 0.1, 0))
             if not seen["wrong"]:
                 break
             time.sleep(0.5)
@@ -436,22 +494,57 @@ def measure(tasks, volumes, platform, target, count, seconds):
         with subprocess.Popen(["docker", "exec", "-i", f"{NAME}-postgres", "perl", "-e", SAMPLER,
                                *(part for pair in paths.items() for part in pair)],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as sampler:
-            seen = result(load(count, seconds))
+            seen = result(load(count, seconds, logins))
             text = sampler.communicate(timeout=30)[0].decode()
         fixed = {name: int(value) for name, value in (line.split() for line in text.splitlines())}
         require(sampler.returncode == 0 and set(fixed) == set(names), "内存采样失败")
         for name in names:
             # A container that ended took its counters along.
-            require(docker("inspect", "--format", "{{.State.Running}}", f"{NAME}-{name}") == "true",
-                    f"{target} 并发 {count} 时 {name} 已退出，状态、退出码、OOMKilled 为 " + status(name))
+            running, killed = docker("inspect", "--format", "{{.State.Running}} {{.State.OOMKilled}}", f"{NAME}-{name}").split()
+            gone = f"{target} 并发 {count} 时 {name} 已退出，状态、退出码、OOMKilled 为 " + status(name)
+            enough(killed == "false", gone)
+            require(running == "true", gone)
         return seen, {name: {**counters(paths[name]), "fixed": fixed[name]} for name in names}, cold
     finally:
         for name in ("load", "site", "api"):
             subprocess.run(["docker", "rm", "--force", f"{NAME}-{name}"], capture_output=True)
 
 
+def told(name, c):
+    return (f"{name} 峰值 {c['peak'] / MIB:.0f}/{c['limit'] / MIB:.0f} MiB（余量 {1 - c['peak'] / c['limit']:.0%}，"
+            f"不可回收 {c['fixed'] / MIB:.0f}，占 {c['fixed'] / c['limit']:.0%}，触顶 {c['max']}，OOM {c['oom_kill']}）")
+
+
+def signing(tasks, volumes, platform, seconds):
+    """Every mixture under the limit of these tasks, then under three quarters of it."""
+    for full, limits in ((True, tasks), (False, reduced(tasks))):
+        memory = limits["api"]["Resources"]["MemoryMB"]
+        for count, logins in MIXED:
+            got, final, _ = measure(limits, volumes, platform, "api", count, seconds, logins)
+            print(f"API 限额 {memory}，附件并发 {count}、登录并发 {logins}：" + told("api", final["api"])
+                  + f"，登录已比对 {got['judged']}、名额已满 {got['busy']}，附件读完 {got['read']}、拒绝 {got['refused'] + got['closed']}，"
+                  f"普通请求最慢 {got['slowest']} ms", flush=True)
+            judge("api", final["api"], memory, full)
+            require(not full or not got["wrong"], "登录或附件的应答不符" + detail(str(got["wrong"][:4])))
+            require(got["judged"] and (logins < 40 or got["busy"]), "登录没有散列，或散列的并发上限没有生效")
+            require(not count or got["read"] and got["refused"] + got["closed"], "附件的并发上限没有生效")
+
+
+def advise(tasks, volumes, platform, seconds, limits):
+    """The first of the limits under which customers can sign in while others upload."""
+    for limit in limits:
+        tasks = copy.deepcopy(tasks)
+        tasks["api"]["Resources"]["MemoryMB"] = limit
+        try:
+            signing(tasks, volumes, platform, seconds)
+            return limit
+        except Short as error:
+            print(f"API 限额 {limit} MiB 不够：{error}", flush=True)
+    raise Short(f"API 限额 {limits[-1]} MiB 仍不够，不得启用钱包配置")
+
+
 def main():
-    global DETAILS
+    global DETAILS, DATABASE, STORE, LOADER
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", required=True, help="images.py 输出的本地镜像")
     parser.add_argument("--wallet", required=True, help="images.py 输出的本地镜像")
@@ -459,9 +552,16 @@ def main():
     parser.add_argument("--memory", help="对照用，覆盖站点与 API 限额，如 96,128")
     parser.add_argument("--node-options", help="对照用，覆盖站点的 NODE_OPTIONS")
     parser.add_argument("--native", action="store_true", help="拒绝模拟执行其他架构")
+    parser.add_argument("--accounts", action="store_true", help="让陌生人登录与已登录客户的附件同时进行，只测 API")
+    parser.add_argument("--api-memory", type=int, choices=LIMITS, help="与 --accounts 同用，只核对这一个限额，不足即失败。不填则从小到大找出够用的值")
+    parser.add_argument("--subnet", type=subnet, help="临时网段，节点已有 octoport-wallet 网络时使用，如 172.28.25.0/24")
     parser.add_argument("--details", action="store_true", help="失败时附上 docker 与容器日志，只用于本机")
     args = parser.parse_args()
     DETAILS = args.details
+    if args.api_memory and not args.accounts or args.accounts and (args.memory or args.node_options):
+        parser.error("--api-memory 只与 --accounts 同用，--memory 与 --node-options 不与它同用")
+    if args.subnet:
+        DATABASE, STORE, LOADER = (args.subnet + part for part in ("11", "41", "42"))
     arch = {docker("image", "inspect", "--format", "{{.Architecture}}", image) for image in (args.backend, args.wallet)}
     require(len(arch) == 1, "两个镜像架构不同")
     platform = "linux/" + arch.pop()
@@ -481,15 +581,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lpmm-container-", dir="/tmp") as directory:
         root = Path(directory).resolve()
         with cluster(root, tasks, platform) as volumes:
+            if args.accounts:
+                limit = advise(tasks, volumes, platform, args.seconds, [args.api_memory] if args.api_memory else LIMITS)
+                print(f"通过　启用钱包配置时 API 限额 {limit} MiB 够用，wallet_api_memory 须不小于它", flush=True)
+                return
             for whole, limits in ((True, tasks), (False, reduced(tasks))):
                 print("按作业限额" if whole else "限额降为四分之三，只判定能否存活", flush=True)
                 for target in ("site", "api"):
                     for count in (0, 10, 20, 40) if whole else (10, 20, 40):
                         seen, final, cold = measure(limits, volumes, platform, target, count, args.seconds)
-                        print(f"{target} 并发 {count}：" + "，".join(
-                            f"{name} 峰值 {c['peak'] / MIB:.0f}/{c['limit'] / MIB:.0f} MiB（余量 {1 - c['peak'] / c['limit']:.0%}，"
-                            f"不可回收 {c['fixed'] / MIB:.0f}，占 {c['fixed'] / c['limit']:.0%}，触顶 {c['max']}，OOM {c['oom_kill']}）"
-                            for name, c in final.items())
+                        print(f"{target} 并发 {count}：" + "，".join(told(name, c) for name, c in final.items())
                             + f"，读完 {seen['read']}、带 Retry-After 拒绝 {seen['refused']}、未见应答即断开 {seen['closed']}，"
                             f"普通请求最慢 {seen['slowest']} ms" + ("" if cold else "，程序文件缓存未清"), flush=True)
                         require(not whole or not seen["wrong"], "请求受附件影响" + detail(str(seen["wrong"][:4])))

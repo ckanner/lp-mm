@@ -28,6 +28,34 @@ variable "wallet_enabled" {
   default = false
 }
 
+# Accounts of the wallet: its API reads /srv/lpmm/wallet.json, which holds the keys of the
+# customers and the mail login. Only this path is named here. Needs wallet_enabled as well.
+variable "wallet_file" {
+  type    = bool
+  default = false
+}
+
+# The one mail server that the wallet API may reach, through octo-egress-mail.service on the
+# gateway of its network. That service has to run with the same name. Needs wallet_file as well.
+variable "wallet_smtp_host" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.wallet_smtp_host == "" || regex_replace(var.wallet_smtp_host, "^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]([a-z0-9-]*[a-z0-9])?$", "") != var.wallet_smtp_host
+    error_message = "Name one mail server in lower case, without a port, or leave it empty."
+  }
+}
+
+# MiB for the wallet API once it reads the file. Take what check_container.py --accounts measured.
+variable "wallet_api_memory" {
+  type    = number
+  default = 112
+  validation {
+    condition     = var.wallet_api_memory >= 112 && var.wallet_api_memory <= 256
+    error_message = "Give the wallet API between 112 and 256 MiB."
+  }
+}
+
 # A third change, once the store and the scanner exist. Its group needs a volume
 # in agent.hcl, a certificate for the database and a way out to both of them, see
 # deploy/README.md. It does nothing without wallet_enabled.
@@ -99,10 +127,14 @@ locals {
       image = k == "ops" && var.ops_backend != "" ? var.ops_backend : var.images.backend
       ip    = split(":", s.api)[0]
       net   = k
-      args  = ["--action", k, "--${k}", s.api, "--${k}-origin", s.origin, "--${k}-proxy", s.ip]
-      # The binary keeps both institution switches off unless set by name.
-      env    = { for name in ["LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"] : name => "true" if k == "platform" }
-      memory = try(s.memory.api, 768)
+      args = concat(["--action", k, "--${k}", s.api, "--${k}-origin", s.origin, "--${k}-proxy", s.ip],
+      [for part in ["--wallet-file", "/srv/lpmm/wallet.json"] : part if k == "wallet" && var.wallet_file])
+      # The binary keeps both institution switches off unless set by name. A password hash takes
+      # 19 MiB beside four attachments, so the wallet collects garbage before it reaches its limit.
+      env = merge({ for name in ["LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"] : name => "true" if k == "platform" },
+      { for name in ["GOMEMLIMIT"] : name => "64MiB" if k == "wallet" && var.wallet_file })
+      memory = k == "wallet" && var.wallet_file ? var.wallet_api_memory : try(s.memory.api, 768)
+      hosts  = k == "wallet" && var.wallet_file && var.wallet_smtp_host != "" ? ["${var.wallet_smtp_host}:172.28.24.1"] : null
     } },
     # Checks the documents of the customers. It listens nowhere.
     { for name in ["wallet-documents"] : name => {
