@@ -787,6 +787,8 @@ def wallet_tables(probe):
     probe(sql, file, "last_error = 'KEY_MISSING'", "last_error <> ''", "TestWalletInboxConnectionLost")
     probe(store, "store.go", '"23502", "22021":', '"23502":', "TestWalletInboxRefused")
     probe(store, "inbox.go", "conflict = true // The number belongs", "return err // The number belongs", "TestWalletInboxKeys")
+    probe(store, "inbox.go", "lookup && errors.Is(err, ErrCommitUnknown)", "lookup && false", "TestWalletInboxLostCommit")
+    probe(store, "inbox.go", "if r.State != inbox.Received {\n\t\t\t\treturn nil // Somebody else", "if r.State == inbox.Suspended {\n\t\t\t\treturn nil // Somebody else", "TestWalletInboxLostCommit")
 
 
 def wallet_signin(probe):
