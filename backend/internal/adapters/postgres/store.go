@@ -81,7 +81,7 @@ func (s *Store) WithinFacts(ctx context.Context, apply func(*Facts) error) (err 
 	committed := false
 	defer func() {
 		if !committed {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			cleanup, cancel := settle(ctx, 5*time.Second)
 			defer cancel()
 			if rb := tx.Rollback(cleanup); rb != nil && !errors.Is(rb, pgx.ErrTxClosed) {
 				err = errors.Join(err, rb)
@@ -113,6 +113,17 @@ func (s *Store) WithinFacts(ctx context.Context, apply func(*Facts) error) (err 
 	}
 	committed = true
 	return nil
+}
+
+// settle gives the work after a transaction a time of its own, also when the caller has
+// left or has run out of it. All of it together ends one second after the deadline of the
+// caller, who still wants to answer.
+func settle(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	end := time.Now().Add(limit)
+	if due, ok := ctx.Deadline(); ok && due.Add(time.Second).Before(end) {
+		end = due.Add(time.Second)
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), end)
 }
 
 // The first failure poisons this unit of work even if a caller accidentally

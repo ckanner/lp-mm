@@ -134,7 +134,7 @@ func TestWalletSilentStore(t *testing.T) {
 			defer func() { _ = conn.Close() }()
 			go func() { _, _ = io.WriteString(conn, request) }()
 			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
-			if err != nil || res.StatusCode != http.StatusServiceUnavailable || time.Since(start) != walletTotal {
+			if err != nil || res.StatusCode != http.StatusServiceUnavailable || time.Since(start) != total {
 				t.Fatal(name, res, err, time.Since(start))
 			}
 		})
@@ -185,11 +185,11 @@ func TestWalletSameNumberWhileFrozen(t *testing.T) {
 			t.Fatal("not accepted", status, first)
 		}
 		since = true
-		if status, text, after := ask(submit); status != 503 || text != "RESULT_UNKNOWN" || after != walletTotal {
+		if status, text, after := ask(submit); status != 503 || text != "RESULT_UNKNOWN" || after != total {
 			t.Error("the same number again", status, text, after)
 		}
 		// A request without a number is certainly not accepted.
-		if status, text, after := ask(head("GET", wallet.ReadKycPath, "wallet.localhost:4166", who...)); status != 503 || text != "UNAVAILABLE" || after != walletTotal {
+		if status, text, after := ask(head("GET", wallet.ReadKycPath, "wallet.localhost:4166", who...)); status != 503 || text != "UNAVAILABLE" || after != total {
 			t.Error("a question", status, text, after)
 		}
 		since = false

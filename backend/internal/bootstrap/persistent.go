@@ -220,7 +220,7 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 	}
 	return persistentService{accounts: accounts, papers: papers, courier: courier, localSites: &localSites{
 		enabled:       cfg.enabled,
-		localScenario: x, trading: trading, control: control, ops: console, cert: cfg.Cert,
+		localScenario: x, trading: trading, control: control, ops: console, halts: postgres.NewHalts(db.halts), cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour},
 	}, sandbox: cfg.Sandbox, public: liveDepth, seeded: cfg.SeedTime, db: db, proxies: map[id.Surface]string{id.Platform: cfg.PlatformProxy, id.Operations: cfg.OpsProxy, id.Wallet: cfg.WalletProxy}}, nil
@@ -251,7 +251,7 @@ func (r persistentService) start(ctx context.Context, cfg persistentConfig, list
 	if err != nil {
 		return err
 	}
-	sites := func(ctx context.Context) error {
+	listening := func(ctx context.Context) error {
 		group, ctx := errgroup.WithContext(ctx)
 		for _, s := range surfaces {
 			group.Go(func() error { return r.listen(ctx, listen, s.site, s.addr, s.origin) })
@@ -261,6 +261,7 @@ func (r persistentService) start(ctx context.Context, cfg persistentConfig, list
 		}
 		return group.Wait()
 	}
+	sites := func(ctx context.Context) error { return r.halts.Serve(ctx, listening) }
 	if cfg.Action == "serve" {
 		return r.worker(ctx, sites)
 	}
@@ -311,10 +312,10 @@ func (r persistentService) bindAPI(ln net.Listener, site id.Surface, origin stri
 	switch site {
 	case id.Platform:
 		h := httpapi.Platform(secure)
-		return h, r.institution(h, b, r.trade)
+		return h, r.institution(h, b, r.halts.Desk(r.trade))
 	case id.Operations:
 		h := httpapi.Operations(secure)
-		return h, errors.Join(r.sessions(b, r.ops).Bind(h), (httpapi.OpsConsole{Browser: b, Run: r.operate}).Bind(h))
+		return h, errors.Join(r.sessions(b, r.ops).Bind(h), (httpapi.OpsConsole{Browser: b, Run: r.halts.Console(r.operate)}).Bind(h))
 	case id.Wallet:
 		h := httpapi.CustomerWallet(secure)
 		return h, httpapi.Wallet{Browser: b, Problem: walletProblem, Accounts: r.accounts, Applications: r.papers, Decode: wire.DecodeWallet, Encode: wire.EncodeWallet}.Bind(h)

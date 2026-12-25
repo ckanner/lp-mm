@@ -1,11 +1,13 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"io"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
@@ -22,11 +24,13 @@ func TestDeskAuthority(t *testing.T) {
 	tk := authn.Issue()
 	n := 0
 	var poll desk.Input
+	stop := func() {}
 	snapshot := func(entity string) desk.Inputs {
 		if entity != "issuer" {
 			t.Fatal(entity)
 		}
 		n++
+		stop()
 		return desk.Inputs{}
 	}
 	run := func(s *Store) error {
@@ -54,9 +58,14 @@ func TestDeskAuthority(t *testing.T) {
 	miss := append(steps(), rowOf("ClaimOrderIntent", int64(7)), sqlError("LockQuoteUsage", pgx.ErrNoRows), auditSQL)
 	runAccess(t, append(slices.Clone(miss), countOf("OrderAudit", 1)), run, orders.ErrMissing, 3)
 	runAccess(t, append(slices.Clone(miss), sqlError("OrderAudit", io.EOF)), run, io.EOF, 2)
+	// Nobody is told of a refusal after the time of the request, so none is recorded.
+	before := ctx
+	ctx, stop = context.WithCancel(before)
+	runAccess(t, slices.Clone(miss), run, orders.ErrMissing, 2)
+	ctx, stop = before, func() {}
 	fail := append(steps(), sqlError("ClaimOrderIntent", ErrCommitUnknown))
 	runAccess(t, fail, run, ErrCommitUnknown, 1)
-	if n != 2 {
+	if n != 3 {
 		t.Fatal(n)
 	}
 	poll.Task = desk.Quote
@@ -69,6 +78,28 @@ func TestDeskAuthority(t *testing.T) {
 	poll.Task = desk.Override
 	poll.Manual.QuoteID = "manual"
 	runAccess(t, append(steps(), auditSQL, countOf("OrderAudit", 1)), run, orders.ErrForbidden, 3)
+}
+
+// Whatever is still noted about a refused order ends a second after its request.
+func TestDeskEndsInTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		due := time.Now().Add(500 * time.Millisecond)
+		ctx, cancel := context.WithDeadline(t.Context(), due)
+		defer cancel()
+		steps := []sqlStep{sessionSQL("LockSession", accessProfile, 320000), meterSQL, auditSQL, sessionSQL("ReadSession", accessProfile, 320000),
+			rowOf("ClaimOrderIntent", int64(7)), sqlError("LockQuoteUsage", pgx.ErrNoRows), auditSQL, countOf("OrderAudit", 1)}
+		tx := &scriptTx{fakeTx: &fakeTx{t: t}, script: steps}
+		for _, s := range steps {
+			tx.steps = append(tx.steps, s.step)
+		}
+		d := Desk{Trading: New(tx), Snapshot: func(string) desk.Inputs { return desk.Inputs{} }}
+		_, err := d.Run(ctx, authReq, authPolicy, authn.Issue(), desk.Input{Task: desk.Place, Target: "ac", Intent: orders.Intent{ClientOrderID: "c1", QuoteID: "unknown"}})
+		late := due.Add(time.Second)
+		// Two transactions of the request, one rollback and two audits.
+		if want := []time.Time{due, due, late, late, late}; !errors.Is(err, orders.ErrMissing) || len(tx.script) != 0 || !slices.EqualFunc(tx.ends, want, time.Time.Equal) {
+			t.Fatal(err, len(tx.script), tx.ends, due)
+		}
+	})
 }
 
 func TestDeskReads(t *testing.T) {

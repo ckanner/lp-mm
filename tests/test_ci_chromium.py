@@ -50,7 +50,7 @@ class ChromiumInstall(TestCase):
         self.assertEqual(json.loads((ci.WEB / "package.json").read_text())
                          ["devDependencies"]["@playwright/test"], "1.66.0")
 
-    def test_isolated_engine_jobs_upload_only_verified_summary(self):
+    def test_isolated_engine_jobs_upload_verified_summary_and_failed_wallet_traces(self):
         workflow = (ci.WEB.parent / ".github/workflows/quality.yml").read_text()
         job = workflow.split("\n  web-engines:\n", 1)[1].split("\n  connected:", 1)[0]
         for setting in ("name: web-${{ matrix.engine }}", "runs-on: ubuntu-24.04",
@@ -68,8 +68,13 @@ class ChromiumInstall(TestCase):
             "- run: pnpm run e2e --workers=1 --retries=0",
             'run: python3 -B ../scripts/ci_browser_results.py > "$RUNNER_TEMP/results.json"',
         ])
+        # Only the wallet pages, whose values are all made up, and only after a failure.
         self.assertEqual([line.strip() for line in job.splitlines() if "path:" in line],
-                         ["path: ${{ runner.temp }}/results.json"])
+                         ["path: web/artifacts/browser/traces/wallet*/",
+                          "path: ${{ runner.temp }}/results.json"])
+        uploads = job.split("      - uses: actions/upload-artifact@")[1:]
+        self.assertEqual(["        if: failure()\n" in step.split("\n      - ")[0] for step in uploads],
+                         [True, False])
         self.assertNotIn("always()", job)
         self.assertNotIn("continue-on-error", job)
 
