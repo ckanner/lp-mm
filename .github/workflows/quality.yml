@@ -74,12 +74,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [first, second, third, fourth]
+        part: [first, second, third, fourth, fifth, sixth]
     outputs:
       first: ${{ steps.verify.outputs.first }}
       second: ${{ steps.verify.outputs.second }}
       third: ${{ steps.verify.outputs.third }}
       fourth: ${{ steps.verify.outputs.fourth }}
+      fifth: ${{ steps.verify.outputs.fifth }}
+      sixth: ${{ steps.verify.outputs.sixth }}
     env:
       PYTHONUNBUFFERED: '1'
       GOTOOLCHAIN: local
@@ -117,6 +119,8 @@ jobs:
           SECOND: ${{ needs.go-mutations.outputs.second }}
           THIRD: ${{ needs.go-mutations.outputs.third }}
           FOURTH: ${{ needs.go-mutations.outputs.fourth }}
+          FIFTH: ${{ needs.go-mutations.outputs.fifth }}
+          SIXTH: ${{ needs.go-mutations.outputs.sixth }}
         run: python3 -B scripts/go_parts.py verify
   pg-tests:
     name: postgres-${{ matrix.part }}
@@ -125,7 +129,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [suite, repeat, again, first, second, third, fourth, fifth, sixth]
+        part: [suite, repeat, again, first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth]
     outputs:
       suite: ${{ steps.verify.outputs.suite }}
       repeat: ${{ steps.verify.outputs.repeat }}
@@ -136,6 +140,12 @@ jobs:
       fourth: ${{ steps.verify.outputs.fourth }}
       fifth: ${{ steps.verify.outputs.fifth }}
       sixth: ${{ steps.verify.outputs.sixth }}
+      seventh: ${{ steps.verify.outputs.seventh }}
+      eighth: ${{ steps.verify.outputs.eighth }}
+      ninth: ${{ steps.verify.outputs.ninth }}
+      tenth: ${{ steps.verify.outputs.tenth }}
+      eleventh: ${{ steps.verify.outputs.eleventh }}
+      twelfth: ${{ steps.verify.outputs.twelfth }}
     env:
       GOTOOLCHAIN: local
       GOPRIVATE: github.com/ckanner/lp-mm
@@ -196,6 +206,12 @@ jobs:
           FOURTH: ${{ needs.pg-tests.outputs.fourth }}
           FIFTH: ${{ needs.pg-tests.outputs.fifth }}
           SIXTH: ${{ needs.pg-tests.outputs.sixth }}
+          SEVENTH: ${{ needs.pg-tests.outputs.seventh }}
+          EIGHTH: ${{ needs.pg-tests.outputs.eighth }}
+          NINTH: ${{ needs.pg-tests.outputs.ninth }}
+          TENTH: ${{ needs.pg-tests.outputs.tenth }}
+          ELEVENTH: ${{ needs.pg-tests.outputs.eleventh }}
+          TWELFTH: ${{ needs.pg-tests.outputs.twelfth }}
         run: python3 -B scripts/pg_parts.py verify
   web:
     runs-on: ubuntu-24.04
@@ -232,17 +248,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require both mutation jobs to pass
+      - name: Require all mutation jobs to pass
         env:
           RESULT: ${{ needs.web-mutations.result }}
         run: test "$RESULT" = success
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Match both receipts to this revision and mutation list
+      - name: Match all receipts to this revision and mutation list
         env:
           FIRST: ${{ needs.web-mutations.outputs.first }}
           SECOND: ${{ needs.web-mutations.outputs.second }}
+          THIRD: ${{ needs.web-mutations.outputs.third }}
+          FOURTH: ${{ needs.web-mutations.outputs.fourth }}
         run: python3 -B scripts/probe_trade.py verify
   web-mutations:
     name: web-probes-${{ matrix.part }}
@@ -251,10 +269,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [first, second]
+        part: [first, second, third, fourth]
     outputs:
       first: ${{ steps.verify.outputs.first }}
       second: ${{ steps.verify.outputs.second }}
+      third: ${{ steps.verify.outputs.third }}
+      fourth: ${{ steps.verify.outputs.fourth }}
     defaults:
       run:
         working-directory: web

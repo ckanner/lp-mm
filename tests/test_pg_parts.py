@@ -17,10 +17,11 @@ REVISION = "a" * 40
 class TestPostgresParts(unittest.TestCase):
     def test_full_plan_splits_once_in_the_original_order(self):
         all_cases, migrations = pg.plan("all")
-        self.assertEqual(pg.PARTS, ("first", "second", "third", "fourth", "fifth", "sixth"))
+        self.assertEqual(pg.PARTS, ("first", "second", "third", "fourth", "fifth", "sixth",
+                                    "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth"))
         lanes = [pg.plan(part) for part in pg.PARTS]
         for kind, whole in enumerate((all_cases, migrations)):
-            self.assertEqual([x[kind] for x in lanes], [whole[i::6] for i in range(6)])
+            self.assertEqual([x[kind] for x in lanes], [whole[i::12] for i in range(12)])
             covered = [case for lane in lanes for case in lane[kind]]
             self.assertEqual(len(set(covered)), len(covered))
             self.assertCountEqual(covered, whole)
@@ -67,10 +68,10 @@ class TestPostgresParts(unittest.TestCase):
             work = pg.expected()
             parts.check(REVISION, receipts, work)
             for i, part in enumerate(pg.PARTS):
-                subset, changes = plan[i::6], migrations[i::6]
+                subset, changes = plan[i::12], migrations[i::12]
                 for wrong in ({k: v for k, v in receipts.items() if k != part},
                               {**receipts, part: ""},
-                              {**receipts, part: receipts[pg.PARTS[(i + 1) % 6]]},
+                              {**receipts, part: receipts[pg.PARTS[(i + 1) % 12]]},
                               {**receipts, part: parts.digest("b" * 40, part, subset, changes)},
                               {**receipts, part: parts.digest(REVISION, part, subset[1:], changes)},
                               {**receipts, part: parts.digest(REVISION, part, subset[::-1], changes)},
@@ -215,7 +216,9 @@ class TestPostgresParts(unittest.TestCase):
         ):
             self.assertEqual(text.count(step), 1, step)
         self.assertIn("\nset -eu\n", text)
-        for args in (["verify"], ["odd"], ["all"], [""], ["first", "third"], ["seventh"]):
+        # Each part of the workflow is a word that the script takes.
+        self.assertIn("  1:" + "|1:".join((*pg.SUITES, *pg.PARTS)) + ") ;;\n", text)
+        for args in (["verify"], ["odd"], ["all"], [""], ["first", "third"], ["thirteenth"]):
             result = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("expected no arguments", result.stderr)

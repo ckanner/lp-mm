@@ -2010,13 +2010,13 @@ CASES = [
 ]
 
 
-PARTS = ("first", "second")
+PARTS = ("first", "second", "third", "fourth")
 # Update only after reviewing the inventory.
 EXPECTED = 1924
 
 
 def plan(part):
-    """Two CI jobs share the list. A test file and its mutations stay together."""
+    """Four CI jobs share the list. A test file and its mutations stay together."""
     if len(CASES) != EXPECTED:
         raise ValueError(f"web inventory changed: expected {EXPECTED}, got {len(CASES)}")
     lanes = partition(CASES, len(PARTS))
