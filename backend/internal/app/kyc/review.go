@@ -42,6 +42,7 @@ const (
 	Conflict    = "CONFLICT"
 	RequestOpen = "KYC_REQUEST_OPEN" // Nobody knows yet what became of a request.
 	BankOpen    = "KYC_BANK_OPEN"    // The bank still has an account.
+	Disputed    = "KYC_DISPUTED"     // The provider contradicts itself about this customer.
 	Lost        = "REFERENCE_LOST"   // The provider does not know its own number any more.
 )
 

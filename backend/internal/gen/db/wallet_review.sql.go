@@ -85,7 +85,7 @@ const claimKycStep = `-- name: ClaimKycStep :one
 UPDATE wallet_provisioning_steps SET status = 'SENDING', provider = $1::text, environment = $2::text, attempts = attempts + 1, error_code = '',
     lease_owner = $3::text, lease_until = clock_timestamp() + $4::bigint * interval '1 microsecond'
 WHERE entity_id = $5 AND application_id = $6 AND version = $7 AND step = 'KYC_SUBMIT'
-RETURNING attempts, due_at, sent_at
+RETURNING attempts, due_at
 `
 
 type ClaimKycStepParams struct {
@@ -101,7 +101,6 @@ type ClaimKycStepParams struct {
 type ClaimKycStepRow struct {
 	Attempts int32
 	DueAt    pgtype.Timestamptz
-	SentAt   pgtype.Timestamptz
 }
 
 func (q *Queries) ClaimKycStep(ctx context.Context, arg ClaimKycStepParams) (ClaimKycStepRow, error) {
@@ -115,14 +114,14 @@ func (q *Queries) ClaimKycStep(ctx context.Context, arg ClaimKycStepParams) (Cla
 		arg.Version,
 	)
 	var i ClaimKycStepRow
-	err := row.Scan(&i.Attempts, &i.DueAt, &i.SentAt)
+	err := row.Scan(&i.Attempts, &i.DueAt)
 	return i, err
 }
 
 const disputeKycStep = `-- name: DisputeKycStep :exec
-UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT', due_at = CASE WHEN status <> 'DONE' THEN due_at END
+UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT', due_at = CASE WHEN status IN ('SENDING', 'UNKNOWN') THEN due_at END
 WHERE entity_id = $1 AND application_id = $2 AND version = $3 AND step = 'KYC_SUBMIT'
-    AND provider = $4::text AND status IN ('SENDING', 'UNKNOWN', 'DONE')
+    AND provider = $4::text
 `
 
 type DisputeKycStepParams struct {
@@ -132,8 +131,8 @@ type DisputeKycStepParams struct {
 	Provider      string
 }
 
-// The mark stays, also when the application is closed. Where the provider's
-// number is known, nothing is left to ask.
+// The mark stays, also when the application is closed. What has failed or waits
+// to go out again does not go out by itself any more.
 func (q *Queries) DisputeKycStep(ctx context.Context, arg DisputeKycStepParams) error {
 	_, err := q.db.Exec(ctx, disputeKycStep,
 		arg.EntityID,
@@ -144,11 +143,58 @@ func (q *Queries) DisputeKycStep(ctx context.Context, arg DisputeKycStepParams) 
 	return err
 }
 
+const dueKycLookup = `-- name: DueKycLookup :one
+SELECT l.lookup_id, s.application_id, s.version, s.request_id, s.external_reference::text AS external_reference, a.applicant_type
+FROM channel_lookups l JOIN wallet_provisioning_steps s ON s.entity_id = l.entity_id AND s.request_id = l.reference AND s.provider = l.provider AND s.environment = l.environment
+    JOIN kyc_applications a ON a.entity_id = s.entity_id AND a.application_id = s.application_id AND a.version = s.version
+WHERE l.entity_id = $1 AND l.provider = $2 AND l.environment = $3 AND l.kind = 'DECISION' AND l.ended_at IS NULL
+    AND l.due_at <= clock_timestamp() AND (l.claimed_until IS NULL OR l.claimed_until <= clock_timestamp())
+    AND s.step = 'KYC_SUBMIT' AND s.status = 'DONE' AND a.applicant_type = ANY ($4::text[])
+ORDER BY l.recorded DESC, l.due_at LIMIT 1 FOR UPDATE OF a, s, l SKIP LOCKED
+`
+
+type DueKycLookupParams struct {
+	EntityID       string
+	Provider       string
+	Environment    string
+	ApplicantTypes []string
+}
+
+type DueKycLookupRow struct {
+	LookupID          int64
+	ApplicationID     string
+	Version           int64
+	RequestID         string
+	ExternalReference string
+	ApplicantType     string
+}
+
+// The decision that has to be asked for next. A message can also ask about an
+// application that is decided or closed.
+func (q *Queries) DueKycLookup(ctx context.Context, arg DueKycLookupParams) (DueKycLookupRow, error) {
+	row := q.db.QueryRow(ctx, dueKycLookup,
+		arg.EntityID,
+		arg.Provider,
+		arg.Environment,
+		arg.ApplicantTypes,
+	)
+	var i DueKycLookupRow
+	err := row.Scan(
+		&i.LookupID,
+		&i.ApplicationID,
+		&i.Version,
+		&i.RequestID,
+		&i.ExternalReference,
+		&i.ApplicantType,
+	)
+	return i, err
+}
+
 const dueKycStep = `-- name: DueKycStep :one
 SELECT s.application_id, s.version, s.request_id, s.status, s.attempts, coalesce(s.external_reference, '')::text AS external_reference, s.sent_at,
-    a.uid, a.applicant_type, a.purpose, a.status AS stands, a.revision
+    (s.heard_at IS NOT NULL)::boolean AS heard, a.uid, a.applicant_type, a.purpose, a.status AS stands, a.revision
 FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
-WHERE s.entity_id = $1 AND s.step = 'KYC_SUBMIT' AND s.due_at <= clock_timestamp() AND a.applicant_type = ANY ($2::text[])
+WHERE s.entity_id = $1 AND s.step = 'KYC_SUBMIT' AND s.status <> 'DONE' AND s.due_at <= clock_timestamp() AND a.applicant_type = ANY ($2::text[])
     AND (s.attempts = 0 OR s.provider = $3::text AND s.environment = $4::text)
     AND (a.status = 'PENDING_KYC_VENDOR' OR a.status = 'APPROVED_INTERNAL' AND s.status = 'PENDING')
 ORDER BY s.due_at LIMIT 1 FOR UPDATE OF a, s SKIP LOCKED
@@ -169,6 +215,7 @@ type DueKycStepRow struct {
 	Attempts          int32
 	ExternalReference string
 	SentAt            pgtype.Timestamptz
+	Heard             bool
 	Uid               string
 	ApplicantType     string
 	Purpose           string
@@ -176,7 +223,7 @@ type DueKycStepRow struct {
 	Revision          int64
 }
 
-// The step that has waited longest. Whoever holds the application or the step
+// What has to be sent or looked up, and has waited longest. Whoever holds the application or the step
 // right now is about to change it, so it is left alone.
 func (q *Queries) DueKycStep(ctx context.Context, arg DueKycStepParams) (DueKycStepRow, error) {
 	row := q.db.QueryRow(ctx, dueKycStep,
@@ -194,6 +241,7 @@ func (q *Queries) DueKycStep(ctx context.Context, arg DueKycStepParams) (DueKycS
 		&i.Attempts,
 		&i.ExternalReference,
 		&i.SentAt,
+		&i.Heard,
 		&i.Uid,
 		&i.ApplicantType,
 		&i.Purpose,
@@ -204,41 +252,72 @@ func (q *Queries) DueKycStep(ctx context.Context, arg DueKycStepParams) (DueKycS
 }
 
 const hurryKycStep = `-- name: HurryKycStep :exec
-UPDATE wallet_provisioning_steps SET due_at = clock_timestamp()
-WHERE entity_id = $1 AND application_id = $2 AND version = $3 AND step = 'KYC_SUBMIT'
-    AND provider = $4::text AND status IN ('UNKNOWN', 'DONE') AND due_at > clock_timestamp()
+UPDATE wallet_provisioning_steps SET heard_at = clock_timestamp(),
+    due_at = CASE WHEN status = 'UNKNOWN' THEN least(due_at, greatest(clock_timestamp(), searched_at + $1::bigint * interval '1 microsecond')) ELSE due_at END
+WHERE entity_id = $2 AND request_id = $3 AND step = 'KYC_SUBMIT' AND status <> 'DONE'
 `
 
 type HurryKycStepParams struct {
-	EntityID      string
-	ApplicationID string
-	Version       int64
-	Provider      string
+	GapUs     int64
+	EntityID  string
+	RequestID string
 }
 
-// A message only makes the next question come sooner. What somebody is sending
-// right now stays with him.
+// The provider has it after all, so the search comes sooner, but not at once after
+// the last one. Whoever is sending it or looking for it keeps it. The mark tells
+// him that the search has to be repeated. What waits to go out again keeps its time,
+// and is then looked up instead.
 func (q *Queries) HurryKycStep(ctx context.Context, arg HurryKycStepParams) error {
-	_, err := q.db.Exec(ctx, hurryKycStep,
-		arg.EntityID,
-		arg.ApplicationID,
-		arg.Version,
-		arg.Provider,
-	)
+	_, err := q.db.Exec(ctx, hurryKycStep, arg.GapUs, arg.EntityID, arg.RequestID)
 	return err
 }
 
+const knowsKycRequest = `-- name: KnowsKycRequest :one
+SELECT (s.status = 'DONE' OR a.status = 'PENDING_KYC_VENDOR' AND s.status <> 'FAILED' AND (s.status, s.error_code) <> ('PENDING', 'DIVERGENT'))::boolean AS open
+FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
+WHERE s.entity_id = $1 AND s.request_id = $2 AND s.step = 'KYC_SUBMIT' AND s.provider = $3::text AND s.environment = $4::text
+`
+
+type KnowsKycRequestParams struct {
+	EntityID    string
+	RequestID   string
+	Provider    string
+	Environment string
+}
+
+// A row if this provider has ever been sent the request. It is open if a process
+// will ask about it, now or after the attempt that is under way.
+func (q *Queries) KnowsKycRequest(ctx context.Context, arg KnowsKycRequestParams) (bool, error) {
+	row := q.db.QueryRow(ctx, knowsKycRequest,
+		arg.EntityID,
+		arg.RequestID,
+		arg.Provider,
+		arg.Environment,
+	)
+	var open bool
+	err := row.Scan(&open)
+	return open, err
+}
+
 const kycBacklog = `-- name: KycBacklog :one
-SELECT count(*) FILTER (WHERE s.status IN ('PENDING', 'SENDING', 'UNKNOWN') AND a.status = 'PENDING_KYC_VENDOR')::bigint AS waiting,
+SELECT count(*) FILTER (WHERE (s.status IN ('SENDING', 'UNKNOWN') OR s.status = 'PENDING' AND s.error_code <> 'DIVERGENT') AND a.status = 'PENDING_KYC_VENDOR')::bigint AS waiting,
     count(*) FILTER (WHERE s.status = 'DONE' AND s.error_code = '')::bigint AS reviewing,
     count(*) FILTER (WHERE a.status = 'APPROVED_INTERNAL')::bigint AS unsent,
-    count(*) FILTER (WHERE s.status = 'FAILED' AND s.error_code NOT IN ('REFERENCE_LOST', 'DIVERGENT'))::bigint AS failed,
-    count(*) FILTER (WHERE s.error_code = 'REFERENCE_LOST')::bigint AS lost,
-    count(*) FILTER (WHERE s.error_code = 'DIVERGENT')::bigint AS divergent,
+    count(*) FILTER (WHERE s.status = 'FAILED' AND s.error_code NOT IN ('REFERENCE_LOST', 'DIVERGENT') AND a.status <> 'CLOSED')::bigint AS failed,
+    count(*) FILTER (WHERE s.error_code = 'REFERENCE_LOST' AND a.status <> 'CLOSED')::bigint AS lost,
+    count(*) FILTER (WHERE s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED')::bigint AS divergent,
+    count(*) FILTER (WHERE s.heard_at IS NOT NULL AND (s.status = 'FAILED' OR s.status = 'PENDING' AND (s.error_code = 'DIVERGENT' OR a.status = 'CLOSED')))::bigint AS heard,
+    count(*) FILTER (WHERE s.status = 'UNKNOWN' AND s.searches > $1::integer AND a.status = 'PENDING_KYC_VENDOR')::bigint AS endless,
     min(s.created_at)::timestamptz AS oldest
 FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
-WHERE s.entity_id = $1 AND s.step = 'KYC_SUBMIT' AND (a.status IN ('APPROVED_INTERNAL', 'PENDING_KYC_VENDOR') OR s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED')
+WHERE s.entity_id = $2 AND s.step = 'KYC_SUBMIT' AND (a.status IN ('APPROVED_INTERNAL', 'PENDING_KYC_VENDOR') OR s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED'
+    OR a.status = 'CLOSED' AND s.status IN ('FAILED', 'PENDING') AND s.heard_at > a.status_at)
 `
+
+type KycBacklogParams struct {
+	MostSearches int32
+	EntityID     string
+}
 
 type KycBacklogRow struct {
 	Waiting   int64
@@ -247,13 +326,17 @@ type KycBacklogRow struct {
 	Failed    int64
 	Lost      int64
 	Divergent int64
+	Heard     int64
+	Endless   int64
 	Oldest    pgtype.Timestamptz
 }
 
-// For the monitor. An application that was closed needs nobody any more. A
-// contradiction needs somebody even after the decision.
-func (q *Queries) KycBacklog(ctx context.Context, entityID string) (KycBacklogRow, error) {
-	row := q.db.QueryRow(ctx, kycBacklog, entityID)
+// For the monitor. An application that was closed needs nobody any more, unless
+// the provider speaks of it afterwards. A contradiction needs somebody even after
+// the decision. What was heard about a request that nobody asks about has no
+// question, so it is counted here.
+func (q *Queries) KycBacklog(ctx context.Context, arg KycBacklogParams) (KycBacklogRow, error) {
+	row := q.db.QueryRow(ctx, kycBacklog, arg.MostSearches, arg.EntityID)
 	var i KycBacklogRow
 	err := row.Scan(
 		&i.Waiting,
@@ -262,6 +345,8 @@ func (q *Queries) KycBacklog(ctx context.Context, entityID string) (KycBacklogRo
 		&i.Failed,
 		&i.Lost,
 		&i.Divergent,
+		&i.Heard,
+		&i.Endless,
 		&i.Oldest,
 	)
 	return i, err
@@ -279,6 +364,25 @@ type KycBankOpenParams struct {
 
 func (q *Queries) KycBankOpen(ctx context.Context, arg KycBankOpenParams) (bool, error) {
 	row := q.db.QueryRow(ctx, kycBankOpen, arg.EntityID, arg.Uid)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const kycDisputed = `-- name: KycDisputed :one
+SELECT EXISTS (SELECT FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
+    WHERE a.entity_id = $1 AND a.uid = $2 AND a.status <> 'CLOSED' AND s.step = 'KYC_SUBMIT' AND s.error_code = 'DIVERGENT')::boolean
+`
+
+type KycDisputedParams struct {
+	EntityID string
+	Uid      string
+}
+
+// The provider contradicts itself about this customer, in whichever version, and
+// nobody has settled that.
+func (q *Queries) KycDisputed(ctx context.Context, arg KycDisputedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, kycDisputed, arg.EntityID, arg.Uid)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -376,9 +480,9 @@ type LockKycApplicationRow struct {
 	Locale        string
 }
 
-// How an application moves on. Lock order: the event and the fact of the inbox,
-// then the application, its step and the wallet account. Whoever waits for a
-// lock reads the row again afterwards.
+// How an application moves on. Lock order: the event of the inbox, the guard of
+// the request number, the fact, the application, its step, the wallet account and
+// at last the question. Whoever waits for a lock reads the row again afterwards.
 func (q *Queries) LockKycApplication(ctx context.Context, arg LockKycApplicationParams) (LockKycApplicationRow, error) {
 	row := q.db.QueryRow(ctx, lockKycApplication, arg.EntityID, arg.ApplicationID, arg.Version)
 	var i LockKycApplicationRow
@@ -396,7 +500,7 @@ func (q *Queries) LockKycApplication(ctx context.Context, arg LockKycApplication
 }
 
 const lockKycStep = `-- name: LockKycStep :one
-SELECT status, provider, environment, attempts, forgiven, coalesce(lease_owner, '')::text AS lease_owner, due_at, sent_at, coalesce(external_reference, '')::text AS external_reference, error_code,
+SELECT status, provider, environment, attempts, forgiven, coalesce(lease_owner, '')::text AS lease_owner, searches, searched_at, (heard_at IS NOT NULL)::boolean AS heard, sent_at, coalesce(external_reference, '')::text AS external_reference, error_code,
     clock_timestamp()::timestamptz AS now
 FROM wallet_provisioning_steps
 WHERE entity_id = $1 AND application_id = $2 AND version = $3 AND step = 'KYC_SUBMIT' FOR UPDATE
@@ -415,7 +519,9 @@ type LockKycStepRow struct {
 	Attempts          int32
 	Forgiven          int32
 	LeaseOwner        string
-	DueAt             pgtype.Timestamptz
+	Searches          int32
+	SearchedAt        pgtype.Timestamptz
+	Heard             bool
 	SentAt            pgtype.Timestamptz
 	ExternalReference string
 	ErrorCode         string
@@ -432,7 +538,9 @@ func (q *Queries) LockKycStep(ctx context.Context, arg LockKycStepParams) (LockK
 		&i.Attempts,
 		&i.Forgiven,
 		&i.LeaseOwner,
-		&i.DueAt,
+		&i.Searches,
+		&i.SearchedAt,
+		&i.Heard,
 		&i.SentAt,
 		&i.ExternalReference,
 		&i.ErrorCode,
@@ -511,7 +619,8 @@ type ResendKycStepParams struct {
 	Version       int64
 }
 
-// The same request, under its number. A person also forgives the attempts so far.
+// The same request, under its number. A person also forgives the attempts so far. What
+// the provider has said about it stays, and is looked into first.
 func (q *Queries) ResendKycStep(ctx context.Context, arg ResendKycStepParams) error {
 	_, err := q.db.Exec(ctx, resendKycStep,
 		arg.Forgiven,
@@ -524,13 +633,15 @@ func (q *Queries) ResendKycStep(ctx context.Context, arg ResendKycStepParams) er
 }
 
 const reserveKycStep = `-- name: ReserveKycStep :one
-UPDATE wallet_provisioning_steps SET status = CASE status WHEN 'SENDING' THEN 'UNKNOWN' ELSE status END, lease_owner = NULL, lease_until = NULL,
-    error_code = CASE WHEN status = 'SENDING' AND error_code <> 'DIVERGENT' THEN 'INTERRUPTED' ELSE error_code END, due_at = clock_timestamp() + $1::bigint * interval '1 microsecond'
-WHERE entity_id = $2 AND application_id = $3 AND version = $4 AND step = 'KYC_SUBMIT'
-RETURNING attempts, due_at, sent_at
+UPDATE wallet_provisioning_steps SET status = 'UNKNOWN', searches = searches + 1, heard_at = NULL,
+    error_code = CASE WHEN status = 'SENDING' AND error_code <> 'DIVERGENT' THEN 'INTERRUPTED' ELSE error_code END,
+    lease_owner = $1::text, lease_until = clock_timestamp() + $2::bigint * interval '1 microsecond'
+WHERE entity_id = $3 AND application_id = $4 AND version = $5 AND step = 'KYC_SUBMIT'
+RETURNING searches, due_at
 `
 
 type ReserveKycStepParams struct {
+	LeaseOwner    string
 	LeaseUs       int64
 	EntityID      string
 	ApplicationID string
@@ -538,21 +649,21 @@ type ReserveKycStepParams struct {
 }
 
 type ReserveKycStepRow struct {
-	Attempts int32
+	Searches int32
 	DueAt    pgtype.Timestamptz
-	SentAt   pgtype.Timestamptz
 }
 
-// For a question. The time is also the proof of who may write the answer.
+// For a search. Its number is also the proof of who may write what it finds.
 func (q *Queries) ReserveKycStep(ctx context.Context, arg ReserveKycStepParams) (ReserveKycStepRow, error) {
 	row := q.db.QueryRow(ctx, reserveKycStep,
+		arg.LeaseOwner,
 		arg.LeaseUs,
 		arg.EntityID,
 		arg.ApplicationID,
 		arg.Version,
 	)
 	var i ReserveKycStepRow
-	err := row.Scan(&i.Attempts, &i.DueAt, &i.SentAt)
+	err := row.Scan(&i.Searches, &i.DueAt)
 	return i, err
 }
 
@@ -576,7 +687,7 @@ func (q *Queries) SetWalletAccountStatus(ctx context.Context, arg SetWalletAccou
 
 const settleKycStep = `-- name: SettleKycStep :exec
 UPDATE wallet_provisioning_steps SET status = $1, error_code = $2, lease_owner = NULL, lease_until = NULL,
-    external_reference = coalesce(external_reference, nullif($3::text, '')),
+    heard_at = CASE WHEN $1 = 'FAILED' THEN heard_at END, external_reference = coalesce(external_reference, nullif($3::text, '')),
     due_at = clock_timestamp() + $4::bigint * interval '1 microsecond'
 WHERE entity_id = $5 AND application_id = $6 AND version = $7 AND step = 'KYC_SUBMIT'
 `

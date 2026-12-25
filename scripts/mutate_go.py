@@ -60,6 +60,9 @@ SURFACES = [
     ("internal/adapters/httpapi", "wallet.go", "slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "slices.Min(slices.Collect(maps.Values(routes.BodyLimits)))", "TestWalletTotalLimit"),
     ("internal/adapters/httpapi", "wallet.go", "slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "4*slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "TestWalletTotalLimit"),
     ("internal/adapters/httpapi", "wallet.go", "_ = conn.SetReadDeadline(time.Now().Add(walletRead))", "_ = conn.SetReadDeadline(time.Now().Add(2 * walletRead))", "TestWalletBodyAdmission"),
+    ("internal/adapters/httpapi", "wallet.go", "ctx, cancel := context.WithTimeout(ctx, walletTotal)", "ctx, cancel := context.WithCancel(ctx)", "TestWalletSilentStore"),
+    ("internal/adapters/httpapi", "wallet.go", "walletTotal = 8 * time.Second", "walletTotal = 80 * time.Second", "TestWalletSilentStore"),
+    ("internal/adapters/httpapi", "wallet_papers.go", "context.WithTimeout(ctx, uploadTotal)", "context.WithTimeout(ctx, 2*uploadTotal)", "TestWalletUpload"),
     ("internal/adapters/httpapi", "wallet_papers.go", "_ = conn.SetReadTimeout(uploadRead)", "_ = conn.SetReadTimeout(2 * uploadRead)", "TestWalletUploadShares"),
     ("internal/adapters/httpapi", "router.go", "time.Sleep(parting)", "_ = parting", "TestWalletBodyAdmission"),
     ("internal/adapters/httpapi", "wallet.go", "io.LimitReader(c.RequestBodyStream(), int64(most))", "c.RequestBodyStream()", "TestWalletBodyAdmission"),
@@ -711,7 +714,12 @@ def wallet_signin():
     detect(http, "wallet_accounts.go", "	if len(found) != 1 {", "	if len(found) == 0 {", "TestWalletDevice")
     detect(auth, "service.go", "	if scope == ScopeFull {", "	if true {", "TestDevices")
     detect(auth, "service.go", "s.Step-s.Now().Sub(from)%s.Step", "s.Step-s.Now().Sub(from)", "TestSteps")
-    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)", "context.WithTimeout(ctx, 5*time.Second)", "TestRegister")
+    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), time.Second)", "context.WithTimeout(ctx, time.Second)", "TestRegister")
+    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), time.Second)", "context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)", "TestRegister")
+    detect(auth, "service.go", "err == ErrUnavailable {", "err != nil {", "TestUnstoredSignIn")
+    detect(auth, "service.go", "		err = s.unjudged(ctx, waive, err)\n", "", "TestUnstoredSignIn")
+    detect(auth, "service.go", "			return refuse(s.unjudged(ctx, waive, err))\n		}\n	}\n	out := Pass{", "			return refuse(err)\n		}\n	}\n	out := Pass{", "TestSecondFactor")
+    detect(auth, "security.go", "	who.Locale = locale\n	return who, nil\n", "	return s.Store.Read(ctx, Entry{})\n", "TestLocale")
     detect(auth, "rules.go", "2*r.Pair.Wide < r.Email && ", "", "TestRules")
 
 
@@ -868,6 +876,11 @@ def wallet_submit():
     detect(store, "wallet_submit.go", "row.ApplicationID != in.ID || ", "", "TestWalletSubmit")
     detect(store, "wallet_submit.go", " || row.DraftRevision != in.Revision {", " {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "if !user.Verified {", "if false {", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", "	first := false\n", "	first := true\n", "TestWalletSubmit")
+    detect(store, "wallet_auth.go", "		*first = before\n", "		_ = before\n", "TestWalletSubmit")
+    detect(http, "wallet_accounts.go", "var numbered = []string{submitRoute}", "var numbered = []string{progressRoute}", "TestWalletSameNumberWhileFrozen")
+    detect(http, "wallet_accounts.go", "errors.Is(err, auth.ErrUnavailable) && slices.Contains(numbered, route) {", "errors.Is(err, auth.ErrUnavailable) {", "TestWalletSameNumberWhileFrozen")
+    detect(store, "wallet_submit.go", "if first = errors.Is(err, pgx.ErrNoRows); !first {", "if !errors.Is(err, pgx.ErrNoRows) {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "if err != nil || busy {", "if err != nil || busy && false {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", " || err == nil && draft.ApplicationID != in.ID {", " {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "if draft.Revision != in.Revision {", "if draft.Revision < in.Revision {", "TestWalletSubmit")
@@ -893,7 +906,13 @@ def kyc_review():
     detect(engine, "steps.go", "wrong = wrong || sent || r.Reference != \"\" || r.Code != \"\"", "wrong = wrong || r.Reference != \"\" || r.Code != \"\"", "TestSettle")
     detect(engine, "steps.go", "[]string{NotFound, NotSubmitted, Lost, Divergent}", "[]string{NotFound, NotSubmitted, Divergent}", "TestSettle")
     detect(engine, "steps.go", "if at.Reference != \"\" && reference != at.Reference {", "if false {", "TestSettle")
-    detect(engine, "steps.go", "case search && at.Since < settled:", "case search && at.Since < 0:", "TestSettle")
+    detect(engine, "steps.go", "(at.Heard || at.Since < settled)", "(at.Heard || at.Since < 0)", "TestSettle")
+    # A message during a search neither takes the search away nor is it forgotten.
+    detect(engine, "steps.go", "(at.Heard || at.Since < settled)", "at.Since < settled", "TestSettle")
+    detect(engine, "steps.go", "if at.Heard && plan.Status == \"UNKNOWN\" {", "if false {", "TestSettle")
+    detect(engine, "steps.go", "if at.Heard && plan.Status == \"UNKNOWN\" {", "if plan.Status == \"UNKNOWN\" {", "TestSettle")
+    detect(engine, "steps.go", "max(inbox.Gap-at.Asked, time.Microsecond)", "time.Microsecond", "TestSettle")
+    detect(engine, "steps.go", "max(inbox.Gap-at.Asked, time.Microsecond)", "inbox.Gap - at.Asked", "TestSettle")
     detect(engine, "steps.go", "case search && reference != \"\":", "case search && false:", "TestSettle")
     detect(engine, "steps.go", "r.Answer != Refused && plan.Code", "plan.Code", "TestSettle")
     detect(engine, "steps.go", "plan.Code != Lost && ", "", "TestSettle")
@@ -902,6 +921,10 @@ def kyc_review():
     detect(engine, "steps.go", "\tif at.Code == Divergent {", "\tif false {", "TestSettle")
     detect(ports, "provider.go", " || s == RejectedFinal", "", "TestSubmissionShape")
     detect(store, "wallet_review.go", "if at.Revision != in.Revision {", "if false {", "TestWalletReviewApplication")
+    detect(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "errors.Is(err, ErrCommitUnknown) {", "TestWalletReviewAgain")
+    detect(store, "wallet_review.go", "	first := false\n", "	first := true\n", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "if first = errors.Is(err, pgx.ErrNoRows); !first {", "if !errors.Is(err, pgx.ErrNoRows) {", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", 'refused.ConstraintName == "kyc_review_request"', 'refused.ConstraintName == "kyc_review_once"', "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "!at.RefusalFinal", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "at.Released", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "if err != nil || open {", "if err != nil || open && false {", "TestWalletReviewApplication")
@@ -913,14 +936,36 @@ def kyc_review():
     detect(store, "kyc_seals.go", "e.CustomerReason, e.RequestID, e.Reference)", "e.CustomerReason, e.RequestID)", "TestWalletNoteSeals")
     detect(store, "kyc_seals.go", "e.ApplicationID, e.Version, e.Revision, e.Actor", "e.ApplicationID, e.Version, e.Actor", "TestWalletNoteSeals")
     detect(store, "kyc_channel.go", "if auth == nil || !channel.Valid() {", "if auth == nil {", "TestKycChannelSetup")
-    detect(store, "kyc_channel.go", "held := at.LeaseOwner == job.Owner", "held := true", "TestKycSettle")
-    detect(store, "kyc_channel.go", "moment(at.DueAt).Equal(job.Due)", "true", "TestKycSettle")
-    detect(store, "kyc_channel.go", "at.Attempts == job.Attempt && ", "", "TestKycSettle")
+    # What the provider speaks of is looked up before it goes again, and a search without an end is reported.
+    detect(store, "kyc_channel.go", 'if row.Status != "PENDING" || row.Heard {', 'if row.Status != "PENDING" {', "TestKycTake")
+    detect(store, "kyc_channel.go", "\tif endless {\n", "\tif endless && false {\n", "TestKycTake")
+    detect(engine, "steps.go", "search > MostSearches && ", "", "TestEndless")
+    detect(engine, "steps.go", " && search%MostSearches == 1 }", " }", "TestEndless")
+    detect(store, "kyc_channel.go", "return at, at.LeaseOwner == job.Owner && ", "return at, ", "TestKycSettle")
+    detect(store, "kyc_channel.go", "number = at.Searches", "number = at.Attempts", "TestKycSettle")
+    detect(store, "kyc_channel.go", "number == job.Attempt && ", "number >= job.Attempt && ", "TestKycSettle")
+    detect(store, "kyc_channel.go", "\t\tif over {\n", "\t\tif false {\n", "TestKycSettle")
+    detect(store, "wallet_review.go", "\t\tif action == kyc.Resume {", "\t\tif false {", "TestWalletReviewApplication")
     detect(store, "kyc_channel.go", "at.Provider.String == c.channel.Provider && ", "", "TestKycSettle")
     detect(store, "kyc_channel.go", "int(at.Attempts - at.Forgiven)", "int(at.Attempts)", "TestKycSettle")
-    detect(store, "kyc_channel.go", "if plan.Status == \"FAILED\" && !plan.Resend {", "if false {", "TestKycSettle")
+    detect(store, "kyc_channel.go", "over = plan.Status == \"FAILED\" && !plan.Resend", "over = false", "TestKycSettle")
     detect(store, "kyc_channel.go", " && at.ExternalReference != \"\" && at.ExternalReference != reference {", " && at.ExternalReference == \"?\" {", "TestKycRenew")
-    detect(store, "kyc_channel.go", "err == nil && at.Status != kyc.PendingVendor", "false", "TestKycLearn")
+    detect(store, "kyc_channel.go", "at.Status == kyc.PendingVendor && step.ErrorCode", "step.ErrorCode", "TestKycLearn")
+    detect(store, "kyc_channel.go", " && step.ErrorCode != kyc.Divergent && known", " && known", "TestKycLearn")
+    detect(store, "kyc_channel.go", " && known.Disposition != inbox.Divergent\n", "\n", "TestKycLearn")
+    detect(store, "kyc_channel.go", "step.Status != \"DONE\" || ", "", "TestKycLearn")
+    detect(store, "kyc_channel.go", "!c.has(step) || ", "", "TestKycLearn")
+    detect(store, "kyc_channel.go", "if done && plan.Wait > 0 {", "if done {", "TestKycSettle")
+    detect(store, "kyc_channel.go", "result = lookupDivergent //", "result = lookupFinal //", "TestKycQuestionEnds")
+    detect(store, "kyc_channel.go", "\t\tcase waits:\n", "\t\tdefault:\n", "TestKycQuestionEnds")
+    detect(store, "kyc_channel.go", "if e.Key.Provider != c.channel.Provider {", "if false {", "TestKycListener")
+    detect(store, "kyc_channel.go", "return inbox.Ended, x.fail(err)", "return inbox.Recorded, x.fail(err)", "TestKycListener")
+    detect(store, "kyc_channel.go", "\tif change.Disposition != inbox.Divergent {", "\tif change.Disposition == inbox.Unchanged {", "TestKycHeard")
+    # A process that has lost its question leaves nothing of the answer.
+    detect(store, "lookups.go", "if err == nil && n != 1 {", "if err == nil && n != 1 && false {", "TestKycLearn")
+    detect(store, "lookups.go", "err = withdrawn{walletauth.ErrConflict}", "err = walletauth.ErrConflict", "TestKycLearn")
+    detect(store, "lookups.go", "return n == 1, x.fail(err)", "return n >= 0, x.fail(err)", "TestInboxQuestions")
+    detect(store, "lookups.go", "return x.fail(x.guard(ctx, x.entity, name))", "return x.guard(ctx, x.entity, name)", "TestInboxQuestions")
     detect(store, "kyc_channel.go", "int64(d.Version) != job.Version || ", "", "TestKycLearn")
     detect(store, "kyc_channel.go", " || step.ExternalReference != d.VendorRef {", " {", "TestKycLearn")
     detect(store, "kyc_channel.go", "\tif err != nil || id == \"\" {", "\tif err != nil && false || id == \"?\" {", "TestKycHeard")
@@ -1102,6 +1147,21 @@ def wallet_channels():
         ("internal/app/inbox", "event.go", 'subject("account", provider, a.VendorRef)', 'subject("account", provider, a.VendorRef+":"+a.CustomerRef)', "TestSubjects"),
         ("internal/app/inbox", "service.go", "|| !from.valid()", "", "TestApplyRefusesUnknownOrigin"),
         ("internal/app/inbox", "service.go", "if e.Kind != ports.EventUnreadable {", "if true {", "TestUnreadableEvent"),
+        # A message only causes a question, whatever it is about.
+        ("internal/app/inbox", "service.go", "return s.listener.hear(ctx, tx, e)", "return s.merger.Apply(ctx, tx, Source{Query, e.Key.EventID}, e.Evidence)", "TestReplayAndConflict"),
+        ("internal/app/inbox", "fact.go", "case Request, Response, Query, Statement:", "case Request, Response, Webhook, Query, Statement:", "TestApplyRefusesUnknownOrigin"),
+        ("internal/app/inbox", "lookup.go", "if !wanted || !named {", "if !wanted || !named && false {", "TestStrangers"),
+        ("internal/app/inbox", "lookup.go", 'if lock == "" {', "if false {", "TestStrangers"),
+        ("internal/app/inbox", "lookup.go", "if standing == Stranger {", "if false {", "TestStrangers"),
+        ("internal/app/inbox", "lookup.go", "if standing == Ended {", "if false {", "TestStrangers"),
+        ("internal/app/inbox", "service.go", ", Unasked: NeedsPerson}", "}", "TestStrangers"),
+        ("internal/app/inbox", "lookup.go", "ask.Recorded = standing == Recorded", "ask.Recorded = true", "TestStrangers"),
+        ("internal/app/inbox", "lookup.go", "if !noted {", "if !noted && false {", "TestStrangers"),
+        ("internal/app/inbox", "lookup.go", "kind == ports.EventUnreadable || ", 'kind == "" || ', "TestUnconfigured"),
+        ("internal/app/inbox", "lookup.go", " || r.Room < 0 {", " {", "TestUnconfigured"),
+        ("internal/app/inbox", "lookup.go", "if err := tx.Guard(ctx, lock); err != nil {", "if err := tx.Guard(ctx, lock); err != nil && false {", "TestQuestionFailures"),
+        ("internal/app/inbox", "service.go", "err == nil && !r.Replay && kind", "err == nil && kind", "TestStrangers"),
+        ("internal/app/inbox/inboxmem", "store.go", "questions: maps.Clone(m.questions)", "questions: m.questions", "TestStore"),
         ("internal/app/inbox/inboxmem", "store.go", "facts: maps.Clone(m.facts)", "facts: m.facts", "TestStore"),
         ("internal/app/inbox", "fact.go", "case known.Stage == Final:", "case false:", "TestMerge"),
         ("internal/app/inbox", "fact.go", "return Divergent\n\t\t}\n\t\treturn Stale", "return Divergent\n\t\t}\n\t\treturn Applied", "TestAnyOrder"),
@@ -1147,9 +1207,8 @@ def wallet_channels():
         ("internal/app/inbox", "retry.go", "return min(d, r.Max)", "return d", "TestRetryPolicy"),
         ("internal/app/inbox", "retry.go", " && r.Lease > 0", "", "TestRetryPolicy"),
         ("internal/app/inbox", "service.go", "m.alarm(ctx, Incident{KeyMissing, key.Subject, from, key.Missing})", "", "TestAlarms"),
-        ("internal/app/inbox", "service.go", "&& closed.Source == (Source{})", "", "TestAlarms"),
-        ("internal/app/inbox", "service.go", "s.alarm(ctx, Incident{KeyMissing, closed.Subject, from, closed.Missing})", "", "TestAlarms"),
-        ("internal/app/inbox", "service.go", "s.alarm(ctx, Incident{KeyMissing, closed.Subject, Source{Webhook, e.Key.EventID}, closed.Missing})", "_ = closed", "TestAlarms"),
+        ("internal/app/inbox", "service.go", "s.merger.alarm(ctx, Incident{KeyMissing, closed.Subject, from, closed.Missing})", "_ = closed", "TestAlarms"),
+        ("internal/app/inbox", "service.go", "s.merger.alarm(ctx, Incident{KeyMissing, closed.Subject, Source{Webhook, e.Key.EventID}, closed.Missing})", "_ = closed", "TestAlarms"),
         ("internal/app/inbox", "event.go", '"reason": reason(d.Reason)', '"reason": d.Reason', "TestReasonsAreCodes"),
         ("internal/app/inbox", "event.go", '"reason": reason(a.Reason)', '"reason": a.Reason', "TestReasonsAreCodes"),
         ("internal/app/inbox", "event.go", '"reason": reason(o.Reason)', '"reason": o.Reason', "TestReasonsAreCodes"),
@@ -1158,9 +1217,9 @@ def wallet_channels():
         ("internal/app/inbox", "service.go", 'original, r, err := e, Record{}, ErrInvalid', 'original, r, err := e, Record{}, error(nil)', "TestRefusedEvents"),
         ("internal/app/inbox", "event.go", "if !storable.MatchString(number) {", "if false {", "TestRefusedEvents"),
         ("internal/app/inbox/inboxmem", "store.go", 'if strings.Contains(text, "\\x00") || ', 'if strings.Contains(text, "\\x00") && false || ', "TestStore"),
-        ("internal/app/inbox", "service.go", "s.alarm(ctx, Incident{Kind: Refused,", "_ = append([]Incident{}, Incident{Kind: Refused,", "TestRefusedEvents"),
+        ("internal/app/inbox", "service.go", "s.merger.alarm(ctx, Incident{Kind: Refused,", "_ = append([]Incident{}, Incident{Kind: Refused,", "TestRefusedEvents"),
         ("internal/app/inbox", "service.go", "if refused && r.State == Received {", "if refused {", "TestRefusedEvents"),
-        ("internal/app/inbox", "service.go", "s.alarm(ctx, Incident{Kind: Unfiled,", "_ = append([]Incident{}, Incident{Kind: Unfiled,", "TestRefusedEvents"),
+        ("internal/app/inbox", "service.go", "s.merger.alarm(ctx, Incident{Kind: Unfiled,", "_ = append([]Incident{}, Incident{Kind: Unfiled,", "TestRefusedEvents"),
         ("internal/app/inbox", "service.go", 'fmt.Sprintf("%.128q", e.Key.EventID)', "e.Key.EventID", "TestRefusedEvents"),
         ("internal/app/inbox", "service.go", "if err != nil && r.State == Suspended {", "if false {", "TestAlarms"),
         ("internal/app/inbox/inboxmem", "store.go", "if errors.Is(cause, inbox.ErrIncomparable) {", "if errors.Is(cause, inbox.ErrIncomparable) && false {", "TestStore"),

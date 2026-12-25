@@ -109,7 +109,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 51 {
+	if len(seen) != 52 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -201,15 +201,19 @@ func testWalletInbox(t *testing.T, worker *pgxpool.Pool) {
 	checkLocal(t, err)
 	sealer, err := inbox.NewSealer(inbox.SealKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
 	checkLocal(t, err)
-	refuse := true
-	merger, err := inbox.NewMerger(sealer, func(context.Context, *postgres.InboxTx, inbox.Change) (string, error) {
-		if refuse {
-			return "", errors.New("not yet")
-		}
-		return "done", nil
-	}, func(context.Context, inbox.Incident) {})
+	merger, err := inbox.NewMerger(sealer, func(context.Context, *postgres.InboxTx, inbox.Change) (string, error) { return "done", nil }, func(context.Context, inbox.Incident) {})
 	checkLocal(t, err)
-	service, err := inbox.New(store, merger)
+	refuse := true
+	service, err := inbox.New(store, merger, inbox.Listener[*postgres.InboxTx]{Environment: "sandbox", Rules: map[ports.EventKind]inbox.Rule[*postgres.InboxTx]{ports.EventPayout: {
+		Lock: func(e inbox.Event) string { return e.Fact.Subject },
+		Knows: func(context.Context, *postgres.InboxTx, inbox.Event) (inbox.Standing, error) {
+			if refuse {
+				return inbox.Stranger, errors.New("not yet")
+			}
+			return inbox.Expected, nil
+		},
+		Room: 1,
+	}}})
 	checkLocal(t, err)
 	raw := []byte("first")
 	e := inbox.Event{Key: inbox.Key{Provider: "sim", EventID: "worker"}, Raw: raw, Digest: sha256.Sum256(raw), Kind: ports.EventPayout, Evidence: inbox.Evidence{
@@ -230,6 +234,18 @@ func testWalletInbox(t *testing.T, worker *pgxpool.Pool) {
 	}
 	if b, err := store.Backlog(ctx); err != nil || b.Suspended != 0 {
 		t.Fatal(b, err)
+	}
+	// The answer to the question is what gets written.
+	checkLocal(t, store.Within(ctx, func(ctx context.Context, tx *postgres.InboxTx) error {
+		r, err := merger.Apply(ctx, tx, inbox.Source{Channel: inbox.Query}, e.Evidence)
+		if err == nil && r.Disposition != inbox.Applied {
+			err = errors.New(string(r.Disposition))
+		}
+		return err
+	}))
+	var ok bool
+	if err := worker.QueryRow(ctx, "SELECT (SELECT count(*)=1 AND bool_and(kind='PAYOUT' AND ended_at IS NULL) FROM channel_lookups WHERE entity_id='another') AND (SELECT source_channel='QUERY' FROM channel_facts WHERE entity_id='another')").Scan(&ok); err != nil || !ok {
+		t.Fatal("no question or no fact", err)
 	}
 }
 
@@ -275,9 +291,13 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	decide(kyc.Retry, kyc.PendingVendor)
 	job, err := channel.Renew(ctx, take(kyc.Send), "V1")
 	checkLocal(t, err)
-	_, err = channel.Settle(ctx, job, kyc.Result{Answer: kyc.Filed})
+	_, err = channel.Settle(ctx, job, kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"})
 	checkLocal(t, err)
-	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE wallet_provisioning_steps SET due_at=now(); COMMIT")
+	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE wallet_provisioning_steps SET due_at=now() WHERE entity_id='issuer'; COMMIT")
+	checkLocal(t, err)
+	_, err = channel.Settle(ctx, take(kyc.Find), kyc.Result{Answer: kyc.Filed})
+	checkLocal(t, err)
+	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE channel_lookups SET due_at=now() WHERE entity_id='issuer'; COMMIT")
 	checkLocal(t, err)
 	if status, err := channel.Learn(ctx, take(kyc.Poll), port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 1, State: port.RejectedFinal, At: time.Now()}); err != nil || status != kyc.RejectedVendor {
 		t.Fatal(status, err)
@@ -465,7 +485,7 @@ func testWalletSecurity(t *testing.T, worker *pgxpool.Pool, service walletauth.S
 			t.Fatal("wrote about a change that is over", err)
 		}
 	}
-	session, err := service.SetLocale(ctx, pass.Ticket, pass.Session, "zh-CN")
+	session, err := service.SetLocale(ctx, pass.Session, "zh-CN")
 	if checkLocal(t, err); session.Locale != "zh-CN" {
 		t.Fatal("wrong language")
 	}

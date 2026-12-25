@@ -200,10 +200,11 @@ func (s Service) even(ctx context.Context, from time.Time) {
 	s.Wait(ctx, s.Step-s.Now().Sub(from)%s.Step)
 }
 
-// unjudged runs after a hash that found no room. It was not the customer who
-// failed, so the attempt does not count, even if the customer has left by now.
+// unjudged runs after a hash that found no room, or a store that failed later. It was
+// not the customer who failed, so the attempt does not count, even if the customer
+// has left by now. The site in front waits 2 seconds longer than the request may take.
 func (s Service) unjudged(ctx context.Context, back func(context.Context) error, err error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
 	// If this fails as well, the attempt stays counted. The store has logged it.
 	_ = back(ctx)
@@ -291,7 +292,7 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, erro
 			return refuse(ErrCode)
 		}
 		if err = s.known(ctx, from, live, AtCode); err != nil {
-			return refuse(err)
+			return refuse(s.unjudged(ctx, waive, err))
 		}
 	}
 	out := Pass{Ticket: authn.Issue()}
@@ -299,7 +300,13 @@ func (s Service) SignIn(ctx context.Context, from Origin, in SignIn) (Pass, erro
 	if scope == ScopeFull {
 		s.know(&out, &next)
 	}
-	if out.Session, err = s.Store.Open(ctx, from, in.Email, c, next); err != nil {
+	if out.Session, err = s.Store.Open(ctx, from, in.Email, c, next); err == ErrUnavailable {
+		// The password was right, but nothing of Open is stored, so its attempt still
+		// counts. Any other answer may come with it given back already. A second time
+		// would take back the failure of somebody else.
+		err = s.unjudged(ctx, waive, err)
+	}
+	if err != nil {
 		return refuse(err)
 	}
 	return out, nil
