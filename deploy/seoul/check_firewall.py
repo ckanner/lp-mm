@@ -21,7 +21,7 @@ NETWORKS = {"platform": 20, "ops": 21, "worker": 22, "monitor": 23, "wallet": 24
 CONTAINERS = ("172.28.20.21", "172.28.20.31", "172.28.21.22", "172.28.21.32", "172.28.22.23", "172.28.22.24",
               "172.28.23.10", "172.28.24.21", "172.28.24.31")
 OUTSIDE, METADATA = "203.0.113.10", "169.254.169.254"
-PG, METRICS, PROXY = 59871, 9464, 443
+PG, METRICS, PROXY, SUBMIT = 59871, 9464, 443, 465
 MANAGEMENT = (22, 4646, 4647, 4648, 15000, 15174)
 LISTEN = r"""
 import selectors, socket, sys
@@ -56,13 +56,16 @@ ALLOWED = [("172.28.20.21", "172.28.20.1", PG), ("172.28.21.22", "172.28.21.1", 
            # A site and its API, and two containers of the monitoring network's kind.
            ("172.28.20.31", "172.28.20.21", 8443), ("172.28.21.32", "172.28.21.22", 8443), ("172.28.24.31", "172.28.24.21", 8443)]
 
+# Only while /etc/octo-egress/mail names a server.
+MAILED = ("172.28.24.21", "172.28.24.1", SUBMIT)
+
 
 def blocked(node):
     """What must not be reached: first on the host itself, then through it."""
     host, through = [], []
     for source in CONTAINERS:
         near = gateway(source)
-        host += [(source, near, port) for port in (*MANAGEMENT, PG, PROXY, METRICS) if (source, near, port) not in ALLOWED]
+        host += [(source, near, port) for port in (*MANAGEMENT, PG, PROXY, METRICS, SUBMIT) if (source, near, port) not in ALLOWED]
         # The address of the node, and a port that is open only on the gateway of another network.
         host += [(source, node, 22), (source, node, PG)]
         host += [(source, f"172.28.{n}.1", PG) for n in NETWORKS.values() if f"172.28.{n}.1" != near]
@@ -107,7 +110,7 @@ def reports(expected):
 def build():
     docker("run", "-d", "--privileged", "--cgroupns=private", "--name", NODE, "--tmpfs", "/run", "--volume", "/var/lib/docker", IMAGE, "bash", "-c", BOOT)
     started(NODE)
-    must(NODE, "mkdir -p /etc/octo-firewall /opt/octo-monitor")
+    must(NODE, "mkdir -p /etc/octo-firewall /etc/octo-egress /opt/octo-monitor")
     for path in (SEOUL / "monitor/exporter.py", *(SEOUL.parents[1] / "scripts" / name for name in ("metrics.py", "services.py", "local_demo.py"))):
         put(NODE, "/opt/octo-monitor/" + path.name, path.read_text(encoding="utf-8"))
     must(NODE, "chmod 0755 /opt/octo-monitor; chmod 0644 /opt/octo-monitor/*")
@@ -118,7 +121,7 @@ def build():
     before = table("mangle")
     reports(0)
     must(NODE, "systemctl daemon-reload; systemctl enable --now octo-firewall.service; systemctl start docker.service")
-    docker("exec", "-d", NODE, "python3", "-c", LISTEN, *map(str, (*MANAGEMENT, PG, PROXY, METRICS)))
+    docker("exec", "-d", NODE, "python3", "-c", LISTEN, *map(str, (*MANAGEMENT, PG, PROXY, METRICS, SUBMIT)))
     networks = "".join(f"docker network create --internal --subnet 172.28.{n}.0/24 --gateway 172.28.{n}.1 octoport-{name} >/dev/null\n"
                        for name, n in NETWORKS.items())
     # The containers use the programs of the node. Each gets a way to the host for everything, which
@@ -143,11 +146,33 @@ def routes():
         "for file in /proc/sys/net/ipv4/conf/*/rp_filter; do echo 0 > $file; done"]))
 
 
+def mail(loaded, host):
+    """The way of the wallet API to the mail proxy opens and closes with the name of the server."""
+    text = (SEOUL / "egress/mail").read_text(encoding="utf-8")
+    put(NODE, "/etc/octo-egress/mail", text)
+    must(NODE, "systemctl reload octo-firewall.service")
+    require(table("mangle") == loaded, "发信服务器为空时规则有变")
+    put(NODE, "/etc/octo-egress/mail", text.removesuffix("\n") + "smtp.example.test\n")
+    must(NODE, "systemctl reload octo-firewall.service")
+    opened = table("mangle").splitlines()
+    line = "-A OCTO-INPUT -s 172.28.24.21/32 -d 172.28.24.1/32 -p tcp -m tcp --dport 465 -j RETURN"
+    require(opened.count(line) == 1 and sorted(opened) == sorted([*loaded.splitlines(), line]), "填了发信服务器后应当恰好多一条规则")
+    expect("放行　填了发信服务器，名单内的连接", [*ALLOWED, MAILED], True)
+    expect("拦截　填了发信服务器，容器到主机", [case for case in host if case != MAILED], False)
+    must(NODE, "systemctl reload octo-firewall.service; systemctl restart octo-firewall.service; systemctl reload octo-firewall.service")
+    require(table("mangle").splitlines() == opened, "填了发信服务器后，重复加载时规则有变")
+    put(NODE, "/etc/octo-egress/mail", text)
+    must(NODE, "systemctl reload octo-firewall.service")
+    require(table("mangle") == loaded, "清空发信服务器后规则没有还原")
+    expect("拦截　清空发信服务器后的发信端口", [MAILED], False)
+    must(NODE, "rm /etc/octo-egress/mail")
+
+
 def rules(before):
     node = must(NODE, "ip -4 -o addr show dev eth0 | awk '{ print $4 }' | cut -d/ -f1")
     host, through = blocked(node)
-    # Sites through the public entrance, the database by its gateway and the port that SSM forwards to.
-    own = [("host", "172.28.20.31", 8443), ("host", "172.28.24.31", 8443), ("host", "172.28.22.1", PG), ("host", "172.28.23.1", METRICS), ("host", "127.0.0.1", 15174)]
+    # Sites through the public entrance, the wallet API for the exporter, the database by its gateway and the port that SSM forwards to.
+    own = [("host", "172.28.20.31", 8443), ("host", "172.28.24.31", 8443), ("host", "172.28.24.21", 8443), ("host", "172.28.22.1", PG), ("host", "172.28.23.1", METRICS), ("host", "127.0.0.1", 15174)]
     addresses = must(NODE, "\n".join(f"docker exec {ip} python3 -c \"print(open('/proc/net/if_inet6').read())\" | grep -v ' lo$' || true" for ip in CONTAINERS))
     require(not addresses, "容器有 IPv6 地址，规则只管 IPv4 " + addresses)
 
@@ -163,6 +188,7 @@ def rules(before):
     loaded, docker_rules = table("mangle"), (table("filter"), table("nat"))
     must(NODE, "systemctl reload octo-firewall.service; systemctl restart octo-firewall.service; systemctl reload octo-firewall.service")
     require(table("mangle") == loaded, "重复加载后规则有变")
+    mail(loaded, host)
     must(NODE, "systemctl stop octo-firewall.service")
     require(table("mangle") == before, "停用后没有恢复原状，或动了别人的链")
     reports(0)

@@ -11,9 +11,13 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/middlewares/server/recovery"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/config"
+	"github.com/cloudwego/hertz/pkg/network"
 	"github.com/cloudwego/hertz/pkg/network/standard"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 )
+
+// parting is how long a connection outlives an answer to an unread body.
+const parting = 500 * time.Millisecond
 
 func Platform(ln net.Listener) *server.Hertz {
 	h := newServer(ln, 64<<10)
@@ -46,12 +50,15 @@ func newServer(ln net.Listener, bodyLimit int, extra ...config.Option) *server.H
 // abandonBody answers without a body that nobody read. Hertz would otherwise
 // receive all of it to reuse the connection. The dropped stream leaves its
 // bytes on the wire, where they must never be taken for another request. Only
-// a server with streamed bodies has one to drop.
+// a server with streamed bodies has one to drop. The end of a connection also
+// ends the writing at the other side, and a proxy that fails to write forgets to
+// read. So the answer gets a moment before the end, like in net/http.
 func abandonBody(ctx context.Context, c *app.RequestContext) {
 	c.Next(ctx)
 	if c.Request.IsBodyStream() {
 		c.Request.ResetBody()
 		c.SetConnectionClose()
+		c.Hijack(func(network.Conn) { time.Sleep(parting) })
 	}
 }
 

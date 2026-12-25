@@ -26,3 +26,14 @@ run "free_only" {
     error_message = "实例仅允许会话所需操作。"
   }
 }
+run "mail_is_separate" {
+  command = plan
+  variables { smtp_egress = true }
+  assert {
+    condition = (
+      length(aws_security_group.node.ingress) == 0 &&
+      join(",", sort([for r in aws_security_group.node.egress : "${r.protocol}/${r.from_port}-${r.to_port}"])) == "tcp/443-443,tcp/465-465"
+    )
+    error_message = "打开发信出站时只能多出 TCP 465。"
+  }
+}

@@ -60,6 +60,17 @@ resource "aws_security_group" "node" {
     cidr_blocks = ["0.0.0.0/0"]
     description = "HTTPS and WSS"
   }
+  # Mail of the wallet. A security group cannot name the server, octo-egress-mail.service does.
+  dynamic "egress" {
+    for_each = var.smtp_egress ? [465] : []
+    content {
+      protocol    = "tcp"
+      from_port   = egress.value
+      to_port     = egress.value
+      cidr_blocks = ["0.0.0.0/0"]
+      description = "SMTP over TLS"
+    }
+  }
   tags = { Name = "${local.name}-node" }
 }
 

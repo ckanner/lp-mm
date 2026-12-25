@@ -203,6 +203,11 @@ func TestParseRefuses(t *testing.T) {
 		"rule without a report":   {`"reports": "principal"`, `"reports": ""`},
 		"report on no owner":      {`"reports": "principal"`, `"reports": "owners"`},
 		"report on an owner":      {`"reports": "ownersAboveThreshold"`, `"reports": "percent"`},
+		"no size":                 {`"maxBytes": 5242880`, `"maxBytes": 0`},
+		"no media type":           {"\"mediaTypes\": [\n      \"image/jpeg\",\n      \"image/png\",\n      \"application/pdf\"\n    ]", `"mediaTypes": []`},
+		"unknown media type":      {`"image/png"`, `"image/webp"`},
+		"no proof":                {"\"attachments\": [\n      {\n        \"slot\": \"recoveryIdentity\",\n        \"required\": true\n      }\n    ]", `"attachments": []`},
+		"proof without a slot":    {`"slot": "recoveryIdentity"`, `"slot": ""`},
 	} {
 		if err := try(name, c[0], c[1]); err != ErrMatrix {
 			t.Error(name, err)
@@ -218,6 +223,9 @@ func TestParseRefuses(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), `unknown field "`+next+`"`) {
 			t.Error(next, err)
 		}
+	}
+	if err := try("another limit", `"maxBytes"`, `"minBytes"`); err == nil || !strings.Contains(err.Error(), "minBytes") {
+		t.Error("limit", err)
 	}
 	if err := try("a word", `"required": true`, `"required": "yes"`); err == ErrMatrix {
 		t.Error("read a word", err)

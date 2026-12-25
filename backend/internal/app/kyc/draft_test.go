@@ -30,6 +30,16 @@ func (d *drawer) SaveDraft(_ context.Context, who Customer, r Record) (Record, e
 	return r, d.err
 }
 
+func (*drawer) AdmitPaper(context.Context, Customer, Paper, Terms) (Paper, bool, error) {
+	panic("not here")
+}
+
+func (*drawer) AddPaper(context.Context, Customer, Paper, Terms, Sealed) (Paper, error) {
+	panic("not here")
+}
+
+func (*drawer) DropPaper(context.Context, Customer, string) error { panic("not here") }
+
 var writer = Customer{UID: "U1", Revision: 2, Verified: true}
 
 func refused(t *testing.T, name string, err error, code string, fields ...string) {

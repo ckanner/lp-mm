@@ -93,7 +93,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return errConfig
 	}
 	customers, err := readWallet(r.WalletFile, r.WalletOrigin)
-	if err != nil {
+	if err != nil || r.Action == walletDocuments && customers.files == nil {
 		return errConfig
 	}
 	var fingerprint string
@@ -169,10 +169,10 @@ func (r Runtime) valid(env []string) bool {
 			return false
 		}
 	}
-	// Only the wallet process holds the keys of the customers, and the command
-	// that replaces them.
+	// Only the wallet process holds the keys of the customers, the one that checks
+	// their documents, and the command that replaces the keys.
 	rekey := r.Action == walletRekey
-	if r.WalletFile != "" && r.Action != "wallet" && !rekey || r.Operator+r.Reference != "" && !rekey {
+	if r.WalletFile != "" && r.Action != "wallet" && r.Action != walletDocuments && !rekey || r.Operator+r.Reference != "" && !rekey {
 		return false
 	}
 	dir, err := os.Lstat(r.Root)
@@ -190,6 +190,9 @@ func (r Runtime) valid(env []string) bool {
 	}
 	if rekey {
 		return r.DatabaseFile == "" && r.WalletFile != ""
+	}
+	if r.Action == walletDocuments {
+		return r.WalletFile != ""
 	}
 	if r.Action == "worker" {
 		return true
