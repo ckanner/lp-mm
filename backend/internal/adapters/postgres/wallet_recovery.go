@@ -3,13 +3,13 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
-	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
 const underReview = "PENDING_REVIEW"
@@ -22,13 +22,17 @@ func (s *WalletAuth) recovery(ctx context.Context, f *Facts, uid string) (wallet
 	return walletauth.Recovery{ID: row.RecoveryID, Kind: row.Kind, Status: row.Status, SubmittedAt: moment(row.CreatedAt), DecidedAt: moment(row.DecidedAt)}, granted, err
 }
 
-// overdue closes a request that nobody has decided in time.
-func (s *WalletAuth) overdue(ctx context.Context, f *Facts, who subject, uid string) error {
-	n, err := f.q.EndWalletRecovery(ctx, db.EndWalletRecoveryParams{EntityID: s.entity, Uid: uid, LifeUs: micros(s.rules.Review)})
+// recoveryReview is what the log of the customer calls the work of the staff.
+const recoveryReview = "RECOVERY_REVIEW"
+
+// overdue closes a request that nobody has decided in time, and says whether
+// there was one.
+func overdue(ctx context.Context, f *Facts, entity string, who subject, uid string, life time.Duration) (bool, error) {
+	n, err := f.q.EndWalletRecovery(ctx, db.EndWalletRecoveryParams{EntityID: entity, Uid: uid, LifeUs: micros(life)})
 	if err != nil || n == 0 {
-		return err
+		return false, err
 	}
-	return s.log(ctx, f, who, uid, "RECOVERY_REVIEW", "EXPIRED")
+	return true, remember(ctx, f, entity, who, uid, recoveryReview, "EXPIRED")
 }
 
 func (s *WalletAuth) Recovery(ctx context.Context, uid string) (walletauth.Recovery, error) {
@@ -51,7 +55,7 @@ func (s *WalletAuth) Recover(ctx context.Context, from walletauth.Origin, c wall
 		if err != nil || refusal != granted {
 			return refusal, err
 		}
-		if err = s.overdue(ctx, f, who, c.UID); err != nil {
+		if _, err = overdue(ctx, f, s.entity, who, c.UID, s.rules.Review); err != nil {
 			return granted, err
 		}
 		last, _, err := s.recovery(ctx, f, c.UID)
@@ -94,78 +98,4 @@ func (s *WalletAuth) Recover(ctx context.Context, from walletauth.Origin, c wall
 		return refusal, err
 	})
 	return out, err
-}
-
-func (s *WalletAuth) Review(ctx context.Context, from walletauth.Origin, in walletauth.Review) (walletauth.Recovery, error) {
-	var out walletauth.Recovery
-	const kind = "RECOVERY_REVIEW"
-	who, by := s.about(from, ports.Secret{}), pgtype.Text{String: in.By, Valid: true}
-	err := s.decide(ctx, "review", func(f *Facts) (walletauth.Refusal, error) {
-		uid, err := f.q.WalletRecoveryOwner(ctx, db.WalletRecoveryOwnerParams{EntityID: s.entity, RecoveryID: in.ID})
-		if err != nil {
-			return granted, err
-		}
-		if uid == "" {
-			return walletauth.ErrMissing, nil
-		}
-		user, err := f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.entity, Uid: uid})
-		if err != nil {
-			return granted, err
-		}
-		if err = s.overdue(ctx, f, who, uid); err != nil {
-			return granted, err
-		}
-		row, err := f.q.ReadWalletRecovery(ctx, db.ReadWalletRecoveryParams{EntityID: s.entity, RecoveryID: in.ID})
-		if err != nil {
-			return granted, err
-		}
-		if row.Status != underReview {
-			return walletauth.ErrConflict, nil
-		}
-		switch decided := (db.DecideWalletRecoveryParams{EntityID: s.entity, RecoveryID: in.ID, Reviewer: by, Reason: in.Reason, Status: "APPROVED"}); {
-		case !in.Approve:
-			decided.Status = "REJECTED"
-			if err = f.q.DecideWalletRecovery(ctx, decided); err == nil {
-				err = s.log(ctx, f, who, uid, kind, "REJECTED")
-			}
-		case user.Status != "ACTIVE" || user.IdentityRevision != row.IdentityRevision:
-			return walletauth.ErrConflict, nil
-		case row.ReviewedBy == in.By:
-			return walletauth.ErrForbidden, nil
-		case !row.Checked:
-			return walletauth.ErrDocument, nil
-		case row.ReviewedBy == "":
-			if err = f.q.ReviewWalletRecovery(ctx, db.ReviewWalletRecoveryParams{EntityID: s.entity, RecoveryID: in.ID, Reviewer: by, Reason: in.Reason}); err == nil {
-				err = s.log(ctx, f, who, uid, kind, "")
-			}
-		default:
-			if err = f.q.DecideWalletRecovery(ctx, decided); err == nil {
-				err = s.release(ctx, f, who, uid, row)
-			}
-		}
-		if err != nil {
-			return granted, err
-		}
-		var refusal walletauth.Refusal
-		out, refusal, err = s.recovery(ctx, f, uid)
-		return refusal, err
-	})
-	return out, err
-}
-
-// release does what the customer has asked for, after the second approval.
-func (s *WalletAuth) release(ctx context.Context, f *Facts, who subject, uid string, row db.ReadWalletRecoveryRow) error {
-	if row.Kind == walletauth.LostTotp {
-		if err := f.q.RetireWalletFactor(ctx, db.RetireWalletFactorParams{EntityID: s.entity, Uid: uid}); err != nil {
-			return err
-		}
-	}
-	if _, err := f.q.MoveWalletUser(ctx, db.MoveWalletUserParams{EntityID: s.entity, Uid: uid, FundRevision: row.FundRevision}); err != nil {
-		return err
-	}
-	const kind = "RECOVERY"
-	if err := s.calm(ctx, f, uid, kind); err != nil {
-		return err
-	}
-	return s.log(ctx, f, who, uid, kind, "")
 }

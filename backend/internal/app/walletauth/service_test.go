@@ -50,7 +50,6 @@ type desk struct {
 	redeemed  *Challenge // What Redeem finds instead, and says.
 	refused   error
 	fault     error // What failAt fails with, instead of errStore.
-	reviewed  Review
 }
 
 func (d *desk) step(name string) error {

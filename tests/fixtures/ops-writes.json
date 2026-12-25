@@ -129,6 +129,16 @@
     "sample": "registry-commands.json",
     "target": ""
   },
+  "submitRecoveryDecision": {
+    "action": "CONFIGURE",
+    "key": "agreement",
+    "method": "POST",
+    "path": "/ops/v1/wallet/recoveries/B-301/decisions",
+    "resource": "WALLET_COMPLIANCE",
+    "route": "/ops/v1/wallet/recoveries/{id}/decisions",
+    "sample": "wallet-review.json",
+    "target": ""
+  },
   "submitRegisterMovement": {
     "action": "CONFIGURE",
     "key": "receipt",
@@ -227,6 +237,16 @@
     "resource": "RECON_VERIFY",
     "route": "/ops/v1/reconciliations/{id}/verifications",
     "sample": "finance-commands.json",
+    "target": ""
+  },
+  "submitWalletDecision": {
+    "action": "CONFIGURE",
+    "key": "decision",
+    "method": "POST",
+    "path": "/ops/v1/wallet/applications/B-301/decisions",
+    "resource": "WALLET_COMPLIANCE",
+    "route": "/ops/v1/wallet/applications/{id}/decisions",
+    "sample": "wallet-review.json",
     "target": ""
   }
 }

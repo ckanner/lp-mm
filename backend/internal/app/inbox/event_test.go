@@ -190,7 +190,7 @@ func TestHostileDeliveries(t *testing.T) {
 func TestDecisionsPerVersion(t *testing.T) {
 	s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(3), Keys: []ports.WebhookKey{key}}))
 	d := newDesk()
-	in := kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("canary")}}
+	in := kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Level: "L1", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("canary")}, Hold: func(context.Context, string) error { return nil }}
 	first := must(s.SubmitApplication(t.Context(), in))
 	in.RequestID, in.Version = "R2", 2
 	second := must(s.SubmitApplication(t.Context(), in))
@@ -202,6 +202,9 @@ func TestDecisionsPerVersion(t *testing.T) {
 	for _, p := range list {
 		e := must(inbox.FromKYC(p, must(s.VerifyWebhook(p)), nil))
 		subjects[e.Fact.Subject] = e.Fact.Outcome
+		if e.Detail["level"] != "L1" {
+			t.Fatal("nobody can tell for which level it was", e.Detail)
+		}
 		if strings.Contains(fmt.Sprint(e.Detail), "canary") || strings.Contains(string(e.Raw), "canary") {
 			t.Fatal("applicant data left the submission")
 		}
@@ -707,7 +710,8 @@ func TestReasonsAreCodes(t *testing.T) {
 	}
 	for name, evidence := range read {
 		for text, want := range map[string]string{"": "", "BANK_REJECTED": "BANK_REJECTED", "NETWORK_REJECTED": "NETWORK_REJECTED", "INSUFFICIENT_FUNDS": "INSUFFICIENT_FUNDS",
-			"DOCUMENT_UNREADABLE": "DOCUMENT_UNREADABLE", "holder Ada Example does not match": "OTHER", "EXAMPLE": "OTHER", "000123456789": "OTHER", "BANK_REJECTED 000123456789": "OTHER"} {
+			"DOCUMENT_UNREADABLE": "DOCUMENT_UNREADABLE", "COMPLIANCE": "COMPLIANCE", "DATA_MISMATCH": "DATA_MISMATCH", "DOCUMENT_EXPIRED": "DOCUMENT_EXPIRED",
+			"DOCUMENT_INCOMPLETE": "DOCUMENT_INCOMPLETE", "SELFIE_MISMATCH": "SELFIE_MISMATCH", "ADDRESS_PROOF_INVALID": "ADDRESS_PROOF_INVALID", "holder Ada Example does not match": "OTHER", "EXAMPLE": "OTHER", "000123456789": "OTHER", "BANK_REJECTED 000123456789": "OTHER"} {
 			if got := evidence(text).Detail["reason"]; got != want {
 				t.Errorf("%s: %q became %q", name, text, got)
 			}

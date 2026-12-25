@@ -485,8 +485,9 @@ CREATE TABLE channel_lookups (
     line_index integer CHECK (line_index >= 0),
     CONSTRAINT channel_lookup_movement CHECK (num_nonnulls(provider_account, asset, network, external_tx_id, line_index)
         = CASE WHEN kind IN ('TRANSFER', 'REVERSAL') THEN 5 ELSE 0 END),
-    -- Nobody gives up on something that is on our books.
-    CONSTRAINT channel_lookup_patience CHECK (NOT recorded OR result NOT IN ('NOT_FOUND', 'MISMATCH', 'EXHAUSTED')),
+    -- Nobody gives up on money that is on our books. A review that the provider does
+    -- not show, or shows at another level, goes to a person instead.
+    CONSTRAINT channel_lookup_patience CHECK (NOT recorded OR kind = 'DECISION' OR result NOT IN ('NOT_FOUND', 'MISMATCH', 'EXHAUSTED')),
     CONSTRAINT channel_lookup_heard CHECK (claimed_triggers <= triggers),
     CONSTRAINT channel_lookup_asked CHECK ((attempts = 0) = (asked_at IS NULL)),
     CONSTRAINT channel_lookup_claim CHECK (num_nonnulls(claimed_by, claimed_until) = CASE WHEN claimed_by IS NULL THEN 0 ELSE 2 END

@@ -32,6 +32,7 @@ var patterns = map[string]*regexp.Regexp{
 	"base32":    regexp.MustCompile(`^[A-Z2-7]{16,64}$`),
 	"otpauth":   regexp.MustCompile(`^otpauth://totp/[!-~]+$`),
 	"sha256":    regexp.MustCompile(`^[0-9a-f]{64}$`),
+	"hash":      regexp.MustCompile(`^[0-9a-f]{32}$`),
 	"fieldName": regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`),
 	"account":   regexp.MustCompile(`^[A-Za-z0-9]{4,34}$`),
 	"routing":   regexp.MustCompile(`^[0-9]{9}$`),
@@ -39,7 +40,9 @@ var patterns = map[string]*regexp.Regexp{
 	"address":   regexp.MustCompile(`^[A-Za-z0-9]{26,64}$`),
 	// The holder types this one, and capitals do not count. "account" is what a provider names.
 	"payoutAccount": regexp.MustCompile(`^[A-Z0-9]{4,34}$`),
-	"mapKey":        regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`),
+	// An IANA time zone. "Local" would be that of the server.
+	"zone":   regexp.MustCompile(`^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(/[A-Za-z0-9_+-]{1,31}){1,2})$`),
+	"mapKey": regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`),
 }
 
 var (
@@ -87,9 +90,11 @@ type cond struct {
 	Positive bool
 	Zero     bool
 	// Every holds for each message in the list at Field, seen from that message.
-	Every  *cond
-	AtMost string
-	Equals string
+	Every *cond
+	// Distinct holds when no two messages in the list at Field agree in that field of theirs.
+	Distinct string
+	AtMost   string
+	Equals   string
 	// Same compares two strings verbatim; Equals compares decimals.
 	Same     string
 	StatusOf string
@@ -103,7 +108,17 @@ type cond struct {
 	Any  []cond
 }
 
+// ExportRules bounds one history export and orders its columns. The heading of a column is
+// "csv." and its name in the shared copy.
+type ExportRules struct {
+	Days, Rows, Bytes int
+	// Exports of one customer under way, and in an hour.
+	AtOnce, Hourly int
+	Columns        []string
+}
+
 type walletBook struct {
+	export    ExportRules
 	fields    map[string]fieldRule
 	rules     map[string][]cond
 	limits    map[string]int
@@ -150,9 +165,10 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 	}
 	var shared map[string]json.RawMessage
 	var money struct {
-		Currencies map[string]struct{ Scale int }
-		Rails      map[string]string
-		Problems   map[string]int
+		Currencies        map[string]struct{ Scale int }
+		Rails             map[string]string
+		Problems          map[string]int
+		TransactionExport ExportRules
 	}
 	var forms struct {
 		Upload struct{ MediaTypes []string }
@@ -184,7 +200,11 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 	if broken != nil || table.EmailPattern == "" || table.LabelDeny == "" || table.NameDeny == "" || table.NameBlank == "" || table.Limits["default"] <= 0 || table.PageSize <= 0 {
 		return nil, errors.New("钱包格式表缺少邮箱规则、标签与户名规则、默认上限或单页上限")
 	}
-	b := &walletBook{fields: table.Fields, rules: table.Rules, limits: table.Limits, email: shapes[0],
+	export := money.TransactionExport
+	if min(export.Days, export.Rows, export.Bytes, export.AtOnce, export.Hourly, len(export.Columns)) <= 0 {
+		return nil, errors.New("钱包取值表缺少交易记录导出的上限或列")
+	}
+	b := &walletBook{export: export, fields: table.Fields, rules: table.Rules, limits: table.Limits, email: shapes[0],
 		typed: shapes[1], typedBlank: shapes[2], nameBlank: shapes[5],
 		deny:  map[string]*regexp.Regexp{"label": shapes[3], "name": shapes[4]},
 		enums: map[string][]string{}, tables: map[string]map[string]any{}, scales: map[string]int{},
@@ -221,7 +241,7 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 
 func (b *walletBook) sound(rules ...cond) bool {
 	for _, c := range rules {
-		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.Every != nil, c.AtMost != "", c.Equals != "", c.Same != "", c.StatusOf != ""}
+		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.Every != nil, c.Distinct != "", c.AtMost != "", c.Equals != "", c.Same != "", c.StatusOf != ""}
 		summed := c.Sum != nil
 		group := []bool{c.Not != nil, c.If != nil, c.Iff != nil, c.All != nil, c.Any != nil}
 		set := 0
@@ -275,6 +295,9 @@ func must[T any](value T, err error) T {
 }
 
 var wallet = must(loadWallet(walletspec.WalletFormats, walletspec.WalletValues, walletspec.KycFields, walletspec.Countries))
+
+// TransactionExport is an engineering choice, the same on both ends.
+func TransactionExport() ExportRules { return wallet.export }
 
 // Country reports an officially assigned ISO 3166-1 alpha-2 code.
 func Country(code string) bool { return slices.Contains(wallet.countries, code) }
@@ -393,6 +416,16 @@ func (b *walletBook) holds(c cond, keys map[string]any, descriptor protoreflect.
 			nested, _ := item.(map[string]any)
 			return !b.holds(*c.Every, nested, of)
 		})
+	case c.Distinct != "":
+		items, _ := value.([]any)
+		of := descriptor.Fields().ByName(protoreflect.Name(c.Field)).Message()
+		seen := map[any]bool{}
+		for _, item := range items {
+			nested, _ := item.(map[string]any)
+			own, _ := sibling(nested, of, c.Distinct)
+			seen[own] = true
+		}
+		return len(seen) == len(items)
 	case c.In != nil:
 		return present && slices.Contains(c.In, value)
 	case c.Same != "":

@@ -761,6 +761,7 @@ export const health = object({
         "RECONCILIATION",
         "SWEEP",
         "ALERT",
+        "KYC",
       ),
       state: choice("ONLINE", "OFFLINE", "UNKNOWN", "TIMEOUT", "DISCONNECTED"),
       summary: reason,

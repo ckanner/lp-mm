@@ -21,6 +21,8 @@ const (
 	lookupFinal     = "FINAL"
 	lookupDivergent = "DIVERGENT"
 	lookupClosed    = "CLOSED"
+	lookupMissing   = "NOT_FOUND"
+	lookupMismatch  = "MISMATCH"
 )
 
 // withdrawn is a refusal that also takes back what the transaction has written.

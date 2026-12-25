@@ -34,7 +34,8 @@ WITH events AS (
  -- Recording a quarantine or an outstanding check is not a successful
  -- review. Keep its outcome and the operator's original reason separately.
  CASE WHEN r.receipt->>'status' IN ('EXECUTION_MISMATCH','VERIFY') THEN r.receipt->>'status'
-      WHEN r.receipt->>'status' IN ('APPLIED','ACK','DUPLICATE') THEN 'SUCCESS' ELSE 'FAILED' END AS result,
+      -- One of two reviewers has done his part, whatever comes of it.
+      WHEN r.receipt->>'status' IN ('APPLIED','ACK','DUPLICATE','SECOND_REVIEW_AWAITED','SECOND_REVIEW_REFUSED','SECOND_REVIEW_EXPIRED') THEN 'SUCCESS' ELSE 'FAILED' END AS result,
  r.receipt#>>'{audit,reason}' AS reason,
  r.receipt#>>'{audit,oldValue}' AS old_value,r.receipt#>>'{audit,newValue}' AS new_value
  FROM ops_commands c JOIN ops_receipts r ON (c.entity_id,c.id)=(r.entity_id,r.command_id)
@@ -68,3 +69,15 @@ FROM (
  WHERE (e.stamp,e.row_id)<(sqlc.arg(before_us)::bigint,sqlc.arg(before_id)::text)
  ORDER BY e.stamp DESC,e.row_id DESC LIMIT sqlc.arg(max_rows)::int
 ) page;
+
+-- name: OpsKycHealth :one
+-- The last look at the provider of identity reviews, whichever it was, and what
+-- it does not show or does not know any more. Those are single applications, so
+-- they leave the state of the channel alone.
+SELECT h.status, coalesce(h.error_code, '')::text AS error_code, h.checked_at, h.last_success_at, coalesce(x.hidden, 0)::bigint AS hidden, coalesce(x.lost, 0)::bigint AS lost
+FROM channel_health h LEFT JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE s.error_code = 'APPLICANT_HIDDEN') AS hidden, count(*) FILTER (WHERE s.error_code = 'REFERENCE_LOST') AS lost
+    FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
+    WHERE s.entity_id = h.entity_id AND s.step = 'KYC_SUBMIT' AND s.provider = h.provider AND a.status = 'PENDING_KYC_VENDOR'
+) x ON true
+WHERE h.entity_id = sqlc.arg(entity) AND h.channel = 'KYC' ORDER BY h.checked_at DESC LIMIT 1;

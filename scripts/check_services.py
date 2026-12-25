@@ -216,7 +216,7 @@ def check_local(root):
         svc.tls(root)
         for action in ("migrate", "seed"):
             svc.maintenance(root, action)
-        frozen = [(root / name).read_bytes() for name in ("keys.json", "users.json")]
+        frozen = [(root / name).read_bytes() for name in ("keys.json", "users.json", "wallet-staff.json")]
         svc.maintenance(root, "onboard", "test-alpha")
         other = (root / "users-test-alpha.json").read_bytes()
         svc.maintenance(root, "onboard", "test-alpha")
@@ -261,7 +261,7 @@ def check_local(root):
         svc.maintenance(root, "seed")
         check_registry(root)
         check_wallet_roles(root)
-        require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json")],
+        require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json", "wallet-staff.json")],
                 "重启或初始化重放改变了凭证")
         # Neither API depends on its sibling or the worker to read the primary.
         with check_service(root, "web-platform"), check_service(root, "platform"):
@@ -549,26 +549,41 @@ def check_application(root, target, host, auth, settings, output, sql, secrets):
     require(ask["applicationId"] in kept and not any(value in kept for value in typed), "库中有明文开户资料")
 
 
+def check_channels(root, settings, output, sql):
+    """Without an account at the provider of identity reviews the released process
+    says so and leaves the applications alone. Nothing answers in its place."""
+    alone = {k: v for k, v in settings.items() if k in ("currentKey", "keys", "documents")}
+    before = sql("SELECT string_agg(k::text, '|' ORDER BY version) FROM kyc_applications k;")
+    with documents_process(root, alone, output, "wallet-channels"):
+        until = time.monotonic() + 15
+        while (got := sql("SELECT string_agg(concat_ws(' ', provider, channel, status, error_code), ',') FROM channel_health;")) != b"sumsub KYC UNKNOWN NOT_CONFIGURED":
+            require(time.monotonic() < until, f"没有凭据时未记下原因 {got}")
+            time.sleep(0.1)
+    require("未配置身份核验渠道的凭据" in output.read_text(), "没有凭据时日志未提示")
+    require(sql("SELECT string_agg(k::text, '|' ORDER BY version) FROM kyc_applications k;") == before and sql("SELECT count(*) FROM wallet_provisioning_steps;") == b"0",
+            "没有凭据时仍动了申请")
+
+
 @contextlib.contextmanager
-def documents_process(root, settings, output):
-    path = root / "documents.json"
+def documents_process(root, settings, output, action="wallet-documents"):
+    path = root / f"{action}.json"
     path.write_text(json.dumps(settings))
     path.chmod(0o600)
     with output.open("ab") as log, subprocess.Popen(
-            [*released(svc.go_command(root, "wallet-documents")), "--wallet-file", path], cwd=root, env=environment(root),
+            [*released(svc.go_command(root, action)), "--wallet-file", path], cwd=root, env=environment(root),
             start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
         try:
             yield
-            require(proc.poll() is None, "附件检测进程提前退出")
+            require(proc.poll() is None, f"{action} 提前退出")
         finally:
             proc.terminate()
             try:
                 code = proc.wait(timeout=18)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                raise LocalError("附件检测进程未在时限内关闭") from None
+                raise LocalError(f"{action} 未在时限内关闭") from None
             path.unlink()
-        require(code == 0, "附件检测进程未正常退出")
+        require(code == 0, f"{action} 未正常退出")
 
 
 def raw_request(root, port, host, method, path, body, headers):
@@ -850,6 +865,7 @@ def check_wallet_accounts(root, target):
             require(session["totpEnabled"], "动态码未绑定")
             check_documents(root, target, host, auth, bucket, scanner, checker, output, sql)
             check_application(root, target, host, auth, checker, output, sql, secrets)
+            check_channels(root, checker, output, sql)
             for place in WALLET_PORTS:
                 check_wallet_slots(root, place, host, auth)
             change = {"loginPassword": password, "currentFundPassword": fund, "newFundPassword": stranger}

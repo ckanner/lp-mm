@@ -7,7 +7,7 @@ import { TraderConsole } from "@lpmm/trading/TraderDesk";
 import type { Account } from "@lpmm/trading/trade";
 import { units } from "@lpmm/ui/Amount";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { control, inquiry } from "./dealerApi";
+import { control, Declined, inquiry } from "./dealerApi";
 import { MarketDepth } from "./MarketDepth";
 
 type RequestKind = "background" | "refresh" | "halt" | "inspect";
@@ -26,6 +26,7 @@ export function DealerHost({
   const [failed, report] = useState(false);
   const [waiting, pause] = useState(true);
   const [busy, sending] = useState(false);
+  const [declined, decline] = useState(false);
   const flight = useRef<Flight | null>(null);
   const refresh = useCallback(
     async (kind: RequestKind, id?: string) => {
@@ -42,15 +43,18 @@ export function DealerHost({
       sending(urgent || kind === "inspect");
       try {
         const fresh = await (urgent
-          ? feed.halt(crypto.randomUUID(), signal)
+          ? feed.halt(id ?? crypto.randomUUID(), signal)
           : feed.read(signal, id));
         if (signal.aborted) return;
         apply(fresh);
         report(false);
-      } catch {
+        // Trading that goes on is no answer to the person who wanted to stop it.
+        if (fresh.commandId || urgent) decline(false);
+      } catch (issue) {
         if (signal.aborted) return;
         apply(feed.unknown());
         report(true);
+        if (urgent) decline(issue instanceof Declined);
       }
       flight.current = null;
       start(true);
@@ -81,13 +85,15 @@ export function DealerHost({
     };
   }, [refresh]);
   const phase = phaseOf(state, state.required);
-  const send = () => (state.commandId ? refresh("inspect", state.commandId) : refresh("halt"));
+  const stop = (id?: string) => refresh("halt", id);
+  const send = () => (state.commandId ? refresh("inspect", state.commandId) : stop());
   return (
     <TraderConsole
       canReadRisk={access.profile.grants.includes("RISK_READ")}
       inquiries={[]}
       positions={feed.positions}
-      status={{ phase, control: state, send, busy, blocked: waiting || phase !== "RUNNING" }}
+      declined={declined}
+      status={{ phase, control: state, send, stop, busy, blocked: waiting || phase !== "RUNNING" }}
       retry={
         failed && !state.commandId
           ? () => {

@@ -175,7 +175,13 @@ test("离开页面后才到的答复不落在新页面，拒绝与未知结果�
     throw new TypeError("offline");
   });
   expect(desk.read().work).toEqual({ view: "three" });
-  expect(desk.read().notice).toMatchObject({ text: "form.unknown", on: "account" });
+  // Money may have moved, so this one says where to look.
+  expect(desk.read().notice).toMatchObject({ text: "notice.conversionUnknown", on: "account" });
+  await desk.submit(async () => {
+    desk.enter("assets", "four");
+    throw new TypeError("offline");
+  });
+  expect(desk.read().notice).toMatchObject({ text: "form.unknown", on: "assets" });
 });
 
 test("同一页换了链接后才到的拒绝，不说成离开了页面", async () => {

@@ -22,6 +22,14 @@ var (
 
 func ValidID(k string) bool { return key.MatchString(k) }
 
+// The rights over the customers of the wallet. Whoever judges an applicant does
+// not also approve what is paid to him.
+const (
+	WalletCustomers  = "WALLET_CUSTOMER_READ"
+	WalletCompliance = "WALLET_COMPLIANCE"
+	WalletPayouts    = "WALLET_PAYOUT_APPROVER"
+)
+
 type Surface string
 type Role string
 type Action string
@@ -88,7 +96,7 @@ func cleanName(n string) bool {
 func readGrant(g string) bool {
 	switch g {
 	case "OPS_CONTEXT", "AUDIT_READ", "STAFF_READ", "HEALTH_READ", "HEALTH_DETAIL", "REGISTRY_READ", "BENEFICIARY_READ", "JOURNAL_READ", "BALANCE_READ", "CHECKS_READ",
-		"CONFIG_READ", "RISK_READ", "CASH_READ", "RECON_READ", "EXTERNAL_READ", "SETTLEMENT_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS":
+		"CONFIG_READ", "RISK_READ", "CASH_READ", "RECON_READ", "EXTERNAL_READ", "SETTLEMENT_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS", WalletCustomers:
 		return true
 	}
 	return strings.HasPrefix(g, "LEDGER_") && ValidID(g[len("LEDGER_"):])
@@ -121,7 +129,8 @@ func (p Profile) Valid() bool {
 		}
 		seen[g] = true
 	}
-	return true
+	// The records tell reviewers apart without regard to case, so their numbers have only one.
+	return !seen[WalletCompliance] || !seen[WalletPayouts] && p.Principal == strings.ToLower(p.Principal)
 }
 
 type Access struct {
@@ -201,6 +210,9 @@ type Session struct {
 type Request struct {
 	Surface                          Surface
 	Organization, Address, RequestID string
+	// Arrived is set for a halt alone. It may have to wait for the database, and
+	// its session is judged by the moment it arrived.
+	Arrived time.Time
 }
 
 func (r Request) Valid() bool {

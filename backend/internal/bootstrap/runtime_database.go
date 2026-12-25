@@ -84,13 +84,13 @@ const walletGrant = `
  REVOKE UPDATE ON
   wallet_rekeys,wallet_users,wallet_login_credentials,wallet_fund_passwords,wallet_totp_factors,wallet_email_tokens,wallet_email_changes,
   wallet_sessions,wallet_devices,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_mail_outbox,
-  kyc_drafts,kyc_applications,kyc_beneficial_owners,kyc_attachments,kyc_application_attachments,kyc_review_events,
+  kyc_drafts,kyc_applications,kyc_beneficial_owners,kyc_attachments,kyc_application_attachments,kyc_paired_reviews,kyc_review_events,
   kyc_attachment_views,wallet_accounts,wallet_provisioning_steps,wallet_virtual_accounts,wallet_crypto_addresses,
   wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_lookups,channel_facts,channel_fact_seals,channel_requests,channel_registrations,channel_accounts,channel_own_receivers,channel_cases,channel_transfers,wallet_deposit_policies,wallet_deposits,wallet_hold_actions,
   wallet_deposit_events,withdraw_auto_policies,wallet_withdrawals,wallet_payouts,wallet_payout_facts,wallet_payout_bounces,wallet_overpayments,wallet_controls,
   wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations,
   wallet_convert_policies,wallet_convert_quotes,wallet_convert_orders,wallet_recon_runs,channel_balance_snapshots,channel_health FROM lpmm_app;
- GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
+ GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_masked,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
  GRANT UPDATE(status,last_step,status_at,secret_cipher,secret_key_version) ON wallet_totp_factors TO lpmm_app;
  GRANT UPDATE(consumed_at,voided_at,target_email_hmac,target_email_hmac_key_version) ON wallet_email_tokens TO lpmm_app;
  GRANT UPDATE(old_confirmed_at,new_confirmed_at,status,status_at,old_email_hmac,old_email_hmac_key_version,new_email_cipher,new_email_key_version,
@@ -103,9 +103,10 @@ const walletGrant = `
  GRANT UPDATE(status,status_at,revision,refusal_final,released_by,release_reference,released_at,content_hmac,content_hmac_key_version,payload_cipher,payload_key_version) ON kyc_applications TO lpmm_app;
  GRANT UPDATE(details_cipher,details_key_version) ON kyc_beneficial_owners TO lpmm_app;
  GRANT UPDATE(scan_status,scan_report,scanned_at,detached_at,deleted_at,purged_at,dek_cipher,dek_key_version) ON kyc_attachments TO lpmm_app;
+ GRANT UPDATE(status,decided_by,decision_request,decision_code,decision_reference,decision_cipher,decision_key_version,decided_at,reason_cipher,reason_key_version) ON kyc_paired_reviews TO lpmm_app;
  GRANT UPDATE(note_cipher,note_key_version) ON kyc_review_events TO lpmm_app;
  GRANT UPDATE(status,status_at) ON wallet_accounts TO lpmm_app;
- GRANT UPDATE(provider,environment,status,attempts,forgiven,lease_owner,lease_until,searches,due_at,heard_at,external_reference,error_code,status_at) ON wallet_provisioning_steps TO lpmm_app;
+ GRANT UPDATE(provider,environment,level,status,attempts,forgiven,lease_owner,lease_until,searches,due_at,heard_at,external_reference,error_code,status_at) ON wallet_provisioning_steps TO lpmm_app;
  GRANT UPDATE(status,status_at,account_hmac,account_hmac_key_version,details_cipher,details_key_version) ON wallet_virtual_accounts TO lpmm_app;
  GRANT UPDATE(verified_at,verified_by,deleted_at,intent_hmac,intent_hmac_key_version,target_cipher,target_key_version,target_hmac,target_hmac_key_version) ON wallet_beneficiaries TO lpmm_app;
  GRANT UPDATE(state,attempts,lease_until,due_at,failures,last_error,suspended_at,released_by,release_reference,released_at,
@@ -134,7 +135,7 @@ const walletGrant = `
 
 const walletPrivileges = `
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_key_versions','INSERT,UPDATE')
- AND (SELECT count(*)=58 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+ AND (SELECT count(*)=59 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_')
  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_' AND (
@@ -231,7 +232,7 @@ func (r Runtime) prepare(ctx context.Context, store postgres.Beginner, deps runt
 			return cfg, err
 		}
 	}
-	if !r.admin() && r.Action != "worker" && r.Action != walletDocuments {
+	if !r.admin() && r.Action != "worker" && !r.background() {
 		key := filepath.Join(r.Root, "key")
 		if !privateFile(key) {
 			return cfg, errConfig
@@ -284,7 +285,7 @@ func (r Runtime) prepareIdentity(ctx context.Context, tx pgx.Tx, cfg *persistent
 	err := tx.QueryRow(ctx, "SELECT keys_hash,users_hash FROM public.lpmm_runtime_seed WHERE singleton").Scan(&keyHash, &userHash)
 	keyPath, userPath := filepath.Join(r.Root, "keys.json"), filepath.Join(r.Root, "users.json")
 	if errors.Is(err, pgx.ErrNoRows) && r.Action == "seed" {
-		return createRuntimeSeed(ctx, tx, cfg, keyPath, userPath, seed)
+		return createRuntimeSeed(ctx, tx, cfg, r.Root, seed)
 	}
 	data, readErr := readPrivate(keyPath)
 	var keys diskKeys
@@ -312,7 +313,7 @@ func (r Runtime) prepareIdentity(ctx context.Context, tx pgx.Tx, cfg *persistent
 
 // Stage files privately until the business callback has completed. Never
 // replace either final file, including after a crash or an ambiguous COMMIT.
-func createRuntimeSeed(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, keyPath, userPath string, seed runtimeImport) error {
+func createRuntimeSeed(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, root string, seed runtimeImport) error {
 	dir, err := os.MkdirTemp(cfg.Root, ".seed-")
 	if err != nil {
 		return err
@@ -326,27 +327,31 @@ func createRuntimeSeed(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, ke
 	}
 	// The import has filled in what the venue account reported.
 	body, _ := json.Marshal(k)
-	source := filepath.Join(dir, "users.json")
-	users, err := readPrivate(source)
+	users, err := readPrivate(filepath.Join(dir, "users.json"))
 	if err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO public.lpmm_runtime_seed(singleton,keys_hash,users_hash) VALUES(true,$1,$2)", keyDigest(body), keyDigest(users)); err != nil {
 		return err
 	}
-	return publishSeed(dir, body, keyPath, source, userPath)
+	return publishSeed(dir, body, root)
 }
 
-func publishSeed(dir string, body []byte, keyPath, source, userPath string) error {
-	prepared := filepath.Join(dir, "keys.json")
-	if err := os.WriteFile(prepared, body, 0600); err != nil {
+// publishSeed puts all files in place or none of them.
+func publishSeed(dir string, body []byte, root string) error {
+	if err := os.WriteFile(filepath.Join(dir, "keys.json"), body, 0600); err != nil {
 		return err
 	}
-	if err := os.Link(prepared, keyPath); err != nil {
-		return err
-	}
-	if err := os.Link(source, userPath); err != nil {
-		return errors.Join(err, os.Remove(keyPath))
+	var placed []string
+	for _, name := range []string{"keys.json", "users.json", walletStaff} {
+		target := filepath.Join(root, name)
+		if err := os.Link(filepath.Join(dir, name), target); err != nil {
+			for _, path := range placed {
+				err = errors.Join(err, os.Remove(path))
+			}
+			return err
+		}
+		placed = append(placed, target)
 	}
 	return nil
 }

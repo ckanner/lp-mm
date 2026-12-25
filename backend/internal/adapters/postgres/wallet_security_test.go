@@ -354,40 +354,6 @@ func TestWalletRecoveries(t *testing.T) {
 	walletPath(t, "forgot", []sqlStep{user, intime, state("REJECTED"), used, rowOf("AddWalletFundPassword", int64(2)), added, event, open}, nil, start)
 }
 
-func TestWalletReview(t *testing.T) {
-	in := walletauth.Review{ID: "R1", By: "second", Approve: true, Reason: "seen"}
-	review := func(s *WalletAuth) error {
-		_, err := s.Review(t.Context(), walletWho, in)
-		return err
-	}
-	event, user, owner := countOf("AddWalletEvent", 1), userRow("ACTIVE", 3, 2, true), rowOf("WalletRecoveryOwner", "U1")
-	request := func(kind, status string, identity int64, by string) sqlStep {
-		return rowOf("ReadWalletRecovery", kind, status, pgtype.Int8{Int64: 2, Valid: kind == "LOST_FUND_PASSWORD"}, identity, by, true)
-	}
-	const open = "PENDING_REVIEW"
-	intime := countOf("EndWalletRecovery", 0)
-	state := rowOf("WalletRecovery", "R1", "LOST_TOTP", "APPROVED", stamp(walletAt), stamp(walletAt))
-	decided := countOf("DecideWalletRecovery", 1)
-	calm := []sqlStep{rowOf("MoveWalletUser", int64(4)), countOf("EndWalletIdentity", 1), countOf("AddWalletCooldown", 1), event, state}
-	walletPath(t, "first approval", []sqlStep{owner, user, intime, request("LOST_TOTP", open, 3, ""), countOf("ReviewWalletRecovery", 1), event, state}, nil, review)
-	walletPath(t, "second approval", slices.Concat([]sqlStep{owner, user, intime, request("LOST_TOTP", open, 3, "first"), decided, countOf("RetireWalletFactor", 1)}, calm), nil, review)
-	walletPath(t, "second approval of a password", slices.Concat([]sqlStep{owner, user, intime, request("LOST_FUND_PASSWORD", open, 3, "first"), decided}, calm), nil, review)
-	walletPath(t, "twice by one", []sqlStep{owner, user, intime, request("LOST_TOTP", open, 3, "second")}, walletauth.ErrForbidden, review)
-	unread := func(by string) sqlStep {
-		return rowOf("ReadWalletRecovery", "LOST_TOTP", open, pgtype.Int8{}, int64(3), by, false)
-	}
-	walletPath(t, "first approval of an unchecked document", []sqlStep{owner, user, intime, unread("")}, walletauth.ErrDocument, review)
-	walletPath(t, "second approval of an unchecked document", []sqlStep{owner, user, intime, unread("first")}, walletauth.ErrDocument, review)
-	walletPath(t, "decided", []sqlStep{owner, user, intime, request("LOST_TOTP", "REJECTED", 3, "first")}, walletauth.ErrConflict, review)
-	walletPath(t, "too late", []sqlStep{owner, user, countOf("EndWalletRecovery", 1), event, request("LOST_TOTP", "REJECTED", 3, "first")}, walletauth.ErrConflict, review)
-	walletPath(t, "changed since", []sqlStep{owner, user, intime, request("LOST_TOTP", open, 2, "first")}, walletauth.ErrConflict, review)
-	walletPath(t, "disabled", []sqlStep{owner, userRow("DISABLED", 3, 2, true), intime, request("LOST_TOTP", open, 3, "first")}, walletauth.ErrConflict, review)
-	walletPath(t, "nobody's", []sqlStep{rowOf("WalletRecoveryOwner", "")}, walletauth.ErrMissing, review)
-	in.Approve, in.Reason = false, "blurred"
-	walletPath(t, "refused with an unchecked document", []sqlStep{owner, user, intime, unread(""), decided, event, state}, nil, review)
-	walletPath(t, "refused", []sqlStep{owner, userRow("DISABLED", 3, 2, true), intime, request("LOST_TOTP", open, 2, ""), decided, event, state}, nil, review)
-}
-
 func TestWalletSeeds(t *testing.T) {
 	s := authFor(t, nil)
 	sealed := s.vault.seal(s.seed("U1", "F1"), []byte("SEED"))

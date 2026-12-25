@@ -146,6 +146,38 @@ func TestReadGrants(t *testing.T) {
 	}
 }
 
+// Only an operator reviews applicants, under a number that no other spelling
+// shares, and never together with the approval of payments.
+func TestWalletGrants(t *testing.T) {
+	for _, c := range []struct {
+		role   id.Role
+		who    string
+		grants []string
+		want   bool
+	}{
+		{id.OpsReader, "alice", []string{"WALLET_CUSTOMER_READ"}, true},
+		{id.OpsReader, "alice", []string{"WALLET_COMPLIANCE"}, false},
+		{id.OpsReader, "alice", []string{"WALLET_PAYOUT_APPROVER"}, false},
+		{id.Operator, "alice", []string{"WALLET_COMPLIANCE", "WALLET_CUSTOMER_READ"}, true},
+		{id.Operator, "Alice", []string{"WALLET_CUSTOMER_READ"}, true},
+		{id.Operator, "Alice", []string{"WALLET_COMPLIANCE"}, false},
+		{id.Operator, "Alice", []string{"WALLET_PAYOUT_APPROVER"}, true},
+		{id.Operator, "alice", []string{"WALLET_COMPLIANCE", "WALLET_PAYOUT_APPROVER"}, false},
+		{id.Operator, "alice", []string{"WALLET_PAYOUT_APPROVER", "HALT", "WALLET_COMPLIANCE"}, false},
+		{id.Trader, "alice", []string{"WALLET_CUSTOMER_READ"}, false},
+	} {
+		p := profile(c.role)
+		p.Principal, p.Grants = c.who, c.grants
+		if p.Valid() != c.want {
+			t.Fatalf("%s %s with %v is not %v", c.role, c.who, c.grants, c.want)
+		}
+	}
+	lead := profile(id.Operator)
+	if _, err := lead.Authorize(id.Operations, id.Access{Action: id.Configure, Resource: "WALLET_COMPLIANCE"}); !errors.Is(err, id.ErrDenied) {
+		t.Fatal("leading the desk is no right to review customers", err)
+	}
+}
+
 func TestSwitchGrantsIndependent(t *testing.T) {
 	for _, allowed := range []id.Action{id.Halt, id.Resume, id.RestoreSending} {
 		p := profile(id.Operator)
