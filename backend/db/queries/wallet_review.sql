@@ -56,19 +56,20 @@ WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_
 
 -- name: DueKycStep :one
 -- What has to be sent or looked up, and has waited longest. Whoever holds the application or the step
--- right now is about to change it, so it is left alone.
-SELECT s.application_id, s.version, s.request_id, s.status, s.attempts, coalesce(s.external_reference, '')::text AS external_reference, s.sent_at,
+-- right now is about to change it, so it is left alone. Without sends nothing that would go out is given.
+SELECT s.application_id, s.version, s.request_id, s.status, s.attempts, coalesce(s.external_reference, '')::text AS external_reference, coalesce(s.level, '')::text AS level, s.sent_at,
     (s.heard_at IS NOT NULL)::boolean AS heard, a.uid, a.applicant_type, a.purpose, a.status AS stands, a.revision
 FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND s.status <> 'DONE' AND s.due_at <= clock_timestamp() AND a.applicant_type = ANY (sqlc.arg(applicant_types)::text[])
     AND (s.attempts = 0 OR s.provider = sqlc.arg(provider)::text AND s.environment = sqlc.arg(environment)::text)
     AND (a.status = 'PENDING_KYC_VENDOR' OR a.status = 'APPROVED_INTERNAL' AND s.status = 'PENDING')
+    AND (sqlc.arg(sends)::boolean OR s.status <> 'PENDING' OR s.heard_at IS NOT NULL)
 ORDER BY s.due_at LIMIT 1 FOR UPDATE OF a, s SKIP LOCKED;
 
 -- name: DueKycLookup :one
 -- The decision that has to be asked for next. A message can also ask about an
 -- application that is decided or closed.
-SELECT l.lookup_id, s.application_id, s.version, s.request_id, s.external_reference::text AS external_reference, a.applicant_type
+SELECT l.lookup_id, s.application_id, s.version, s.request_id, s.external_reference::text AS external_reference, s.level::text AS level, a.applicant_type
 FROM channel_lookups l JOIN wallet_provisioning_steps s ON s.entity_id = l.entity_id AND s.request_id = l.reference AND s.provider = l.provider AND s.environment = l.environment
     JOIN kyc_applications a ON a.entity_id = s.entity_id AND a.application_id = s.application_id AND a.version = s.version
 WHERE l.entity_id = sqlc.arg(entity_id) AND l.provider = sqlc.arg(provider) AND l.environment = sqlc.arg(environment) AND l.kind = 'DECISION' AND l.ended_at IS NULL
@@ -77,10 +78,11 @@ WHERE l.entity_id = sqlc.arg(entity_id) AND l.provider = sqlc.arg(provider) AND 
 ORDER BY l.recorded DESC, l.due_at LIMIT 1 FOR UPDATE OF a, s, l SKIP LOCKED;
 
 -- name: ClaimKycStep :one
-UPDATE wallet_provisioning_steps SET status = 'SENDING', provider = sqlc.arg(provider)::text, environment = sqlc.arg(environment)::text, attempts = attempts + 1, error_code = '',
+-- The first request fixes the level. Later ones keep to it.
+UPDATE wallet_provisioning_steps SET status = 'SENDING', provider = sqlc.arg(provider)::text, environment = sqlc.arg(environment)::text, level = coalesce(level, sqlc.arg(level)::text), attempts = attempts + 1, error_code = '',
     lease_owner = sqlc.arg(lease_owner)::text, lease_until = clock_timestamp() + sqlc.arg(lease_us)::bigint * interval '1 microsecond'
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
-RETURNING attempts, due_at;
+RETURNING attempts, due_at, level::text AS level;
 
 -- name: ReserveKycStep :one
 -- For a search. Its number is also the proof of who may write what it finds.
@@ -112,7 +114,7 @@ WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_
 -- name: KnowsKycRequest :one
 -- A row if this provider has ever been sent the request. It is open if a process
 -- will ask about it, now or after the attempt that is under way.
-SELECT (s.status = 'DONE' OR a.status = 'PENDING_KYC_VENDOR' AND s.status <> 'FAILED' AND (s.status, s.error_code) <> ('PENDING', 'DIVERGENT'))::boolean AS open
+SELECT (s.status = 'DONE' OR a.status = 'PENDING_KYC_VENDOR' AND s.status <> 'FAILED' AND (s.status, s.error_code) <> ('PENDING', 'DIVERGENT'))::boolean AS open, s.level::text AS level
 FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE s.entity_id = sqlc.arg(entity_id) AND s.request_id = sqlc.arg(request_id) AND s.step = 'KYC_SUBMIT' AND s.provider = sqlc.arg(provider)::text AND s.environment = sqlc.arg(environment)::text;
 
@@ -132,6 +134,13 @@ UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT', due_at = CASE WHE
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
     AND provider = sqlc.arg(provider)::text;
 
+-- name: DoubtKycStep :execrows
+-- The provider has the request, and its last answer was of no use to anybody. A
+-- useful one takes the mark away. One row means that this is news.
+UPDATE wallet_provisioning_steps SET error_code = sqlc.arg(error_code)
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
+    AND status = 'DONE' AND error_code NOT IN ('DIVERGENT', sqlc.arg(error_code));
+
 -- name: KycBacklog :one
 -- For the monitor. An application that was closed needs nobody any more, unless
 -- the provider speaks of it afterwards. A contradiction needs somebody even after
@@ -142,10 +151,32 @@ SELECT count(*) FILTER (WHERE (s.status IN ('SENDING', 'UNKNOWN') OR s.status = 
     count(*) FILTER (WHERE a.status = 'APPROVED_INTERNAL')::bigint AS unsent,
     count(*) FILTER (WHERE s.status = 'FAILED' AND s.error_code NOT IN ('REFERENCE_LOST', 'DIVERGENT') AND a.status <> 'CLOSED')::bigint AS failed,
     count(*) FILTER (WHERE s.error_code = 'REFERENCE_LOST' AND a.status <> 'CLOSED')::bigint AS lost,
+    count(*) FILTER (WHERE (s.status = 'DONE' AND s.error_code NOT IN ('', 'REFERENCE_LOST', 'DIVERGENT') OR s.error_code = 'APPLICANT_HIDDEN') AND a.status = 'PENDING_KYC_VENDOR')::bigint AS doubtful,
     count(*) FILTER (WHERE s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED')::bigint AS divergent,
     count(*) FILTER (WHERE s.heard_at IS NOT NULL AND (s.status = 'FAILED' OR s.status = 'PENDING' AND (s.error_code = 'DIVERGENT' OR a.status = 'CLOSED')))::bigint AS heard,
-    count(*) FILTER (WHERE s.status = 'UNKNOWN' AND s.searches > sqlc.arg(most_searches)::integer AND a.status = 'PENDING_KYC_VENDOR')::bigint AS endless,
+    count(*) FILTER (WHERE (s.status = 'UNKNOWN' OR s.status = 'PENDING' AND s.heard_at IS NOT NULL) AND s.searches > sqlc.arg(most_searches)::integer AND a.status = 'PENDING_KYC_VENDOR')::bigint AS endless,
     min(s.created_at)::timestamptz AS oldest
 FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND (a.status IN ('APPROVED_INTERNAL', 'PENDING_KYC_VENDOR') OR s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED'
     OR a.status = 'CLOSED' AND s.status IN ('FAILED', 'PENDING') AND s.heard_at > a.status_at);
+
+-- name: KycDossier :one
+-- What a version says, for the request that takes it to the provider.
+SELECT uid, applicant_type, schema_version, payload_cipher, payload_key_version FROM kyc_applications
+WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version);
+
+-- name: KycDossierPapers :many
+-- The documents that the version was submitted with, whatever the customer has
+-- done with them since.
+SELECT a.uid, a.attachment_id, a.slot, coalesce(a.owner_id, '')::text AS owner_id, a.media_type, a.size_bytes, a.content_sha256, a.object_key, a.dek_cipher, a.dek_key_version
+FROM kyc_application_attachments b JOIN kyc_attachments a USING (entity_id, uid, attachment_id)
+WHERE b.entity_id = sqlc.arg(entity_id) AND b.application_id = sqlc.arg(application_id) AND b.version = sqlc.arg(version) AND a.scan_status = 'CLEAN' ORDER BY a.attachment_id;
+
+-- name: ViewKycPaper :exec
+INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, viewer, purpose, request_id)
+VALUES (sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(attachment_id), sqlc.arg(viewer), 'KYC_SUBMIT', sqlc.arg(request_id));
+
+-- name: MarkChannel :exec
+-- The last look at a channel. The database adds the time.
+INSERT INTO channel_health (entity_id, provider, channel, status, error_code) VALUES (sqlc.arg(entity_id), sqlc.arg(provider), sqlc.arg(channel), sqlc.arg(status), nullif(sqlc.arg(error_code)::text, ''))
+ON CONFLICT (entity_id, provider, channel) DO UPDATE SET status = excluded.status, error_code = excluded.error_code;

@@ -257,7 +257,10 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	_, err := owner.Exec(ctx, `BEGIN; SET LOCAL session_replication_role=replica;
 		INSERT INTO kyc_applications(entity_id,application_id,version,uid,applicant_type,schema_version,client_submission_id,content_hmac,content_hmac_key_version,draft_revision,payload_cipher,payload_key_version,owner_count,attachment_count)
 		 VALUES ('issuer','A1',1,'u1','INDIVIDUAL',1,'S1',sha256('a'),1,1,decode(repeat('00',60),'hex'),1,0,1);
-		INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status) VALUES ('issuer','A1',1,1,'u1','CUSTOMER','UNSUBMITTED','PENDING_INTERNAL'); COMMIT`)
+		INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status) VALUES ('issuer','A1',1,1,'u1','CUSTOMER','UNSUBMITTED','PENDING_INTERNAL');
+		INSERT INTO kyc_attachments(entity_id,uid,attachment_id,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version,scan_status,scan_report,scanned_at)
+		 VALUES ('issuer','u1','00000000-0000-4000-8000-00000000000a','passport','image/png',10,sha256('a'),'paper-1',decode(repeat('00',60),'hex'),1,'CLEAN','test',now());
+		INSERT INTO kyc_application_attachments(entity_id,application_id,version,uid,attachment_id) VALUES ('issuer','A1',1,'u1','00000000-0000-4000-8000-00000000000a'); COMMIT`)
 	checkLocal(t, err)
 	vault, err := postgres.NewWalletVault(postgres.VaultKey{Version: 3, Secret: ports.NewSecret(rand.Text() + rand.Text())})
 	checkLocal(t, err)
@@ -265,7 +268,7 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	checkLocal(t, err)
 	sealer, err := inbox.NewSealer(inbox.SealKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
 	checkLocal(t, err)
-	channel, err := postgres.NewKycChannel(store, sealer, func(context.Context, inbox.Incident) {}, kyc.Channel{Provider: "sim", Environment: "sandbox", Types: []string{kyc.Individual}, Lease: time.Minute})
+	channel, err := postgres.NewKycChannel(store, sealer, func(context.Context, inbox.Incident) {}, kyc.Channel{Provider: "sim", Environment: "sandbox", Level: "L1", Types: []string{kyc.Individual}, Lease: time.Minute})
 	checkLocal(t, err)
 	revision := int64(1)
 	decide := func(action kyc.Action, want string) {
@@ -278,7 +281,7 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	}
 	take := func(want kyc.Task) kyc.Job {
 		t.Helper()
-		job, _, err := channel.Take(ctx, "worker-1")
+		job, _, err := channel.Take(ctx, "worker-1", true)
 		if checkLocal(t, err); job.Task != want {
 			t.Fatal("wrong task", job)
 		}
@@ -291,15 +294,31 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	decide(kyc.Retry, kyc.PendingVendor)
 	job, err := channel.Renew(ctx, take(kyc.Send), "V1")
 	checkLocal(t, err)
+	// It reads what goes out. This content was sealed with nothing.
+	if _, err = channel.Dossier(ctx, job); !errors.Is(err, kyc.ErrSealed) {
+		t.Fatal("not read", err)
+	}
+	const document = "00000000-0000-4000-8000-00000000000a"
+	if held, err := channel.Open(ctx, job, document); err != nil || held.ID != document {
+		t.Fatal("a document without its trace", held, err)
+	}
+	for _, at := range []kyc.Health{{Status: "UNKNOWN", Code: kyc.Unconfigured}, {Status: "ONLINE"}} {
+		checkLocal(t, store.MarkKyc(ctx, "sim", at))
+	}
 	_, err = channel.Settle(ctx, job, kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"})
 	checkLocal(t, err)
 	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE wallet_provisioning_steps SET due_at=now() WHERE entity_id='issuer'; COMMIT")
 	checkLocal(t, err)
 	_, err = channel.Settle(ctx, take(kyc.Find), kyc.Result{Answer: kyc.Filed})
 	checkLocal(t, err)
-	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE channel_lookups SET due_at=now() WHERE entity_id='issuer'; COMMIT")
-	checkLocal(t, err)
-	if status, err := channel.Learn(ctx, take(kyc.Poll), port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 1, State: port.RejectedFinal, At: time.Now()}); err != nil || status != kyc.RejectedVendor {
+	poll := func() kyc.Job {
+		t.Helper()
+		_, err := owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE channel_lookups SET due_at=now(),claimed_until=NULL,claimed_by=NULL WHERE entity_id='issuer'; COMMIT")
+		checkLocal(t, err)
+		return take(kyc.Poll)
+	}
+	checkLocal(t, channel.Stall(ctx, poll(), kyc.Hidden))
+	if status, err := channel.Learn(ctx, poll(), port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 1, Level: "L1", State: port.RejectedFinal, At: time.Now()}); err != nil || status != kyc.RejectedVendor {
 		t.Fatal(status, err)
 	}
 	revision++

@@ -96,7 +96,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return errConfig
 	}
 	customers, err := readWallet(r.WalletFile, r.WalletOrigin)
-	if err != nil || r.Action == walletDocuments && customers.files == nil {
+	if err != nil || !customers.fits(r.Action) {
 		return errConfig
 	}
 	var fingerprint string
@@ -143,6 +143,11 @@ func (r Runtime) admin() bool {
 	return r.Action == "migrate" || r.Action == "seed" || r.Action == "onboard"
 }
 
+// background processes of the wallet listen nowhere.
+func (r Runtime) background() bool {
+	return r.Action == walletDocuments || r.Action == walletChannels
+}
+
 // The process that writes prices names its source. There is no default.
 func (r Runtime) valid(env []string) bool {
 	publisher := r.Action == "worker" || r.Action == "serve"
@@ -172,10 +177,10 @@ func (r Runtime) valid(env []string) bool {
 			return false
 		}
 	}
-	// Only the wallet process holds the keys of the customers, the one that checks
-	// their documents, and the command that replaces the keys.
+	// Only these hold the keys of the customers: the wallet process, those that check
+	// and hand on the documents, and the command that replaces the keys.
 	rekey := r.Action == walletRekey
-	if r.WalletFile != "" && r.Action != "wallet" && r.Action != walletDocuments && !rekey || r.Operator+r.Reference != "" && !rekey {
+	if r.WalletFile != "" && r.Action != "wallet" && !r.background() && !rekey || r.Operator+r.Reference != "" && !rekey {
 		return false
 	}
 	dir, err := os.Lstat(r.Root)
@@ -194,7 +199,7 @@ func (r Runtime) valid(env []string) bool {
 	if rekey {
 		return r.DatabaseFile == "" && r.WalletFile != ""
 	}
-	if r.Action == walletDocuments {
+	if r.background() {
 		return r.WalletFile != ""
 	}
 	if r.Action == "worker" {

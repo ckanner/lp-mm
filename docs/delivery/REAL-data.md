@@ -527,6 +527,7 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 |---|---|---|
 | `platform`、`ops` | `/healthz`、`/ops/healthz` 返回 200，并完成登录、查单与重启查证 | `check_services.py` 的分机部署一段 |
 | `wallet`、`wallet-documents` | `/wallet/healthz` 返回 200，注册、附件上传与检测走通 | `check_services.py` |
+| `wallet-channels` | 没有凭据时写明 `NOT_CONFIGURED`，不动任何申请。有凭据的路径没有真实账号，未执行 | `check_services.py` |
 | `migrate`、`seed` | 退出 0，核对写入 | `check_steps.py` |
 | `worker --market testnet` | 输出 `LPMM_WORKER_READY` | `check_steps.py`，币安测试网由容器内的受控应答代替，网络为 internal，不访问外网 |
 

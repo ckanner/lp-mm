@@ -16,6 +16,7 @@ const titles = {
   RECONCILIATION: "定时任务",
   SWEEP: "定时任务",
   ALERT: "通知",
+  KYC: "外部渠道",
 };
 const status = {
   ONLINE: "在线",
@@ -48,6 +49,7 @@ const sensors = new Map<string, Card["kind"]>([
   ["reconciliation", "RECONCILIATION"],
   ["sweep", "SWEEP"],
   ["alert", "ALERT"],
+  ["kyc-vendor", "KYC"],
 ]);
 
 function checkDetails(item: Card, asOf: string, self: boolean) {

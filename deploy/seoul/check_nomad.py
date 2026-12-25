@@ -67,7 +67,7 @@ class TestSeoul(unittest.TestCase):
         self.assertNotIn("Error when parsing TLS", output)
         self.assertIn("Configuration is valid", output)
 
-    def job(self, success=True, override="", wallet=None, market="testnet", documents=None, **more):
+    def job(self, success=True, override="", wallet=None, market="testnet", documents=None, channels=None, **more):
         text = "images = " + json.dumps(self.images) + "\nops_backend = " + json.dumps(override)
         text += "".join(f"\n{name} = {json.dumps(value)}" for name, value in more.items())
         if market is not None:
@@ -76,6 +76,8 @@ class TestSeoul(unittest.TestCase):
             text += "\nwallet_enabled = " + json.dumps(wallet)
         if documents is not None:
             text += "\nwallet_documents_enabled = " + json.dumps(documents)
+        if channels is not None:
+            text += "\nwallet_channels_enabled = " + json.dumps(channels)
         (self.root / "images.vars").write_text(text)
         return self.nomad("job", "run", "-output", "-var-file=images.vars",
                           SOURCE / "lpmm.nomad.hcl", success=success)
@@ -189,25 +191,38 @@ class TestSeoul(unittest.TestCase):
                 self.assertIn("between 112 and 256", self.job(success=False, wallet=True, wallet_file=True, wallet_api_memory=memory))
 
     def test_documents_are_a_third_change(self):
+        self.one_more("documents", "wallet-documents")
+
+    def test_channels_are_a_fourth_change(self):
+        self.one_more("channels", "wallet-channels", {"GOMEMLIMIT": "64MiB"})
+        # Neither needs the other, and both together are the two changes and no more.
+        opened, base = self.groups(wallet=True)
+        papers, _ = self.groups(wallet=True, documents=True)
+        channels, _ = self.groups(wallet=True, channels=True)
+        self.assertEqual(self.groups(wallet=True, documents=True, channels=True), ({**opened, **papers, **channels}, base))
+        self.assertNotEqual(*(g["Tasks"][0]["Config"]["ipv4_address"] for g in (papers["wallet-documents"], channels["wallet-channels"])))
+
+    def one_more(self, option, name, env=None):
+        """The option adds this one background group beside the wallet, and touches nothing else."""
         closed, _ = self.groups()
         opened, base = self.groups(wallet=True)
-        self.assertEqual(self.groups(wallet=True, documents=False), (opened, base))
+        self.assertEqual(self.groups(wallet=True, **{option: False}), (opened, base))
         # Alone it opens nothing.
-        self.assertEqual(self.groups(documents=True), (closed, base))
-        checked, same = self.groups(wallet=True, documents=True)
-        self.assertEqual(set(checked) - set(opened), {"wallet-documents"})
-        self.assertEqual(({name: checked[name] for name in opened}, same), (opened, base))
-        group = checked["wallet-documents"]
+        self.assertEqual(self.groups(**{option: True}), (closed, base))
+        checked, same = self.groups(wallet=True, **{option: True})
+        self.assertEqual(set(checked) - set(opened), {name})
+        self.assertEqual(({n: checked[n] for n in opened}, same), (opened, base))
+        group = checked[name]
         task = group["Tasks"][0]
-        self.assertEqual(task["Config"]["args"], ["--action", "wallet-documents", "--wallet-file", "/srv/lpmm/wallet.json"])
+        self.assertEqual(task["Config"]["args"], ["--action", name, "--wallet-file", "/srv/lpmm/wallet.json"])
         self.assertEqual((task["Config"]["image"], task["Config"]["network_mode"]), (self.images["backend"], "octoport-wallet"))
         self.assertNotIn(task["Config"]["ipv4_address"], {g["Tasks"][0]["Config"]["ipv4_address"] for g in opened.values()})
-        self.assertEqual((task["User"], task["Env"] or {}, task["Resources"]["MemoryMB"]), ("65532:65532", {}, 112))
-        # Its own directory, so that the API never sees the identity that reads the documents.
-        self.assertEqual([(v["Source"], v["ReadOnly"]) for v in group["Volumes"].values()], [("wallet-documents", True)])
+        self.assertEqual((task["User"], task["Env"] or {}, task["Resources"]["MemoryMB"]), ("65532:65532", env or {}, 112))
+        # Its own directory, so that the API never sees what this process may read.
+        self.assertEqual([(v["Source"], v["ReadOnly"]) for v in group["Volumes"].values()], [(name, True)])
         # The accounts of the API are another change. Neither touches the group of the other.
-        both, _ = self.groups(wallet=True, documents=True, wallet_file=True, wallet_api_memory=160, wallet_smtp_host=MAIL)
-        self.assertEqual({name for name in both if both[name] != checked[name]}, {"wallet-api"})
+        both, _ = self.groups(wallet=True, wallet_file=True, wallet_api_memory=160, wallet_smtp_host=MAIL, **{option: True})
+        self.assertEqual({n for n in both if both[n] != checked[n]}, {"wallet-api"})
         self.assertEqual(set(both), set(checked))
         exits(both, "testnet", MAIL)
         exits(checked, "testnet")

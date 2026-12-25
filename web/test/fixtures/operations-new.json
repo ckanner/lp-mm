@@ -329,6 +329,25 @@
             "value": "UNKNOWN"
           }
         ]
+      },
+      {
+        "id": "kyc-vendor",
+        "name": "身份核验通道",
+        "kind": "KYC",
+        "state": "UNKNOWN",
+        "summary": "未配置渠道凭据，已停止送审",
+        "lastHealthyAt": "",
+        "impact": "初审通过的申请不能送审，客户不能完成开户",
+        "diagnostics": [
+          {
+            "label": "code",
+            "value": "UNKNOWN"
+          },
+          {
+            "label": "ageMs",
+            "value": "12000"
+          }
+        ]
       }
     ]
   }
