@@ -778,6 +778,11 @@ export const KycDraftSchema: GenMessage<KycDraft> = /*@__PURE__*/
   messageDesc(file_wallet, 22);
 
 /**
+ * Reuse client_submission_id only when the answer to that very request was lost: it
+ * brings the first answer again, whatever became of the version since. After a
+ * refusal every new attempt needs a new one, also when only a document was replaced
+ * and the revision is still the same. KycProgress says what is true now.
+ *
  * @generated from message octoport.wallet.v1.KycSubmitRequest
  */
 export type KycSubmitRequest = Message<"octoport.wallet.v1.KycSubmitRequest"> & {
@@ -904,7 +909,9 @@ export const KycProgressSchema: GenMessage<KycProgress> = /*@__PURE__*/
  * The body of the upload is the raw file. It is not part of any JSON message, so slot
  * and ownerId are query parameters, each at most once and never empty. ownerId only
  * goes with a document of one owner. UPLOADS_CLOSED: no document is taken here, and a
- * retry does not help. UNAVAILABLE: send the same document again after Retry-After.
+ * retry does not help. UNAVAILABLE: send the same document again after Retry-After,
+ * which is only there when all places are taken. Without it the store has failed, so
+ * wait a little longer each time.
  *
  * @generated from message octoport.wallet.v1.UploadRequest
  */

@@ -295,7 +295,8 @@ CREATE TABLE kyc_review_events (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
     CONSTRAINT kyc_rejection_reason CHECK (left(to_status, 8) <> 'REJECTED' OR btrim(customer_reason) <> ''),
-    -- The customer submits and decides nothing. Each version starts with that.
+    -- The customer submits and decides nothing. Nothing here demands an event for
+    -- every version, or only one. The program writes one with each submission.
     CONSTRAINT kyc_submitted CHECK ((source = 'CUSTOMER') = (from_status = 'UNSUBMITTED') AND (source <> 'CUSTOMER' OR to_status = 'PENDING_INTERNAL')),
     CONSTRAINT kyc_note_key CHECK ((note_cipher IS NULL) = (note_key_version IS NULL))
 );

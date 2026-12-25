@@ -239,9 +239,13 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
   -- 已撤下、对象却还没有删掉的件。
   SELECT uid, attachment_id, slot, object_key, deleted_at FROM kyc_attachments
   WHERE deleted_at IS NOT NULL AND purged_at IS NULL ORDER BY deleted_at;
+  -- 检出病毒、对象还留在隔离区的件。7 天内属正常，已提交的会一直保留。
+  -- 其余超过 7 天仍在的，就是删除失败的那些。
+  SELECT uid, attachment_id, slot, object_key, scanned_at FROM kyc_attachments
+  WHERE scan_status = 'REJECTED' AND purged_at IS NULL ORDER BY scanned_at;
   ```
 
-  `object_key` 就是对象在 `quarantine/` 或 `clean/` 下的名字，据此到存储端查看该对象的权限与是否存在。两个查询都为空时，告警来自没有登记的对象，须在存储端按写入时间查找满 24 小时的对象。
+  `object_key` 就是对象在 `quarantine/` 或 `clean/` 下的名字，据此到存储端查看该对象的权限与是否存在。以上都查不出异常时，告警来自没有登记的对象，须在存储端按写入时间查找满 24 小时的对象。
 - 对象在写入前已由程序加密，存储方看不到明文。扫描器收到的是明文，须视同证件库管理：不落日志、不留样本。
 - 自动删除的只有对象，登记行保留：客户撤下或替换的附件随即删除，检出病毒的件 7 天后删除，没有登记的对象满 24 小时后删除。**已提交的资料一律不自动删除，检出病毒的也不删。**
 

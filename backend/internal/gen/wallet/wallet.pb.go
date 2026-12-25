@@ -1585,6 +1585,10 @@ func (x *KycDraft) GetSavedAt() string {
 	return ""
 }
 
+// Reuse client_submission_id only when the answer to that very request was lost: it
+// brings the first answer again, whatever became of the version since. After a
+// refusal every new attempt needs a new one, also when only a document was replaced
+// and the revision is still the same. KycProgress says what is true now.
 type KycSubmitRequest struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	ClientSubmissionId string                 `protobuf:"bytes,1,opt,name=client_submission_id,json=clientSubmissionId,proto3" json:"client_submission_id,omitempty"`
@@ -1823,7 +1827,9 @@ func (x *KycProgress) GetBankingOpen() bool {
 // The body of the upload is the raw file. It is not part of any JSON message, so slot
 // and ownerId are query parameters, each at most once and never empty. ownerId only
 // goes with a document of one owner. UPLOADS_CLOSED: no document is taken here, and a
-// retry does not help. UNAVAILABLE: send the same document again after Retry-After.
+// retry does not help. UNAVAILABLE: send the same document again after Retry-After,
+// which is only there when all places are taken. Without it the store has failed, so
+// wait a little longer each time.
 type UploadRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AttachmentId  string                 `protobuf:"bytes,1,opt,name=attachment_id,json=attachmentId,proto3" json:"attachment_id,omitempty"`
