@@ -7,8 +7,6 @@ from pathlib import Path
 REPORT = Path(__file__).resolve().parents[1] / "web/artifacts/browser/results.json"
 # Update these together after reviewing additions, renames or removals.
 EXPECTED = 365
-# Firefox may lose the press of a click, see web/test/e2e/press.ts. More than this is news.
-LOST_PRESSES = {"firefox": 5, "webkit": 0}
 INVENTORY = "694faa70a18ae017a7272f7daee06fb9297fc6730ede6d9423846b0ad4f74b9c"
 
 
@@ -50,7 +48,6 @@ def summary(report, engine):
         raise ValueError("wrong number of distinct browser cases")
     if inventory(cases) != INVENTORY:
         raise ValueError("browser case inventory changed")
-    lost = 0
     for case in cases:
         require(case, ok=True)
         test, = case["tests"]
@@ -59,11 +56,8 @@ def summary(report, engine):
         require(result, status="passed", retry=0, errors=[])
         if result.get("error") is not None:
             raise ValueError("browser case reported an error")
-        lost += sum(note["type"] == "lost press" for note in test["annotations"])
-    if lost > LOST_PRESSES[engine]:
-        raise ValueError("too many lost presses")
     return {"engine": engine, "passed": EXPECTED, "failed": 0, "skipped": 0, "retries": 0,
-            "lostPresses": lost, "workers": 1, "inventorySha256": INVENTORY}
+            "workers": 1, "inventorySha256": INVENTORY}
 
 
 def main():

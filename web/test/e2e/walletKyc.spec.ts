@@ -4,7 +4,6 @@ import { type BrowserContext, expect, type Locator, type Page, test } from "@pla
 import type { KycForm } from "../../packages/contracts/src/kyc";
 import { type Locale, type MessageKey, translate } from "../../packages/contracts/src/wallet";
 import { buttonTab } from "./buttonTab";
-import { press } from "./press";
 import { origin, Refusal, WalletServer } from "./walletServer";
 
 // Synthetic people and companies of the shared samples. Never a real document.
@@ -20,7 +19,7 @@ function reader(page: Page, locale: Locale, width: number) {
   const on = {
     t,
     button,
-    press: (key: string) => press(button(t(key))),
+    press: (key: string) => button(t(key)).click(),
     see: (key: string, params = {}) =>
       expect(main.getByText(t(key, params), { exact: true }).first()).toBeVisible(),
     field: (section: string, id: string, within: Page | Locator = page) =>

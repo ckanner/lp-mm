@@ -82,13 +82,19 @@ PR #104 第一版的 [web](https://github.com/ckanner/lp-mm/actions/runs/4919329
 
 独立的[双站联调](https://github.com/ckanner/lp-mm/actions/runs/49209839653/job/151386717567)另验 7 组、16 条路径，归档汇总与本地记录一致。工作流只保留 14 天的测试归档，正式验收前还要在获批版本和环境中重新执行并留档。
 
-### Firefox 偶尔丢掉按下事件
+### Firefox 的表单历史吃掉点击
 
-[钱包认证](../../web/test/e2e/walletAuth.spec.ts)的「找回到重新登录」在 Firefox 作业中间歇失败：按「发送重置邮件」后没有提示，也没有请求。同一用例在 CI 上反复跑，每 100 次约有 1～3 次。应用在单标签页里没有会静默丢弃提交的分支，追踪也显示按键前后页面结构相同。
+[钱包认证](../../web/test/e2e/walletAuth.spec.ts)的「找回到重新登录」在 Firefox 作业中间歇失败：填完邮箱后立刻按「发送重置邮件」，没有提示，也没有请求。在页面最外层[记录事件](https://github.com/ckanner/lp-mm/actions/runs/51805548288)，失败时只收到 `pointerup` 与 `mouseup`，没有按下，也就没有 `click`。同一页面再按一次即成功，说明提交逻辑没有执行。
 
-在页面最外层记录事件后[又抓到两次](https://github.com/ckanner/lp-mm/actions/runs/51805548288)：失败那一次只收到 `pointerup` 与 `mouseup`，没有 `pointerdown`、`mousedown`，也就没有 `click`。同一页面再按一次即成功。页面没有收到按下，因此不是应用缺陷；浏览器或 Playwright 为什么丢掉它没有查明，也没有找到对应的上游问题。
+在 CI 上反复跑同一条用例，做了对照：
 
-钱包用例统一经[按键函数](../../web/test/e2e/press.ts)按按钮。只在 Firefox、且页面「收到抬起、没收到按下」时补按一次。页面收到过按下的一律不补，应用不响应仍会失败。每次补按写入该用例的注记，[报告检查](../../scripts/ci_browser_results.py)把次数列为 `lostPresses`，Firefox 超过 5 次或 WebKit 出现 1 次即失败。
+| 浏览器设置 | 次数 | 点击丢失 |
+|---|---:|---:|
+| 不改设置（[第一轮](https://github.com/ckanner/lp-mm/actions/runs/51800586726)只计跑完的两片、[记录事件](https://github.com/ckanner/lp-mm/actions/runs/51805548288)、[丢失时补按](https://github.com/ckanner/lp-mm/actions/runs/51807154003)、[对照组](https://github.com/ckanner/lp-mm/actions/runs/51807816488)） | 3,040 | 37 |
+| 关闭登录信息保存与自动填写（同一次对照） | 800 | 10 |
+| 关闭表单历史 `browser.formfill.enable`（同一次对照） | 800 | 0 |
+
+前面的步骤提交过同一个邮箱，Firefox 记住后会在再次填写时弹出历史列表，紧接着的按下由列表接走。弹层本身没有截到图，这一步按对照结果推断。[项目配置](../../web/playwright.config.ts)因此只在 Firefox 中关闭表单历史，用例与断言不变，没有加重试或等待。真人使用时会先看到列表，第一次点击是否只用来收起它，由 Firefox 决定，本项目没有验证。
 
 ### 怎样复跑
 
