@@ -14,6 +14,8 @@ import { fileOf, type Row } from "./history";
 type Saved = Output<"addBeneficiary">;
 type Target = Input<"sendBeneficiaryMail">;
 type Order = Output<"submitWithdrawal">;
+type Quote = Output<"quoteConversion">;
+type Conversion = Output<"submitConversion">;
 type Handlers = { [N in CallName]?: (input: Input<N>) => Output<N> };
 
 export const code = "123456";
@@ -64,6 +66,14 @@ function keysOf(target: Target) {
   return { rail, key, full, holderName: names[0], bankName: names[1], number: accountNumber };
 }
 
+/** The first characters of a keyed hash, as far as a page can tell. */
+const revisionOf = (from: Currency, change: number) =>
+  `${change + 1}${from === "USD" ? "a" : "b"}`.repeat(16).slice(0, 32);
+const scaled = (rate: string) => {
+  const [whole = "", part = ""] = rate.split(".");
+  return BigInt(whole + part.padEnd(12, "0"));
+};
+
 const currencyOf = (rail: string): Currency => walletValues.rails[rail as Rail];
 
 /**
@@ -76,6 +86,8 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
   const digests = new Map<string, string>();
   const used = new Set<string>();
   const sent = new Map<string, string>();
+  const quotes = new Map<string, Quote>();
+  const spent = new Set<string>();
   let conflicts = 0;
   let count = 0;
   const funds = {
@@ -98,6 +110,25 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
     due: false,
     halted: false,
     fee: { revision: "4", amount: "2", minimum: "10", maximum: "1000" },
+    conversions: [] as Conversion[],
+    /** For tests only: no page and no server takes a rate, a fee or a limit from here. */
+    convert: {
+      open: { USD: true, USDT: true },
+      /** Counts what makes the quotes before it worthless. */
+      changes: { USD: 0, USDT: 0 },
+      minimum: "10",
+      maximum: "1000",
+      /** More than this is not there to be converted. */
+      depth: "800",
+      rate: { USD: "1.002", USDT: "0.998" },
+      life: 15000,
+    },
+    /** Another policy, a halt or a price that was lost, whether it is over by now or not. */
+    shake(from: "USD" | "USDT", open = true) {
+      const { convert } = funds;
+      convert.open = { ...convert.open, [from]: open };
+      convert.changes = { ...convert.changes, [from]: convert.changes[from] + 1 };
+    },
     /** What became of the last order. */
     move(detailStatus: keyof typeof walletValues.withdrawalStatuses, change: Partial<Order> = {}) {
       const order = funds.orders.at(-1) as Order;
@@ -174,6 +205,20 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
         createdAt < to
       );
     });
+  const quotable = (from: Currency) => {
+    if (!funds.convert.open[from]) throw refuse("CONVERT_UNAVAILABLE");
+  };
+  function pay(row: Conversion) {
+    const items = funds.overview.items.map((item) => {
+      const { currency, available } = item;
+      const units = amountUnits(available, currency as Currency, true);
+      const part = (text: string) => amountUnits(text, currency as Currency, true);
+      const next =
+        currency === row.fromCurrency ? units - part(row.fromAmount) : units + part(row.toAmount);
+      return { ...item, available: formatUnits(next, currency as Currency) };
+    });
+    funds.overview = { ...funds.overview, items };
+  }
   /** The export of the server: all of it, or a refusal. */
   function history({ zone, locale, ...asked }: HistoryRequest) {
     const rows = matching(asked);
@@ -310,6 +355,89 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
     },
     lookupWithdrawal({ clientWithdrawalId }) {
       const order = funds.orders.find((row) => row.clientWithdrawalId === clientWithdrawalId);
+      if (!order) throw refuse("NOT_FOUND");
+      return order;
+    },
+    readConvertTerms() {
+      const { open, changes, minimum, maximum } = funds.convert;
+      const direction = (from: "USD" | "USDT", to: "USD" | "USDT") => ({
+        fromCurrency: from,
+        toCurrency: to,
+        open: open[from],
+        ...(open[from]
+          ? {
+              minAmount: formatUnits(amountUnits(minimum, from), from),
+              maxAmount: formatUnits(amountUnits(maximum, from), from),
+            }
+          : {}),
+        termsRevision: revisionOf(from, changes[from]),
+      });
+      return { directions: [direction("USD", "USDT"), direction("USDT", "USD")] };
+    },
+    quoteConversion({ fromCurrency, toCurrency, ...size }) {
+      const from = fromCurrency as "USD" | "USDT";
+      const to = toCurrency as "USD" | "USDT";
+      const { minimum, maximum, depth, rate, life, changes } = funds.convert;
+      if (!("fromAmount" in size)) throw refuse("INVALID_REQUEST");
+      const { fromAmount } = size;
+      quotable(from);
+      if (funds.due) throw refuse("OUTSTANDING_DUE");
+      if (compareAmounts(fromAmount, minimum, from) < 0)
+        throw refuse("AMOUNT_BELOW_MINIMUM", undefined, { amount: minimum, currency: from });
+      if (compareAmounts(fromAmount, maximum, from) > 0)
+        throw refuse("AMOUNT_ABOVE_MAXIMUM", undefined, { amount: maximum, currency: from });
+      if (compareAmounts(fromAmount, depth, from) > 0) throw refuse("CONVERT_LIMIT");
+      const paid = amountUnits(fromAmount, from);
+      const price = scaled(rate[from]);
+      const one = 10n ** 16n;
+      const gross = to === "USDT" ? (paid * one) / price : (paid * price) / one;
+      // Two in a thousand, rounded up.
+      const fee = (gross * 2n + 999n) / 1000n;
+      const now = Date.now();
+      const quote: Quote = {
+        quoteId: `Q${++count}`,
+        fromCurrency: from,
+        toCurrency: to,
+        fromAmount: formatUnits(paid, from),
+        toAmount: formatUnits(gross - fee, to),
+        rate: rate[from],
+        feeAmount: formatUnits(fee, to),
+        feeCurrency: to,
+        serverTime: new Date(now).toISOString(),
+        expiresAt: new Date(now + life).toISOString(),
+        termsRevision: revisionOf(from, changes[from]),
+      };
+      quotes.set(quote.quoteId, quote);
+      return quote;
+    },
+    submitConversion({ clientOrderId, quoteId }) {
+      const before = funds.conversions.find((row) => row.clientOrderId === clientOrderId);
+      if (before && before.quoteId !== quoteId) throw refuse("CONFLICT");
+      if (before) return before;
+      const quote = quotes.get(quoteId);
+      if (!quote || spent.has(quoteId)) throw refuse("QUOTE_INVALIDATED");
+      if (Date.now() >= Date.parse(quote.expiresAt)) throw refuse("QUOTE_EXPIRED");
+      const { serverTime: _, expiresAt: __, termsRevision, ...content } = quote;
+      const from = quote.fromCurrency as "USD" | "USDT";
+      quotable(from);
+      if (termsRevision !== revisionOf(from, funds.convert.changes[from]))
+        throw refuse("QUOTE_INVALIDATED");
+      if (funds.due) throw refuse("OUTSTANDING_DUE");
+      const balance = funds.overview.items.find((row) => row.currency === from)?.available ?? "0";
+      if (compareAmounts(quote.fromAmount, balance, from) > 0) throw refuse("INSUFFICIENT_BALANCE");
+      const order: Conversion = {
+        orderId: `C${++count}`,
+        clientOrderId,
+        ...content,
+        filledAt: new Date().toISOString(),
+      };
+      spent.add(quoteId);
+      pay(order);
+      funds.conversions.push(order);
+      return order;
+    },
+    lookupConversion({ clientOrderId }) {
+      const order = funds.conversions.find((row) => row.clientOrderId === clientOrderId);
       if (!order) throw refuse("NOT_FOUND");
       return order;
     },

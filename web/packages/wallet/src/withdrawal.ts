@@ -1,10 +1,4 @@
-import {
-  type Currency,
-  compareAmounts,
-  keccak,
-  type Rail,
-  walletValues,
-} from "@lpmm/contracts/wallet";
+import { type Currency, compareAmounts, type Rail, walletValues } from "@lpmm/contracts/wallet";
 import {
   type Gateway,
   type Input,
@@ -13,6 +7,8 @@ import {
   type Session,
   WalletFailure,
 } from "./api";
+import { createIntent, type Entry, keeps, placeOf as place } from "./intent";
+import { Unsent } from "./issue";
 import { endsWith, numberOf, type Wanted } from "./recipient";
 
 export type Order = Output<"submitWithdrawal">;
@@ -55,11 +51,8 @@ export const currencyOf = (rail: string): Currency => walletValues.rails[rail as
 const same = (left: string, right: string, rail: Rail) =>
   compareAmounts(left, right, currencyOf(rail)) === 0;
 
-/** Where the number of a customer is kept. Who that is cannot be read there. */
-export function placeOf(uid: string): string {
-  const digest = keccak(uid).slice(0, 2);
-  return `lpmm:withdrawal:wallet:${digest.map((part) => part.toString(16).padStart(16, "0")).join("")}`;
-}
+const kind = "withdrawal";
+export const placeOf = (uid: string) => place(kind, uid);
 
 /** Everything but the number, the secrets and the token, like the digest of the server. */
 function contentOf({ plan: { amount, bearer, email, to }, terms: { feeRevision } }: Offer) {
@@ -125,24 +118,18 @@ export type Withdrawal = Readonly<{
 export type News = Readonly<{ error?: unknown; over: boolean }>;
 const patience = 600000;
 
-/**
- * One intent has one number. It is on disk before the request leaves, and nothing else
- * is: no amount, no target, no secret. So a reload, another tab or the next sign-in of
- * the same customer finds the order again, and a second one cannot come about.
- */
 export function createWithdrawal(gateway: Gateway): Withdrawal {
   let state: Withdrawing = {};
   let customer: string | undefined;
   // Whatever was under way for somebody else, or was given up, has no say any more.
   let life = {};
-  // The number this tab has sent, whether it made it, and what went out under it without
-  // a clear answer. After a reload that is not known any more, and then an order that is
-  // found is never taken for the last request.
-  // "limited": a limit was the answer, and no lookup has told since whether another tab has
-  // an order under the number.
-  let entry: { id: string; mine: boolean; tried: Offer[]; limited?: boolean } | undefined;
+  // After a reload there is none, and then an order that is found is never taken for the
+  // last request.
+  let entry: Entry<Offer> | undefined;
   // The number of the order that the server has accepted otherwise than agreed to.
   let odd: string | undefined;
+  // The number that was there when the page began. Any other one comes from another tab.
+  let known: string | undefined;
   // How much longer the page may ask by itself. Only something that the customer does
   // brings a new one.
   let budget = { left: patience };
@@ -152,27 +139,13 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
     for (const listener of listeners) listener();
   }
   const keyOf = () => placeOf(`${customer}`);
-  function kept(): string | undefined {
-    try {
-      const id = localStorage.getItem(keyOf()) ?? "";
-      return /^[0-9a-f-]{36}$/.test(id) ? id : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-  function claim() {
-    const id = kept() ?? entry?.id;
-    if (!entry || entry.id !== id)
-      entry = { id: id ?? crypto.randomUUID(), mine: id === undefined, tried: [] };
-    // It throws when the number would not be there after a reload. Nothing is sent then.
-    localStorage.setItem(keyOf(), entry.id);
-    return entry;
-  }
+  const { kept, claim, alone, queued } = createIntent<Offer>(keyOf, "withdraw.storage");
   function clear() {
     life = {};
     budget = { left: patience };
     state = {};
     const before = customer && kept();
+    known = before;
     publish({ before, unlike: (before && before === odd) || undefined });
   }
   function checked(order: Order, id: string) {
@@ -222,7 +195,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
       publish({ doubt: undefined });
     }
   }
-  return {
+  const single: Withdrawal = {
     read: () => state,
     subscribe(listener) {
       listeners.add(listener);
@@ -231,7 +204,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
     listen() {
       const hear = ({ key }: StorageEvent) => {
         // What this tab has sent itself, or shows already, it does not look up anew.
-        if (key === keyOf() && !entry && !state.order) publish({ before: kept() });
+        if (!queued() && key === keyOf() && !entry && !state.order) publish({ before: kept() });
       };
       window.addEventListener("storage", hear);
       return () => window.removeEventListener("storage", hear);
@@ -243,16 +216,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
       clear();
     },
     clear,
-    keeps() {
-      const key = "lpmm:withdrawal:check";
-      try {
-        localStorage.setItem(key, "1");
-        localStorage.removeItem(key);
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    keeps: () => keeps(kind),
     resume: () => publish({ before: undefined }),
     choose: (to) => publish({ to, offer: undefined }),
     edit: () => publish({ offer: undefined }),
@@ -271,7 +235,8 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
         await find(session);
         return "earlier";
       }
-      const sending = claim();
+      const sending = claim(entry);
+      entry = sending;
       const { id, mine, tried } = sending;
       const content = contentOf(offer);
       const sent = JSON.stringify(content);
@@ -388,6 +353,36 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
         clearTimeout(timer);
         mine.left = end - performance.now();
       };
+    },
+  };
+  return {
+    ...single,
+    submit(secrets, session) {
+      const turn = life;
+      /** Nothing has been sent from here. A customer who has left is told just that. */
+      const stay = () => {
+        if (turn !== life) throw new Unsent("form.queued");
+      };
+      return alone(async () => {
+        stay();
+        const held = kept();
+        if (!entry && held && held !== known) {
+          // The number is that of another tab, which was first. Its order is looked for before
+          // anything is sent, and that spends no code.
+          const order = await lookup(held, session).catch((error) => {
+            const code = refusalOf(error)?.code;
+            // Whatever became of the other one, this one has not left.
+            if (code !== "NOT_FOUND") throw code ? error : new Unsent("form.queued", error);
+            return undefined;
+          });
+          if (!order) stay();
+          else {
+            if (turn === life) publish({ order });
+            return "earlier";
+          }
+        }
+        return single.submit(secrets, session);
+      });
     },
   };
 }

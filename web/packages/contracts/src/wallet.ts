@@ -102,6 +102,8 @@ type Condition = Readonly<{
   table?: string;
   // Holds for each message in the list at field, seen from that message.
   every?: Condition;
+  // No two messages in the list at field agree in that field of theirs.
+  distinct?: string;
   not?: Condition;
   if?: Condition;
   then?: Condition;
@@ -138,6 +140,7 @@ const patterns: Readonly<Record<string, RegExp>> = {
   base32: /^[A-Z2-7]{16,64}$/,
   otpauth: /^otpauth:\/\/totp\/[!-~]+$/,
   sha256: /^[0-9a-f]{64}$/,
+  hash: /^[0-9a-f]{32}$/,
   fieldName: /^[A-Za-z][A-Za-z0-9_.-]{0,127}$/,
   account: /^[A-Za-z0-9]{4,34}$/,
   routing: /^[0-9]{9}$/,
@@ -212,6 +215,29 @@ export function compareAmounts(left: string, right: string, currency: Currency):
   const a = amountUnits(left, currency, true);
   const b = amountUnits(right, currency, true);
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** The amounts and the rate of a quote or an order. */
+export type Conversion = Readonly<{
+  fromCurrency: string;
+  toCurrency: string;
+  fromAmount: string;
+  toAmount: string;
+  rate: string;
+  feeAmount: string;
+}>;
+
+/**
+ * Whether a decoded conversion gives what its rate says. The rate is USD for one USDT both
+ * ways. The server rounds down to the last decimal of what is bought, before the fee.
+ */
+export function converts(row: Conversion): boolean {
+  const bought = scaleOf(row.toCurrency);
+  const paid = coefficient(row.fromAmount, scaleOf(row.fromCurrency), false);
+  const got = coefficient(row.toAmount, bought, false) + coefficient(row.feeAmount, bought, true);
+  const rate = coefficient(row.rate, walletFormats.rateScale, false);
+  const one = 10n ** BigInt(walletFormats.rateScale + scaleOf("USDT") - scaleOf("USD"));
+  return got === (row.toCurrency === "USDT" ? (paid * one) / rate : (paid * rate) / one);
 }
 
 export function formatUnits(units: bigint, currency: Currency): string {
@@ -338,6 +364,11 @@ function holds(rule: Condition, raw: Json, schema: DescMessage): boolean {
   if (rule.every) {
     const of = schema.fields.find((row) => row.name === rule.field)?.message as DescMessage;
     return (value as Json[]).every((item) => holds(rule.every as Condition, item, of));
+  }
+  if (rule.distinct) {
+    const of = schema.fields.find((row) => row.name === rule.field)?.message as DescMessage;
+    const own = (value as Json[]).map((item) => sibling(item, of, rule.distinct as string));
+    return new Set(own).size === own.length;
   }
   if (rule.in) return rule.in.includes(value);
   if (rule.same !== undefined) {

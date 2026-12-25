@@ -75,6 +75,8 @@ func walletMessage(t *testing.T, name string) proto.Message {
 		new(pb.Withdrawal),
 		new(pb.WithdrawalLookup),
 		new(pb.ClientWithdrawalLookup),
+		new(pb.ConvertTerms),
+		new(pb.ConvertDirection),
 		new(pb.ConvertQuoteRequest),
 		new(pb.ConvertQuote),
 		new(pb.ConvertRequest),
@@ -246,6 +248,9 @@ func conditionPaths(rules ...cond) (paths []string) {
 			for _, path := range conditionPaths(*c.Every) {
 				paths = append(paths, c.Field+"."+path)
 			}
+		}
+		if c.Distinct != "" {
+			paths = append(paths, c.Field+"."+c.Distinct)
 		}
 	}
 	return paths

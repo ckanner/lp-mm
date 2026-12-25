@@ -6,8 +6,10 @@ import {
   amountUnits,
   BeneficiaryPageSchema,
   brand,
+  type Conversion,
   type Currency,
   compareAmounts,
+  converts,
   countryCodes,
   countryNames,
   decodeWallet,
@@ -75,6 +77,36 @@ for (const row of samples) {
     expect(decodeWallet(schema, new TextEncoder().encode(body as string))).toStrictEqual(decoded);
   });
 }
+
+// The integration tests put the same rows to the rounding rule of the table itself.
+const conversions: (Conversion & { name: string; valid: boolean })[] = JSON.parse(
+  readFileSync("../contracts/examples/convert.json", "utf8"),
+);
+for (const row of conversions) {
+  test(`兑换舍入 · ${row.name}`, () => {
+    expect(converts(row)).toBe(row.valid);
+  });
+}
+
+test("共享样例里每一笔兑换的金额都与汇率相符", () => {
+  const amounts = samples
+    .filter((row) => row.valid && /^(ConvertQuote|ConvertOrder|Transaction)$/.test(row.message))
+    .map((row) => JSON.parse(row.body as string))
+    .filter((row) => row.transactionType === undefined || row.transactionType === "CONVERT")
+    .map((row) =>
+      row.transactionType === undefined
+        ? row
+        : {
+            ...row,
+            fromCurrency: row.requestedCurrency,
+            fromAmount: row.requestedAmount,
+            toCurrency: row.actualCurrency,
+            toAmount: row.actualAmount,
+          },
+    );
+  expect(amounts.length).toBeGreaterThan(8);
+  expect(amounts.filter((row) => !converts(row))).toEqual([]);
+});
 
 type Part = Parameters<typeof tidyTarget>[0];
 const targets: { name: string; part: string; typed: string; sent: string }[] = JSON.parse(
@@ -313,6 +345,28 @@ describe("中英双语文案", () => {
       expect(status).toBeLessThan(600);
     }
     expect(zhCN["detailStatus.PARTIAL_REFUNDED"]).toBe("部分到账，其余已退回余额");
+  });
+
+  test("兑换文案不许诺价格与成交，不透露平台如何管理风险，查不到时不说没有成交", () => {
+    // A conversion promises neither a price nor a result, and tells nothing of the platform.
+    const promises = {
+      zh: /保证|最优|最佳|滑点|风险|1\s*[:：]\s*1|一比一|市场价|等同|对冲|库存|头寸|模式|15/,
+      en: /guarant|best|slippage|risk|1\s*:\s*1|one[- ]to[- ]one|market|same as|hedg|inventory|position|mode|15/i,
+    };
+    const claims = { zh: /没有成交|未成交|失败/, en: /not made|failed|did not go through/i };
+    const about = keys.filter((key) =>
+      /^(convert\.|notice\.conversion|problem\.(CONVERT|QUOTE)_)/.test(key),
+    ) as (keyof typeof zhCN)[];
+    expect(about.length).toBeGreaterThan(50);
+    for (const key of about) {
+      expect(zhCN[key], key).not.toMatch(promises.zh);
+      expect(enUS[key], key).not.toMatch(promises.en);
+      // While nothing is found, nobody knows. Only an order that is there settles it.
+      if (!/earlier/i.test(key)) {
+        expect(zhCN[key], key).not.toMatch(claims.zh);
+        expect(enUS[key], key).not.toMatch(claims.en);
+      }
+    }
   });
 
   test("受限国家和品牌在渲染时填入，缺少参数即失败", () => {

@@ -173,6 +173,11 @@
     "Withdrawal.failure_reason_code": {"format":"enum","values":"failureReasons"},
     "WithdrawalLookup.withdrawal_id": {"format":"id"},
     "ClientWithdrawalLookup.client_withdrawal_id": {"format":"id"},
+    "ConvertDirection.from_currency": {"format":"enum","values":"currencies"},
+    "ConvertDirection.to_currency": {"format":"enum","values":"currencies"},
+    "ConvertDirection.min_amount": {"format":"money","by":"from_currency"},
+    "ConvertDirection.max_amount": {"format":"money","by":"from_currency"},
+    "ConvertDirection.terms_revision": {"format":"hash"},
     "ConvertQuoteRequest.from_currency": {"format":"enum","values":"currencies"},
     "ConvertQuoteRequest.to_currency": {"format":"enum","values":"currencies"},
     "ConvertQuoteRequest.from_amount": {"format":"money","by":"from_currency"},
@@ -187,6 +192,7 @@
     "ConvertQuote.fee_currency": {"format":"enum","values":"currencies"},
     "ConvertQuote.server_time": {"format":"instant"},
     "ConvertQuote.expires_at": {"format":"instant"},
+    "ConvertQuote.terms_revision": {"format":"hash"},
     "ConvertRequest.client_order_id": {"format":"id"},
     "ConvertRequest.quote_id": {"format":"id"},
     "ConvertOrder.order_id": {"format":"id"},
@@ -303,6 +309,28 @@
       {"if":{"field":"returned_amount","positive":true},"then":{"field":"detail_status","in":["BOUNCED_RECORDED","PARTIAL_REFUNDED"]}},
       {"if":{"field":"detail_status","in":["BOUNCED_RECORDED"]},"then":{"field":"returned_amount","positive":true}},
       {"iff":[{"field":"completed_at","present":true},{"field":"display_status","in":["COMPLETED","FAILED"]}]}
+    ],
+    "ConvertTerms": [
+      {"field":"directions","distinct":"from_currency"},
+      {"not":{"field":"directions","every":{"field":"from_currency","in":["USD"]}}},
+      {"not":{"field":"directions","every":{"field":"from_currency","in":["USDT"]}}}
+    ],
+    "ConvertDirection": [
+      {"not":{"field":"from_currency","same":"to_currency"}},
+      {"iff":[{"field":"open","in":[true]},{"field":"min_amount","present":true}]},
+      {"iff":[{"field":"min_amount","present":true},{"field":"max_amount","present":true}]},
+      {"if":{"field":"max_amount","present":true},"then":{"field":"min_amount","atMost":"max_amount"}}
+    ],
+    "ConvertQuoteRequest": [
+      {"not":{"field":"from_currency","same":"to_currency"}}
+    ],
+    "ConvertQuote": [
+      {"not":{"field":"from_currency","same":"to_currency"}},
+      {"field":"fee_currency","same":"to_currency"}
+    ],
+    "ConvertOrder": [
+      {"not":{"field":"from_currency","same":"to_currency"}},
+      {"field":"fee_currency","same":"to_currency"}
     ],
     "Transaction": [
       {"iff":[{"field":"actual_amount","present":true},{"field":"actual_currency","present":true}]},

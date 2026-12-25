@@ -1,6 +1,7 @@
 import type { KycStatus, MessageKey } from "@lpmm/contracts/wallet";
 import { type FunctionComponent, useLayoutEffect } from "react";
 import type { Session } from "./api";
+import { Convert } from "./Convert";
 import { focused, Problem, type Visit } from "./Form";
 import { Assets, Deposit } from "./Funds";
 import { formatTime } from "./format";
@@ -110,16 +111,6 @@ function Account({ visit, session }: Own) {
   );
 }
 
-function NotOpen() {
-  const { t } = useText();
-  return (
-    <div className="empty">
-      <h2>{t("shell.notOpen")}</h2>
-      <p>{t("shell.notOpenHint")}</p>
-    </div>
-  );
-}
-
 /** What somebody types in or chooses from. */
 export const fields = "input, select, textarea";
 
@@ -155,6 +146,7 @@ const customers: Partial<Record<Page, FunctionComponent<Own>>> = {
   deposit: Deposit,
   recipients: Recipients,
   withdraw: Withdraw,
+  convert: Convert,
   transactions: Transactions,
 };
 
@@ -170,8 +162,8 @@ function Content({ page, visit }: { page: Page; visit: Visit }) {
   const Guest = guests[page];
   if (Guest) return <Guest visit={visit} />;
   const Customer = customers[page];
-  if (Customer && session) return <Customer visit={visit} session={session} />;
-  return page === "suspended" ? null : <NotOpen />;
+  // A page for customers is only opened with a session. A suspended one has no body.
+  return Customer && session ? <Customer visit={visit} session={session} /> : null;
 }
 
 export function PageBody({

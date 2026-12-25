@@ -32,6 +32,7 @@ var patterns = map[string]*regexp.Regexp{
 	"base32":    regexp.MustCompile(`^[A-Z2-7]{16,64}$`),
 	"otpauth":   regexp.MustCompile(`^otpauth://totp/[!-~]+$`),
 	"sha256":    regexp.MustCompile(`^[0-9a-f]{64}$`),
+	"hash":      regexp.MustCompile(`^[0-9a-f]{32}$`),
 	"fieldName": regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`),
 	"account":   regexp.MustCompile(`^[A-Za-z0-9]{4,34}$`),
 	"routing":   regexp.MustCompile(`^[0-9]{9}$`),
@@ -89,9 +90,11 @@ type cond struct {
 	Positive bool
 	Zero     bool
 	// Every holds for each message in the list at Field, seen from that message.
-	Every  *cond
-	AtMost string
-	Equals string
+	Every *cond
+	// Distinct holds when no two messages in the list at Field agree in that field of theirs.
+	Distinct string
+	AtMost   string
+	Equals   string
 	// Same compares two strings verbatim; Equals compares decimals.
 	Same     string
 	StatusOf string
@@ -238,7 +241,7 @@ func loadWallet(formats, values, kyc, countries string) (*walletBook, error) {
 
 func (b *walletBook) sound(rules ...cond) bool {
 	for _, c := range rules {
-		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.Every != nil, c.AtMost != "", c.Equals != "", c.Same != "", c.StatusOf != ""}
+		field := []bool{c.In != nil, c.Present != nil, c.Positive, c.Zero, c.Every != nil, c.Distinct != "", c.AtMost != "", c.Equals != "", c.Same != "", c.StatusOf != ""}
 		summed := c.Sum != nil
 		group := []bool{c.Not != nil, c.If != nil, c.Iff != nil, c.All != nil, c.Any != nil}
 		set := 0
@@ -413,6 +416,16 @@ func (b *walletBook) holds(c cond, keys map[string]any, descriptor protoreflect.
 			nested, _ := item.(map[string]any)
 			return !b.holds(*c.Every, nested, of)
 		})
+	case c.Distinct != "":
+		items, _ := value.([]any)
+		of := descriptor.Fields().ByName(protoreflect.Name(c.Field)).Message()
+		seen := map[any]bool{}
+		for _, item := range items {
+			nested, _ := item.(map[string]any)
+			own, _ := sibling(nested, of, c.Distinct)
+			seen[own] = true
+		}
+		return len(seen) == len(items)
 	case c.In != nil:
 		return present && slices.Contains(c.In, value)
 	case c.Same != "":

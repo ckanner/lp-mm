@@ -913,3 +913,11 @@ test("取费用的途中不能更换收款方式", async () => {
   await release();
   await alarm("withdraw.previewUnknown");
 });
+
+test("浏览器没有锁时与存不了编号一样，不许提现", async () => {
+  Reflect.deleteProperty(navigator, "locks");
+  open({}, saved());
+  expect(await see("form.locks")).toBeVisible();
+  gone("withdraw.storage");
+  expect(screen.queryByRole("button", { name: zh("withdraw.new") })).toBeNull();
+});
