@@ -948,7 +948,7 @@ def kyc_review():
     detect(store, "kyc_channel.go", "number = at.Searches", "number = at.Attempts", "TestKycSettle")
     detect(store, "kyc_channel.go", "number == job.Attempt && ", "number >= job.Attempt && ", "TestKycSettle")
     detect(store, "kyc_channel.go", "\t\tif over {\n", "\t\tif false {\n", "TestKycSettle")
-    detect(store, "wallet_review.go", "\t\tif action == kyc.Resume {", "\t\tif false {", "TestWalletReviewApplication")
+    detect(store, "wallet_review.go", "\t\tif action == kyc.Resume {", "\t\tif false {", "TestWalletReviewPairs")
     detect(store, "kyc_channel.go", "at.Provider.String == c.channel.Provider && ", "", "TestKycSettle")
     detect(store, "kyc_channel.go", "int(at.Attempts - at.Forgiven)", "int(at.Attempts)", "TestKycSettle")
     detect(store, "kyc_channel.go", "over = plan.Status == \"FAILED\" && !plan.Resend", "over = false", "TestKycSettle")
