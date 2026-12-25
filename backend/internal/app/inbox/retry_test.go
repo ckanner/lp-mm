@@ -42,7 +42,7 @@ func TestRetryPolicy(t *testing.T) {
 type closed struct{ *inboxmem.Store }
 
 func (c closed) Consume(context.Context, inbox.Key, func(context.Context, memTx, inbox.Event) (inbox.Result, error)) (inbox.Record, error) {
-	return inbox.Record{State: inbox.Received}, &inbox.Incomparable{Subject: "payout:P1", Missing: []int32{7}}
+	return inbox.Record{State: inbox.Received}, &inbox.Incomparable{Subject: "payout:simva:P1", Missing: []int32{7}}
 }
 
 // answers replaces what Receive says about an event.
@@ -69,56 +69,50 @@ func TestAlarms(t *testing.T) {
 	m := inboxmem.NewRetrying(retry, func() time.Time { return now })
 	broken := errors.New("no such account: secret-text")
 	var failure error
-	build := func(store inbox.Store[memTx], s *inbox.Sealer) *inbox.Service[memTx] {
-		return must(inbox.New(store, must(inbox.NewMerger(s, func(ctx context.Context, tx memTx, c inbox.Change) (string, error) {
-			reference, _ := post(ctx, tx, c)
-			return reference, failure
-		}, func(_ context.Context, i inbox.Incident) { heard = append(heard, i) }))))
+	build := func(store inbox.Store[memTx], s *inbox.Sealer) asker {
+		merger := must(inbox.NewMerger(s, post, func(_ context.Context, i inbox.Incident) { heard = append(heard, i) }))
+		return asker{must(inbox.New(store, merger, listens(func(context.Context, memTx, inbox.Event) error { return failure }))), merger, m}
 	}
 	e := event("e1", "1", inbox.Open, "ACCEPTED", "0")
 	e.Content = map[string]ports.Secret{"target": ports.NewSecret("secret-text"), "network": ports.NewSecret("ERC20")}
-	if _, err := build(m, sealer(1)).Accept(t.Context(), e); err != nil {
+	if _, err := build(m, sealer(1)).tell(t.Context(), e); err != nil {
 		t.Fatal(err)
 	}
 	want()
 
 	next := event("e2", "2", inbox.Final, "SUCCEEDED", "5")
 	next.Content = e.Content
-	from := inbox.Source{Channel: inbox.Webhook, Reference: "e2"}
-	missing := inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:P1", Source: from, Missing: []int32{1}}
+	from := inbox.Source{Channel: inbox.Query, Reference: "e2"}
+	missing := inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:simva:P1", Source: from, Missing: []int32{1}}
 	without := build(m, sealer(2))
 	var named *inbox.Incomparable
-	r, err := without.Accept(t.Context(), next)
-	if !errors.As(err, &named) || named.Subject != "payout:P1" || strings.Contains(err.Error(), "secret-text") || r.State != inbox.Received {
+	// The message itself needs no comparison. The answer to the question does.
+	r, err := without.tell(t.Context(), next)
+	if !errors.As(err, &named) || named.Subject != "payout:simva:P1" || strings.Contains(err.Error(), "secret-text") || r.State != inbox.Processed {
 		t.Fatal(r.State, err)
 	}
 	want(missing)
-	for range 4 { // More often than the limit.
-		now = now.Add(time.Second)
-		if n, err := without.Resume(t.Context(), 10); n != 0 || !errors.Is(err, inbox.ErrIncomparable) {
-			t.Fatal(n, err)
+	for range 4 {
+		if _, err := without.learn(t.Context(), from, next.Evidence); !errors.Is(err, inbox.ErrIncomparable) || len(m.Effects()) != 1 {
+			t.Fatal(err)
 		}
 		want(missing)
 	}
-	now = now.Add(time.Second)
-	if n, err := build(m, sealer(2, 1)).Resume(t.Context(), 10); n != 1 || err != nil || len(m.Effects()) != 2 {
-		t.Fatal("the key is back", n, err, m.Effects())
+	if got, err := build(m, sealer(2, 1)).learn(t.Context(), from, next.Evidence); got.Disposition != inbox.Applied || err != nil || len(m.Effects()) != 2 {
+		t.Fatal("the key is back", got, err, m.Effects())
 	}
 	want()
 
 	// The other channels keep no event, so the alarm is all that is left of them.
-	err = m.Within(t.Context(), func(ctx context.Context, tx memTx) error {
-		_, err := build(m, sealer(3)).Apply(ctx, tx, inbox.Source{Channel: inbox.Query}, next.Evidence)
-		return err
-	})
+	_, err = build(m, sealer(3)).learn(t.Context(), inbox.Source{Channel: inbox.Query}, next.Evidence)
 	if !errors.Is(err, inbox.ErrIncomparable) {
 		t.Fatal(err)
 	}
-	want(inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:P1", Source: inbox.Source{Channel: inbox.Query}, Missing: []int32{2}})
+	want(inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:simva:P1", Source: inbox.Source{Channel: inbox.Query}, Missing: []int32{2}})
 
 	failure = broken
 	last := event("e3", "3", inbox.Open, "ACCEPTED", "0")
-	last.Fact.Subject = "payout:P3"
+	last.Fact.Subject = "payout:simva:P3"
 	s := build(m, sealer(2))
 	if r, err := s.Accept(t.Context(), last); !errors.Is(err, broken) || r.State != inbox.Received {
 		t.Fatal(r.State, err)
@@ -127,7 +121,7 @@ func TestAlarms(t *testing.T) {
 	if r, err := s.Accept(t.Context(), last); !errors.Is(err, broken) || r.State != inbox.Suspended {
 		t.Fatal(r.State, err)
 	}
-	want(inbox.Incident{Kind: inbox.NeedsPerson, Subject: "payout:P3", Source: inbox.Source{Channel: inbox.Webhook, Reference: "e3"}})
+	want(inbox.Incident{Kind: inbox.NeedsPerson, Subject: "payout:simva:P3", Source: inbox.Source{Channel: inbox.Webhook, Reference: "e3"}})
 	// The provider may stop sending it, and nobody is told twice.
 	if r, err := s.Accept(t.Context(), last); err != nil || r.State != inbox.Suspended {
 		t.Fatal(r.State, err)
@@ -137,16 +131,16 @@ func TestAlarms(t *testing.T) {
 	if _, err := build(closed{m}, sealer(2)).Accept(t.Context(), event("e4", "4", inbox.Open, "ACCEPTED", "0")); !errors.Is(err, inbox.ErrIncomparable) {
 		t.Fatal(err)
 	}
-	want(inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:P1", Source: inbox.Source{Channel: inbox.Webhook, Reference: "e4"}, Missing: []int32{7}})
+	want(inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:simva:P1", Source: inbox.Source{Channel: inbox.Webhook, Reference: "e4"}, Missing: []int32{7}})
 
 	// The number is known, but not whether the content is the same.
 	unknown := answers{m, func(inbox.Event) (inbox.Record, error) {
-		return inbox.Record{}, &inbox.Incomparable{Subject: "payout:P1", Missing: []int32{6, 7}}
+		return inbox.Record{}, &inbox.Incomparable{Subject: "payout:simva:P1", Missing: []int32{6, 7}}
 	}}
 	if _, err := build(unknown, sealer(2)).Accept(t.Context(), next); !errors.Is(err, inbox.ErrIncomparable) {
 		t.Fatal(err)
 	}
-	want(inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:P1", Source: from, Missing: []int32{6, 7}})
+	want(inbox.Incident{Kind: inbox.KeyMissing, Subject: "payout:simva:P1", Source: inbox.Source{Channel: inbox.Webhook, Reference: "e2"}, Missing: []int32{6, 7}})
 }
 
 // Providers write the same EVM or TRON transaction in either letter case. It
@@ -186,7 +180,7 @@ func TestRefusedEvents(t *testing.T) {
 		}}
 	}
 	build := func(store inbox.Store[memTx]) *inbox.Service[memTx] {
-		return must(inbox.New(store, must(inbox.NewMerger(sealer(1), post, func(_ context.Context, i inbox.Incident) { heard = append(heard, i) }))))
+		return must(inbox.New(store, must(inbox.NewMerger(sealer(1), post, func(_ context.Context, i inbox.Incident) { heard = append(heard, i) })), listens(nothing)))
 	}
 	e := event("e1", "1", inbox.Final, "SUCCEEDED", "5")
 	e.Fact.Subject = "payout:simva:" + strings.Repeat("9", 300)

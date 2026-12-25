@@ -25,7 +25,7 @@ func TestWalletReviewRules(t *testing.T) {
 		return asked + "lease_owner=NULL,lease_until=NULL," + set + " WHERE step='KYC_SUBMIT' AND application_id='" + app + "'"
 	}
 	moved := func(app, source, from, to string) string { return kycMove(app, 1, source, from, to) }
-	final := strings.Replace(moved("app4", "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET ", "SET refusal_final=true,", 1)
+	final := strings.Replace(moved("app4", "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET revision", "SET refusal_final=true,revision", 1)
 	released := strings.Replace(moved("app4", "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET ", "SET released_by='ops-1',release_reference='case-1',released_at='2001-01-01',", 1)
 	d.run(t, kycPath("app2", 1, "APPROVED_INTERNAL")...)
 	d.run(t, moved("app2", "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR"))
@@ -44,6 +44,7 @@ func TestWalletReviewRules(t *testing.T) {
 		return fmt.Sprintf("%s'%s',%d,'%s','INDIVIDUAL','sub%d',1,#c#,1,~p~,1,0,1,3,'%s');%s'%s',%[3]d,'%[4]s',@%[4]sdoc@)", strings.Replace(kycSubmit, "schema_version)", "schema_version,purpose)", 1),
 			app, version, uid, version, purpose, kycBind, app) + kycFirst(app, version, uid)
 	}
+	search := asked + "searches=searches+1,lease_owner='w1',lease_until={600} WHERE step='KYC_SUBMIT' AND application_id='app6'"
 	d.refuse(t, []refusal{
 		{"change without a revision", "LP013 changed by someone else", strings.Replace(moved("app1", "OPERATOR", "PENDING_INTERNAL", "REJECTED_INTERNAL"), "revision=revision+1", "revision=revision", 1)},
 		{"change without its event", "LP016 needs its event", "UPDATE kyc_applications SET status='REJECTED_INTERNAL',revision=2 WHERE application_id='app1'"},
@@ -79,6 +80,10 @@ func TestWalletReviewRules(t *testing.T) {
 		{"release without a case", "23514 kyc_release", strings.Replace(released, "release_reference='case-1',", "", 1)},
 		{"release of what is not final", "23514 kyc_release", strings.Replace(kycRefuse("app1", 1), "SET ", "SET released_by='ops-1',release_reference='case-1',released_at=now(),", 1)},
 		{"released twice", "LP013 was already decided", released + ";" + released},
+		{"release by another person", "LP016 needs its event", strings.Replace(released, "released_by='ops-1'", "released_by='ops-2'", 1)},
+		{"release for another case", "LP016 needs its event", strings.Replace(released, "release_reference='case-1'", "release_reference='case-2'", 1)},
+		{"release that only the event tells of", "LP016 needs its event", moved("app4", "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR")},
+		{"released together with the refusal", "LP016 needs its event", strings.Join(kycPath("app1", 1, "PENDING_KYC_VENDOR"), ";") + ";" + strings.Replace(strings.ReplaceAll(final, "app4", "app1"), "SET refusal_final", "SET released_by='ops-1',release_reference='case-1',released_at=now(),refusal_final", 1)},
 		{"next version after a final refusal", "23505 kyc_one_in_flight", again("app4", "u4", "OPENING", 2)},
 
 		{"renewal without an account", "LP013 only an open account", again("app4", "u4", "RENEWAL", 2)},
@@ -97,7 +102,20 @@ func TestWalletReviewRules(t *testing.T) {
 		{"open request that nobody looks at", "23514 wallet_step_due", ended("app6", "due_at=NULL")},
 		{"failure without a reason", "23514 wallet_step_failure", ended("app6", "status='FAILED',error_code=''")},
 		{"missing before it can have arrived", "LP013 may still arrive", ended("app6", "status='FAILED',error_code='NOT_FOUND'")},
+		{"search without a claim", "LP013 somebody else", ended("app6", "searches=1")},
+		{"search counted twice", "LP013 somebody else", strings.Replace(search, "searches+1", "searches+2", 1)},
+		{"search that somebody else has", "LP013 somebody else", search + ";" + search},
+		{"search taken over without counting it", "LP013 every search", strings.Replace(search, "searches=searches+1,", "", 1)},
+		{"search after a send, not counted", "LP013 every search", claim("app2", 1) + ";" + strings.Replace(strings.Replace(search, "searches=searches+1,", "status='UNKNOWN',", 1), "app6", "app2", 1)},
+		{"search kept without an end", "23514 wallet_step_lease", strings.Replace(search, "lease_until={600}", "lease_until=NULL", 1)},
+		{"search at no time", "23514 wallet_step_searched", strings.Replace(kycStep, "request_id)", "request_id,searches)", 1) + "'app2',1,'VA_OPEN','q1',1)"},
 		{"lost without ever having a number", "LP013 may still arrive", asked + "status='UNKNOWN' WHERE false;" + ended("app6", "status='FAILED',error_code='REFERENCE_LOST'")},
+	})
+	waiting := strings.Join([]string{ended("app6", "status='FAILED',error_code='NOT_SENT'"), ended("app6", "status='PENDING',error_code='',due_at=now()")}, ";")
+	disputed := waiting + ";" + ended("app6", "error_code='DIVERGENT',due_at=NULL")
+	d.refuse(t, []refusal{
+		{"sent again although the provider speaks of it", "LP013 it is looked up", waiting + ";" + ended("app6", "heard_at=now()") + ";" + claim("app6", 2)},
+		{"looked up instead of sent, without a reason", "LP013 it is looked up", waiting + ";" + strings.Replace(search, "SET ", "SET status='UNKNOWN',", 1)},
 	})
 	// Later than any signature lives.
 	d.past(t, asked+"sent_at=sent_at-interval '4 minutes' WHERE application_id='app6'")
@@ -106,9 +124,19 @@ func TestWalletReviewRules(t *testing.T) {
 		{"missing with a number", "LP013 may still arrive", ended("app6", "status='FAILED',error_code='NOT_FOUND',external_reference='x1'")},
 		{"other reason for a failure", "LP013 may not go again", ended("app6", "status='FAILED',error_code='REFUSED'") + ";" + ended("app6", "error_code='NOT_FOUND'")},
 		{"lost request goes again", "LP013 may not go again", ended("app6", "status='FAILED',error_code='REFERENCE_LOST',external_reference='x1'") + ";" + ended("app6", "status='PENDING',error_code=''")},
-		{"contradiction forgotten", "LP013 not settled", ended("app6", "error_code='DIVERGENT'") + ";" + ended("app6", "status='DONE',error_code='',external_reference='x1'")},
+		{"contradiction forgotten", "LP013 not settled", ended("app6", "error_code='DIVERGENT'") + ";" + ended("app6", "status='DONE',due_at=NULL,error_code='',external_reference='x1'")},
 		{"contradiction sent again", "LP013 not settled", ended("app6", "status='FAILED',error_code='DIVERGENT'") + ";" + ended("app6", "status='PENDING',error_code=''")},
+		{"contradiction found after a failure sent again", "LP013 not settled", ended("app6", "status='FAILED',error_code='REFUSED'") + ";" + ended("app6", "error_code='DIVERGENT'") + ";" + ended("app6", "status='PENDING',error_code='',due_at=now()")},
+		{"contradiction found before it is sent", "LP013 not settled", disputed + ";" + strings.Replace(claim("app6", 2), "error_code=''", "error_code='DIVERGENT'", 1)},
+		{"contradiction that waits to be sent", "23514 wallet_step_due", disputed + ";" + ended("app6", "due_at=now()")},
 	})
+	// Before a person has looked, nothing goes on, however far it has come.
+	for _, far := range []struct{ source, from, to string }{{"KYC_VENDOR", "PENDING_KYC_VENDOR", "APPROVED_KYC_VENDOR"}, {"KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"}, {"SYSTEM", "APPROVED_KYC_VENDOR", "PENDING_VA_PROVIDER"},
+		{"SYSTEM", "VA_OPENED", "ALLOCATING_ADDRESSES"}, {"SYSTEM", "ALLOCATING_ADDRESSES", "ACTIVE"}} {
+		d.refuse(t, []refusal{{"goes on to " + far.to, "LP013 contradict each other", strings.Join(append(kycPath("app1", 1, far.from), ended("app1", "error_code='DIVERGENT'"), moved("app1", far.source, far.from, far.to)), ";")}})
+	}
+	d.refuse(t, []refusal{{"renewal that ends all the same", "LP013 contradict each other", again("app3", "u3", "RENEWAL", 2) + ";" + strings.Join(append(kycPath("app3", 2, "APPROVED_KYC_VENDOR"), ended("app3", "error_code='DIVERGENT'"),
+		kycMove("app3", 2, "SYSTEM", "APPROVED_KYC_VENDOR", "RENEWED")), ";")}})
 
 	// Money may follow an address or a bank account, so nothing about them goes
 	// again because a search found nothing.
@@ -122,7 +150,7 @@ func TestWalletReviewRules(t *testing.T) {
 
 	// A review may go again, and what became of it is known when it is closed.
 	d.run(t, ended("app6", "status='FAILED',error_code='NOT_FOUND'"), ended("app6", "status='PENDING',error_code='',forgiven=1"),
-		moved("app6", "OPERATOR", "PENDING_KYC_VENDOR", "PENDING_KYC_VENDOR"), claim("app6", 2), ended("app6", "status='DONE',external_reference='x1'"), ended("app6", "error_code='DIVERGENT',due_at=NULL"),
+		moved("app6", "OPERATOR", "PENDING_KYC_VENDOR", "PENDING_KYC_VENDOR"), claim("app6", 2), ended("app6", "status='DONE',due_at=NULL,external_reference='x1'"), ended("app6", "error_code='DIVERGENT'"),
 		moved("app6", "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED"), again("app6", "u6", "OPENING", 2),
 		moved("app5", "OPERATOR", "APPROVED_INTERNAL", "CLOSED"), again("app5", "u5", "OPENING", 2),
 		released, again("app4", "u4", "OPENING", 2),
@@ -132,9 +160,48 @@ func TestWalletReviewRules(t *testing.T) {
 	expect(t, d.b, "(SELECT error_code='DIVERGENT' FROM wallet_provisioning_steps WHERE application_id='app6') AND (SELECT released_at>submitted_at FROM kyc_applications WHERE application_id='app4' AND version=1)"+
 		" AND (SELECT status='ACTIVE' FROM kyc_applications WHERE application_id='app3' AND version=1)")
 
+	d.onlyOne(t, moved("app2", "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED"), claim("app2", 1), "LP013 does not wait")
+	// One process marks the contradiction while another goes on.
+	d.run(t, again("app2", "u2", "OPENING", 2))
+	d.run(t, kycPath("app2", 2, "APPROVED_KYC_VENDOR")...)
+	d.onlyOne(t, asked+"error_code='DIVERGENT' WHERE application_id='app2' AND version=2", kycMove("app2", 2, "SYSTEM", "APPROVED_KYC_VENDOR", "PENDING_VA_PROVIDER")+";"+kycStep+"'app2',2,'VA_OPEN','app2:2:VA_OPEN')", "LP013 contradict each other")
+
 	// Whoever closes and whoever sends meet on the application.
 	d.run(t, kycPath("app4", 2, "APPROVED_INTERNAL")[0], kycMove("app4", 2, "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR"))
 	send := strings.Replace(claim("app4", 1), "application_id='app4'", "application_id='app4' AND version=2", 1)
 	d.onlyOne(t, send, kycMove("app4", 2, "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED"), "LP013 still open")
-	d.onlyOne(t, moved("app2", "OPERATOR", "PENDING_KYC_VENDOR", "CLOSED"), claim("app2", 1), "LP013 does not wait")
+}
+
+// Only what the provider has answered to our own question decides.
+func TestWalletReviewProof(t *testing.T) {
+	d := openTables(t, "00040_wallet_channels")
+	for i := 1; i <= 3; i++ {
+		d.run(t, kycApplies(fmt.Sprintf("app%d", i), fmt.Sprintf("u%d", i))...)
+		d.run(t, kycPath(fmt.Sprintf("app%d", i), 1, "PENDING_KYC_VENDOR")...)
+	}
+	decided := func(app, to string, final bool) string {
+		_, move, _ := strings.Cut(kycMove(app, 1, "KYC_VENDOR", "PENDING_KYC_VENDOR", to), "$a$;")
+		if final {
+			move = strings.Replace(move, "SET ", "SET refusal_final=true,", 1)
+		}
+		return move
+	}
+	const approved, rejected = "APPROVED_KYC_VENDOR", "REJECTED_KYC_VENDOR"
+	const nothing = "LP013 has not answered"
+	d.refuse(t, []refusal{
+		{"approved without an answer", nothing, decided("app1", approved, false)},
+		{"refused without an answer", nothing, decided("app1", rejected, false)},
+		{"answer to the request itself", nothing, kycAnswer("app1", 1, "RESPONSE", "APPROVED") + ";" + decided("app1", approved, false)},
+		{"answer without a decision", nothing, strings.Replace(kycAnswer("app1", 1, "QUERY", "APPROVED"), "'FINAL'", "'OPEN'", 1) + ";" + decided("app1", approved, false)},
+		{"approved after a refusal", nothing, kycAnswer("app1", 1, "QUERY", "REJECTED") + ";" + decided("app1", approved, false)},
+		{"refused after an approval", nothing, kycAnswer("app1", 1, "QUERY", "APPROVED") + ";" + decided("app1", rejected, false)},
+		{"final without the word of the provider", nothing, kycAnswer("app1", 1, "QUERY", "REJECTED") + ";" + decided("app1", rejected, true)},
+		{"final and not told so", nothing, kycAnswer("app1", 1, "QUERY", "REJECTED_FINAL") + ";" + decided("app1", rejected, false)},
+		{"answer about another customer", nothing, kycAnswer("app2", 1, "QUERY", "APPROVED") + ";" + decided("app1", approved, false)},
+		{"answer about another version", nothing, strings.Replace(kycAnswer("app1", 1, "QUERY", "APPROVED"), ":app1:1'", ":app1:2'", 1) + ";" + decided("app1", approved, false)},
+		{"answer of another provider", nothing, strings.Replace(kycAnswer("app1", 1, "QUERY", "APPROVED"), "'kyc:'||provider||", "'kyc:other'||", 1) + ";" + decided("app1", approved, false)},
+	})
+	d.run(t, kycAnswer("app1", 1, "QUERY", "APPROVED"), decided("app1", approved, false),
+		kycAnswer("app2", 1, "QUERY", "REJECTED"), decided("app2", rejected, false),
+		kycAnswer("app3", 1, "QUERY", "REJECTED_FINAL"), decided("app3", rejected, true))
 }
