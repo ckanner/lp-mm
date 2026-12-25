@@ -251,7 +251,7 @@ test("停发未受理时明确提示，没有先前的编号就可立即重试�
   answer = () => unavailable;
   await act(async () => button("一键停止新对冲").click());
   expect(sent[1]).not.toBe(sent[0]);
-  expect(declined()).toBeNull();
+  expect(screen.queryByText(/本次未受理/)).toBeNull();
   // Neither another one nor the same again takes the place of what may have been stored.
   answer = () => limited;
   for (const name of ["重新急停", "以原编号重发"]) {
