@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -36,6 +37,10 @@ const (
 	// minutes does no harm, and the pause ends by itself.
 	testnetCaution = 10 * time.Minute
 )
+
+// errCutShort is an answer the server failed to give. For an order that leaves
+// the result unknown like any other. A reader of balances may ask again.
+var errCutShort = fmt.Errorf("answer cut short: %w", venue.ErrUnknown)
 
 type testnetGrant struct {
 	Environment, APIKey, APISecret, Batch, MaxUSDT string
@@ -188,11 +193,17 @@ func (t *testnetState) fetch(ctx context.Context, offset time.Duration, method, 
 	if t.throttled(res) {
 		return nil, venue.ErrUnavailable
 	}
+	if res.StatusCode >= http.StatusInternalServerError {
+		return nil, errCutShort
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, venue.ErrUnknown
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
-	if err != nil || len(data) > maxBytes || !decode(data, dst, false) {
+	if err != nil {
+		return nil, errCutShort
+	}
+	if len(data) > maxBytes || !decode(data, dst, false) {
 		return nil, venue.ErrUnknown
 	}
 	return data, nil

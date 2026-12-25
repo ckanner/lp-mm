@@ -3,6 +3,7 @@ package cex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -145,7 +146,9 @@ func (s *SpotTestnet) Snapshot(ctx context.Context) (spot.Rules, []venue.Balance
 	t := s.state
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := t.snapshot(ctx); err != nil {
+	if err := t.snapshot(ctx); errors.Is(err, errCutShort) {
+		return spot.Rules{}, nil, amount.Decimal{}, venue.ErrUnavailable
+	} else if err != nil {
 		return spot.Rules{}, nil, amount.Decimal{}, err
 	}
 	rules := t.rules

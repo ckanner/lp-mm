@@ -439,7 +439,7 @@ func TestTestnetStatementFaults(t *testing.T) {
 	} {
 		x := newStatement(t)
 		c.change(x)
-		if sheet, err := x.read(); err != c.err || !reflect.DeepEqual(sheet, recon.Sheet{}) || !reflect.DeepEqual(x.c.state.opened, testnetOpened{}) {
+		if sheet, err := x.read(); !errors.Is(err, c.err) || !reflect.DeepEqual(sheet, recon.Sheet{}) || !reflect.DeepEqual(x.c.state.opened, testnetOpened{}) {
 			t.Fatal(name, err, sheet)
 		}
 		switch name {

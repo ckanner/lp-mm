@@ -203,7 +203,9 @@ func (w *testnetWorker) step(ctx context.Context, now time.Time, initial bool) e
 	if !initial && errors.Is(err, venue.ErrUnavailable) {
 		// One lost read closes the book at once. The next generation starts
 		// with a full account check, and a failure there ends the process.
-		slog.Warn("测试网账户读取失败，停报并重新核对账户")
+		if ctx.Err() == nil {
+			slog.Warn("测试网账户读取失败，停报并重新核对账户")
+		}
 		return errors.Join(errDepthDisconnected, err)
 	}
 	if err != nil {
