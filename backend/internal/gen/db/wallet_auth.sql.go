@@ -977,8 +977,8 @@ func (q *Queries) ReturnWalletTurn(ctx context.Context, arg ReturnWalletTurnPara
 
 const reviewWalletRecovery = `-- name: ReviewWalletRecovery :exec
 UPDATE wallet_recoveries SET reviewed_by = $1, reviewed_at = clock_timestamp(), review_reason = $2, review_request = $3,
-    review_application = nullif($4::text, ''), review_version = nullif($5::bigint, 0)
-WHERE entity_id = $6 AND recovery_id = $7
+    review_application = nullif($4::text, ''), review_version = nullif($5::bigint, 0), review_approvals = nullif($6::bigint, 0)
+WHERE entity_id = $7 AND recovery_id = $8
 `
 
 type ReviewWalletRecoveryParams struct {
@@ -987,6 +987,7 @@ type ReviewWalletRecoveryParams struct {
 	Request       pgtype.Text
 	ApplicationID string
 	Version       int64
+	Approvals     int64
 	EntityID      string
 	RecoveryID    string
 }
@@ -999,6 +1000,7 @@ func (q *Queries) ReviewWalletRecovery(ctx context.Context, arg ReviewWalletReco
 		arg.Request,
 		arg.ApplicationID,
 		arg.Version,
+		arg.Approvals,
 		arg.EntityID,
 		arg.RecoveryID,
 	)

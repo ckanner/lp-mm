@@ -329,7 +329,7 @@ func TestWalletRecoveryGuards(t *testing.T) {
 			t.Errorf("%+v", at)
 		}
 	}
-	for _, uid := range []string{"u20", "u21", "u22"} {
+	for _, uid := range []string{"u20", "u21", "u22", "u23"} {
 		app := "app" + uid[1:]
 		d.run(t, kycApplies(app, uid)...)
 		d.run(t, kycPath(app, 1, "ACTIVE")...)
@@ -357,6 +357,24 @@ func TestWalletRecoveryGuards(t *testing.T) {
 	const waits, refused = "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"
 	d.run(t, kycPath("app20", 2, waits)[1], kycMove("app20", 2, "KYC_VENDOR", waits, refused))
 	compares("u20", "1", "ACTIVE", "u20doc")
+	// Whoever agreed before the new one was accepted has to say so again, though the
+	// comparison is about the same version as then.
+	open.says(t, verdict("r23", "AGREE", "seen"), "")
+	replaces("u23", "u23b", "u23b")
+	renews("u23", 2, "u23b")
+	d.run(t, kycPath("app23", 2, waits)...)
+	d.run(t, kycMove("app23", 2, "KYC_VENDOR", waits, refused))
+	compares("u23", "1", "ACTIVE", "u23doc")
+	if at := second.recovery(t, "r23"); at.AgreedBy != "" || !at.AgreementLapsed || at.Blocked != "" {
+		t.Errorf("%+v", at)
+	}
+	if got := second.says(t, verdict("r23", "AGREE", "seen"), ""); got.Status != kyc.SecondWaits {
+		t.Errorf("%s %+v", got.Status, got.Audit)
+	}
+	expect(t, d.b, "(SELECT (status,reviewed_by,review_version,review_approvals)=('PENDING_REVIEW','compliance-b',1,2) FROM wallet_recoveries WHERE recovery_id='r23')")
+	if got := open.says(t, verdict("r23", "AGREE", "seen"), ""); got.Audit.NewValue != "APPROVED" {
+		t.Errorf("%s %+v", got.Status, got.Audit)
+	}
 	// Nor does one count about which it contradicts itself.
 	replaces("u20", "u20c", "u20c")
 	renews("u20", 3, "u20c")

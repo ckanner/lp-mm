@@ -309,7 +309,7 @@ SELECT coalesce((SELECT r.uid FROM wallet_recoveries r WHERE r.entity_id = sqlc.
 -- name: ReviewWalletRecovery :exec
 -- An earlier agreement that does not hold any more leaves its own record.
 UPDATE wallet_recoveries SET reviewed_by = sqlc.arg(reviewer), reviewed_at = clock_timestamp(), review_reason = sqlc.arg(reason), review_request = sqlc.arg(request),
-    review_application = nullif(sqlc.arg(application_id)::text, ''), review_version = nullif(sqlc.arg(version)::bigint, 0)
+    review_application = nullif(sqlc.arg(application_id)::text, ''), review_version = nullif(sqlc.arg(version)::bigint, 0), review_approvals = nullif(sqlc.arg(approvals)::bigint, 0)
 WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);
 
 -- name: DecideWalletRecovery :exec

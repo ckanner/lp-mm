@@ -362,12 +362,15 @@ func TestWalletViewLimits(t *testing.T) {
 	// Nothing came of these. For a moment they count, because they still may.
 	d.past(t, "DELETE FROM kyc_field_views")
 	set(1, 1)
-	d.one.sees(t, paper("1"), "")
+	slow := d.one.sees(t, paper("1"), "").View
 	d.one.sees(t, paper("1"), kyc.ManyViews)
 	next := paper("1")
 	next.AttachmentID = at.Papers[1].AttachmentID // Another document is another look.
 	d.one.sees(t, next, kyc.ManyViews)
 	ages("61 seconds")
+	if err := d.one.store.PaperShown(t.Context(), "issuer", slow, 3); consoleCode(err) != "CONFLICT" { // Or this page would be seen and not counted.
+		t.Error("drawn after its minute", err)
+	}
 	d.one.sees(t, paper("1"), "")
 
 	// Two at once do not both get the last one. One session does one thing after the

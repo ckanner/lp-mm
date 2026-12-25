@@ -99,12 +99,14 @@ func (f *Facts) walletRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 }
 
 // lapse forgets an agreement that says nothing any more, and tells whether there was
-// one. The next one to agree is then the first again.
+// one. The next one to agree is then the first again. An agreement about documents
+// ends with the next version that passes the internal review, also if the provider
+// refuses that one later and the comparison is about the old one again.
 func (f *Facts) lapse(ctx context.Context, entity string, at *db.WalletRecoveryCaseRow) (bool, error) {
 	if at.ReviewedBy == "" {
 		return false, nil
 	}
-	if at.Kind != walletauth.LostTotp || at.ReviewApplication == at.ApplicationID && at.ReviewVersion == at.Version {
+	if at.Kind != walletauth.LostTotp || at.ReviewApprovals == at.Approvals && at.ReviewApplication == at.ApplicationID && at.ReviewVersion == at.Version {
 		if holds, err := f.reviews(ctx, entity, at.ReviewedBy, at.ReviewRequest); err != nil || holds {
 			return false, err
 		}
@@ -221,7 +223,7 @@ func (f *Facts) settleRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 	if at.ReviewedBy == "" {
 		first := db.ReviewWalletRecoveryParams{EntityID: s.Entity, RecoveryID: c.RecoveryID, Reviewer: by, Reason: c.Reason, Request: pgtype.Text{String: c.OperationID, Valid: true}}
 		if at.Kind == walletauth.LostTotp { // What the second one has to compare as well.
-			first.ApplicationID, first.Version = at.ApplicationID, at.Version
+			first.ApplicationID, first.Version, first.Approvals = at.ApplicationID, at.Version, at.Approvals
 		}
 		if err = f.q.ReviewWalletRecovery(ctx, first); err == nil {
 			err = remember(ctx, f, s.Entity, who, uid, recoveryReview, "")

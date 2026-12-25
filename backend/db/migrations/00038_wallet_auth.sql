@@ -709,10 +709,12 @@ CREATE TABLE wallet_recoveries (
     reviewed_at timestamptz,
     review_reason text NOT NULL DEFAULT '' CHECK (length(review_reason) <= 500),
     -- The request of the first person, and the version that he compared the
-    -- document with. 00039 adds the reference to it.
+    -- document with. 00039 adds the reference to it. How many versions of the
+    -- customer had passed the internal review by then says later whether another one has.
     review_request text CHECK (review_request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     review_application text CHECK (review_application ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     review_version bigint CHECK (review_version > 0),
+    review_approvals bigint CHECK (review_approvals > 0),
     decided_by text CHECK (decided_by ~ '^(system:)?[a-z0-9][a-z0-9_.-]{0,119}$'),
     decided_at timestamptz,
     reason text NOT NULL DEFAULT '' CHECK (length(reason) <= 500),
@@ -722,7 +724,7 @@ CREATE TABLE wallet_recoveries (
     CONSTRAINT wallet_recovery_evidence CHECK (
         (kind = 'LOST_TOTP') = (attachment_id IS NOT NULL) AND (kind = 'LOST_FUND_PASSWORD') = (fund_revision IS NOT NULL)),
     CONSTRAINT wallet_recovery_review CHECK (num_nonnulls(reviewed_by, reviewed_at, review_request) IN (0, 3) AND (reviewed_by IS NULL) = (btrim(review_reason) = '')),
-    CONSTRAINT wallet_recovery_compared CHECK (num_nonnulls(review_application, review_version) = CASE WHEN reviewed_by IS NOT NULL AND kind = 'LOST_TOTP' THEN 2 ELSE 0 END),
+    CONSTRAINT wallet_recovery_compared CHECK (num_nonnulls(review_application, review_version, review_approvals) = CASE WHEN reviewed_by IS NOT NULL AND kind = 'LOST_TOTP' THEN 3 ELSE 0 END),
     CONSTRAINT wallet_recovery_decision CHECK (
         CASE status WHEN 'PENDING_REVIEW' THEN num_nonnulls(decided_by, decided_at) = 0 ELSE num_nonnulls(decided_by, decided_at) = 2 END),
     -- Two people release an account. One is enough to refuse. Each has a reason.
@@ -737,10 +739,10 @@ CREATE INDEX wallet_recoveries_attachment ON wallet_recoveries (entity_id, attac
 CREATE TRIGGER wallet_recoveries_clock BEFORE INSERT OR UPDATE ON wallet_recoveries
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'reviewed_at', 'decided_at');
 CREATE TRIGGER wallet_recoveries_columns BEFORE UPDATE OR DELETE ON wallet_recoveries
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_request', 'review_application', 'review_version', 'decided_by', 'decided_at', 'reason');
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_request', 'review_application', 'review_version', 'review_approvals', 'decided_by', 'decided_at', 'reason');
 -- Another agreement replaces one that does not hold any more. It has a request of
 -- its own, and leaves the decision to somebody else.
-CREATE TRIGGER wallet_recoveries_once_reviewed_by BEFORE UPDATE OF reviewed_by, reviewed_at, review_reason, review_request, review_application, review_version ON wallet_recoveries
+CREATE TRIGGER wallet_recoveries_once_reviewed_by BEFORE UPDATE OF reviewed_by, reviewed_at, review_reason, review_request, review_application, review_version, review_approvals ON wallet_recoveries
     FOR EACH ROW WHEN (OLD.reviewed_by IS NOT NULL AND (NEW.status <> 'PENDING_REVIEW' OR NEW.review_request IS NOT DISTINCT FROM OLD.review_request)) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_recoveries_once_decided_by BEFORE UPDATE OF decided_by ON wallet_recoveries
     FOR EACH ROW WHEN (OLD.decided_by IS NOT NULL) EXECUTE FUNCTION wallet_once();

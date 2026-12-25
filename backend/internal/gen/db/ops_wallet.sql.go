@@ -102,7 +102,7 @@ func (q *Queries) HoldViewer(ctx context.Context, arg HoldViewerParams) error {
 }
 
 const paperShown = `-- name: PaperShown :execrows
-UPDATE kyc_attachment_views SET pages = $1::integer, shown_at = clock_timestamp() WHERE entity_id = $2 AND view_id = $3 AND shown_at IS NULL
+UPDATE kyc_attachment_views SET pages = $1::integer, shown_at = clock_timestamp() WHERE entity_id = $2 AND view_id = $3 AND shown_at IS NULL AND created_at > clock_timestamp() - interval '1 minute'
 `
 
 type PaperShownParams struct {
@@ -111,7 +111,8 @@ type PaperShownParams struct {
 	ViewID int64
 }
 
-// The page was drawn. Whoever asked for it can see it now.
+// The page was drawn. Whoever asked for it can see it now. After a minute the look
+// counts no more, so nobody may get anything out of it either.
 func (q *Queries) PaperShown(ctx context.Context, arg PaperShownParams) (int64, error) {
 	result, err := q.db.Exec(ctx, paperShown, arg.Pages, arg.Entity, arg.ViewID)
 	if err != nil {
@@ -752,7 +753,8 @@ SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, 
     WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS progress,
     (extract(epoch FROM r.created_at) * 1000000)::bigint AS submitted_us, ((extract(epoch FROM r.created_at) * 1000000)::bigint + $1::bigint)::bigint AS due_us,
     coalesce(r.reviewed_by, '')::text AS reviewed_by, coalesce(extract(epoch FROM r.reviewed_at) * 1000000, 0)::bigint AS reviewed_us, coalesce(r.review_request, '')::text AS review_request,
-    coalesce(r.review_application, '')::text AS review_application, coalesce(r.review_version, 0)::bigint AS review_version, CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text AS review_reason,
+    coalesce(r.review_application, '')::text AS review_application, coalesce(r.review_version, 0)::bigint AS review_version, coalesce(r.review_approvals, 0)::bigint AS review_approvals,
+    (SELECT count(*) FROM kyc_review_events e JOIN kyc_applications v USING (entity_id, application_id, version) WHERE v.entity_id = r.entity_id AND v.uid = r.uid AND e.to_status = 'APPROVED_INTERNAL')::bigint AS approvals, CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text AS review_reason,
     coalesce(r.decided_by, '')::text AS decided_by, coalesce(extract(epoch FROM r.decided_at) * 1000000, 0)::bigint AS decided_us, r.reason,
     coalesce(a.attachment_id, '')::text AS attachment_id, coalesce(a.slot, '')::text AS slot, coalesce(a.media_type, '')::text AS media_type, coalesce(a.size_bytes, 0)::integer AS size_bytes,
     CASE WHEN a.purged_at IS NOT NULL THEN 'PURGED' ELSE coalesce(a.scan_status, '') END::text AS state, coalesce(extract(epoch FROM a.created_at) * 1000000, 0)::bigint AS uploaded_us,
@@ -799,6 +801,8 @@ type WalletRecoveryCaseRow struct {
 	ReviewRequest     string
 	ReviewApplication string
 	ReviewVersion     int64
+	ReviewApprovals   int64
+	Approvals         int64
 	ReviewReason      string
 	DecidedBy         string
 	DecidedUs         int64
@@ -822,7 +826,8 @@ type WalletRecoveryCaseRow struct {
 // of the request is compared with the last version that passed the internal review,
 // by those documents of it that are left and that the provider has not refused or
 // contradicted when it last decided about the same file of this customer, whatever
-// its number and version.
+// its number and version. The number of versions that have ever passed the internal
+// review only grows, whatever the provider says of them afterwards.
 func (q *Queries) WalletRecoveryCase(ctx context.Context, arg WalletRecoveryCaseParams) (WalletRecoveryCaseRow, error) {
 	row := q.db.QueryRow(ctx, walletRecoveryCase,
 		arg.LifeUs,
@@ -848,6 +853,8 @@ func (q *Queries) WalletRecoveryCase(ctx context.Context, arg WalletRecoveryCase
 		&i.ReviewRequest,
 		&i.ReviewApplication,
 		&i.ReviewVersion,
+		&i.ReviewApprovals,
+		&i.Approvals,
 		&i.ReviewReason,
 		&i.DecidedBy,
 		&i.DecidedUs,

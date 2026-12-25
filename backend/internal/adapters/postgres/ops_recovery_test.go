@@ -21,7 +21,7 @@ var recoveryDue = orderUS + 7*24*3600*1_000_000
 // lostSeed waits for the first of two people, with everything that they need.
 func lostSeed(change func(*db.WalletRecoveryCaseRow)) db.WalletRecoveryCaseRow {
 	out := db.WalletRecoveryCaseRow{NowUs: orderUS, Uid: "U1", EmailMasked: "p***@example.test", UserStatus: "ACTIVE", Current: true, Kind: "LOST_TOTP", Status: "PENDING_REVIEW", Progress: "PENDING_REVIEW", SubmittedUs: orderUS, DueUs: recoveryDue,
-		AttachmentID: "P1", Slot: "recoveryIdentity", MediaType: "image/png", SizeBytes: 10, State: "CLEAN", UploadedUs: orderUS, ScannedUs: orderUS, ApplicationID: "A1", Version: 2, ApplicationStatus: "ACTIVE", Papers: []string{"P2", "P4"}}
+		AttachmentID: "P1", Slot: "recoveryIdentity", MediaType: "image/png", SizeBytes: 10, State: "CLEAN", UploadedUs: orderUS, ScannedUs: orderUS, ApplicationID: "A1", Version: 2, Approvals: 3, ApplicationStatus: "ACTIVE", Papers: []string{"P2", "P4"}}
 	if change != nil {
 		change(&out)
 	}
@@ -56,7 +56,7 @@ func digestOf(t *testing.T, s ops.Operator, intent protectedIntent) string {
 
 func TestOpsRecoveryDecision(t *testing.T) {
 	first, second := func(at *db.WalletRecoveryCaseRow) {}, func(at *db.WalletRecoveryCaseRow) {
-		at.ReviewedBy, at.ReviewRequest, at.ReviewApplication, at.ReviewVersion = "ops-2", "R0", at.ApplicationID, at.Version
+		at.ReviewedBy, at.ReviewRequest, at.ReviewApplication, at.ReviewVersion, at.ReviewApprovals = "ops-2", "R0", at.ApplicationID, at.Version, at.Approvals
 	}
 	owner, user, intime, event := rowOf("WalletRecoveryOwner", "U1"), userRow("ACTIVE", 3, 2, true), countOf("EndWalletRecovery", 0), countOf("AddWalletEvent", 1)
 	agreed, decided := countOf("ReviewWalletRecovery", 1), countOf("DecideWalletRecovery", 1)
@@ -97,6 +97,7 @@ func TestOpsRecoveryDecision(t *testing.T) {
 		"the first one has left":       {"AGREE", second, true, []sqlStep{intime, there, left, looked, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
 		"another application":          {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.ReviewApplication = "A0" }), true, []sqlStep{intime, looked, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
 		"another version":              {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.ReviewVersion = 1 }), true, []sqlStep{intime, looked, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
+		"a newer one was refused":      {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.Approvals = 4 }), true, []sqlStep{intime, looked, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
 		"another version by the first": {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.ReviewedBy, at.ReviewVersion = "ops-1", 1 }), true, []sqlStep{intime, looked, agreed, event}, "PENDING_REVIEW", kyc.SecondWaits, ""},
 		"refused after that":           {"REFUSE", second, false, []sqlStep{intime, decided, event}, "REJECTED", "APPLIED", ""},
 		"nothing to compare":           {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.ApplicationID = "" }, true, []sqlStep{intime}, "", "", ops.RecoveryUnmatched},
@@ -241,7 +242,7 @@ func TestOpsRecoveryCase(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	agreed := caseOf(lostSeed(func(at *db.WalletRecoveryCaseRow) {
-		at.ReviewedBy, at.ReviewedUs, at.ReviewApplication, at.ReviewVersion = "ops-2", orderUS, "A1", 2
+		at.ReviewedBy, at.ReviewedUs, at.ReviewApplication, at.ReviewVersion, at.ReviewApprovals = "ops-2", orderUS, "A1", 2, 3
 	}))
 	deskPath(t, []sqlStep{agreed, papers, countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", true), looked}, read)
 	runSQL(t, []sqlStep{agreed, papers, countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", true), looked}, read, nil)
