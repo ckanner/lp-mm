@@ -120,6 +120,7 @@ unix_socket_directories = '{root}'
 unix_socket_permissions = 0700
 port = 59871
 shared_buffers = '32MB'
+max_connections = 150
 lpmm.runtime = '{root}'
 """)
         fresh.rename(data)
