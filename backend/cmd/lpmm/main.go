@@ -44,6 +44,10 @@ func command(args []string, stderr io.Writer, start func(context.Context, bootst
 	fs.StringVar(&server.WalletOrigin, "wallet-origin", "", "钱包 HTTPS 网页来源")
 	fs.StringVar(&server.WalletFile, "wallet-file", "", "钱包客户密钥、发信服务器、附件存储、扫描器与核验渠道的私有配置文件，仅限 wallet、wallet-documents、wallet-channels、wallet-rekey 与 wallet-review-keys")
 	fs.StringVar(&server.ReviewFile, "review-file", "", "运营端查看开户申请所用密钥的私有文件（绝对路径），仅限 ops、serve；wallet-review-keys 在此新建该文件，已有文件不覆盖")
+	fs.StringVar(&server.PreviewDir, "preview-dir", "", "发布包内附件转换程序的目录（绝对路径），仅限 ops、serve；不填或核对失败即不能预览附件，本机不能通过开户申请")
+	fs.IntVar(&server.PreviewPages, "preview-pages", 0, "可预览附件的页数上限，1 至 100，默认 20（待业务确认）")
+	fs.IntVar(&server.ViewsPerHour, "views-per-hour", 0, "每人每小时查看完整资料与附件的次数上限，默认 60（待合规确认）")
+	fs.IntVar(&server.ViewsPerDay, "views-per-day", 0, "每人每天查看完整资料与附件的次数上限，默认 200（待合规确认）")
 	fs.StringVar(&server.Operator, "operator", "", "换密钥的登记人，仅限 wallet-rekey")
 	fs.StringVar(&server.Reference, "reference", "", "换密钥的工单号，仅限 wallet-rekey")
 	if err := fs.Parse(args); err != nil {

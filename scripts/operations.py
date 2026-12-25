@@ -71,6 +71,8 @@ MODELS = {
     "wallet.decided": "Receipt", "wallet.proposed": "Receipt",
     "wallet.recoveries": "WalletRecoveryPage", "wallet.recovery": "WalletRecovery", "wallet.released": "WalletRecovery",
     "wallet.agreement": "RecoveryDecision", "wallet.refusal": "RecoveryDecision", "wallet.agreed": "Receipt", "wallet.expired": "Receipt",
+    "wallet.fieldView": "FieldView", "wallet.fieldLook": "FieldLook", "wallet.fieldAgain": "FieldLook",
+    "wallet.paperView": "PaperView", "wallet.proofView": "PaperView", "wallet.paperAgain": "Receipt",
 }
 REGISTRY = "OPS_CONTEXT + REGISTRY_READ"
 BENEFICIARY = "OPS_CONTEXT + BENEFICIARY_READ"
@@ -141,6 +143,8 @@ WRITE = {
     "HedgeResume": ("确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单", "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"),
     "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。通过前本人须按当前版本看完全部附件并逐项确认清单，否则答 KYC_REVIEW_INCOMPLETE。本机不能预览附件时答 PREVIEW_UNAVAILABLE", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。找回两步验证的申请，两人都须看完申请证件与比对证件，否则答 DOCUMENTS_NOT_VIEWED。本机不能预览附件时答 PREVIEW_UNAVAILABLE，只能驳回", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "FieldView": ("查看一组开户资料的完整内容，逐次记录", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "PaperView": ("查看开户或恢复附件的一页图像，逐次记录", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
@@ -531,6 +535,17 @@ def field_type(model, name, go):
                 "customerReason": {"maxLength": 500, "description": "只用于拒绝，客户可见"},
                 "note": {"maxLength": 2000, "description": "内部备注，加密保存。两人复核的双方必填。不进回执与日志"},
             }.get(name, {}))
+        if model in ("FieldView", "PaperView"):
+            spec.update({
+                "version": {"pattern": "^[1-9][0-9]*$" if model == "FieldView" else "^([1-9][0-9]*)?$"},
+                "applicationId": {"pattern": ID if model == "FieldView" else "^(" + ID[1:-1] + ")?$"},
+                "recoveryId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "恢复申请编号。与 applicationId、version 二选一，另一组留空"},
+                "ownerId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "受益所有人编号，只用于企业申请的个人栏目"},
+                "attachmentId": {"pattern": ID},
+                "section": {"pattern": "^[A-Z]{1,40}$", "description": "详情里该字段的 section"},
+                "page": {"pattern": "^([1-9][0-9]{0,2}|1000)$", "description": "从 1 起的页码"},
+                "reference": {"pattern": ID, "description": "工单或案件编号，不填自由文本"},
+            }.get(name, {}))
         if model == "HedgeResume" and name == "filled":
             spec.update(pattern=NUM, description="查得的累计成交量，未成交填 0。与服务端当前值不同即拒绝")
         if name == "amount":
@@ -597,6 +612,8 @@ def schemas():
     for path in sorted(DTO.glob("*.go")):
         if not path.name.endswith("_test.go"):
             blocks.update(re.findall(r"^type (\w+) struct \{\n(.*?)^\}", path.read_text(), re.M | re.S))
+    for internal in ("PaperLook", "PaperPage"):
+        del blocks[internal]  # The page is a picture, see picture().
     directory = (SRC / "app/registry/model.go").read_text().split("// Movement is", 1)[0]
     shared = dict(re.findall(r"^type (\w+) struct \{\n(.*?)^\}", directory, re.M | re.S))
     for internal in ("Query", "Result"):
@@ -864,6 +881,15 @@ def schemas():
     return result
 
 
+def picture():
+    return {"description": "这一页的图像，带查看人、时间与操作编号的水印。同一操作编号再次提交不再给图，改答 JSON 回执",
+            "headers": {
+                "X-Page-Count": {"required": True, "description": "文件总页数", "schema": {"type": "integer", "minimum": 1}},
+                "X-Page-Plain": {"required": True, "description": "整页几乎同色，内容可能没有画出来，审核人须要求重交或另行核对", "schema": {"type": "boolean"}},
+                "X-Page-Expires": {"required": True, "description": "页面须在此刻前清除图像", "schema": {"type": "string", "format": "date-time", "pattern": STAMP}}},
+            "content": {"image/png": {}, "application/json": {"schema": ref("Receipt")}}}
+
+
 def content(model, desc):
     return {"description": desc, "content": {"application/json": {"schema": ref(model)}}}
 
@@ -964,7 +990,7 @@ def routes():
                 prop = {"type": "string", "enum": ["parties", "settings", "prices", "risk", "pairs", "positions"]}
             parameters.append({"name": name, "in": "query", "required": arg.endswith("!"), "schema": prop})
         detail = "仅返回试算，不生成登记、凭证或申请回执" if body == "PreviewMovement" else "授权后返回已提交结果"
-        replies = {"200": content(response, detail)}
+        replies = {"200": picture() if response == "PaperPage" else content(response, detail)}
         replies.update({status: {"$ref": "#/components/responses/Problem" + status} for status in ERRORS})
         op = {"operationId": op_id, "summary": title, "x-required-grant": grant,
               "parameters": parameters, "responses": replies}
@@ -981,6 +1007,13 @@ def routes():
         if writing:
             parameters.append({"name": "Origin", "in": "header", "required": True, "schema": {"type": "string", "format": "uri"}})
             op["requestBody"] = {"required": True, "content": {"application/json": {"schema": ref(body)}}}
+        if body in ("FieldView", "PaperView"):
+            op["description"] = ("每人每小时与每天的次数有上限，超过答 429 VIEW_LIMITED。先记录后显示，记录写不进去就不给内容。页面满 2 分钟须清除内容。"
+                                 "同一操作编号再次提交只答回执，要再看须换新编号。")
+        if body == "PaperView":
+            op["description"] += ("429 PREVIEW_BUSY 表示正在转换另一页，稍后用新编号重试。409 DOCUMENT_UNAVAILABLE 为附件取不到或校验不符，"
+                                  "409 PREVIEW_FAILED 为转换超时或中止，409 PREVIEW_UNAVAILABLE 为本机不能预览。422 DOCUMENT_ENCRYPTED、DOCUMENT_UNREADABLE、"
+                                  "DOCUMENT_TOO_MANY_PAGES、DOCUMENT_TOO_LARGE 需请客户重交，422 NO_SUCH_PAGE 为页码超出。任何失败都不返回原件，也不计入看过。")
         if body == "CashEvent":
             op["deprecated"] = True
         actions[method.lower()] = op

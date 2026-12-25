@@ -11,9 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const addFieldView = `-- name: AddFieldView :exec
+const addFieldView = `-- name: AddFieldView :one
 INSERT INTO kyc_field_views (entity_id, application_id, version, owner_id, section, viewer, purpose, request_id, reference)
 VALUES ($1, $2, $3, nullif($4::text, ''), $5, $6, $7, $8, $9)
+RETURNING (extract(epoch FROM created_at) * 1000000)::bigint AS viewed_us
 `
 
 type AddFieldViewParams struct {
@@ -28,8 +29,8 @@ type AddFieldViewParams struct {
 	Reference     string
 }
 
-func (q *Queries) AddFieldView(ctx context.Context, arg AddFieldViewParams) error {
-	_, err := q.db.Exec(ctx, addFieldView,
+func (q *Queries) AddFieldView(ctx context.Context, arg AddFieldViewParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addFieldView,
 		arg.Entity,
 		arg.ApplicationID,
 		arg.Version,
@@ -40,7 +41,9 @@ func (q *Queries) AddFieldView(ctx context.Context, arg AddFieldViewParams) erro
 		arg.RequestID,
 		arg.Reference,
 	)
-	return err
+	var viewed_us int64
+	err := row.Scan(&viewed_us)
+	return viewed_us, err
 }
 
 const addPaperView = `-- name: AddPaperView :one

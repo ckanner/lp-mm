@@ -136,9 +136,10 @@ VALUES (sqlc.arg(entity), sqlc.arg(uid), sqlc.arg(attachment_id), nullif(sqlc.ar
     sqlc.arg(viewer), sqlc.arg(purpose), sqlc.arg(request_id), sqlc.arg(reference)::text, sqlc.arg(page)::integer)
 RETURNING view_id;
 
--- name: AddFieldView :exec
+-- name: AddFieldView :one
 INSERT INTO kyc_field_views (entity_id, application_id, version, owner_id, section, viewer, purpose, request_id, reference)
-VALUES (sqlc.arg(entity), sqlc.arg(application_id), sqlc.arg(version), nullif(sqlc.arg(owner_id)::text, ''), sqlc.arg(section), sqlc.arg(viewer), sqlc.arg(purpose), sqlc.arg(request_id), sqlc.arg(reference));
+VALUES (sqlc.arg(entity), sqlc.arg(application_id), sqlc.arg(version), nullif(sqlc.arg(owner_id)::text, ''), sqlc.arg(section), sqlc.arg(viewer), sqlc.arg(purpose), sqlc.arg(request_id), sqlc.arg(reference))
+RETURNING (extract(epoch FROM created_at) * 1000000)::bigint AS viewed_us;
 
 -- name: WalletViews :one
 -- How often somebody has looked within an hour and a day. The pages of a document

@@ -1,9 +1,16 @@
 package operations
 
 import (
+	"context"
+	"errors"
+	"reflect"
 	"testing"
+	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/ports/preview"
 )
 
 func TestFieldView(t *testing.T) {
@@ -64,5 +71,54 @@ func TestPaperView(t *testing.T) {
 	}
 	if good.OperationID = ""; good.Valid() {
 		t.Error("no number")
+	}
+}
+
+type opener func(kyc.Look) (preview.Picture, error)
+
+func (o opener) Page(_ context.Context, in kyc.Look) (preview.Picture, error) { return o(in) }
+
+func TestWithPages(t *testing.T) {
+	broken := errors.New("broken")
+	command := PaperView{OperationID: "look-1", AttachmentID: "D1", Page: "2"}
+	look := PaperLook{Receipt: Receipt{OperationID: "look-1", Audit: &Audit{Actor: "ops-1"}}, View: 9, Paper: &kyc.Held{UID: "U1"}}
+	again := look
+	again.Paper = nil
+	page := PaperPage{PNG: []byte("marked"), Pages: 3, Plain: true, ExpiresAt: "2026-12-25T00:02:00.007Z"}
+	for name, c := range map[string]struct {
+		out       any
+		err, draw error
+		want      any
+		wrong     error
+		drawn     bool
+	}{
+		"a page":            {out: look, want: page, drawn: true},
+		"used before":       {out: again, want: again},
+		"something else":    {out: "risk", want: "risk"},
+		"refused":           {err: broken, wrong: broken},
+		"a refusal and all": {out: look, err: broken, want: look, wrong: broken},
+		"no such page":      {out: look, draw: kyc.Refusal{Code: "NO_SUCH_PAGE"}, wrong: &Failure{OperationID: "look-1", Code: "NO_SUCH_PAGE"}, drawn: true},
+		"not on record":     {out: look, draw: broken, wrong: broken, drawn: true},
+	} {
+		drawn := false
+		run := WithPages(func(_ context.Context, r id.Request, _ id.Rules, _ authn.Ticket, in Request) (any, error) {
+			if r.RequestID != "R1" || in.Command != command {
+				t.Error(name, "another request")
+			}
+			return c.out, c.err
+		}, opener(func(in kyc.Look) (preview.Picture, error) {
+			drawn = true
+			if want := (kyc.Look{Held: *look.Paper, View: 9, Page: 2, Staff: "ops-1", Operation: "look-1"}); !reflect.DeepEqual(in, want) {
+				t.Error(name, "another look")
+			}
+			if c.draw != nil {
+				return preview.Picture{}, c.draw
+			}
+			return preview.Picture{PNG: []byte("marked"), Pages: 3, Plain: true}, nil
+		}), func() time.Time { return time.Date(2026, 12, 25, 8, 0, 0, 7e6, time.FixedZone("", 8*3600)) })
+		out, err := run(t.Context(), id.Request{RequestID: "R1"}, id.Rules{}, authn.Ticket{}, Request{Command: command})
+		if !reflect.DeepEqual(out, c.want) || !reflect.DeepEqual(err, c.wrong) || drawn != c.drawn {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

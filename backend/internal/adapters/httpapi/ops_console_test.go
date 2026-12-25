@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/cloudwego/hertz/pkg/common/ut"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
@@ -49,6 +50,7 @@ func opsExamples(t *testing.T) map[string]json.RawMessage {
 		t.Fatal("wallet fixtures")
 	}
 	examples["walletDecision"], examples["recoveryDecision"] = desk["decision"], desk["agreement"]
+	examples["fieldView"], examples["paperView"] = desk["fieldView"], desk["paperView"]
 	entries, err := os.ReadFile("../../../../web/test/fixtures/movements.json")
 	var moves map[string]json.RawMessage
 	if err != nil || json.Unmarshal(entries, &moves) != nil {
@@ -152,6 +154,12 @@ func TestOpsListener(t *testing.T) {
 				t.Fatal(c)
 			}
 			if c, ok := in.Command.(ops.RecoveryDecision); ok && (c.RecoveryID != "B-301" || c.Consent != "AGREE" || c.Reason != "证件与开户资料一致") {
+				t.Fatal(c)
+			}
+			if c, ok := in.Command.(ops.FieldView); ok && (!c.Valid() || c.Section != "NAME") {
+				t.Fatal(c)
+			}
+			if c, ok := in.Command.(ops.PaperView); ok && (!c.Valid() || c.Page != "1") {
 				t.Fatal(c)
 			}
 			if c, ok := in.Command.(ops.Review); ok && c.ExternalID != "B-301" {
@@ -388,7 +396,7 @@ func TestOpsListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "ALREADY_RESUMED": 409, "TERMINAL_UNCONFIRMED": 422, "INVALID_CONFIG": 422,
-		kyc.Stale: 409, kyc.RequestOpen: 409, kyc.BankOpen: 409, kyc.Disputed: 409, kyc.Lost: 409, kyc.Awaited: 409, kyc.Conflict: 409, kyc.NoPreview: 409, kyc.ManyViews: 429, kyc.Lapsed: 409, kyc.HalfReviewed: 409, kyc.Unopened: 422,
+		kyc.Stale: 409, kyc.RequestOpen: 409, kyc.BankOpen: 409, kyc.Disputed: 409, kyc.Lost: 409, kyc.Awaited: 409, kyc.Conflict: 409, kyc.NoPreview: 409, kyc.PreviewFailed: 409, kyc.DocumentAway: 409, kyc.ManyViews: 429, kyc.PreviewBusy: 429, kyc.DocumentLocked: 422, kyc.NoSuchPage: 422, kyc.Lapsed: 409, kyc.HalfReviewed: 409, kyc.Unopened: 422,
 		ops.RecoveryUnchecked: 409, ops.RecoveryUnmatched: 409, ops.RecoveryUnseen: 409} {
 		fail = &ops.Failure{Code: code}
 		call("GET", "/ops/v1/risk", "", status)
@@ -405,6 +413,26 @@ func TestOpsListener(t *testing.T) {
 	fail = errors.New("hidden")
 	call("GET", "/ops/v1/risk", "", 503)
 	fail = nil
+	// A page is a picture. Whoever sends the number again gets the receipt only.
+	const papers = "/ops/v1/wallet/attachment-views"
+	response = ops.PaperPage{PNG: []byte("\x89PNG"), Pages: 12, Plain: true, ExpiresAt: "2026-12-25T00:02:00.000Z"}
+	look := func() *ut.ResponseRecorder {
+		return browserCall(h, b, "POST", papers, string(examples["paperView"]), "Cookie", cookie, "X-CSRF-Token", tk.CSRF())
+	}
+	page := look()
+	for name, want := range map[string]string{"Content-Type": "image/png", "X-Page-Count": "12", "X-Page-Plain": "true", "X-Page-Expires": "2026-12-25T00:02:00.000Z", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": ""} {
+		if got := string(page.Result().Header.Peek(name)); got != want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if page.Code != 200 || page.Body.String() != "\x89PNG" {
+		t.Error("another page", page.Code)
+	}
+	response = ops.PaperLook{Receipt: ops.Receipt{OperationID: "wallet-look-2"}, View: 9}
+	var again ops.Receipt
+	if page = look(); page.Code != 200 || string(page.Result().Header.ContentType()) != "application/json" || json.Unmarshal(page.Body.Bytes(), &again) != nil || again.OperationID != "wallet-look-2" {
+		t.Error("no receipt", page.Code, page.Body)
+	}
 	response = make(chan int)
 	call("GET", "/ops/v1/risk", "", 503)
 	response = ops.Receipt{Status: "EXECUTION_MISMATCH", Audit: &ops.Audit{Version: "4"}}

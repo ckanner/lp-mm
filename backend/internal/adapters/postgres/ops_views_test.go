@@ -42,12 +42,12 @@ func TestOpsFieldView(t *testing.T) {
 	opened := func(row db.WalletApplicationRow, owners ...db.WalletOwnersRow) []sqlStep {
 		return []sqlStep{opClaim(), rowOf("WalletApplication", rowValues(row)...), listOf("WalletOwners", owners...)}
 	}
-	held, added := countOf("HoldViewer", 1), countOf("AddFieldView", 1)
+	held, added := countOf("HoldViewer", 1), rowOf("AddFieldView", orderUS)
 	path := append(opened(individual(t, "PENDING_INTERNAL")), held, added, rowOf("WalletViews", int64(2), int64(3)), opSave())
 	deskPath(t, path, look)
 	eachBreaks(t, path, look)
 	runSQL(t, path, look, nil)
-	want := ops.FieldDisclosure{Section: "NAME", Fields: []ops.PlainField{{Field: "firstName", Value: "Synthetic"}, {Field: "lastName", Value: "Person"}}}
+	want := ops.FieldDisclosure{Section: "NAME", ExpiresAt: opStamp(orderUS + 120000000), Fields: []ops.PlainField{{Field: "firstName", Value: "Synthetic"}, {Field: "lastName", Value: "Person"}}}
 	if a := got.Receipt.Audit; got.Disclosure == nil || !reflect.DeepEqual(*got.Disclosure, want) || a.Section != "wallet" || a.Kind != "WALLET_VIEW_FIELDS" || a.ResourceID != "A1" || a.NewValue != "NAME" || a.Version != "2" || a.Reason != "case-1" || a.Actor != "ops-1" {
 		t.Fatalf("%s", asJSON(got))
 	}

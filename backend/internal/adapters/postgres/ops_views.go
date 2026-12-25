@@ -65,7 +65,9 @@ func (f *Facts) viewFields(ctx context.Context, s ops.Operator, d reviewDesk, c 
 			return ops.Audit{}, opMissing()
 		}
 		if err = f.limited(ctx, s, d, func() error {
-			return f.q.AddFieldView(ctx, db.AddFieldViewParams{Entity: s.Entity, ApplicationID: c.ApplicationID, Version: c.At(), OwnerID: c.OwnerID, Section: c.Section, Viewer: s.Actor, Purpose: viewPurpose(at.Status), RequestID: c.OperationID, Reference: c.Reference})
+			viewed, err := f.q.AddFieldView(ctx, db.AddFieldViewParams{Entity: s.Entity, ApplicationID: c.ApplicationID, Version: c.At(), OwnerID: c.OwnerID, Section: c.Section, Viewer: s.Actor, Purpose: viewPurpose(at.Status), RequestID: c.OperationID, Reference: c.Reference})
+			out.ExpiresAt = opStamp(viewed + ops.ViewTime.Microseconds())
+			return err
 		}); err != nil {
 			return ops.Audit{}, err
 		}

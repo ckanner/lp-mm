@@ -4,6 +4,7 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"log/slog"
 	"reflect"
@@ -16,6 +17,8 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/ports/docstore"
+	"github.com/ckanner/lp-mm/backend/internal/ports/preview"
 )
 
 func (s *staff) reads(t *testing.T, c ops.FieldView, want string) ops.FieldLook {
@@ -112,6 +115,85 @@ func TestWalletFieldViews(t *testing.T) {
 			}
 		}
 	}
+}
+
+type draws func(preview.Sheet) (preview.Picture, error)
+
+func (d draws) Draw(_ context.Context, in preview.Sheet) (preview.Picture, error) { return d(in) }
+
+// From the record through the store to the picture. A page counts only once it was
+// drawn, and the record of that is there before anybody gets it.
+func TestWalletPage(t *testing.T) {
+	d := openDesk(t, "elsewhere")
+	paper := d.one.opens(t, d.app).Papers[0]
+	var sheet preview.Sheet
+	var broken error
+	var reported []string
+	viewer := &kyc.Viewer{Entity: "issuer", Files: d.papers.files, Turn: make(chan struct{}, 1), Wait: time.Second, Timeout: 5 * time.Second, Now: time.Now,
+		Drawer: draws(func(in preview.Sheet) (preview.Picture, error) {
+			sheet = in
+			sheet.Body = bytes.Clone(in.Body)
+			return preview.Picture{PNG: []byte("marked"), Pages: 1}, broken
+		}),
+		Shown: func(ctx context.Context, view int64, pages int) error {
+			return d.one.store.PaperShown(ctx, "issuer", view, pages)
+		},
+		Report: func(_ context.Context, code, operation string) { reported = append(reported, code+" "+operation) }}
+	run := ops.WithPages(d.one.store.RunOperations, viewer, time.Now)
+	ask := func(want string) (ops.PaperView, any) {
+		t.Helper()
+		c := ops.PaperView{OperationID: opNumbered(), ApplicationID: d.app, Version: "1", AttachmentID: paper.AttachmentID, Page: "1", Reference: "CASE-7"}
+		r := d.one.request
+		r.RequestID = rand.Text()
+		got, err := run(t.Context(), r, d.one.Rules, d.one.ticket, ops.Request{Command: c})
+		if consoleCode(err) != want || err != nil && got != nil {
+			t.Fatalf("want %q, got %v", want, err)
+		}
+		return c, got
+	}
+	shown := func(looks, pages int) {
+		t.Helper()
+		expect(t, d.b, "(SELECT (count(*),count(pages))::text=($1::int,$2::int)::text FROM kyc_attachment_views)", looks, pages)
+		if got := slices.Contains(d.one.opens(t, d.app).Unseen, paper.AttachmentID); got != (pages == 0) {
+			t.Error("unseen", got)
+		}
+	}
+	broken = preview.Refused("ENCRYPTED")
+	c, _ := ask(kyc.DocumentLocked)
+	shown(1, 0)
+	broken = nil
+	var object string
+	requireOK(t, d.b.QueryRow(t.Context(), "SELECT object_key FROM kyc_attachments WHERE attachment_id=$1", paper.AttachmentID).Scan(&object))
+	sealed, err := d.papers.files.Get(t.Context(), docstore.Clean, object)
+	requireOK(t, err)
+	replace := func(body []byte) {
+		t.Helper()
+		requireOK(t, d.papers.files.Delete(t.Context(), docstore.Clean, object))
+		if body != nil {
+			requireOK(t, d.papers.files.Put(t.Context(), docstore.Clean, object, body))
+		}
+	}
+	replace(nil)
+	gone, _ := ask(kyc.DocumentAway)
+	altered := bytes.Clone(sealed)
+	altered[len(altered)-1] ^= 1
+	replace(altered)
+	other, _ := ask(kyc.DocumentAway)
+	shown(3, 0)
+	if want := []string{"DOCUMENT_ENCRYPTED " + c.OperationID, "DOCUMENT_UNAVAILABLE " + gone.OperationID, "DOCUMENT_UNAVAILABLE " + other.OperationID}; !slices.Equal(reported, want) {
+		t.Error(reported)
+	}
+	replace(sealed)
+	last, got := ask("")
+	page, _ := got.(ops.PaperPage)
+	if string(page.PNG) != "marked" || page.Pages != 1 || page.ExpiresAt == "" {
+		t.Errorf("%+v", got)
+	}
+	if !bytes.HasPrefix(sheet.Body, []byte("%PDF-1.7")) || sheet.Kind != paper.MediaType || sheet.Page != 1 || sheet.Staff != "compliance-a" || sheet.Operation != last.OperationID {
+		t.Error("another sheet")
+	}
+	shown(4, 1)
+	expect(t, d.b, "(SELECT request_id=$1 FROM kyc_attachment_views WHERE pages=1)", last.OperationID)
 }
 
 // The key of a document leaves with a record, and only a page that was drawn counts.

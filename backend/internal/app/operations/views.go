@@ -1,13 +1,18 @@
 package operations
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strconv"
+	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/ports/preview"
 )
 
 // FieldView asks for one section of an application in full. OwnerID names one owner
@@ -86,6 +91,9 @@ func viewIntent(operation, action, reference string, what ...string) WalletInten
 	return WalletIntent{operation, action, reference, hex.EncodeToString(sum[:])}
 }
 
+// ViewTime is how long the page keeps what somebody has looked at.
+const ViewTime = 2 * time.Minute
+
 // FieldLook is the answer. Without a disclosure the number was used before, and
 // whoever wants to look again takes another one.
 type FieldLook struct {
@@ -95,9 +103,10 @@ type FieldLook struct {
 
 // FieldDisclosure is one section in full. It is for one look, and nobody keeps it.
 type FieldDisclosure struct {
-	Section string       `json:"section"`
-	OwnerID string       `json:"ownerId"`
-	Fields  []PlainField `json:"fields"`
+	Section   string       `json:"section"`
+	OwnerID   string       `json:"ownerId"`
+	Fields    []PlainField `json:"fields"`
+	ExpiresAt string       `json:"expiresAt"`
 }
 type PlainField struct {
 	Field string `json:"field"`
@@ -111,6 +120,43 @@ type PaperLook struct {
 	Receipt Receipt   `json:"-"`
 	View    int64     `json:"-"`
 	Paper   *kyc.Held `json:"-"`
+}
+
+// PaperPage is the marked picture of one page and what belongs to it. It is not JSON.
+type PaperPage struct {
+	PNG       []byte `json:"-"`
+	Pages     int    `json:"-"`
+	Plain     bool   `json:"-"`
+	ExpiresAt string `json:"-"`
+}
+
+// Runner answers one request of the console.
+type Runner = func(context.Context, id.Request, id.Rules, authn.Ticket, Request) (any, error)
+
+// PageOpener draws the page of a look that is on record.
+type PageOpener interface {
+	Page(ctx context.Context, in kyc.Look) (preview.Picture, error)
+}
+
+// WithPages draws the page that somebody may see. Only the marked picture goes on.
+func WithPages(run Runner, pages PageOpener, now func() time.Time) Runner {
+	return func(ctx context.Context, r id.Request, rules id.Rules, t authn.Ticket, in Request) (any, error) {
+		out, err := run(ctx, r, rules, t, in)
+		look, ok := out.(PaperLook)
+		if err != nil || !ok || look.Paper == nil {
+			return out, err
+		}
+		c, _ := in.Command.(PaperView)
+		got, err := pages.Page(ctx, kyc.Look{Held: *look.Paper, View: look.View, Page: c.Number(), Staff: look.Receipt.Audit.Actor, Operation: c.OperationID})
+		var refused kyc.Refusal
+		if errors.As(err, &refused) {
+			return nil, &Failure{OperationID: c.OperationID, Code: refused.Code}
+		}
+		if err != nil {
+			return nil, err
+		}
+		return PaperPage{PNG: got.PNG, Pages: got.Pages, Plain: got.Plain, ExpiresAt: now().Add(ViewTime).UTC().Format("2006-01-02T15:04:05.000Z")}, nil
+	}
 }
 
 // Whether documents can be shown here at all.

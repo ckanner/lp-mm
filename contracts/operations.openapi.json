@@ -3285,6 +3285,11 @@
       "FieldDisclosure": {
         "additionalProperties": false,
         "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
           "fields": {
             "items": {
               "$ref": "#/components/schemas/PlainField"
@@ -3301,7 +3306,8 @@
         "required": [
           "section",
           "ownerId",
-          "fields"
+          "fields",
+          "expiresAt"
         ],
         "type": "object"
       },
@@ -3324,21 +3330,30 @@
         "additionalProperties": false,
         "properties": {
           "applicationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
             "type": "string"
           },
           "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
             "type": "string"
           },
           "ownerId": {
+            "description": "受益所有人编号，只用于企业申请的个人栏目",
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
             "type": "string"
           },
           "reference": {
+            "description": "工单或案件编号，不填自由文本",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
             "type": "string"
           },
           "section": {
+            "description": "详情里该字段的 section",
+            "pattern": "^[A-Z]{1,40}$",
             "type": "string"
           },
           "version": {
+            "pattern": "^[1-9][0-9]*$",
             "type": "string"
           }
         },
@@ -4778,34 +4793,38 @@
         ],
         "type": "object"
       },
-      "PaperLook": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
       "PaperView": {
         "additionalProperties": false,
         "properties": {
           "applicationId": {
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
             "type": "string"
           },
           "attachmentId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
             "type": "string"
           },
           "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
             "type": "string"
           },
           "page": {
+            "description": "从 1 起的页码",
+            "pattern": "^([1-9][0-9]{0,2}|1000)$",
             "type": "string"
           },
           "recoveryId": {
+            "description": "恢复申请编号。与 applicationId、version 二选一，另一组留空",
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
             "type": "string"
           },
           "reference": {
+            "description": "工单或案件编号，不填自由文本",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
             "type": "string"
           },
           "version": {
+            "pattern": "^([1-9][0-9]*)?$",
             "type": "string"
           }
         },
@@ -13964,6 +13983,98 @@
         "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     },
+    "/ops/v1/wallet/attachment-views": {
+      "post": {
+        "description": "每人每小时与每天的次数有上限，超过答 429 VIEW_LIMITED。先记录后显示，记录写不进去就不给内容。页面满 2 分钟须清除内容。同一操作编号再次提交只答回执，要再看须换新编号。429 PREVIEW_BUSY 表示正在转换另一页，稍后用新编号重试。409 DOCUMENT_UNAVAILABLE 为附件取不到或校验不符，409 PREVIEW_FAILED 为转换超时或中止，409 PREVIEW_UNAVAILABLE 为本机不能预览。422 DOCUMENT_ENCRYPTED、DOCUMENT_UNREADABLE、DOCUMENT_TOO_MANY_PAGES、DOCUMENT_TOO_LARGE 需请客户重交，422 NO_SUCH_PAGE 为页码超出。任何失败都不返回原件，也不计入看过。",
+        "operationId": "submitPaperView",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              },
+              "image/png": {}
+            },
+            "description": "这一页的图像，带查看人、时间与操作编号的水印。同一操作编号再次提交不再给图，改答 JSON 回执",
+            "headers": {
+              "X-Page-Count": {
+                "description": "文件总页数",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-Page-Expires": {
+                "description": "页面须在此刻前清除图像",
+                "required": true,
+                "schema": {
+                  "format": "date-time",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                  "type": "string"
+                }
+              },
+              "X-Page-Plain": {
+                "description": "整页几乎同色，内容可能没有画出来，审核人须要求重交或另行核对",
+                "required": true,
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "查看开户或恢复附件的一页图像，逐次记录",
+        "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
+      }
+    },
     "/ops/v1/wallet/customers": {
       "get": {
         "operationId": "readWalletCustomerPage",
@@ -14085,6 +14196,71 @@
         },
         "summary": "钱包客户列表。姓名与邮箱已脱敏，UID 与申请号只做精确匹配。未开户或没有余额权限时 balance 为 null",
         "x-required-grant": "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE。余额另需 BALANCE_READ"
+      }
+    },
+    "/ops/v1/wallet/field-views": {
+      "post": {
+        "description": "每人每小时与每天的次数有上限，超过答 429 VIEW_LIMITED。先记录后显示，记录写不进去就不给内容。页面满 2 分钟须清除内容。同一操作编号再次提交只答回执，要再看须换新编号。",
+        "operationId": "submitFieldView",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldLook"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "查看一组开户资料的完整内容，逐次记录",
+        "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     },
     "/ops/v1/wallet/recoveries": {

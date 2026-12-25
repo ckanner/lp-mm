@@ -21,6 +21,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/wire"
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
@@ -159,6 +160,8 @@ type persistentService struct {
 	accounts httpapi.Accounts
 	papers   httpapi.Applications
 	courier  *walletauth.Courier
+	// Only the console shows documents.
+	viewer *kyc.Viewer
 }
 
 func persistentRun(ctx context.Context, cfg persistentConfig, db localCluster) error {
@@ -202,8 +205,9 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 	if cfg.Market == "testnet" {
 		console.LabelTestnet()
 	}
+	var viewer *kyc.Viewer
 	if cfg.Action == "ops" || cfg.Action == "serve" {
-		openReview(console, cfg.reviewer)
+		viewer = openReview(console, cfg.reviewer, cfg.terms)
 	}
 	var accounts httpapi.Accounts
 	var papers httpapi.Applications
@@ -218,7 +222,7 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 	} else if cfg.Action == "wallet" {
 		slog.Warn("钱包未配置客户密钥，认证接口全部不可用")
 	}
-	return persistentService{accounts: accounts, papers: papers, courier: courier, localSites: &localSites{
+	return persistentService{viewer: viewer, accounts: accounts, papers: papers, courier: courier, localSites: &localSites{
 		enabled:       cfg.enabled,
 		localScenario: x, trading: trading, control: control, ops: console, halts: postgres.NewHalts(db.halts), cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
@@ -315,7 +319,7 @@ func (r persistentService) bindAPI(ln net.Listener, site id.Surface, origin stri
 		return h, r.institution(h, b, r.halts.Desk(r.trade))
 	case id.Operations:
 		h := httpapi.Operations(secure)
-		return h, errors.Join(r.sessions(b, r.ops).Bind(h), (httpapi.OpsConsole{Browser: b, Run: r.halts.Console(r.operate)}).Bind(h))
+		return h, errors.Join(r.sessions(b, r.ops).Bind(h), (httpapi.OpsConsole{Browser: b, Run: r.halts.Console(ops.WithPages(r.operate, r.viewer, time.Now))}).Bind(h))
 	case id.Wallet:
 		h := httpapi.CustomerWallet(secure)
 		return h, httpapi.Wallet{Browser: b, Problem: walletProblem, Accounts: r.accounts, Applications: r.papers, Decode: wire.DecodeWallet, Encode: wire.EncodeWallet}.Bind(h)

@@ -604,5 +604,104 @@
       "wealthPlausible",
       "exposureChecked"
     ]
+  },
+  "fieldView": {
+    "operationId": "wallet-look-1",
+    "applicationId": "SYNTHETICAPPLICATION000001",
+    "version": "2",
+    "ownerId": "",
+    "section": "NAME",
+    "reference": "CASE-8"
+  },
+  "fieldLook": {
+    "receipt": {
+      "operationId": "wallet-look-1",
+      "revision": "45",
+      "status": "APPLIED",
+      "audit": {
+        "section": "wallet",
+        "operationId": "wallet-look-1",
+        "currency": "",
+        "effectiveAt": "2026-12-20T08:00:01.000Z",
+        "resourceId": "SYNTHETICAPPLICATION000001",
+        "kind": "WALLET_VIEW_FIELDS",
+        "oldValue": "",
+        "newValue": "NAME",
+        "version": "2",
+        "actor": "compliance-a",
+        "reason": "CASE-8"
+      }
+    },
+    "disclosure": {
+      "section": "NAME",
+      "ownerId": "",
+      "fields": [
+        {
+          "field": "firstName",
+          "value": "SYNTHETIC"
+        },
+        {
+          "field": "lastName",
+          "value": "PERSON"
+        }
+      ],
+      "expiresAt": "2026-12-20T08:02:01.000Z"
+    }
+  },
+  "fieldAgain": {
+    "receipt": {
+      "operationId": "wallet-look-1",
+      "revision": "45",
+      "status": "APPLIED",
+      "audit": {
+        "section": "wallet",
+        "operationId": "wallet-look-1",
+        "currency": "",
+        "effectiveAt": "2026-12-20T08:00:01.000Z",
+        "resourceId": "SYNTHETICAPPLICATION000001",
+        "kind": "WALLET_VIEW_FIELDS",
+        "oldValue": "",
+        "newValue": "NAME",
+        "version": "2",
+        "actor": "compliance-a",
+        "reason": "CASE-8"
+      }
+    }
+  },
+  "paperView": {
+    "operationId": "wallet-look-2",
+    "applicationId": "SYNTHETICAPPLICATION000001",
+    "version": "2",
+    "recoveryId": "",
+    "attachmentId": "00000000-0000-4000-8000-000000000001",
+    "page": "1",
+    "reference": "CASE-8"
+  },
+  "proofView": {
+    "operationId": "wallet-look-3",
+    "applicationId": "",
+    "version": "",
+    "recoveryId": "SYNTHETICRECOVERY000000001",
+    "attachmentId": "00000000-0000-4000-8000-000000000002",
+    "page": "1",
+    "reference": "CASE-9"
+  },
+  "paperAgain": {
+    "operationId": "wallet-look-2",
+    "revision": "45",
+    "status": "APPLIED",
+    "audit": {
+      "section": "wallet",
+      "operationId": "wallet-look-2",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "SYNTHETICAPPLICATION000001",
+      "kind": "WALLET_VIEW_PAPER",
+      "oldValue": "",
+      "newValue": "00000000-0000-4000-8000-000000000001:1",
+      "version": "2",
+      "actor": "compliance-a",
+      "reason": "CASE-8"
+    }
   }
 }
