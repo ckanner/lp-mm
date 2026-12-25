@@ -2710,6 +2710,18 @@ def testnet_book():
         ('internal/bootstrap', 'persistent_worker.go', 'reconcile.wake, reconcile.later = first, true', 'reconcile.wake, reconcile.later = first, false', 'TestTestnetWorkerSignals'),
         ('internal/bootstrap', 'persistent_worker.go', '\t\tfirst <- struct{}{}\n', '', 'TestTestnetWorkerSignals'),
         ('internal/bootstrap', 'persistent.go', 'seeded: cfg.SeedTime, ', '', 'TestTestnetHealthLabels'),
+        # Unit tests stay off the network.
+        ('internal/bootstrap', 'persistent.go', 'public: liveDepth, ', '', 'TestTestnetDepthReader'),
+        ('internal/bootstrap', 'persistent_worker.go', 'r.public(ctx, mode, generation, consume)', 'liveDepth(ctx, mode, 0*generation, consume)', 'TestTestnetDepthReader'),
+        ('internal/adapters/cex', 'market.go', 'if ctx.Err() != nil {\n\t\treturn venue.ErrUnavailable // The dialer', 'if ctx.Err() != nil && false {\n\t\treturn venue.ErrUnavailable // The dialer', 'TestCanceledBeforeDial'),
+        ('internal/adapters/cex', 'testnet_depth.go', 'if ctx.Err() != nil {\n\t\treturn venue.ErrUnavailable // The dialer', 'if ctx.Err() != nil && false {\n\t\treturn venue.ErrUnavailable // The dialer', 'TestCanceledBeforeDial'),
+        ('internal/netguard', 'netguard.go', 'panic(report(string(stack[:runtime.Stack(stack, true)])))', '_ = report(string(stack[:runtime.Stack(stack, true)]))\n\treturn nil, errOffline', 'TestRealNameEndsTheProgram'),
+        ('internal/netguard', 'netguard.go', 'Dial: refuse}', 'Dial: offline}', 'TestRealNameEndsTheProgram'),
+        ('internal/netguard', 'netguard.go', 'func init() { install() }', '', 'TestRealNameEndsTheProgram'),
+        ('internal/netguard', 'netguard.go', '\t_, _ = net.DefaultResolver.LookupHost(context.Background(), "netguard.invalid.")\n', '\t_ = context.Background\n', 'TestBubblesShareTheResolver'),
+        ('internal/netguard', 'netguard.go', 'strings.Contains(goroutine, "/lp-mm/backend/")', 'strings.Contains(goroutine, "goroutine")', 'TestReport'),
+        ('internal/netguard', 'netguard.go', 'strings.HasSuffix(found[1], ".TestMain")', 'strings.HasSuffix(found[1], ".TestOther")', 'TestReport'),
+        ('internal/netguard', 'netguard.go', 'slices.Compact(tests)', 'tests', 'TestReport'),
     ]:
         detect(package, file, old, new, test)
 

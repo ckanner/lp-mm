@@ -62,6 +62,9 @@ func BinanceDepth(ctx context.Context, mode string, session uint64, consume func
 }
 
 func (s Stream) receive(ctx context.Context, target, pair, stream string, generation uint64, consume func(venue.Book) error) error {
+	if ctx.Err() != nil {
+		return venue.ErrUnavailable // The dialer would still resolve the name.
+	}
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, NetDialContext: s.dial}
 	conn, response, err := dialer.DialContext(ctx, target, nil)
 	if err != nil {

@@ -510,6 +510,17 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 
 此前两种程序的覆盖率合在一起算，发布版单测没走到的 20 处语句因此没有暴露。现已逐处补上发布版用例，门禁要求发布版单独也是 100%，不设豁免清单。
 
+### 单测不解析真实域名
+
+`TestTestnetWorkerReady` 启动完整 worker 时，三路 USDT/USD 公开盘口走了真实拨号。`synctest` 气泡先占用 `net` 包的全进程解析状态，后面的用例就会崩溃，只在 Go 自带解析器下偶发。`cex` 另有两条用例在取消后仍发出解析。
+
+- 公开盘口改为 `persistentService.public` 注入，正式装配仍是 `liveDepth`。`BinanceDepth` 与测试网盘口在调用已取消时不再拨号。
+- `internal/netguard` 供单测引入：允许 hosts 文件与 IP，一旦要问域名服务器就终止测试进程，并列出正在运行的用例。终止而不是返回错误，因为被测代码会把错误当成普通断线。
+- `scripts/go_quality.py` 核对两种构建：测试程序含 `net` 包而没有引入 `netguard` 即失败。它也禁止正式代码导入 `netguard`，发布包检查同样拒绝。
+- 局限：`net` 包没有可替换的拨号入口，直接连 IP 地址的用例查不出来。解析发生在后台协程，用例提前结束时，报出的可能是后一条，可设 `GODEBUG=tracebackancestors=9` 查来源。
+
+反例 11 条在 `mutate_go.py`，门禁反例在 `probe_go.py` 与 `test_channel_ports.py`。
+
 ### 发布版真实启动的进程
 
 | 进程 | 就绪依据 | 在哪里执行 |
