@@ -115,7 +115,7 @@ const walletGrant = `
   cost_conflicts,source_channel,source_reference,changed_at) ON channel_facts TO lpmm_app;
  GRANT UPDATE(recorded,due_at,triggers,claimed_triggers,claimed_by,claimed_until,attempts,ended_at,result) ON channel_lookups TO lpmm_app;
  GRANT UPDATE(seal_hmac,seal_hmac_key_version) ON channel_fact_seals TO lpmm_app;
- GRANT UPDATE(last_seen_at,seen,status,decision,grounds,decided_digest,proposed_by,propose_request,proposed_at,approved_by,approve_request,approved_at,due_at,execute_by,attempts,
+ GRANT UPDATE(last_seen_at,seen,confirmations,required_confirmations,policy_version,status,decision,asked_movement,grounds,decided_digest,proposed_by,propose_request,proposed_at,approved_by,approve_request,approved_at,due_at,execute_by,attempts,
   executed_at,closed_at,returned_by,return_reason,replaced_cipher,replaced_key_version,content_hmac,content_hmac_key_version,evidence_cipher,evidence_key_version) ON channel_cases TO lpmm_app;
  GRANT UPDATE(counterparty_cipher,counterparty_key_version,destination,destination_missing,amount,adopted_case_id) ON channel_transfers TO lpmm_app;
  GRANT UPDATE(wallet_account_id,amount,status,confirmations,required_confirmations,policy_version,kyt_result,name_result,hold_reasons,journal_id,held,returned,released,remaining,reversal_journal_id,reversed,

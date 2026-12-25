@@ -5,7 +5,7 @@
 -- A wire is one movement, whichever of the two networks the bank names.
 SELECT EXISTS (SELECT FROM channel_accounts a WHERE a.entity_id = sqlc.arg(entity_id) AND a.provider = sqlc.arg(provider) AND a.environment = sqlc.arg(environment)
         AND a.provider_account = sqlc.arg(provider_account))::boolean AS registered,
-    (t.transfer_id IS NOT NULL)::boolean AS listed, (t.counterparty_cipher IS NOT NULL)::boolean AS payer, coalesce(t.kind <> 'DEPOSIT' OR t.destination IS NOT NULL, false)::boolean AS destination,
+    (t.transfer_id IS NOT NULL)::boolean AS listed, (t.counterparty_cipher IS NOT NULL)::boolean AS payer, coalesce(t.adopted_case_id, 0)::bigint AS adopted, coalesce(t.kind <> 'DEPOSIT' OR t.destination IS NOT NULL, false)::boolean AS destination,
     coalesce((SELECT o.transfer_id FROM channel_transfers o WHERE o.environment = sqlc.arg(environment) AND o.provider_account = sqlc.arg(provider_account) AND o.asset = 'USD' AND sqlc.arg(asset)::text = 'USD'
         AND o.external_tx_id = sqlc.arg(external_tx_id) AND o.line_index = sqlc.arg(line_index) AND o.transfer_id <> sqlc.arg(transfer_id)), '')::text AS other,
     EXISTS (SELECT FROM channel_lookups l WHERE l.entity_id = sqlc.arg(entity_id) AND l.provider = sqlc.arg(provider) AND l.environment = sqlc.arg(environment) AND l.kind = 'TRANSFER'
@@ -120,6 +120,21 @@ UPDATE wallet_deposits SET name_result = sqlc.arg(name_result)::text, revision =
 
 -- name: AddDepositReasons :execrows
 UPDATE wallet_deposits SET hold_reasons = sqlc.arg(hold_reasons), revision = revision + 1 WHERE entity_id = sqlc.arg(entity_id) AND deposit_id = sqlc.arg(deposit_id);
+
+-- name: DepositRecord :one
+SELECT d.deposit_id, d.status, t.kind, t.environment, t.provider_account, t.asset, t.network, t.external_tx_id, t.line_index, trim_scale(t.amount)::text AS amount, trim_scale(t.deducted)::text AS deducted,
+    coalesce(t.contract, '') AS contract, coalesce(t.destination, '') AS destination, coalesce(t.payout_reference, '') AS payout_reference, t.counterparty_cipher,
+    coalesce(t.counterparty_key_version, 0)::integer AS counterparty_key_version, (t.adopted_case_id IS NOT NULL)::boolean AS adopted
+FROM wallet_deposits d JOIN channel_transfers t USING (entity_id, transfer_id)
+WHERE d.entity_id = sqlc.arg(entity_id) AND d.transfer_id = sqlc.arg(transfer_id) FOR NO KEY UPDATE OF d;
+
+-- name: AdoptMovement :execrows
+UPDATE channel_transfers SET adopted_case_id = sqlc.arg(case_id)::bigint, amount = coalesce(nullif(sqlc.arg(amount)::text, '')::numeric, amount),
+    counterparty_cipher = coalesce(sqlc.narg(counterparty_cipher), counterparty_cipher), counterparty_key_version = coalesce(sqlc.narg(counterparty_key_version), counterparty_key_version)
+WHERE entity_id = sqlc.arg(entity_id) AND transfer_id = sqlc.arg(transfer_id);
+
+-- name: AmendWalletDeposit :execrows
+UPDATE wallet_deposits SET amount = sqlc.arg(amount)::text::numeric, revision = revision + 1 WHERE entity_id = sqlc.arg(entity_id) AND deposit_id = sqlc.arg(deposit_id);
 
 -- name: UnclaimedMovements :many
 -- Money at a place of ours, also one that has ended since, and payments that nobody

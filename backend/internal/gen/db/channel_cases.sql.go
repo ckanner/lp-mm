@@ -7,31 +7,38 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const addChannelCase = `-- name: AddChannelCase :exec
-INSERT INTO channel_cases (entity_id, provider, environment, provider_account, kind, subject, transfer_id, source_channel, source_reference, content_hmac, content_hmac_key_version, evidence_cipher, evidence_key_version)
+const addChannelCase = `-- name: AddChannelCase :one
+INSERT INTO channel_cases (entity_id, provider, environment, provider_account, kind, subject, transfer_id, source_channel, source_reference, content_hmac, content_hmac_key_version, evidence_cipher, evidence_key_version,
+    confirmations, required_confirmations, policy_version)
 VALUES ($1, $2, $3, $4, $5, $6, nullif($7::text, ''), $8,
-    $9, $10, $11, $12, $11)
+    $9, $10, $11, $12, $11, $13, $14, $15)
+RETURNING case_id
 `
 
 type AddChannelCaseParams struct {
-	EntityID        string
-	Provider        string
-	Environment     string
-	ProviderAccount string
-	Kind            string
-	Subject         string
-	TransferID      string
-	SourceChannel   string
-	SourceReference string
-	ContentHmac     []byte
-	KeyVersion      int32
-	EvidenceCipher  []byte
+	EntityID              string
+	Provider              string
+	Environment           string
+	ProviderAccount       string
+	Kind                  string
+	Subject               string
+	TransferID            string
+	SourceChannel         string
+	SourceReference       string
+	ContentHmac           []byte
+	KeyVersion            int32
+	EvidenceCipher        []byte
+	Confirmations         pgtype.Int4
+	RequiredConfirmations pgtype.Int4
+	PolicyVersion         pgtype.Int8
 }
 
-func (q *Queries) AddChannelCase(ctx context.Context, arg AddChannelCaseParams) error {
-	_, err := q.db.Exec(ctx, addChannelCase,
+func (q *Queries) AddChannelCase(ctx context.Context, arg AddChannelCaseParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addChannelCase,
 		arg.EntityID,
 		arg.Provider,
 		arg.Environment,
@@ -44,8 +51,153 @@ func (q *Queries) AddChannelCase(ctx context.Context, arg AddChannelCaseParams) 
 		arg.ContentHmac,
 		arg.KeyVersion,
 		arg.EvidenceCipher,
+		arg.Confirmations,
+		arg.RequiredConfirmations,
+		arg.PolicyVersion,
+	)
+	var case_id int64
+	err := row.Scan(&case_id)
+	return case_id, err
+}
+
+const addOwnReceiver = `-- name: AddOwnReceiver :exec
+INSERT INTO channel_own_receivers (entity_id, receiver_id, provider, environment, provider_account, network, location, asset, vault, pool_key, ended_receiver_id, requested_by, approved_by, reference)
+VALUES ($1, $2, $3, $4, $5, nullif($6::text, ''), $7, $8, $9,
+    $10, nullif($11::text, ''), $12, $13, $14)
+`
+
+type AddOwnReceiverParams struct {
+	EntityID        string
+	ReceiverID      string
+	Provider        string
+	Environment     string
+	ProviderAccount string
+	Network         string
+	Location        string
+	Asset           string
+	Vault           string
+	PoolKey         string
+	EndedReceiverID string
+	RequestedBy     string
+	ApprovedBy      string
+	Reference       string
+}
+
+func (q *Queries) AddOwnReceiver(ctx context.Context, arg AddOwnReceiverParams) error {
+	_, err := q.db.Exec(ctx, addOwnReceiver,
+		arg.EntityID,
+		arg.ReceiverID,
+		arg.Provider,
+		arg.Environment,
+		arg.ProviderAccount,
+		arg.Network,
+		arg.Location,
+		arg.Asset,
+		arg.Vault,
+		arg.PoolKey,
+		arg.EndedReceiverID,
+		arg.RequestedBy,
+		arg.ApprovedBy,
+		arg.Reference,
 	)
 	return err
+}
+
+const approveChannelCase = `-- name: ApproveChannelCase :execrows
+UPDATE channel_cases SET status = 'APPROVED', approved_by = $1::text, approve_request = $2::text, approved_at = clock_timestamp(),
+    due_at = clock_timestamp(), execute_by = clock_timestamp() + $3::bigint * interval '1 microsecond'
+WHERE entity_id = $4 AND case_id = $5
+`
+
+type ApproveChannelCaseParams struct {
+	ApprovedBy     string
+	ApproveRequest string
+	TermUs         int64
+	EntityID       string
+	CaseID         int64
+}
+
+func (q *Queries) ApproveChannelCase(ctx context.Context, arg ApproveChannelCaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, approveChannelCase,
+		arg.ApprovedBy,
+		arg.ApproveRequest,
+		arg.TermUs,
+		arg.EntityID,
+		arg.CaseID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const channelCase = `-- name: ChannelCase :one
+SELECT provider, environment, provider_account, kind, subject, coalesce(transfer_id, '') AS transfer_id, source_channel, source_reference, evidence_cipher, evidence_key_version
+FROM channel_cases WHERE entity_id = $1 AND case_id = $2
+`
+
+type ChannelCaseParams struct {
+	EntityID string
+	CaseID   int64
+}
+
+type ChannelCaseRow struct {
+	Provider           string
+	Environment        string
+	ProviderAccount    string
+	Kind               string
+	Subject            string
+	TransferID         string
+	SourceChannel      string
+	SourceReference    string
+	EvidenceCipher     []byte
+	EvidenceKeyVersion int32
+}
+
+// What never changes about a case, but for the keys.
+func (q *Queries) ChannelCase(ctx context.Context, arg ChannelCaseParams) (ChannelCaseRow, error) {
+	row := q.db.QueryRow(ctx, channelCase, arg.EntityID, arg.CaseID)
+	var i ChannelCaseRow
+	err := row.Scan(
+		&i.Provider,
+		&i.Environment,
+		&i.ProviderAccount,
+		&i.Kind,
+		&i.Subject,
+		&i.TransferID,
+		&i.SourceChannel,
+		&i.SourceReference,
+		&i.EvidenceCipher,
+		&i.EvidenceKeyVersion,
+	)
+	return i, err
+}
+
+const channelCaseBasis = `-- name: ChannelCaseBasis :one
+SELECT jsonb_build_array(
+    (SELECT jsonb_agg(jsonb_build_array(f.subject, f.stage, f.outcome) ORDER BY f.subject COLLATE "C") FROM channel_facts f WHERE f.entity_id = c.entity_id AND f.stage <> 'NONE'
+        AND f.subject IN ('transfer:' || c.provider || ':' || c.transfer_id, 'screening:' || c.provider || ':' || c.transfer_id)),
+    (SELECT jsonb_build_array(trim_scale(t.amount)::text, t.destination, t.counterparty_cipher IS NOT NULL, t.adopted_case_id) FROM channel_transfers t WHERE t.entity_id = c.entity_id AND t.transfer_id = c.transfer_id),
+    (SELECT jsonb_build_array(d.status, d.revision) FROM wallet_deposits d WHERE d.entity_id = c.entity_id AND d.transfer_id = c.transfer_id),
+    (SELECT jsonb_agg(jsonb_build_array(o.case_id, o.status = 'CLOSED') ORDER BY o.case_id) FROM channel_cases o WHERE o.entity_id = c.entity_id AND o.transfer_id = c.transfer_id AND o.case_id <> c.case_id))::text AS basis
+FROM channel_cases c WHERE c.entity_id = $1 AND c.case_id = $2
+`
+
+type ChannelCaseBasisParams struct {
+	EntityID string
+	CaseID   int64
+}
+
+// What a decision about a case is made on: the facts, the movement, its deposit and the
+// other cases about it. Whether the account of the customer is active is not part of
+// it, because that is looked at when the decision is carried out. Nor is how often the
+// report has come again and how far it is by now, because its content is the same. No
+// personal data is in it.
+func (q *Queries) ChannelCaseBasis(ctx context.Context, arg ChannelCaseBasisParams) (string, error) {
+	row := q.db.QueryRow(ctx, channelCaseBasis, arg.EntityID, arg.CaseID)
+	var basis string
+	err := row.Scan(&basis)
+	return basis, err
 }
 
 const channelCasesAbout = `-- name: ChannelCasesAbout :many
@@ -95,16 +247,263 @@ func (q *Queries) ChannelCasesAbout(ctx context.Context, arg ChannelCasesAboutPa
 	return items, nil
 }
 
-const seeChannelCase = `-- name: SeeChannelCase :exec
-UPDATE channel_cases SET seen = seen + 1, last_seen_at = clock_timestamp() WHERE entity_id = $1 AND case_id = $2
+const closeChannelCase = `-- name: CloseChannelCase :execrows
+UPDATE channel_cases SET status = 'CLOSED', attempts = attempts + 1, executed_at = clock_timestamp(), closed_at = clock_timestamp(), replaced_cipher = $1,
+    replaced_key_version = $2
+WHERE entity_id = $3 AND case_id = $4
 `
 
-type SeeChannelCaseParams struct {
+type CloseChannelCaseParams struct {
+	ReplacedCipher     []byte
+	ReplacedKeyVersion pgtype.Int4
+	EntityID           string
+	CaseID             int64
+}
+
+func (q *Queries) CloseChannelCase(ctx context.Context, arg CloseChannelCaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeChannelCase,
+		arg.ReplacedCipher,
+		arg.ReplacedKeyVersion,
+		arg.EntityID,
+		arg.CaseID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const dueChannelCases = `-- name: DueChannelCases :many
+SELECT case_id FROM channel_cases WHERE entity_id = $1 AND status = 'APPROVED' AND due_at <= clock_timestamp() ORDER BY due_at, case_id LIMIT $2
+`
+
+type DueChannelCasesParams struct {
+	EntityID string
+	Page     int32
+}
+
+func (q *Queries) DueChannelCases(ctx context.Context, arg DueChannelCasesParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, dueChannelCases, arg.EntityID, arg.Page)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var case_id int64
+		if err := rows.Scan(&case_id); err != nil {
+			return nil, err
+		}
+		items = append(items, case_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockChannelCase = `-- name: LockChannelCase :one
+SELECT status, coalesce(decision, '') AS decision, coalesce(asked_movement, '') AS asked_movement, coalesce(grounds, '') AS grounds, decided_digest,
+    coalesce(proposed_by, '') AS proposed_by, coalesce(propose_request, '') AS propose_request, coalesce(approved_by, '') AS approved_by, coalesce(approve_request, '') AS approve_request, rounds, attempts,
+    confirmations, required_confirmations, policy_version,
+    coalesce(due_at <= clock_timestamp(), false)::boolean AS due, coalesce(execute_by < clock_timestamp(), false)::boolean AS overdue
+FROM channel_cases WHERE entity_id = $1 AND case_id = $2 FOR UPDATE
+`
+
+type LockChannelCaseParams struct {
 	EntityID string
 	CaseID   int64
 }
 
+type LockChannelCaseRow struct {
+	Status                string
+	Decision              string
+	AskedMovement         string
+	Grounds               string
+	DecidedDigest         []byte
+	ProposedBy            string
+	ProposeRequest        string
+	ApprovedBy            string
+	ApproveRequest        string
+	Rounds                []byte
+	Attempts              int32
+	Confirmations         pgtype.Int4
+	RequiredConfirmations pgtype.Int4
+	PolicyVersion         pgtype.Int8
+	Due                   bool
+	Overdue               bool
+}
+
+func (q *Queries) LockChannelCase(ctx context.Context, arg LockChannelCaseParams) (LockChannelCaseRow, error) {
+	row := q.db.QueryRow(ctx, lockChannelCase, arg.EntityID, arg.CaseID)
+	var i LockChannelCaseRow
+	err := row.Scan(
+		&i.Status,
+		&i.Decision,
+		&i.AskedMovement,
+		&i.Grounds,
+		&i.DecidedDigest,
+		&i.ProposedBy,
+		&i.ProposeRequest,
+		&i.ApprovedBy,
+		&i.ApproveRequest,
+		&i.Rounds,
+		&i.Attempts,
+		&i.Confirmations,
+		&i.RequiredConfirmations,
+		&i.PolicyVersion,
+		&i.Due,
+		&i.Overdue,
+	)
+	return i, err
+}
+
+const ownReceiver = `-- name: OwnReceiver :one
+SELECT provider, environment, provider_account, coalesce(network, '') AS network, location, asset, vault, pool_key, coalesce(ended_receiver_id, '') AS ended_receiver_id, requested_by, approved_by, reference
+FROM channel_own_receivers WHERE entity_id = $1 AND receiver_id = $2
+`
+
+type OwnReceiverParams struct {
+	EntityID   string
+	ReceiverID string
+}
+
+type OwnReceiverRow struct {
+	Provider        string
+	Environment     string
+	ProviderAccount string
+	Network         string
+	Location        string
+	Asset           string
+	Vault           string
+	PoolKey         string
+	EndedReceiverID string
+	RequestedBy     string
+	ApprovedBy      string
+	Reference       string
+}
+
+func (q *Queries) OwnReceiver(ctx context.Context, arg OwnReceiverParams) (OwnReceiverRow, error) {
+	row := q.db.QueryRow(ctx, ownReceiver, arg.EntityID, arg.ReceiverID)
+	var i OwnReceiverRow
+	err := row.Scan(
+		&i.Provider,
+		&i.Environment,
+		&i.ProviderAccount,
+		&i.Network,
+		&i.Location,
+		&i.Asset,
+		&i.Vault,
+		&i.PoolKey,
+		&i.EndedReceiverID,
+		&i.RequestedBy,
+		&i.ApprovedBy,
+		&i.Reference,
+	)
+	return i, err
+}
+
+const postponeChannelCase = `-- name: PostponeChannelCase :execrows
+UPDATE channel_cases SET attempts = attempts + 1, due_at = clock_timestamp() + $1::bigint * interval '1 microsecond' WHERE entity_id = $2 AND case_id = $3
+`
+
+type PostponeChannelCaseParams struct {
+	WaitUs   int64
+	EntityID string
+	CaseID   int64
+}
+
+func (q *Queries) PostponeChannelCase(ctx context.Context, arg PostponeChannelCaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, postponeChannelCase, arg.WaitUs, arg.EntityID, arg.CaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const proposeChannelCase = `-- name: ProposeChannelCase :execrows
+UPDATE channel_cases SET status = 'PROPOSED', decision = $1::text, asked_movement = nullif($2::text, ''), grounds = $3::text, decided_digest = $4,
+    proposed_by = $5::text, propose_request = $6::text, proposed_at = clock_timestamp(), returned_by = NULL, return_reason = NULL
+WHERE entity_id = $7 AND case_id = $8
+`
+
+type ProposeChannelCaseParams struct {
+	Decision       string
+	AskedMovement  string
+	Grounds        string
+	DecidedDigest  []byte
+	ProposedBy     string
+	ProposeRequest string
+	EntityID       string
+	CaseID         int64
+}
+
+func (q *Queries) ProposeChannelCase(ctx context.Context, arg ProposeChannelCaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, proposeChannelCase,
+		arg.Decision,
+		arg.AskedMovement,
+		arg.Grounds,
+		arg.DecidedDigest,
+		arg.ProposedBy,
+		arg.ProposeRequest,
+		arg.EntityID,
+		arg.CaseID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const returnChannelCase = `-- name: ReturnChannelCase :execrows
+UPDATE channel_cases SET status = 'OPEN', decision = NULL, asked_movement = NULL, grounds = NULL, decided_digest = NULL, proposed_by = NULL, propose_request = NULL, proposed_at = NULL, approved_by = NULL,
+    approve_request = NULL, approved_at = NULL, due_at = NULL, execute_by = NULL, attempts = 0, returned_by = $1::text, return_reason = $2::text
+WHERE entity_id = $3 AND case_id = $4
+`
+
+type ReturnChannelCaseParams struct {
+	ReturnedBy   string
+	ReturnReason string
+	EntityID     string
+	CaseID       int64
+}
+
+// The table keeps the proposal among the earlier rounds.
+func (q *Queries) ReturnChannelCase(ctx context.Context, arg ReturnChannelCaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, returnChannelCase,
+		arg.ReturnedBy,
+		arg.ReturnReason,
+		arg.EntityID,
+		arg.CaseID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const seeChannelCase = `-- name: SeeChannelCase :exec
+UPDATE channel_cases SET seen = seen + 1, last_seen_at = clock_timestamp(), confirmations = coalesce(confirmations, $1),
+    required_confirmations = coalesce(required_confirmations, $2), policy_version = CASE WHEN confirmations IS NULL THEN $3 ELSE policy_version END
+WHERE entity_id = $4 AND case_id = $5
+`
+
+type SeeChannelCaseParams struct {
+	Confirmations         pgtype.Int4
+	RequiredConfirmations pgtype.Int4
+	PolicyVersion         pgtype.Int8
+	EntityID              string
+	CaseID                int64
+}
+
+// The report may have become final since. Its first count stays.
 func (q *Queries) SeeChannelCase(ctx context.Context, arg SeeChannelCaseParams) error {
-	_, err := q.db.Exec(ctx, seeChannelCase, arg.EntityID, arg.CaseID)
+	_, err := q.db.Exec(ctx, seeChannelCase,
+		arg.Confirmations,
+		arg.RequiredConfirmations,
+		arg.PolicyVersion,
+		arg.EntityID,
+		arg.CaseID,
+	)
 	return err
 }

@@ -259,7 +259,7 @@ CREATE TABLE wallet_deposits (
     -- Same asset, network and amount as the money that arrived. Only an adopted
     -- report changes both, one after the other.
     CONSTRAINT wallet_deposit_source FOREIGN KEY (entity_id, transfer_id, transfer_kind, currency, network, amount)
-        REFERENCES channel_transfers (entity_id, transfer_id, kind, asset, network, amount) DEFERRABLE,
+        REFERENCES channel_transfers (entity_id, transfer_id, kind, asset, network, amount) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY (entity_id, wallet_account_id) REFERENCES wallet_accounts (entity_id, wallet_account_id),
     FOREIGN KEY (entity_id, journal_id) REFERENCES journals (entity_id, id),
     FOREIGN KEY (entity_id, reversal_journal_id) REFERENCES journals (entity_id, id),

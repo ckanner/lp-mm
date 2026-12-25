@@ -44,6 +44,7 @@ type Listing struct {
 	Payer, Destination bool   // Both are known.
 	Other              string // The same wire, listed under the other network.
 	Asked              bool   // Somebody is going to ask about it anyway.
+	Adopted            int64  // The case whose report has replaced the first one.
 }
 
 // Movement is one of our own that nobody has explained yet. Place is our registration
@@ -66,6 +67,7 @@ type Books interface {
 // facts, the deposit, the account of the customer, the ledger accounts, the question.
 type Tx interface {
 	Books
+	Cases
 	Policy(ctx context.Context, network string) (Policy, error)
 	// List writes the movement down, and Complete adds the payer or the destination
 	// that was missing. Open starts the deposit of a listed movement.
@@ -77,15 +79,20 @@ type Tx interface {
 	// money is booked. A ledger account that is missing ends the transaction.
 	Step(ctx context.Context, d Deposit, s Step, from inbox.Source) error
 	// File opens a case, unless the same report has one that is open or has been
-	// decided for good.
-	File(ctx context.Context, c Case) (opened bool, err error)
+	// decided for good. The number is that of the open case.
+	File(ctx context.Context, c Case) (id int64, opened bool, err error)
 	Ask(ctx context.Context, about inbox.Lookup, wait time.Duration) error
 	Settle(ctx context.Context, q inbox.Question, result string, wait time.Duration) error
+	// Adopt replaces the movement by what the case reports. Close ends the case, with
+	// what was replaced, and Postpone counts an attempt that has failed.
+	Adopt(ctx context.Context, id int64, key string, next Replacement) error
+	Close(ctx context.Context, id int64, was ports.Secret) error
+	Postpone(ctx context.Context, id int64, wait time.Duration) error
 }
 
 // Store runs one transaction, once more if the database has rolled it back. With again
 // it also repeats one whose commit is unknown.
-type Store[T Tx] interface {
+type Store[T any] interface {
 	Within(ctx context.Context, again bool, do func(context.Context, T) error) error
 }
 
@@ -156,7 +163,7 @@ func (s *Service[T]) run(ctx context.Context, again bool, provider string, from 
 // error the same line has to come again before the next one.
 func (s *Service[T]) Line(ctx context.Context, at Account, page string, t ports.Transfer) error {
 	if !t.Valid() {
-		return s.Refuse(ctx, at, page, evidence(badLine, at.Provider, t))
+		return s.Refuse(ctx, at, page, evidence(badLine, at.Provider, t, t.ID))
 	}
 	if t.ID.Env != at.Environment || t.ID.ProviderAccount != at.Number {
 		return inbox.ErrInvalid
@@ -175,7 +182,8 @@ func (s *Service[T]) Refuse(ctx context.Context, at Account, page string, line p
 		if err := r.tx.Guard(ctx, subject); err != nil {
 			return err
 		}
-		return r.file(ctx, Case{Account: at, Kind: badLine, Subject: subject, Evidence: line})
+		_, err := r.file(ctx, Case{Account: at, Kind: badLine, Subject: subject, Evidence: line})
+		return err
 	})
 }
 
@@ -214,14 +222,15 @@ func (r *round[T]) answer(ctx context.Context, q inbox.Question, t ports.Transfe
 		return found, err
 	}
 	subject, _ := inbox.Subjects(q.Provider, q.Reference)
-	return found, r.file(ctx, Case{Account: Account{q.Provider, q.Environment, q.Transfer.ProviderAccount}, Kind: kind, Subject: subject, Transfer: q.Reference, Evidence: evidence(kind, q.Provider, t)})
+	_, err := r.file(ctx, Case{Account: Account{q.Provider, q.Environment, q.Transfer.ProviderAccount}, Kind: kind, Subject: subject, Transfer: q.Reference, Evidence: evidence(kind, q.Provider, t, q.Transfer)})
+	return found, err
 }
 
-func (r *round[T]) file(ctx context.Context, c Case) error {
+func (r *round[T]) file(ctx context.Context, c Case) (int64, error) {
 	c.Source = r.from
-	opened, err := r.tx.File(ctx, c)
+	id, opened, err := r.tx.File(ctx, c)
 	if opened {
 		r.tell(CaseOpened, c.Kind+"/"+c.Subject)
 	}
-	return err
+	return id, err
 }

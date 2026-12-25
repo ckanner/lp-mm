@@ -551,8 +551,14 @@ CREATE TABLE channel_cases (
     last_seen_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     seen integer NOT NULL DEFAULT 1 CHECK (seen > 0),
     status text NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'PROPOSED', 'APPROVED', 'CLOSED')),
+    -- Why the report counts as final, as in wallet_deposits. It is no evidence of the case.
+    confirmations integer CHECK (confirmations >= 0),
+    required_confirmations integer,
+    policy_version bigint CHECK (policy_version > 0),
     decision text CHECK (decision ~ '^[A-Z][A-Z0-9_]{0,63}$'),
     grounds text CHECK (btrim(grounds) <> '' AND length(grounds) <= 500),
+    -- What to ask the provider about, if the line itself could not be read.
+    asked_movement text CHECK (length(asked_movement) BETWEEN 1 AND 1024 AND asked_movement !~ '[[:cntrl:]]'),
     -- Digest of everything that the proposal was made on.
     decided_digest bytea CHECK (octet_length(decided_digest) = 32),
     proposed_by text CHECK (proposed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
@@ -603,6 +609,9 @@ CREATE TABLE channel_cases (
         WHEN kind = 'SCREENING_DIVERGENT' THEN decision IN ('KEEP', 'CONFIRM_RISK')
         WHEN kind IN ('PAYOUT_DISPUTE', 'PAYOUT_RESOLUTION', 'COST_CONFLICT', 'RETURN_CLAIM') THEN true
         ELSE decision IN ('RECHECK', 'DISMISS') END),
+    CONSTRAINT channel_case_final CHECK (num_nonnulls(confirmations, required_confirmations) IN (0, 2) AND (confirmations IS NOT NULL OR policy_version IS NULL)
+        AND (confirmations IS NULL OR kind = 'TRANSFER_DIVERGENT' AND required_confirmations BETWEEN 0 AND confirmations)),
+    CONSTRAINT channel_case_movement CHECK ((asked_movement IS NOT NULL) = (kind = 'BAD_LINE' AND transfer_id IS NULL AND decision IS NOT DISTINCT FROM 'RECHECK')),
     CONSTRAINT channel_case_proposal CHECK (num_nonnulls(decision, grounds, decided_digest, proposed_by, propose_request, proposed_at) = CASE status WHEN 'OPEN' THEN 0 ELSE 6 END),
     CONSTRAINT channel_case_approval CHECK (num_nonnulls(approved_by, approve_request, approved_at, due_at, execute_by)
         = CASE WHEN status = 'APPROVED' OR executed_at IS NOT NULL THEN 5 ELSE 0 END AND (attempts = 0 OR approved_by IS NOT NULL)),
@@ -640,13 +649,13 @@ BEGIN
         RAISE EXCEPTION 'the case is over or was counted wrongly' USING ERRCODE = 'LP013';
     END IF;
     -- Nobody approves or carries out anything else than what was proposed.
-    IF OLD.status <> 'OPEN' AND NEW.status <> 'OPEN' AND ((NEW.decision, NEW.grounds, NEW.decided_digest, NEW.proposed_by, NEW.propose_request, NEW.proposed_at)
-            IS DISTINCT FROM (OLD.decision, OLD.grounds, OLD.decided_digest, OLD.proposed_by, OLD.propose_request, OLD.proposed_at)
+    IF OLD.status <> 'OPEN' AND NEW.status <> 'OPEN' AND ((NEW.decision, NEW.asked_movement, NEW.grounds, NEW.decided_digest, NEW.proposed_by, NEW.propose_request, NEW.proposed_at)
+            IS DISTINCT FROM (OLD.decision, OLD.asked_movement, OLD.grounds, OLD.decided_digest, OLD.proposed_by, OLD.propose_request, OLD.proposed_at)
         OR OLD.status = 'APPROVED' AND (NEW.approved_by, NEW.approve_request, NEW.approved_at, NEW.execute_by) IS DISTINCT FROM (OLD.approved_by, OLD.approve_request, OLD.approved_at, OLD.execute_by)) THEN
         RAISE EXCEPTION 'the decision was already made' USING ERRCODE = 'LP013';
     END IF;
     IF OLD.status <> 'OPEN' AND NEW.status = 'OPEN' THEN
-        NEW.rounds := OLD.rounds || jsonb_build_object('decision', OLD.decision, 'grounds', OLD.grounds, 'proposed_by', OLD.proposed_by, 'propose_request', OLD.propose_request, 'proposed_at', OLD.proposed_at,
+        NEW.rounds := OLD.rounds || jsonb_build_object('decision', OLD.decision, 'asked_movement', OLD.asked_movement, 'grounds', OLD.grounds, 'proposed_by', OLD.proposed_by, 'propose_request', OLD.propose_request, 'proposed_at', OLD.proposed_at,
             'approved_by', OLD.approved_by, 'approve_request', OLD.approve_request, 'approved_at', OLD.approved_at, 'attempts', OLD.attempts,
             'returned_by', NEW.returned_by, 'return_reason', NEW.return_reason, 'returned_at', clock_timestamp());
     END IF;
@@ -657,8 +666,11 @@ $$;
 CREATE TRIGGER channel_cases_clock BEFORE INSERT OR UPDATE ON channel_cases
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('first_seen_at', 'last_seen_at', 'proposed_at', 'approved_at', 'executed_at', 'closed_at');
 CREATE TRIGGER channel_cases_columns BEFORE UPDATE OR DELETE ON channel_cases
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('last_seen_at', 'seen', 'status', 'decision', 'grounds', 'decided_digest', 'proposed_by', 'propose_request', 'proposed_at',
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('last_seen_at', 'seen', 'confirmations', 'required_confirmations', 'policy_version', 'status', 'decision', 'asked_movement', 'grounds', 'decided_digest', 'proposed_by', 'propose_request', 'proposed_at',
         'approved_by', 'approve_request', 'approved_at', 'due_at', 'execute_by', 'attempts', 'executed_at', 'closed_at', 'returned_by', 'return_reason', 'replaced_cipher', 'replaced_key_version');
+CREATE TRIGGER channel_cases_once_confirmations BEFORE UPDATE OF confirmations, required_confirmations, policy_version ON channel_cases
+    FOR EACH ROW WHEN (OLD.confirmations IS NOT NULL AND (NEW.confirmations, NEW.required_confirmations, NEW.policy_version) IS DISTINCT FROM (OLD.confirmations, OLD.required_confirmations, OLD.policy_version))
+    EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER channel_cases_guard BEFORE INSERT OR UPDATE ON channel_cases
     FOR EACH ROW EXECUTE FUNCTION channel_case_guard();
 CREATE TRIGGER channel_cases_state BEFORE INSERT OR UPDATE ON channel_cases

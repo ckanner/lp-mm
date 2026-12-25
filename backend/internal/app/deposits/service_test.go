@@ -29,6 +29,13 @@ type desk struct {
 	cases         []Case
 	again         bool
 	calls, breaks int
+	// What the tests of the decisions need.
+	kase     Case
+	ruling   Ruling
+	record   Record
+	next     Replacement
+	was      string
+	receiver map[string]Receiver
 }
 
 func (d *desk) call(format string, args ...any) error {
@@ -100,16 +107,19 @@ func shown(s Step) string {
 	if s.Confirmed != nil {
 		out = append(out, fmt.Sprintf("%d/%d/v%d", s.Confirmed.Confirmations, s.Confirmed.Required, s.Confirmed.Policy))
 	}
+	if s.Amount.Sign() > 0 {
+		out = append(out, "of "+s.Amount.String())
+	}
 	if s.Booked {
 		out = append(out, "booked")
 	}
 	return strings.Join(out, " ")
 }
 
-func (d *desk) File(_ context.Context, c Case) (bool, error) {
+func (d *desk) File(_ context.Context, c Case) (int64, bool, error) {
 	kind, _, _ := strings.Cut(c.Subject, ":")
 	d.cases = append(d.cases, c)
-	return !d.filed, d.call("case %s %s", c.Kind, kind)
+	return 7, !d.filed, d.call("case %s %s", c.Kind, kind)
 }
 
 func (d *desk) Ask(_ context.Context, about inbox.Lookup, wait time.Duration) error {
@@ -316,6 +326,11 @@ func TestContradiction(t *testing.T) {
 	tell(changed(coin(), func(x *ports.Transfer) { x.Amount, x.Risk = six, ports.RiskHigh }), "case TRANSFER_DIVERGENT transfer", "TOLD CASE_OPENED TRANSFER_DIVERGENT/transfer")
 	if text := d.cases[0].Evidence.Reveal(); !strings.Contains(text, `"amount":"6"`) || strings.Contains(text, "HIGH") || strings.Contains(text, "status") || d.cases[0].Transfer != first.ID.Key() {
 		t.Fatal("evidence", text)
+	}
+	transfer, screening := inbox.Subjects("cobo", first.ID.Key())
+	// What the contradicting report says about itself is kept under its case only.
+	if d.facts[transfer].Stage != inbox.Open || d.facts["case-7-"+transfer].Stage != inbox.Final || d.facts["case-7-"+screening].Outcome != "HIGH" || d.facts[screening].Outcome != "CLEAR" || d.cases[0].Final == nil {
+		t.Fatal("facts", d.facts)
 	}
 	d.deposit.ReportsDiffer = true
 	tell(changed(first, func(x *ports.Transfer) { x.Risk = ports.RiskHigh }), "case SCREENING_DIVERGENT screening", "TOLD CASE_OPENED SCREENING_DIVERGENT/screening")

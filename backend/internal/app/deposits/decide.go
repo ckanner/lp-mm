@@ -78,6 +78,7 @@ type Step struct {
 	Confirmed  *Confirmed
 	Risk, Name string
 	Reasons    []string // All of them.
+	Amount     amount.Decimal
 	Booked     bool
 }
 
@@ -138,6 +139,9 @@ func judge(d Deposit, final bool, risk ports.Risk, seen *Confirmed) (steps []Ste
 	now := d.findings(risk)
 	switch at {
 	case KYTPending:
+		if !final {
+			return steps // Two people have adopted another amount, and nobody has confirmed it.
+		}
 		if reasons := append(now.receiver, now.reasons...); len(reasons) > 0 {
 			return append(steps, Step{To: Hold, Reason: reasons[0], Risk: now.risk, Name: now.name, Reasons: reasons, Booked: true})
 		}

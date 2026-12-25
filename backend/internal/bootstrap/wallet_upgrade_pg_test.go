@@ -278,6 +278,50 @@ func testWalletDeposits(t *testing.T, owner, worker *pgxpool.Pool) {
 	if state != "d1:AVAILABLE:PASSED:true d2:COMPLIANCE_HOLD:HIGH_RISK:true FAKE_TOKEN*2" {
 		t.Fatal("the deposits stand at", state)
 	}
+	testWalletDecisions(t, worker, vault, books, service, at, x)
+}
+
+// Two people decide, and the same role carries it out.
+func testWalletDecisions(t *testing.T, worker *pgxpool.Pool, vault *postgres.Vault, books *postgres.Deposits, service *deposits.Service[*postgres.DepositTx], at deposits.Account, x ports.Transfer) {
+	t.Helper()
+	ctx := t.Context()
+	store, err := postgres.NewReviews(postgres.New(worker), "places", vault)
+	checkLocal(t, err)
+	reviews, err := deposits.NewReviews(store, time.Hour)
+	checkLocal(t, err)
+	x.ID.ExternalTxID, x.Status = "d4", ports.Confirming
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	six, err := amount.Parse("6", 6)
+	checkLocal(t, err)
+	x.Status, x.Amount = ports.Booked, six
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	checkLocal(t, service.Line(ctx, at, "p1", x))
+	var id int64
+	checkLocal(t, worker.QueryRow(ctx, "SELECT case_id FROM channel_cases WHERE kind='TRANSFER_DIVERGENT' AND subject LIKE 'transfer:%'").Scan(&id))
+	for _, request := range []string{"p1", "p2"} {
+		_, err = reviews.Propose(ctx, id, deposits.Decision{Request: request, By: "ops-1", Choice: "ADOPT", Grounds: "letter"})
+		checkLocal(t, err)
+		if request == "p1" {
+			_, err = reviews.Reject(ctx, id, request, "ops-2", "not yet")
+		} else {
+			_, err = reviews.Approve(ctx, id, request, "a2", "ops-2")
+		}
+		checkLocal(t, err)
+	}
+	checkLocal(t, books.Within(ctx, false, func(ctx context.Context, tx *postgres.DepositTx) error { return tx.Postpone(ctx, id, 0) }))
+	due, err := books.Due(ctx, 10)
+	if err != nil || len(due) != 1 || due[0] != id {
+		t.Fatal(due, err)
+	}
+	checkLocal(t, service.Execute(ctx, id))
+	_, err = reviews.EndReceiver(ctx, deposits.Receiver{ID: "ended", Ends: "hot", RequestedBy: "ops-1", ApprovedBy: "ops-2", Reference: "letter"})
+	checkLocal(t, err)
+	var state string
+	checkLocal(t, worker.QueryRow(ctx, `SELECT (SELECT status||':'||attempts||':'||(replaced_cipher IS NOT NULL) FROM channel_cases WHERE case_id=$1)||' '||
+		(SELECT d.status||':'||d.amount FROM wallet_deposits d JOIN channel_transfers t USING(entity_id,transfer_id) WHERE t.external_tx_id='d4')`, id).Scan(&state))
+	if state != "CLOSED:2:true AVAILABLE:6" {
+		t.Fatal("the decision stands at", state)
+	}
 }
 
 // The rights of the service are enough for every statement of the inbox.

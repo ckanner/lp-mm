@@ -90,9 +90,9 @@ func TestDepositStatements(t *testing.T) {
 		steps []sqlStep
 		do    func(context.Context, *DepositTx) error
 	}{
-		"listing": {[]sqlStep{rowOf("MovementListing", true, true, true, true, "t0", true)}, func(ctx context.Context, x *DepositTx) error {
+		"listing": {[]sqlStep{rowOf("MovementListing", true, true, true, int64(7), true, "t0", true)}, func(ctx context.Context, x *DepositTx) error {
 			got, err := x.Listing(ctx, "bank", moved.ID)
-			if err == nil && got != (deposits.Listing{Registered: true, Listed: true, Payer: true, Destination: true, Other: "t0", Asked: true}) {
+			if err == nil && got != (deposits.Listing{Registered: true, Listed: true, Payer: true, Destination: true, Other: "t0", Asked: true, Adopted: 7}) {
 				t.Error(got)
 			}
 			return err
@@ -127,11 +127,14 @@ func TestDepositStatements(t *testing.T) {
 		"receiver": {[]sqlStep{event, one("NameDepositReceiver")}, step(deposits.Step{To: deposits.Confirming, Receiver: "w1"})},
 		"screen":   {[]sqlStep{event, one("ScreenWalletDeposit")}, step(deposits.Step{To: deposits.Hold, Risk: "PASSED"})},
 		"compare":  {[]sqlStep{event, one("CompareDepositName")}, step(deposits.Step{To: deposits.Hold, Name: "MATCHED"})},
+		"amend":    {[]sqlStep{event, one("AmendWalletDeposit")}, step(deposits.Step{To: deposits.Confirming, Amount: five})},
 		"reasons":  {[]sqlStep{event, one("AddDepositReasons")}, step(deposits.Step{To: deposits.Hold, Reasons: []string{"HIGH_RISK"}})},
 		"move":     {[]sqlStep{event, one("MoveWalletDeposit")}, step(deposits.Step{To: deposits.Confirming})},
 	} {
 		t.Run(title, func(t *testing.T) {
-			do := func(f *Facts) error { return c.do(t.Context(), &DepositTx{&InboxTx{f, "issuer"}, vault}) }
+			do := func(f *Facts) error {
+				return c.do(t.Context(), &DepositTx{&CaseTx{&InboxTx{f, "issuer"}, vault.review}, vault})
+			}
 			runSQL(t, c.steps, do, nil)
 			interruptSQL(t, c.steps, func(f *Facts) error { _ = do(f); return nil })
 		})
@@ -171,7 +174,9 @@ func TestDepositStatements(t *testing.T) {
 		"deposit is gone":  {[]sqlStep{event, countOf("MoveWalletDeposit", 0)}, step(deposits.Step{To: deposits.Confirming}), ErrInvalid},
 	} {
 		t.Run(title, func(t *testing.T) {
-			runSQL(t, c.steps, func(f *Facts) error { return c.do(t.Context(), &DepositTx{&InboxTx{f, "issuer"}, vault}) }, c.want)
+			runSQL(t, c.steps, func(f *Facts) error {
+				return c.do(t.Context(), &DepositTx{&CaseTx{&InboxTx{f, "issuer"}, vault.review}, vault})
+			}, c.want)
 		})
 	}
 }
@@ -187,18 +192,18 @@ func TestDepositCases(t *testing.T) {
 		steps  []sqlStep
 		opened bool
 	}{
-		"first":              {[]sqlStep{rowOf("ChannelCasesAbout"), countOf("AddChannelCase", 1)}, true},
-		"another report":     {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "OPEN", "", "{1}")), countOf("AddChannelCase", 1)}, true},
+		"first":              {[]sqlStep{rowOf("ChannelCasesAbout"), rowOf("AddChannelCase", int64(6))}, true},
+		"another report":     {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "OPEN", "", "{1}")), rowOf("AddChannelCase", int64(6))}, true},
 		"again":              {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "OPEN", "", "{}")), countOf("SeeChannelCase", 1)}, false},
 		"under an older key": {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "CLOSED", "RECHECK", "{}"), row(1, "APPROVED", "RECHECK", "{}")), countOf("SeeChannelCase", 1)}, false},
 		"decided for good":   {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "CLOSED", "DISMISS", "{}"))}, false},
-		"looked at again":    {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "CLOSED", "RECHECK", "{}")), countOf("AddChannelCase", 1)}, true},
+		"looked at again":    {[]sqlStep{rowOf("ChannelCasesAbout", row(2, "CLOSED", "RECHECK", "{}")), rowOf("AddChannelCase", int64(6))}, true},
 	} {
 		t.Run(title, func(t *testing.T) {
 			do := func(f *Facts) error {
-				opened, err := (&DepositTx{&InboxTx{f, "issuer"}, vault}).File(t.Context(), c)
-				if opened != (k.opened && err == nil) {
-					t.Error("opened", opened, err)
+				id, opened, err := (&DepositTx{&CaseTx{&InboxTx{f, "issuer"}, vault.review}, vault}).File(t.Context(), c)
+				if opened != (k.opened && err == nil) || err == nil && id != map[bool]int64{true: 6, false: 5}[opened] && title != "decided for good" {
+					t.Error("opened", id, opened, err)
 				}
 				return err
 			}
@@ -209,7 +214,7 @@ func TestDepositCases(t *testing.T) {
 	unknown := row(2, "OPEN", "", "{}").([]any)
 	unknown[4] = int32(9)
 	runSQL(t, []sqlStep{rowOf("ChannelCasesAbout", unknown)}, func(f *Facts) error {
-		_, err := (&DepositTx{&InboxTx{f, "issuer"}, vault}).File(t.Context(), c)
+		_, _, err := (&DepositTx{&CaseTx{&InboxTx{f, "issuer"}, vault.review}, vault}).File(t.Context(), c)
 		return err
 	}, inbox.ErrIncomparable)
 }

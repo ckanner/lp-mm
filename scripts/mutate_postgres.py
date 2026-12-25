@@ -1058,6 +1058,25 @@ def wallet_deposits(probe):
     probe(sql, 'wallet_deposits.sql.go', 'AND l.recorded AND l.ended_at IS NULL)', 'AND l.recorded)', 'TestWalletDepositsOwn')
 
 
+def wallet_decisions(probe):
+    sql, store, app = "internal/gen/db", "internal/adapters/postgres", "internal/app/deposits"
+    probe(app, 'execute.go', 'at.Status != CaseApproved || ', '', 'TestWalletDecisionsAdopted')
+    probe(app, 'execute.go', 'if !bytes.Equal(at.Digest, digest(at.Basis)) {', 'if bytes.Equal(at.Digest, nil) {', 'TestWalletDecisionsChanged')
+    probe(app, 'execute.go', 'r.known(ctx, key, known.Adopted)', 'r.known(ctx, key, known.Adopted*0)', 'TestWalletDecisionsAdopted')
+    probe(app, 'route.go', 'r.merge(ctx, t, known.Adopted, seen)', 'r.merge(ctx, t, known.Adopted*0, seen)', 'TestWalletDecisionsAdopted')
+    probe(app, 'decide.go', 'case !d.Active:', 'case !d.Active || d.Asset == "USDT" && d.Amount.String()[:1] == "0": // Less than the published minimum.', 'TestWalletDepositsCredited')
+    probe(store, 'channel_cases.go', 'if was != (ports.Secret{}) {', 'if false {', 'TestWalletDecisionsAdopted')
+    probe(store, 'channel_cases.go', 'casePlace("replaced", x.entity', 'casePlace("evidence", x.entity', 'TestWalletDecisionsAdopted')
+    probe(store, 'channel_cases.go', 'refused.Code == "23505"', 'refused.Code == "00000"', 'TestWalletDecisionsRefused')
+    probe(sql, 'channel_cases.sql.go', 'SET status = \'APPROVED\', approved_by', 'SET status = \'CLOSED\', approved_by', 'TestWalletDecisionsAdopted')
+    probe(sql, 'channel_cases.sql.go', 'o.transfer_id = c.transfer_id AND o.case_id <> c.case_id', 'false', 'TestWalletDecisionsChanged')
+    probe(sql, 'channel_cases.sql.go', 'UPDATE channel_cases SET attempts = attempts + 1, due_at = clock_timestamp() +', 'UPDATE channel_cases SET attempts = attempts + 1, due_at = clock_timestamp() + 0 *', 'TestWalletDecisionsFailed')
+    probe(sql, 'channel_cases.sql.go', 'SELECT case_id FROM channel_cases WHERE entity_id = $1 AND status = \'APPROVED\' AND due_at <= clock_timestamp()', 'SELECT case_id FROM channel_cases WHERE entity_id = $1 AND status = \'APPROVED\'', 'TestWalletDecisionsFailed')
+    probe(sql, 'channel_cases.sql.go', 'coalesce(execute_by < clock_timestamp(), false)', 'false', 'TestWalletDecisionsFailed')
+    probe(sql, 'channel_cases.sql.go', 'confirmations = coalesce(confirmations, $1)', 'confirmations = coalesce($1, confirmations)', 'TestWalletDecisionsAdopted')
+    probe(sql, 'wallet_deposits.sql.go', 'coalesce(nullif($2::text, \'\')::numeric, amount)', 'coalesce(nullif($2::text, $2::text)::numeric, amount)', 'TestWalletDecisionsAdopted')
+
+
 def register(probe):
     wallet_ledger(probe)
     wallet_tables(probe)
@@ -1066,6 +1085,7 @@ def register(probe):
     wallet_kyc(probe)
     kyc_review(probe)
     wallet_deposits(probe)
+    wallet_decisions(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")
     probe("internal/adapters/postgres", "market_lease.go", "= -h.generation", "< 0", "TestOrderLeaseOwnership")

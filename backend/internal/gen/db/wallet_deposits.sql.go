@@ -123,6 +123,54 @@ func (q *Queries) AddWalletDepositEvent(ctx context.Context, arg AddWalletDeposi
 	return err
 }
 
+const adoptMovement = `-- name: AdoptMovement :execrows
+UPDATE channel_transfers SET adopted_case_id = $1::bigint, amount = coalesce(nullif($2::text, '')::numeric, amount),
+    counterparty_cipher = coalesce($3, counterparty_cipher), counterparty_key_version = coalesce($4, counterparty_key_version)
+WHERE entity_id = $5 AND transfer_id = $6
+`
+
+type AdoptMovementParams struct {
+	CaseID                 int64
+	Amount                 string
+	CounterpartyCipher     []byte
+	CounterpartyKeyVersion pgtype.Int4
+	EntityID               string
+	TransferID             string
+}
+
+func (q *Queries) AdoptMovement(ctx context.Context, arg AdoptMovementParams) (int64, error) {
+	result, err := q.db.Exec(ctx, adoptMovement,
+		arg.CaseID,
+		arg.Amount,
+		arg.CounterpartyCipher,
+		arg.CounterpartyKeyVersion,
+		arg.EntityID,
+		arg.TransferID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const amendWalletDeposit = `-- name: AmendWalletDeposit :execrows
+UPDATE wallet_deposits SET amount = $1::text::numeric, revision = revision + 1 WHERE entity_id = $2 AND deposit_id = $3
+`
+
+type AmendWalletDepositParams struct {
+	Amount    string
+	EntityID  string
+	DepositID string
+}
+
+func (q *Queries) AmendWalletDeposit(ctx context.Context, arg AmendWalletDepositParams) (int64, error) {
+	result, err := q.db.Exec(ctx, amendWalletDeposit, arg.Amount, arg.EntityID, arg.DepositID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const bookWalletDeposit = `-- name: BookWalletDeposit :execrows
 UPDATE wallet_deposits SET status = $1, journal_id = $2::bigint, kyt_result = nullif($3::text, ''), name_result = nullif($4::text, ''),
     hold_reasons = $5, held = CASE WHEN $6::boolean THEN amount ELSE 0 END, remaining = CASE WHEN $6::boolean THEN amount ELSE 0 END, revision = revision + 1
@@ -254,6 +302,64 @@ func (q *Queries) DepositPolicy(ctx context.Context, arg DepositPolicyParams) (D
 	return i, err
 }
 
+const depositRecord = `-- name: DepositRecord :one
+SELECT d.deposit_id, d.status, t.kind, t.environment, t.provider_account, t.asset, t.network, t.external_tx_id, t.line_index, trim_scale(t.amount)::text AS amount, trim_scale(t.deducted)::text AS deducted,
+    coalesce(t.contract, '') AS contract, coalesce(t.destination, '') AS destination, coalesce(t.payout_reference, '') AS payout_reference, t.counterparty_cipher,
+    coalesce(t.counterparty_key_version, 0)::integer AS counterparty_key_version, (t.adopted_case_id IS NOT NULL)::boolean AS adopted
+FROM wallet_deposits d JOIN channel_transfers t USING (entity_id, transfer_id)
+WHERE d.entity_id = $1 AND d.transfer_id = $2 FOR NO KEY UPDATE OF d
+`
+
+type DepositRecordParams struct {
+	EntityID   string
+	TransferID string
+}
+
+type DepositRecordRow struct {
+	DepositID              string
+	Status                 string
+	Kind                   string
+	Environment            string
+	ProviderAccount        string
+	Asset                  string
+	Network                string
+	ExternalTxID           string
+	LineIndex              int32
+	Amount                 string
+	Deducted               string
+	Contract               string
+	Destination            string
+	PayoutReference        string
+	CounterpartyCipher     []byte
+	CounterpartyKeyVersion int32
+	Adopted                bool
+}
+
+func (q *Queries) DepositRecord(ctx context.Context, arg DepositRecordParams) (DepositRecordRow, error) {
+	row := q.db.QueryRow(ctx, depositRecord, arg.EntityID, arg.TransferID)
+	var i DepositRecordRow
+	err := row.Scan(
+		&i.DepositID,
+		&i.Status,
+		&i.Kind,
+		&i.Environment,
+		&i.ProviderAccount,
+		&i.Asset,
+		&i.Network,
+		&i.ExternalTxID,
+		&i.LineIndex,
+		&i.Amount,
+		&i.Deducted,
+		&i.Contract,
+		&i.Destination,
+		&i.PayoutReference,
+		&i.CounterpartyCipher,
+		&i.CounterpartyKeyVersion,
+		&i.Adopted,
+	)
+	return i, err
+}
+
 const lockWalletDeposit = `-- name: LockWalletDeposit :one
 SELECT d.deposit_id, d.status, d.currency, d.network, trim_scale(d.amount)::text AS amount, coalesce(d.wallet_account_id, '') AS wallet_account_id,
     coalesce(CASE WHEN d.wallet_account_id IS NULL AND d.journal_id IS NULL THEN wallet_transfer_owner(d.entity_id, d.transfer_id) END, '')::text AS found,
@@ -366,7 +472,7 @@ const movementListing = `-- name: MovementListing :one
 
 SELECT EXISTS (SELECT FROM channel_accounts a WHERE a.entity_id = $1 AND a.provider = $2 AND a.environment = $3
         AND a.provider_account = $4)::boolean AS registered,
-    (t.transfer_id IS NOT NULL)::boolean AS listed, (t.counterparty_cipher IS NOT NULL)::boolean AS payer, coalesce(t.kind <> 'DEPOSIT' OR t.destination IS NOT NULL, false)::boolean AS destination,
+    (t.transfer_id IS NOT NULL)::boolean AS listed, (t.counterparty_cipher IS NOT NULL)::boolean AS payer, coalesce(t.adopted_case_id, 0)::bigint AS adopted, coalesce(t.kind <> 'DEPOSIT' OR t.destination IS NOT NULL, false)::boolean AS destination,
     coalesce((SELECT o.transfer_id FROM channel_transfers o WHERE o.environment = $3 AND o.provider_account = $4 AND o.asset = 'USD' AND $5::text = 'USD'
         AND o.external_tx_id = $6 AND o.line_index = $7 AND o.transfer_id <> $8), '')::text AS other,
     EXISTS (SELECT FROM channel_lookups l WHERE l.entity_id = $1 AND l.provider = $2 AND l.environment = $3 AND l.kind = 'TRANSFER'
@@ -389,6 +495,7 @@ type MovementListingRow struct {
 	Registered  bool
 	Listed      bool
 	Payer       bool
+	Adopted     int64
 	Destination bool
 	Other       string
 	Asked       bool
@@ -413,6 +520,7 @@ func (q *Queries) MovementListing(ctx context.Context, arg MovementListingParams
 		&i.Registered,
 		&i.Listed,
 		&i.Payer,
+		&i.Adopted,
 		&i.Destination,
 		&i.Other,
 		&i.Asked,

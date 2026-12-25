@@ -27,7 +27,7 @@ type Deposits struct {
 // DepositTx is the transaction about one movement. Everything that it books commits
 // together with the facts and the question behind it.
 type DepositTx struct {
-	*InboxTx
+	*CaseTx
 	vault *Vault
 }
 
@@ -53,7 +53,9 @@ func NewDeposits(store *Store, entity string, vault *Vault) (*Deposits, error) {
 
 // Within implements deposits.Store.
 func (s *Deposits) Within(ctx context.Context, again bool, do func(context.Context, *DepositTx) error) error {
-	return s.store.repeat(ctx, again, func(f *Facts) error { return do(ctx, &DepositTx{&InboxTx{f, s.entity}, s.vault}) })
+	return s.store.repeat(ctx, again, func(f *Facts) error {
+		return do(ctx, &DepositTx{&CaseTx{&InboxTx{f, s.entity}, s.vault.review}, s.vault})
+	})
 }
 
 // Listing implements deposits.Books.
@@ -63,7 +65,7 @@ func (x *InboxTx) Listing(ctx context.Context, provider string, id ports.Transfe
 	}
 	row, err := x.q.MovementListing(ctx, db.MovementListingParams{EntityID: x.entity, Provider: provider, Environment: id.Env, ProviderAccount: id.ProviderAccount,
 		Asset: id.Asset, ExternalTxID: ports.TransactionID(id.Network, id.ExternalTxID), LineIndex: int32(id.LineIndex), TransferID: id.Key()})
-	return deposits.Listing{Registered: row.Registered, Listed: row.Listed, Payer: row.Payer, Destination: row.Destination, Other: row.Other, Asked: row.Asked}, x.fail(err)
+	return deposits.Listing{Registered: row.Registered, Listed: row.Listed, Payer: row.Payer, Destination: row.Destination, Other: row.Other, Asked: row.Asked, Adopted: row.Adopted}, x.fail(err)
 }
 
 // Place implements deposits.Books.
@@ -203,15 +205,14 @@ func (x *DepositTx) Step(ctx context.Context, d deposits.Deposit, s deposits.Ste
 		n, err = x.q.ScreenWalletDeposit(ctx, db.ScreenWalletDepositParams{EntityID: x.entity, DepositID: d.ID, KytResult: s.Risk})
 	case s.Name != "":
 		n, err = x.q.CompareDepositName(ctx, db.CompareDepositNameParams{EntityID: x.entity, DepositID: d.ID, NameResult: s.Name})
+	case s.Amount.Sign() > 0:
+		n, err = x.q.AmendWalletDeposit(ctx, db.AmendWalletDepositParams{EntityID: x.entity, DepositID: d.ID, Amount: s.Amount.String()})
 	case s.Reasons != nil:
 		n, err = x.q.AddDepositReasons(ctx, db.AddDepositReasonsParams{EntityID: x.entity, DepositID: d.ID, HoldReasons: s.Reasons})
 	default:
 		n, err = x.q.MoveWalletDeposit(ctx, db.MoveWalletDepositParams{EntityID: x.entity, DepositID: d.ID, Status: string(s.To)})
 	}
-	if err == nil && n != 1 {
-		err = ErrInvalid
-	}
-	return x.fail(err)
+	return x.one(n, err)
 }
 
 // book credits what has arrived, without what was withheld on the way. No account is

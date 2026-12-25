@@ -197,6 +197,11 @@ func TestWalletDepositsCredited(t *testing.T) {
 	ether.Destination, ether.Contract = ethAddress, "0xDAC17F958D2ee523a2206206994597C13D831ec7"
 	bank, firm := wire("w1", "W1", "50.25", " ada   EXAMPLE"), wire("w2", "W2", "3", "Example Trading Ltd")
 	d.lists(t, tron, ether, sol, bank, firm)
+	// The published minimum is only shown to the customer. Whatever arrives is his.
+	small := coin("w1", "TRC20", "aa3", "0.000001")
+	d.lists(t, small)
+	expect(t, d.b, "(SELECT minimum=1 FROM wallet_deposit_policies WHERE network='TRC20')")
+	d.stands(t, small, creditedAs("0.000001"))
 	want := map[string]string{
 		tron.ID.Key():  "AVAILABLE w1 PASSED - 3/3/v1 {} OBSERVED>KYT_PENDING>AVAILABLE WALLET_DEPOSIT:D:wallet:vault:100.000001,WALLET_DEPOSIT:C:wallet:w1:100.000001",
 		ether.ID.Key(): "AVAILABLE w1 PASSED - 3/3/v1 {} OBSERVED>KYT_PENDING>AVAILABLE WALLET_DEPOSIT:D:wallet:vault:ERC20:7,WALLET_DEPOSIT:C:wallet:w1:7",

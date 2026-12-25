@@ -157,7 +157,7 @@ func TestWalletAdoptedReport(t *testing.T) {
 		return "UPDATE channel_transfers SET counterparty_cipher=~" + name + "~,counterparty_key_version=1 WHERE transfer_id='" + id + "'"
 	}
 	adopt := func(id, subject, set string) string {
-		return "SET CONSTRAINTS wallet_deposit_source DEFERRED;UPDATE channel_transfers SET adopted_case_id=(SELECT case_id FROM channel_cases WHERE subject='" + subject + "')," + set + " WHERE transfer_id='" + id + "'"
+		return "UPDATE channel_transfers SET adopted_case_id=(SELECT case_id FROM channel_cases WHERE subject='" + subject + "')," + set + " WHERE transfer_id='" + id + "'"
 	}
 	arrive := func(id string) string {
 		return walletTransfer("t-"+id, "USDT", "TRC20", "tx-"+id, "5", "DEPOSIT") + walletDeposit(id, "t-"+id, "'w1'", "USDT", "TRC20", "5")
@@ -229,6 +229,8 @@ func TestWalletCases(t *testing.T) {
 	d.run(t, caseRow+"'FAKE_TOKEN','t1','proposed',#a#)", proposeCase("proposed", "RECHECK"), caseRow+"'FAKE_TOKEN','t1','approved',#a#)", proposeCase("approved", "DISMISS"), approveCase("approved"),
 		caseRow+"'FAKE_TOKEN','t1','over',#a#)", proposeCase("over", "DISMISS"), approveCase("over"), executeCase("over", ""),
 		caseRow+"'FAKE_TOKEN','t1','back',#a#)", proposeCase("back", "DISMISS"), approveCase("back"), "UPDATE channel_cases SET attempts=1 WHERE subject='back'", returnCase("back"), proposeCase("back", "RECHECK"), returnCase("back"),
+		caseRow+"'BAD_LINE',NULL,'nameless',#a#)", caseRow+"'BAD_LINE',NULL,'line',#b#)", strings.Replace(proposeCase("line", "RECHECK"), "grounds=", "asked_movement='{}',grounds=", 1),
+		caseRow+"'TRANSFER_DIVERGENT','t1','counted',#b#)", "UPDATE channel_cases SET confirmations=3,required_confirmations=3,policy_version=1 WHERE subject='counted'",
 		// The same report once more counts, and after the end it is a new case.
 		"UPDATE channel_cases SET seen=2,last_seen_at='2001-01-01' WHERE subject='proposed'", caseRow+"'FAKE_TOKEN','t1','over',#a#)",
 		"UPDATE channel_cases SET status='CLOSED',closed_at=now(),returned_by='ops-2',return_reason='the letter is about another payment' WHERE subject='RETURN_CLAIM'")
@@ -283,6 +285,16 @@ func TestWalletCases(t *testing.T) {
 		{"attempt forgotten", count, with("approved", "attempts=attempts+2")},
 		{"request used twice", "23505 channel_case_propose_request", strings.Replace(proposeCase("FAKE_TOKEN", "RECHECK"), "'p-'||case_id||'-'||jsonb_array_length(rounds)", "'p-RETURN_CLAIM'", 1)},
 		{"approval used twice", "23505 channel_case_approve_request", strings.Replace(approveCase("proposed"), "'a-'||case_id||'-'||jsonb_array_length(rounds)", "(SELECT approve_request FROM channel_cases WHERE subject='approved')", 1)},
+		{"movement for a case that has one", "23514 channel_case_movement", strings.Replace(proposeCase("BAD_LINE", "RECHECK"), "grounds=", "asked_movement='{}',grounds=", 1)},
+		{"line asked about without a movement", "23514 channel_case_movement", proposeCase("nameless", "RECHECK")},
+		{"dismissed line with a movement", "23514 channel_case_movement", strings.Replace(proposeCase("nameless", "DISMISS"), "grounds=", "asked_movement='{}',grounds=", 1)},
+		{"approval of another movement", made, strings.Replace(approveCase("line"), "status='APPROVED'", "status='APPROVED',asked_movement='[]'", 1)},
+		{"count for a report that contradicts nothing", "23514 channel_case_final", with("FAKE_TOKEN", "confirmations=3,required_confirmations=3")},
+		{"count without its rule", "23514 channel_case_final", with("TRANSFER_DIVERGENT", "confirmations=3")},
+		{"policy without a count", "23514 channel_case_final", with("TRANSFER_DIVERGENT", "policy_version=1")},
+		{"too few confirmations", "23514 channel_case_final", with("TRANSFER_DIVERGENT", "confirmations=2,required_confirmations=3")},
+		{"count replaced", "LP013 already decided", with("counted", "confirmations=4,required_confirmations=3")},
+		{"count forgotten", "LP013 already decided", with("counted", "confirmations=NULL,required_confirmations=NULL,policy_version=NULL")},
 		{"replacement without its key", "23514 channel_case_replaced", proposeCase("TRANSFER_DIVERGENT", "ADOPT") + ";" + approveCase("TRANSFER_DIVERGENT") + ";" + executeCase("TRANSFER_DIVERGENT", ",replaced_cipher=~was~")},
 		{"replacement that nobody decided", "23514 channel_case_replaced", executeCase("approved", ",replaced_cipher=~was~,replaced_key_version=1")},
 		{"replacement that nobody kept", "23514 channel_case_replaced", proposeCase("TRANSFER_DIVERGENT", "ADOPT") + ";" + approveCase("TRANSFER_DIVERGENT") + ";" + executeCase("TRANSFER_DIVERGENT", "")},

@@ -35,6 +35,7 @@ func TestJudge(t *testing.T) {
 		"not active":          {d: with(usdt, func(d *Deposit) { d.Active = false }), want: []string{"COMPLIANCE_HOLD ACCOUNT_NOT_ACTIVE ACCOUNT_NOT_ACTIVE booked"}},
 		"clear, then high":    {d: with(usdt, func(d *Deposit) { d.RisksDiffer = true }), risk: ports.RiskClear, want: []string{"COMPLIANCE_HOLD KYT_CONFLICT KYT_CONFLICT booked"}, settled: true},
 		"high, then clear":    {d: with(usdt, func(d *Deposit) { d.RisksDiffer = true }), risk: ports.RiskHigh, want: []string{"COMPLIANCE_HOLD KYT_CONFLICT KYT_CONFLICT booked"}, settled: true},
+		"adopted, not final":  {d: usdt, pending: true, risk: ports.RiskHigh},
 		"other money":         {d: with(usdt, func(d *Deposit) { d.ReportsDiffer = true }), risk: ports.RiskClear, want: []string{"COMPLIANCE_HOLD TRANSFER_CONFLICT PASSED TRANSFER_CONFLICT booked"}, settled: true},
 		"everything": {d: with(usd, func(d *Deposit) {
 			d.Active, d.Payer, d.RiskConfirmed, d.RisksDiffer, d.ReportsDiffer = false, eve, true, true, true
