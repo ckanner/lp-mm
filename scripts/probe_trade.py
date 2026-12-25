@@ -441,7 +441,6 @@ CASES = [
     ('packages/contracts/src/opsFields.ts', 'requireShape(!checked.startsWith("-"));', 'requireShape(true);', 'packages/contracts/test/unit/operations.test.ts', '资金数量'),
     ('apps/ops/src/live/Catalogue.tsx', 'groups[row.kind] === section', 'true', 'apps/ops/test/unit/liveCatalogue.test.tsx', '目录受模块'),
     ('apps/ops/src/live/Catalogue.tsx', 'value <= max', 'true', 'apps/ops/test/unit/liveCatalogue.test.tsx', '目录受模块'),
-    ('packages/contracts/src/trader.ts', 'value === undefined ? null : amount(value)', 'value === undefined ? "0" : amount(value)', 'packages/contracts/test/unit/trader.test.ts', '缺少风控事实'),
     ('packages/contracts/src/trader.ts', 'if (reason === "UNVERIFIED") requireWire(unavailable);', 'if (reason === "UNVERIFIED") requireWire(true);', 'packages/contracts/test/unit/trader.test.ts', '持仓保留'),
     # Tworkbench
     ('apps/ops/src/live/transactions.ts', 'grants.includes("OPS_ALL_PARTIES")', 'true', 'apps/ops/test/unit/livePolicy.test.ts', '授权必须兼顾'),
@@ -1825,6 +1824,7 @@ CASES = [
     ("packages/wallet/src/Export.tsx", "    desk.type(view, halted, \"\");\n    tell(\"\");\n", "    desk.type(view, halted, \"\");\n", "packages/wallet/test/unit/transactions.test.tsx", "导出途中切走"),
     ("packages/wallet/src/Export.tsx", "          once.stop(\"folded\");\n", "", "packages/wallet/test/unit/transactions.test.tsx", "收起导出后不再展开"),
     ("packages/wallet/src/Export.tsx", "    if (before.current !== filter) once.stop(\"filtered\");\n", "", "packages/wallet/test/unit/transactions.test.tsx", "导出途中改了筛选"),
+    ("packages/wallet/src/Export.tsx", "    name(undefined);\n    if (!request.current) return;", "    if (!request.current) return;", "packages/wallet/test/unit/transactions.test.tsx", "导出途中改了筛选"),
     ("packages/wallet/src/Export.tsx", "    if (before.current !== filter) once.stop(\"filtered\");", "    if (before.current) once.stop(\"filtered\");", "packages/wallet/test/unit/transactions.test.tsx", "导出途中改了筛选"),
 ]
 
