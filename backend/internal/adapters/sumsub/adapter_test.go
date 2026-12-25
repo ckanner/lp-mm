@@ -189,8 +189,9 @@ func TestResumed(t *testing.T) {
 			p := begun(o)
 			p.level, p.status, p.result = "another level", "completed", `"reviewAnswer":"GREEN"`
 		}, kyc.ErrLevel, 0},
-		"begun elsewhere": {func(o *office, in *kyc.Submission) { begun(o).level, in.VendorRef = "another level", "65d8b80" }, kyc.ErrLevel, 0},
-		"without a level": {func(o *office, _ *kyc.Submission) { begun(o).level = " " }, kyc.ErrLevel, 0},
+		"begun elsewhere":  {func(o *office, in *kyc.Submission) { begun(o).level, in.VendorRef = "another level", "65d8b80" }, kyc.ErrLevel, 0},
+		"at a blank level": {func(o *office, _ *kyc.Submission) { begun(o).level = " " }, kyc.ErrLevel, 0},
+		"without a level":  {func(o *office, _ *kyc.Submission) { begun(o).unlabelled = true }, ports.ErrUpstream, 0},
 		"opened elsewhere": {func(o *office, _ *kyc.Submission) {
 			o.replies["POST /resources/applicants?"] = reply{201, (&record{id: "65d8b80", request: "A1:1", kind: "individual", level: "another level"}).view(), nil}
 		}, kyc.ErrLevel, 1},
@@ -258,6 +259,14 @@ func TestLevelOfRequest(t *testing.T) {
 	p.level = "new level"
 	if got, err := a.QueryStatus(t.Context(), asked(p.id)); !errors.Is(err, kyc.ErrLevel) || got.State != kyc.Unknown {
 		t.Fatal("the settings of today are not what was asked for", got, err)
+	}
+	// Without any level it is no answer at all, and certainly not another level.
+	p.unlabelled = true
+	if got, err := a.QueryStatus(t.Context(), asked(p.id)); !errors.Is(err, ports.ErrUpstream) || errors.Is(err, kyc.ErrLevel) || got.State != kyc.Unknown {
+		t.Fatal(got, err)
+	}
+	if got, err := a.FindReview(t.Context(), asked("")); !errors.Is(err, ports.ErrUpstream) || errors.Is(err, kyc.ErrLevel) || got.Filed {
+		t.Fatal(got, err)
 	}
 	// It never arrived. Then it goes out as it was meant.
 	delete(o.people, "A1:1")
@@ -689,7 +698,7 @@ func TestWebhook(t *testing.T) {
 		"without a mode":    {`"sandboxMode":true,`, "", ports.ErrMalformed, true},
 		"unknown result":    {"RETRY", "LATER", ports.ErrMalformed, true},
 		"no time":           {"2026-12-24", "today", ports.ErrMalformed, true},
-		"without a level":   {`"levelName":"another level",`, "", ports.ErrMalformed, true},
+		"without a level":   {`"levelName":"another level",`, "", nil, true},
 		"test":              {`"testMode":false`, `"testMode":true`, ports.ErrUnneeded, true},
 		"created":           {"applicantReviewed", "applicantCreated", ports.ErrUnneeded, true},
 		"company":           {"individual", "company", ports.ErrUnneeded, true},

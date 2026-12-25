@@ -36,13 +36,14 @@ type counter struct {
 	did     []string
 }
 
-func (c *counter) Take(_ context.Context, worker string) (Job, bool, error) {
+func (c *counter) Take(_ context.Context, worker string, sends bool) (Job, bool, error) {
 	c.did = append(c.did, "take "+worker)
-	if err := c.fail["take"]; err != nil || len(c.jobs) == 0 {
+	n := slices.IndexFunc(c.jobs, func(j Job) bool { return sends || j.Task != Send })
+	if err := c.fail["take"]; err != nil || n < 0 {
 		return Job{}, false, err
 	}
-	job := c.jobs[0]
-	c.jobs = c.jobs[1:]
+	job := c.jobs[n]
+	c.jobs = slices.Delete(c.jobs, n, n+1)
 	return job, true, nil
 }
 
@@ -86,7 +87,7 @@ func (c *counter) Get(_ context.Context, area docstore.Area, name string) ([]byt
 		c.t.Error("reads", area, name)
 	}
 	if name != "OBJ" {
-		return nil, c.fail[name]
+		return slices.Clone(c.object), c.fail[name]
 	}
 	return slices.Clone(c.object), c.fail["store"]
 }
@@ -251,7 +252,7 @@ func TestHandoffSend(t *testing.T) {
 		"damaged":     {func(h *handoffRun) { h.desk.object[3] ^= 1 }, Result{Answer: Refused, Code: "DOCUMENT_DAMAGED"}, []string{"DOCUMENT_DAMAGED"}, 0, online},
 		"missing":     {func(h *handoffRun) { h.desk.fail["store"] = docstore.ErrMissing }, Result{Answer: Refused, Code: "DOCUMENT_STORE_MISSING"}, []string{"DOCUMENT_STORE_MISSING"}, 0, online},
 		"no store": {func(h *handoffRun) { h.desk.fail["store"] = docstore.ErrDenied }, Result{Answer: Halted, Code: "DOCUMENT_STORE_DENIED"},
-			[]string{"DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED"}, time.Minute, Health{"DISCONNECTED", "DOCUMENT_STORE_DENIED"}},
+			[]string{"DOCUMENT_STORE_DENIED"}, 0, online},
 		"another level": {func(h *handoffRun) { h.vendor.err = port.ErrLevel }, Result{Answer: Mismatched, Code: "LEVEL_CHANGED"}, []string{"LEVEL_CHANGED"}, 0, online},
 		"not shown":     {func(h *handoffRun) { h.vendor.err = port.ErrHidden }, Result{Answer: Unclear, Code: "APPLICANT_HIDDEN"}, []string{"APPLICANT_HIDDEN"}, 0, online},
 		// Somebody else has it by now, or nobody can say so. Then nothing is reported.
@@ -318,7 +319,7 @@ func TestHandoffFind(t *testing.T) {
 }
 
 func TestHandoffPoll(t *testing.T) {
-	yes := port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, State: port.Approved, At: checkNow}
+	yes := port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, Level: "L1", State: port.Approved, At: checkNow}
 	for name, c := range map[string]struct {
 		err, learn error
 		learned    int
@@ -347,31 +348,93 @@ func TestHandoffPoll(t *testing.T) {
 	}
 }
 
-// While the store is away nothing is claimed, nobody loses an attempt, and the desk can
-// see why. It goes on by itself.
+// An answer without its level says nothing, neither yes nor another level.
+func TestHandoffPollWithoutLevel(t *testing.T) {
+	h := openHandoff(t, Poll)
+	h.vendor.answer = port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, State: port.Approved, At: checkNow}
+	if wait := h.round(t.Context()); wait != 0 || h.desk.learned != nil || h.desk.stalled != nil || !slices.Equal(h.reports, []string{"UNANSWERED"}) {
+		t.Fatal(wait, h.desk.learned, h.desk.stalled, h.reports)
+	}
+}
+
+// While the store is away nothing is sent, nobody loses an attempt, and the desk can
+// see why. The provider is still asked for its decisions. After each wait one
+// application is tried, and it goes on by itself.
 func TestHandoffWaitsForTheStore(t *testing.T) {
 	h := openHandoff(t, Send)
-	job := h.desk.jobs[0]
-	h.desk.jobs = []Job{job, job}
+	h.Mark = func(_ context.Context, at Health) error { h.marks = []Health{at}; return nil }
+	h.vendor.answer = port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, Level: "L1", State: port.Pending, At: checkNow}
+	send, poll, find := h.desk.jobs[0], h.desk.jobs[0], h.desk.jobs[0]
+	poll.Task, find.Task = Poll, Find
 	h.desk.fail["store"] = docstore.ErrDenied
-	away := Health{"DISCONNECTED", "DOCUMENT_STORE_DENIED"}
-	for n, want := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute} {
-		if wait := h.round(t.Context()); wait != want || len(h.desk.did) != 2 || len(h.desk.settled) != 1 || h.marks[len(h.marks)-1] != away || len(h.marks) != n+2 {
-			t.Fatal(n, wait, h.desk.did, h.desk.settled, h.marks)
+	halted, filed := Result{Answer: Halted, Code: "DOCUMENT_STORE_DENIED"}, Result{Answer: Filed, Reference: "V1"}
+	for n, wait := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+		h.desk.jobs, h.desk.settled, h.desk.learned = []Job{send, send, poll, find}, nil, nil
+		for range 3 {
+			if wait := h.round(t.Context()); wait != 0 {
+				t.Fatal(n, wait)
+			}
 		}
-		h.now = h.now.Add(want)
-	}
-	if h.desk.settled[0] != (Result{Answer: Halted, Code: "DOCUMENT_STORE_DENIED"}) {
-		t.Fatal("the application has to pay for it", h.desk.settled)
+		if !slices.Equal(h.desk.settled, []Result{halted, filed}) || len(h.desk.learned) != 1 || !slices.Equal(h.marks, []Health{{"DEGRADED", "DOCUMENT_STORE_DENIED"}}) || len(h.desk.jobs) != 1 {
+			t.Fatal(n, h.desk.settled, h.desk.learned, h.marks)
+		}
+		h.now = h.now.Add(wait - time.Second)
+		if h.round(t.Context()); len(h.desk.jobs) != 1 {
+			t.Fatal("tried too soon", n)
+		}
+		h.now = h.now.Add(time.Second)
 	}
 	delete(h.desk.fail, "store")
-	if wait := h.round(t.Context()); wait != 0 || h.marks[len(h.marks)-1] != online || len(h.desk.settled) != 2 || h.desk.settled[1].Answer != Filed {
-		t.Fatal("does not go on", wait, h.marks, h.desk.settled)
+	h.desk.settled = nil
+	if h.round(t.Context()); !slices.Equal(h.desk.settled, []Result{filed}) || !slices.Equal(h.marks, []Health{online}) {
+		t.Fatal("does not go on", h.marks, h.desk.settled)
 	}
 	n := len(h.desk.served)
 	h.now = h.now.Add(time.Minute)
 	if h.round(t.Context()); len(h.desk.served) != n {
 		t.Fatal("still asks the store", h.desk.served[n:])
+	}
+	// The next time it starts with the shortest wait again.
+	h.desk.fail["store"], h.proof, h.desk.jobs = docstore.ErrDenied, "", []Job{send}
+	if h.round(t.Context()); h.store.next.Sub(h.now) != time.Minute {
+		t.Fatal(h.store)
+	}
+}
+
+// Two documents were never there, and the store denies both instead of saying so. The
+// process has read nothing before, so only the next application can tell. Then the
+// first one pays for itself, and nobody else does.
+func TestHandoffTriesAnother(t *testing.T) {
+	h := openHandoff(t, Send)
+	bad, second := h.desk.jobs[0], Paper{Document: Document{Slot: "selfie"}, ID: "D2"}
+	good := bad
+	good.ID, good.RequestID = "A3", "A3:2"
+	whole := h.desk.dossier
+	h.desk.dossier.Papers = append(slices.Clone(whole.Papers), second)
+	h.desk.fail["store"], h.desk.fail["OBJ-D2"] = docstore.ErrDenied, docstore.ErrDenied
+	halted, one := Result{Answer: Halted, Code: "DOCUMENT_STORE_DENIED"}, Result{Answer: Postponed, Code: "DOCUMENT_STORE_DENIED"}
+	h.desk.jobs = []Job{bad, good}
+	h.round(t.Context())
+	if h.round(t.Context()); !slices.Equal(h.desk.settled, []Result{halted}) || len(h.desk.jobs) != 1 {
+		t.Fatal("goes on before the wait", h.desk.settled)
+	}
+	h.now = h.now.Add(time.Minute)
+	h.vendor.submit = func(ctx context.Context, in port.Submission) (port.VendorReceipt, error) {
+		h.desk.held.Object = "OBJ-A3" // The document of the other customer.
+		defer func() { h.desk.held.Object = "OBJ" }()
+		_, err := in.Open(ctx, "D1")
+		return h.vendor.receipt, err
+	}
+	if h.round(t.Context()); !slices.Equal(h.desk.settled, []Result{halted, {Answer: Filed, Reference: "V1"}}) || h.store != (outage{}) || h.proof != "OBJ-A3" || len(h.desk.jobs) != 0 || !slices.Contains(h.desk.served, "OBJ-A3") {
+		t.Fatal("nobody else was tried", h.store, h.proof, h.desk.served)
+	}
+	h.vendor.submit = func(ctx context.Context, in port.Submission) (port.VendorReceipt, error) {
+		_, err := in.Open(ctx, "D1")
+		return port.VendorReceipt{}, err
+	}
+	h.desk.jobs = []Job{bad}
+	if h.round(t.Context()); h.desk.settled[len(h.desk.settled)-1] != one || h.store.code != "" || h.marks[len(h.marks)-1] != online {
+		t.Fatal("the others still wait for it", h.desk.settled, h.store, h.marks)
 	}
 }
 
@@ -405,9 +468,9 @@ func TestHandoffOneDocument(t *testing.T) {
 		h := openHandoff(t, Send)
 		h.desk.fail["store"] = docstore.ErrDenied
 		c.change(h)
-		wait := h.round(t.Context())
-		if !slices.Equal(h.desk.settled, []Result{c.want}) || !slices.Equal(h.desk.served, c.served) || (wait == 0) != (c.want == one) {
-			t.Error(name, h.desk.settled, h.desk.served, wait)
+		h.round(t.Context())
+		if !slices.Equal(h.desk.settled, []Result{c.want}) || !slices.Equal(h.desk.served, c.served) || (h.store.code == "") != (c.want == one) {
+			t.Error(name, h.desk.settled, h.desk.served, h.store)
 		}
 	}
 	// The store is back, and the object was not there in the first place.
@@ -421,10 +484,29 @@ func TestHandoffOneDocument(t *testing.T) {
 	} {
 		h := openHandoff(t, Send)
 		h.desk.fail["store"] = docstore.ErrDenied
-		h.unread, h.desk.jobs = "OBJ", nil
+		h.store, h.desk.jobs = outage{code: "DOCUMENT_STORE_DENIED", object: "OBJ", next: h.now, tries: 1}, nil
 		c.change(h)
-		if h.round(t.Context()); (h.marks[0] == online) != c.online || (h.unread == "") != c.online || (h.desk.did != nil) != c.online {
-			t.Error(name, h.marks, h.unread, h.desk.did)
+		if h.round(t.Context()); (h.marks[0] == online) != c.online || (h.store.code == "") != c.online {
+			t.Error(name, h.marks, h.store)
+		}
+		// Even with nothing to send the store is looked at, once a minute.
+		n := len(h.desk.served)
+		h.round(t.Context())
+		if h.now = h.now.Add(time.Minute); len(h.desk.served) != n {
+			t.Error(name, "asks all the time", h.desk.served)
+		}
+		if h.round(t.Context()); len(h.desk.served) > n == c.online {
+			t.Error(name, "asks the store", h.desk.served)
+		}
+	}
+	// What the tried application says about its object says the same about the store.
+	for name, change := range map[string]func(*handoffRun){"missing": func(h *handoffRun) { h.desk.fail["store"] = docstore.ErrMissing }, "served": func(h *handoffRun) { h.proof = "OBJ-D9" }} {
+		h := openHandoff(t, Send)
+		h.desk.fail["store"], h.desk.fail["OBJ-D8"] = docstore.ErrDenied, docstore.ErrDenied
+		h.store = outage{code: "DOCUMENT_STORE_DENIED", object: "OBJ-D8", next: h.now.Add(time.Hour), try: true}
+		change(h)
+		if h.round(t.Context()); h.store != (outage{}) {
+			t.Error(name, h.store)
 		}
 	}
 }

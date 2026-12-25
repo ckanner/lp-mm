@@ -281,7 +281,7 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	}
 	take := func(want kyc.Task) kyc.Job {
 		t.Helper()
-		job, _, err := channel.Take(ctx, "worker-1")
+		job, _, err := channel.Take(ctx, "worker-1", true)
 		if checkLocal(t, err); job.Task != want {
 			t.Fatal("wrong task", job)
 		}

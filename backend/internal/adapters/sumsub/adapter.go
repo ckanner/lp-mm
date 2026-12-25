@@ -151,6 +151,8 @@ func (a *Adapter) find(ctx context.Context, want kyc.Review) (applicant, error) 
 	switch {
 	case want.VendorRef != "" && out.View.ID != want.VendorRef:
 		return applicant{}, ports.ErrConflict
+	case out.View.Review.Level == "":
+		return applicant{}, ports.ErrUpstream // That says nothing. It is asked again.
 	case out.View.Review.Level != want.Level:
 		return applicant{}, kyc.ErrLevel
 	}

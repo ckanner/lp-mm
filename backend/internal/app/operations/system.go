@@ -206,6 +206,7 @@ func (r *Signals) Observe(entity, key string, x Signal) bool {
 type ChannelCheck struct {
 	Status, Code string
 	At, Success  time.Time // Success is zero if there was none.
+	Hidden, Lost int64     // Applications that wait and that the provider does not show, or does not know any more.
 }
 
 // kycStale is longer than that process ever waits between two looks, with one
@@ -215,8 +216,8 @@ const kycStale = 12 * time.Minute
 var kycReasons = map[string]string{
 	"NOT_CONFIGURED": "未配置渠道凭据，已停止送审", "CREDENTIALS": "渠道凭据被拒绝，已停止送审", "ACCESS_DENIED": "渠道账号没有权限，已停止送审",
 	"CLOCK_SKEW": "本机时钟与渠道相差过大，已停止送审", "LEVEL_MISSING": "渠道账号没有所配置的核验级别，已停止送审", "LEVEL_UNSUITABLE": "核验级别与所需资料不符，已停止送审",
-	"APPLICANT_HIDDEN": "渠道不再显示已送审的申请，只继续查询、不会重送，请核对令牌的查看权限", "DOCUMENT_STORE_DENIED": "附件存储拒绝读取，已暂停送审", "DOCUMENT_STORE_TIMEOUT": "附件存储没有应答，已暂停送审",
-	"DOCUMENT_STORE_FAILED": "附件存储发生故障，已暂停送审", "BUSY": "渠道限制了请求频率，稍后自动继续", "TIMEOUT": "渠道没有应答，稍后自动重试", "UNANSWERED": "渠道没有给出有效应答，稍后自动重试",
+	"DOCUMENT_STORE_DENIED": "附件存储拒绝读取，已暂停送审，结论照常查询", "DOCUMENT_STORE_TIMEOUT": "附件存储没有应答，已暂停送审，结论照常查询",
+	"DOCUMENT_STORE_FAILED": "附件存储发生故障，已暂停送审，结论照常查询", "BUSY": "渠道限制了请求频率，稍后自动继续", "TIMEOUT": "渠道没有应答，稍后自动重试", "UNANSWERED": "渠道没有给出有效应答，稍后自动重试",
 }
 
 // Kyc adds the card of the identity reviews. A process that has stopped cannot say
@@ -249,6 +250,13 @@ func (p HealthSnapshot) Kyc(at time.Time, x ChannelCheck, detail bool) HealthSna
 	stale := !x.At.IsZero() && late >= 0
 	if stale {
 		card.State, card.Summary = "TIMEOUT", "送审进程没有按时报告，可能已停止"
+	}
+	// Two different troubles of single applications. Neither is one of the channel.
+	if x.Hidden > 0 {
+		card.Summary += "。渠道不显示 " + strconv.FormatInt(x.Hidden, 10) + " 份已送审的申请，只继续查询、不会重送，请核对令牌的查看权限"
+	}
+	if x.Lost > 0 {
+		card.Summary += "。渠道已查无 " + strconv.FormatInt(x.Lost, 10) + " 份已送审的申请，不会重送，须人工核实后终止"
 	}
 	if detail {
 		card.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})

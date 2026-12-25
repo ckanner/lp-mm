@@ -948,18 +948,16 @@ def kyc_review():
     detect(store, "kyc_channel.go", "case at.Status == kyc.PendingVendor && step.ErrorCode != kyc.Divergent:", "case at.Status != \"\" && step.ErrorCode != kyc.Divergent:", "TestKycStall")
     detect(store, "kyc_channel.go", "case at.Status == kyc.PendingVendor && step.ErrorCode != kyc.Divergent:", "case at.Status == kyc.PendingVendor:", "TestKycStall")
     # Only an answer at the level of the request is one, and nobody has to hear the same twice.
-    detect(store, "kyc_channel.go", "if d.Level != job.Level || d.Level == \"\" {", "if d.Level == \"\" {", "TestKycLearn")
-    detect(store, "kyc_channel.go", "if d.Level != job.Level || d.Level == \"\" {", "if d.Level != c.channel.Level || d.Level == \"\" {", "TestKycLearn")
-    detect(store, "kyc_channel.go", "if d.Level != job.Level || d.Level == \"\" {", "if d.Level != job.Level {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "if d.Level != job.Level {", "if false {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "if d.Level != job.Level {", "if d.Level != c.channel.Level {", "TestKycLearn")
     detect(store, "kyc_channel.go", "result, wait, news = \"\", kyc.Pace(step.Now.Time.Sub(step.SentAt.Time)), n == 1", "result, wait, news = \"\", kyc.Pace(step.Now.Time.Sub(step.SentAt.Time)), n >= 0", "TestKycStall")
     detect(store, "kyc_channel.go", "result, news = lookupMismatch, step.ErrorCode != kyc.Divergent", "result, news = lookupMismatch, true", "TestKycStall")
     detect(store, "kyc_channel.go", "job.Task != kyc.Poll || code == kyc.Divergent || ", "job.Task != kyc.Poll || ", "TestKycStall")
-    detect(store, "kyc_channel.go", "if err == nil && known.Level != e.Detail[\"level\"] {", "if err == nil && known.Level != e.Detail[\"level\"] && false {", "TestKycListener")
+    detect(store, "kyc_channel.go", "level != \"\" && level != known.Level {", "level != \"\" && level != known.Level && false {", "TestKycListener")
     detect(store, "kyc_channel.go", "if step.ErrorCode != \"\" && step.ErrorCode != kyc.Divergent {", "if false {", "TestKycLearn")
     detect(store, "kyc_channel.go", "\t\t\t\tat.Forgiven++\n", "", "TestKycSettle")
     detect(store, "kyc_channel.go", "hidden = plan.Code == kyc.Hidden && at.ErrorCode != kyc.Hidden", "hidden = plan.Code == kyc.Hidden", "TestKycSettle")
     detect(store, "kyc_channel.go", "\t\tif r.Answer == kyc.Mismatched {\n\t\t\twhy = r.Code\n\t\t}\n", "", "TestKycSettle")
-    detect(store, "kyc_dossier.go", "\t\t\tif hidden {\n", "\t\t\tif hidden && false {\n", "TestMarkKyc")
     detect(store, "kyc_channel.go", " && step.ErrorCode != kyc.Divergent && known", " && known", "TestKycLearn")
     detect(store, "kyc_channel.go", " && known.Disposition != inbox.Divergent\n", "\n", "TestKycLearn")
     detect(store, "kyc_channel.go", "step.Status == \"DONE\" && c.has(step)", "c.has(step)", "TestKycLearn")
@@ -2762,7 +2760,10 @@ def testnet_book():
         ('internal/adapters/sumsub', 'adapter.go', 'case unclear && over:', 'case false:', 'TestDecisions'),
         ('internal/adapters/sumsub', 'adapter.go', '\tif out.Items == nil {', '\tif false {', 'TestResumed'),
         ('internal/adapters/sumsub', 'adapter.go', 'make([]byte, 0, len(file)+2<<10)', 'append(make([]byte, 0, 24*len(file)), make([]byte, 20*len(file))...)[:0]', 'TestMemory'),
-        ('internal/adapters/sumsub', 'webhook.go', ' || in.Level == ""', '', 'TestWebhook'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case out.View.Review.Level == "":', 'case false:', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'webhook.go', 'state == kyc.Unknown || in.Sandbox', 'state == kyc.Unknown || in.Level == "" || in.Sandbox', 'TestWebhook'),
+        ('internal/adapters/postgres', 'kyc_channel.go', ' || d.Level == "" {', ' {', 'TestKycLearn'),
+        ('internal/adapters/postgres', 'kyc_channel.go', ' && level != "" && level != known.Level', ' && level != known.Level', 'TestKycListener'),
         ('internal/adapters/s3store', 'store.go', 'why.Code == "NoSuchBucket"', 'false', 'TestRefusals'),
         ('internal/adapters/sumsub', 'adapter.go', 'case at.Inactive:', 'case false:', 'TestResumed'),
         ('internal/adapters/sumsub', 'adapter.go', 'if out, err := at.receipt(); err != nil || out.Filed {', 'if out, err := at.receipt(); err != nil {', 'TestSubmission'),
@@ -2804,16 +2805,24 @@ def testnet_book():
         ('internal/app/kyc', 'handoff.go', '\t\th.mark(ctx, Unconfigured)\n', '', 'TestHandoffWithoutProvider'),
         ('internal/app/kyc', 'handoff.go', '\t\th.fresh = h.Now().Add(checkEvery)\n', '', 'TestHandoffPauses'),
         ('internal/app/kyc', 'handoff.go', '\th.fresh = time.Time{}\n\twait :=', '\twait :=', 'TestHandoffPauses'),
-        ('internal/app/kyc', 'handoff.go', 'min(checkEvery<<min(h.paused, 3), mostPause)', 'checkEvery', 'TestHandoffPauses'),
+        ('internal/app/kyc', 'handoff.go', 'return min(checkEvery<<min(tries, 3), mostPause)', 'return checkEvery', 'TestHandoffPauses'),
         ('internal/app/kyc', 'handoff.go', 'case gone != nil:', 'case false:', 'TestHandoffLetsGo'),
         ('internal/app/kyc', 'handoff.go', 'if errors.Is(err, walletauth.ErrConflict) {', 'if errors.Is(err, walletauth.ErrConflict) && false {', 'TestHandoffSend'),
         ('internal/app/kyc', 'handoff.go', 'case !receipt.Filed:\n\t\treturn Result{Answer: Unclear', 'case false:\n\t\treturn Result{Answer: Unclear', 'TestHandoffSend'),
         ('internal/app/kyc', 'handoff.go', 'case stuck.Answer != "":', 'case false:', 'TestHandoffSend'),
         # The store of the documents is away for everybody, or lacks one object of one application.
-        ('internal/app/kyc', 'handoff.go', 'return Result{Answer: Halted, Code: code}, halt{code: code, whole: true}', 'return Result{Answer: Postponed, Code: code}, halt{code: code, whole: true}', 'TestHandoffWaitsForTheStore'),
-        ('internal/app/kyc', 'handoff.go', '\th.unread = held.Object\n', '', 'TestHandoffWaitsForTheStore'),
-        ('internal/app/kyc', 'handoff.go', '!errors.Is(err, docstore.ErrMissing) && !h.serves(ctx)', '!h.serves(ctx)', 'TestHandoffOneDocument'),
-        ('internal/app/kyc', 'handoff.go', '!errors.Is(err, docstore.ErrMissing) && !h.serves(ctx)', '!errors.Is(err, docstore.ErrMissing)', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', '\treturn Result{Answer: Halted, Code: code}\n', '\treturn Result{Answer: Postponed, Code: code}\n', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', 'h.Registry.Take(ctx, h.Worker, sends)', 'h.Registry.Take(ctx, h.Worker, sends || true)', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', 'next: h.Now().Add(longer(h.store.tries))', 'next: h.Now().Add(checkEvery)', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', 'h.mark(ctx, h.store.code)', 'h.mark(ctx, "")', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', 'return h.store.code == "" || h.store.try', 'return h.store.code == ""', 'TestHandoffTriesAnother'),
+        ('internal/app/kyc', 'handoff.go', '\th.proof = held.Object\n\th.back()\n', '\th.proof = held.Object\n', 'TestHandoffTriesAnother'),
+        ('internal/app/kyc', 'handoff.go', 'h.back()\n\t\treturn Result{Answer: Refused, Code: code}', 'return Result{Answer: Refused, Code: code}', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'h.back()\n\t\treturn Result{Answer: Postponed, Code: code}', 'return Result{Answer: Postponed, Code: code}', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'h.store.next, h.store.try = h.Now().Add(checkEvery), true', 'h.store.try = true', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'if err == nil && decision.Level == "" {', 'if false {', 'TestHandoffPollWithoutLevel'),
+        ('internal/app/kyc', 'handoff.go', 'err == nil || errors.Is(err, docstore.ErrMissing) || h.serves(ctx)', 'err == nil || h.serves(ctx)', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'err == nil || errors.Is(err, docstore.ErrMissing) || h.serves(ctx)', 'err == nil || errors.Is(err, docstore.ErrMissing)', 'TestHandoffOneDocument'),
         ('internal/app/kyc', 'handoff.go', '\tif served {\n', '\tif served && false {\n', 'TestHandoffOneDocument'),
         ('internal/app/kyc', 'handoff.go', 'case errors.Is(err, port.ErrLevel):', 'case false:', 'TestHandoffFind'),
         ('internal/app/kyc', 'handoff.go', 'case errors.Is(err, port.ErrHidden):', 'case false:', 'TestHandoffPoll'),
@@ -2848,6 +2857,9 @@ def testnet_book():
         ('internal/adapters/httpapi', 'callback.go', '\tif size > ports.MaxWebhookBody {\n', '\tif size > ports.MaxWebhookBody && false {\n', 'TestKycCallback'),
         ('internal/app/operations', 'system.go', 'stale := !x.At.IsZero() && late >= 0', 'stale := false', 'TestKycHealth'),
         ('internal/app/operations', 'system.go', 'if text := kycReasons[x.Code]; text != "" {', 'if text := kycReasons[x.Code]; false {', 'TestKycHealth'),
+        ('internal/app/operations', 'system.go', 'if x.Hidden > 0 {', 'if false {', 'TestKycHealth'),
+        ('internal/app/operations', 'system.go', 'if x.Lost > 0 {', 'if false {', 'TestKycHealth'),
+        ('internal/adapters/postgres', 'ops_system.go', 'Hidden: look.Hidden, Lost: look.Lost', 'Hidden: look.Lost, Lost: look.Hidden', 'TestOpsKycTroubles'),
         ('internal/app/operations', 'system.go', '\tif detail {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', '\tif true {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', 'TestKycHealth'),
     ]:
         detect(package, file, old, new, test)

@@ -56,8 +56,8 @@ func (s *WalletAuth) guard(ctx context.Context, f *Facts, id string, version int
 // searching come before the questions about a decision. The first request also
 // moves the application on. What somebody has sent and not reported in his time is
 // looked up, and never sent again right away. So is what waits to go out again while
-// the provider speaks of it.
-func (c *KycChannel) Take(ctx context.Context, worker string) (job kyc.Job, found bool, err error) {
+// the provider speaks of it. Without sends nothing is handed out to go.
+func (c *KycChannel) Take(ctx context.Context, worker string, sends bool) (job kyc.Job, found bool, err error) {
 	if !identifier.MatchString(worker) {
 		return job, false, walletauth.Refusal{Code: kyc.Invalid}
 	}
@@ -65,7 +65,7 @@ func (c *KycChannel) Take(ctx context.Context, worker string) (job kyc.Job, foun
 	var endless bool
 	err = s.decide(ctx, "take kyc step", func(f *Facts) (walletauth.Refusal, error) {
 		job, found, endless = kyc.Job{}, false, false
-		row, err := f.q.DueKycStep(ctx, db.DueKycStepParams{EntityID: s.entity, ApplicantTypes: c.channel.Types, Provider: c.channel.Provider, Environment: c.channel.Environment})
+		row, err := f.q.DueKycStep(ctx, db.DueKycStepParams{EntityID: s.entity, ApplicantTypes: c.channel.Types, Provider: c.channel.Provider, Environment: c.channel.Environment, Sends: sends})
 		if errors.Is(err, pgx.ErrNoRows) {
 			job, err = c.question(ctx, f, worker)
 			found = err == nil && job.Task != ""
@@ -241,10 +241,10 @@ func (c *KycChannel) needed(ctx context.Context, id string, version int64, from 
 // only compared. An answer at another level than the request was sent for is none, and
 // stops the application. The status is the one after this call.
 func (c *KycChannel) Learn(ctx context.Context, job kyc.Job, d port.Decision) (status string, err error) {
-	if job.Task != kyc.Poll || d.ApplicationID != job.ID || int64(d.Version) != job.Version || d.VendorRef != job.Reference || d.VendorRef == "" {
+	if job.Task != kyc.Poll || d.ApplicationID != job.ID || int64(d.Version) != job.Version || d.VendorRef != job.Reference || d.VendorRef == "" || d.Level == "" {
 		return "", walletauth.Refusal{Code: kyc.Invalid}
 	}
-	if d.Level != job.Level || d.Level == "" {
+	if d.Level != job.Level {
 		return "", c.Stall(ctx, job, kyc.LevelChanged)
 	}
 	s := c.auth
@@ -385,7 +385,7 @@ func (c *KycChannel) Heard(ctx context.Context, x *InboxTx, change inbox.Change)
 // here knows the end of. Everything else about it is a question, unless the request
 // has failed or was closed before it arrived. Nobody would ever ask that one. A message
 // about a review at another level than the request was sent for proves nothing, but the
-// application stops there until a person has looked.
+// application stops there until a person has looked. One that names no level only asks.
 func (c *KycChannel) knows(ctx context.Context, x *InboxTx, e inbox.Event) (inbox.Standing, error) {
 	if e.Key.Provider != c.channel.Provider {
 		return inbox.Stranger, nil
@@ -395,7 +395,7 @@ func (c *KycChannel) knows(ctx context.Context, x *InboxTx, e inbox.Event) (inbo
 	if errors.Is(err, pgx.ErrNoRows) {
 		return inbox.Stranger, nil
 	}
-	if err == nil && known.Level != e.Detail["level"] {
+	if level := e.Detail["level"]; err == nil && level != "" && level != known.Level {
 		// Parsed once already, when the message was read.
 		version, _ := strconv.ParseInt(e.Detail["version"], 10, 64)
 		err = x.q.DisputeKycStep(ctx, db.DisputeKycStepParams{EntityID: x.entity, ApplicationID: e.Detail["application_id"], Version: version, Provider: c.channel.Provider})

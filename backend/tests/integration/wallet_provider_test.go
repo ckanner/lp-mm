@@ -17,6 +17,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/simkyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	port "github.com/ckanner/lp-mm/backend/internal/ports/kyc"
 )
@@ -74,7 +75,7 @@ func (r *reviews) decide(t *testing.T, action kyc.Action, app string, version in
 // take expects this task about this version, or none.
 func (r *reviews) take(t *testing.T, want kyc.Task, app string, version int64) kyc.Job {
 	t.Helper()
-	job, found, err := r.Take(t.Context(), "worker-1")
+	job, found, err := r.Take(t.Context(), "worker-1", true)
 	if err != nil || found != (want != "") || job.Task != want || found && (job.ID != app || job.Version != version || job.RequestID != fmt.Sprintf("%s:%d", app, version)) {
 		t.Fatalf("want %q, got %+v %v", want, job, err)
 	}
@@ -90,7 +91,7 @@ func (r *reviews) others(t *testing.T) {
 		other.Lease, other.Level = time.Minute, sentAt
 		stranger, err := postgres.NewKycChannel(r.store, r.keys.sealer(t, 1), func(context.Context, inbox.Incident) {}, other)
 		requireOK(t, err)
-		if job, found, err := stranger.Take(t.Context(), "worker-3"); found || err != nil {
+		if job, found, err := stranger.Take(t.Context(), "worker-3", true); found || err != nil {
 			t.Fatal("took the step of another", job, err)
 		}
 	}
@@ -386,7 +387,7 @@ func TestWalletProviderSteps(t *testing.T) {
 	elsewhere := openCustomers(t, d.b, walletKey(1)).reviews(t, d, r.keys)
 	var jobs [2]kyc.Job
 	var found [2]bool
-	one, two := both(func() (err error) { jobs[0], found[0], err = r.Take(ctx, "worker-1"); return err }, func() (err error) { jobs[1], found[1], err = elsewhere.Take(ctx, "worker-2"); return err })
+	one, two := both(func() (err error) { jobs[0], found[0], err = r.Take(ctx, "worker-1", true); return err }, func() (err error) { jobs[1], found[1], err = elsewhere.Take(ctx, "worker-2", true); return err })
 	if one != nil || two != nil || found[0] == found[1] {
 		t.Fatal("want one worker", found, one, two)
 	}
@@ -597,17 +598,21 @@ func TestWalletProviderLevel(t *testing.T) {
 func TestWalletProviderHidden(t *testing.T) {
 	d, c, r := openReviews(t, 3)
 	ctx := t.Context()
-	health := func(want string) {
+	// The channel works, whatever becomes of single applications. The desk reads of
+	// them next to it, and tells the two troubles apart.
+	health := func(hidden, lost int64) {
 		t.Helper()
 		requireOK(t, c.store.MarkKyc(ctx, simkyc.Provider, kyc.Health{Status: "ONLINE"}))
-		expect(t, d.b, "(SELECT concat_ws(' ',status,error_code)=$1 FROM channel_health WHERE provider='simkyc')", want)
+		if got, err := db.New(d.b).OpsKycHealth(ctx, "issuer"); err != nil || got.Status != "ONLINE" || got.ErrorCode != "" || got.Hidden != hidden || got.Lost != lost {
+			t.Fatal(hidden, lost, got, err)
+		}
 	}
 	r.filed(t, "app1", 1)
-	health("ONLINE")
+	health(0, 0)
 	for i := range 3 {
 		requireOK(t, r.Stall(ctx, r.take(t, kyc.Poll, "app1", 1), kyc.Hidden))
 		r.stands(t, "app1", 1, "PENDING_KYC_VENDOR")
-		health("DEGRADED APPLICANT_HIDDEN")
+		health(1, 0)
 		if got, err := c.store.KycBacklog(ctx); err != nil || got.Doubtful != 1 || got.Reviewing != 0 || got.Lost != 0 || len(r.alarms) != 1 || r.alarms[0].Source.Reference != kyc.Hidden {
 			t.Fatal(i, got, r.alarms, err)
 		}
@@ -615,17 +620,19 @@ func TestWalletProviderHidden(t *testing.T) {
 		r.later(t, "6 minutes")
 	}
 	requireOK(t, c.store.MarkKyc(ctx, "other", kyc.Health{Status: "ONLINE"}))
-	expect(t, d.b, "(SELECT status='ONLINE' FROM channel_health WHERE provider='other')")
+	if got, err := db.New(d.b).OpsKycHealth(ctx, "issuer"); err != nil || got.Status != "ONLINE" || got.Hidden != 0 {
+		t.Fatal("what another provider does not show", got, err)
+	}
 	// Somebody has given the account the right to see it.
 	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Pending, "", "PENDING_KYC_VENDOR")
-	health("ONLINE")
+	health(0, 0)
 	if got, err := c.store.KycBacklog(ctx); err != nil || got.Doubtful != 0 || got.Reviewing != 1 {
 		t.Fatal(got, err)
 	}
 	// A verdict that nobody can read says nothing about the account.
 	r.later(t, "6 minutes")
 	requireOK(t, r.Stall(ctx, r.take(t, kyc.Poll, "app1", 1), "VERDICT_UNCLEAR"))
-	health("ONLINE")
+	health(0, 0)
 	if got, err := c.store.KycBacklog(ctx); err != nil || got.Doubtful != 1 || len(r.alarms) != 2 {
 		t.Fatal(got, r.alarms, err)
 	}
@@ -637,7 +644,7 @@ func TestWalletProviderHidden(t *testing.T) {
 	requireOK(t, r.Stall(ctx, r.take(t, kyc.Poll, "app1", 1), kyc.Hidden))
 	r.stands(t, "app1", 1, "APPROVED_KYC_VENDOR")
 	expect(t, d.b, "(SELECT array_agg(result ORDER BY lookup_id)=ARRAY['FINAL','NOT_FOUND'] FROM channel_lookups) AND (SELECT error_code='' FROM wallet_provisioning_steps WHERE application_id='app1')")
-	health("ONLINE")
+	health(0, 0)
 
 	// It has a number, and the answer to the last request got lost.
 	r.alarms = nil
@@ -648,7 +655,7 @@ func TestWalletProviderHidden(t *testing.T) {
 	for range 4 {
 		r.later(t, "2 hours")
 		r.settle(t, r.take(t, kyc.Find, "app2", 1), kyc.Result{Answer: kyc.Unclear, Code: kyc.Hidden}, "UNKNOWN APPLICANT_HIDDEN")
-		health("DEGRADED APPLICANT_HIDDEN")
+		health(1, 0)
 	}
 	if got, err := c.store.KycBacklog(ctx); err != nil || got.Doubtful != 1 || got.Waiting != 1 || len(r.alarms) != 1 {
 		t.Fatal(got, r.alarms, err)
@@ -656,22 +663,30 @@ func TestWalletProviderHidden(t *testing.T) {
 	expect(t, d.b, "(SELECT attempts=1 FROM wallet_provisioning_steps WHERE application_id='app2')")
 	r.later(t, "2 hours")
 	r.settle(t, r.take(t, kyc.Find, "app2", 1), kyc.Result{Answer: kyc.Filed}, "DONE")
-	health("ONLINE")
+	health(0, 0)
 
 	// Asked for by its number, and gone for good. That also shows until somebody has
 	// closed the application.
 	r.later(t, "31 seconds")
 	requireOK(t, r.Stall(ctx, r.take(t, kyc.Poll, "app2", 1), kyc.Lost))
-	health("DEGRADED APPLICANT_HIDDEN")
+	health(0, 1)
 	if len(r.alarms) != 2 {
 		t.Fatal(r.alarms)
 	}
 	r.later(t, "2 days")
 	r.decide(t, kyc.Close, "app2", 1, "")
-	health("ONLINE")
+	health(0, 0)
 
 	// While our own store is away an application waits, and loses none of its attempts.
+	// Nothing is handed out to go then, and everything else is.
 	r.decide(t, kyc.Approve, "app3", 1, "")
+	idle := func(when string) {
+		t.Helper()
+		if job, found, err := r.Take(ctx, "worker-1", false); found || err != nil {
+			t.Fatal(when, job, err)
+		}
+	}
+	idle("approved")
 	for try := range 9 {
 		plan := r.settle(t, r.take(t, kyc.Send, "app3", 1), kyc.Result{Answer: kyc.Halted, Code: "DOCUMENT_STORE_DENIED"}, "FAILED DOCUMENT_STORE_DENIED")
 		if !plan.Resend || plan.Wait != time.Minute {
@@ -683,7 +698,31 @@ func TestWalletProviderHidden(t *testing.T) {
 	if len(r.alarms) != 2 {
 		t.Fatal("called for a store that comes back", r.alarms)
 	}
-	r.settle(t, r.take(t, kyc.Send, "app3", 1), kyc.Result{Answer: kyc.Filed, Reference: "V-app3"}, "DONE")
+	idle("tried before")
+	r.settle(t, r.take(t, kyc.Send, "app3", 1), kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	r.later(t, "2 hours")
+	job, found, err := r.Take(ctx, "worker-1", false)
+	if err != nil || !found || job.Task != kyc.Find || job.ID != "app3" {
+		t.Fatal("the search waits for the store", job, err)
+	}
+	r.settle(t, job, kyc.Result{Answer: kyc.Filed, Reference: "V-app3"}, "DONE")
+	r.later(t, "31 seconds")
+	if job, found, err = r.Take(ctx, "worker-1", false); err != nil || !found || job.Task != kyc.Poll || job.ID != "app3" {
+		t.Fatal("the question waits for the store", job, err)
+	}
+}
+
+// What the provider speaks of is looked up although nothing may go, even if it waits
+// to go out again.
+func TestWalletProviderHeardAlone(t *testing.T) {
+	_, _, r := openReviews(t, 1)
+	r.decide(t, kyc.Approve, "app1", 1, "")
+	r.settle(t, r.take(t, kyc.Send, "app1", 1), kyc.Result{Answer: kyc.Postponed, Code: "RATE_LIMITED"}, "FAILED RATE_LIMITED")
+	r.asks(t, "E1", "app1", 1, port.Approved)
+	r.later(t, "1 hour")
+	if job, found, err := r.Take(t.Context(), "worker-1", false); err != nil || !found || job.Task != kyc.Find || job.ID != "app1" {
+		t.Fatal(job, found, err)
+	}
 }
 
 // What needs a person stops there, and goes on or ends as he decides.
@@ -749,7 +788,7 @@ func TestWalletProviderLimits(t *testing.T) {
 	other := openCustomers(t, d.b, walletKey(1))
 	order := r.order(t, kyc.Close, "app3", 1)
 	var found bool
-	one, two := both(func() (err error) { _, found, err = r.Take(t.Context(), "worker-1"); return err }, func() error { _, err := other.store.ReviewApplication(t.Context(), order); return err })
+	one, two := both(func() (err error) { _, found, err = r.Take(t.Context(), "worker-1", true); return err }, func() error { _, err := other.store.ReviewApplication(t.Context(), order); return err })
 	if one != nil || found == (two == nil) || two != nil && codeOf(two) != "KYC_STALE" {
 		t.Fatal("sent and closed", found, one, two)
 	}
@@ -920,7 +959,7 @@ func TestWalletProviderQuestions(t *testing.T) {
 	r.others(t)
 	var jobs [2]kyc.Job
 	var found [2]bool
-	one, two := both(func() (err error) { jobs[0], found[0], err = r.Take(ctx, "worker-1"); return err }, func() (err error) { jobs[1], found[1], err = elsewhere.Take(ctx, "worker-2"); return err })
+	one, two := both(func() (err error) { jobs[0], found[0], err = r.Take(ctx, "worker-1", true); return err }, func() (err error) { jobs[1], found[1], err = elsewhere.Take(ctx, "worker-2", true); return err })
 	if one != nil || two != nil || found[0] == found[1] {
 		t.Fatal("want one worker", found, one, two)
 	}
@@ -928,11 +967,11 @@ func TestWalletProviderQuestions(t *testing.T) {
 	if found[1] {
 		late = jobs[1]
 	}
-	if _, found, err := elsewhere.Take(ctx, "worker-3"); found || err != nil {
+	if _, found, err := elsewhere.Take(ctx, "worker-3", true); found || err != nil {
 		t.Fatal("asked by two", err)
 	}
 	r.later(t, "61 seconds")
-	job, ok, err := elsewhere.Take(ctx, "worker-3")
+	job, ok, err := elsewhere.Take(ctx, "worker-3", true)
 	if err != nil || !ok || job.Task != kyc.Poll || job.Lookup != late.Lookup || job.Attempt != late.Attempt+1 {
 		t.Fatal("nobody took over", job, err)
 	}
@@ -1152,7 +1191,7 @@ func TestWalletProviderStorm(t *testing.T) {
 		for second := range minutes * 60 {
 			n++
 			r.asks(t, fmt.Sprint("E", n), app, 1, port.Approved)
-			job, found, err := r.Take(t.Context(), "worker-1")
+			job, found, err := r.Take(t.Context(), "worker-1", true)
 			requireOK(t, err)
 			if found {
 				asked++

@@ -44,7 +44,7 @@ func (f *Facts) readSystem(ctx context.Context, s ops.Operator, q ops.Query, c o
 			return nil, err
 		}
 		page := f.signals.Snapshot(s.Entity, at, opNumber(scope.NowUs), detail)
-		return page.Kyc(at, ops.ChannelCheck{Status: look.Status, Code: look.ErrorCode, At: moment(look.CheckedAt), Success: moment(look.LastSuccessAt)}, detail), nil
+		return page.Kyc(at, ops.ChannelCheck{Status: look.Status, Code: look.ErrorCode, At: moment(look.CheckedAt), Success: moment(look.LastSuccessAt), Hidden: look.Hidden, Lost: look.Lost}, detail), nil
 	case "staff":
 		return f.staffList(ctx, s, c, limit)
 	default:

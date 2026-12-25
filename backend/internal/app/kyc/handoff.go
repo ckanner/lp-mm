@@ -17,6 +17,7 @@ const Unconfigured = "NOT_CONFIGURED"
 
 const (
 	reportTime = 10 * time.Second // To write down what has become of a job, also while the process ends.
+	lookTime   = 10 * time.Second // To see whether the store is back. The questions wait meanwhile.
 	checkEvery = time.Minute      // Between two checks of the account at the provider.
 	mostPause  = 5 * time.Minute
 )
@@ -31,8 +32,8 @@ func healthOf(code string) Health {
 		return Health{Status: "ONLINE"}
 	case Unconfigured:
 		return Health{"UNKNOWN", code}
-	case "BUSY":
-		return Health{"DEGRADED", code}
+	case "BUSY", "DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_TIMEOUT", "DOCUMENT_STORE_FAILED":
+		return Health{"DEGRADED", code} // The provider is there, and is asked for its decisions.
 	}
 	return Health{"DISCONNECTED", code}
 }
@@ -50,7 +51,8 @@ var ErrSealed = errors.New("the application does not open")
 // Registry is where the process that speaks to the provider finds its work and
 // reports it. CONFLICT means that the job belongs to somebody else by now.
 type Registry interface {
-	Take(ctx context.Context, worker string) (Job, bool, error)
+	// Without sends it hands out no SEND.
+	Take(ctx context.Context, worker string, sends bool) (Job, bool, error)
 	// Dossier and Open need a SEND that is still the caller's. Each document that is
 	// opened leaves a record of who has read it and for which request. The dossier
 	// may be ErrSealed.
@@ -80,10 +82,22 @@ type Handoff struct {
 	Wait     func(context.Context, time.Duration)
 	Report   func(code string) // Receives codes only.
 
-	fresh  time.Time // Until then the account and the store count as checked.
+	fresh  time.Time // Until then the account counts as checked.
 	paused int       // In a row.
-	unread string    // An object that the store has not given out. Until it gives one, no job is taken.
-	proof  string    // The last one that it has given out.
+	proof  string    // The last object that the store has given out.
+	store  outage
+}
+
+// outage is a time in which our own store gives out no document. Nothing is sent then,
+// but the provider is still asked for its decisions. After each wait one application is
+// tried: the object that was denied may never have been there, and only another one can
+// tell.
+type outage struct {
+	code   string // Missing while the store works.
+	object string // It was not given out.
+	next   time.Time
+	tries  int  // In a row.
+	try    bool // One application may go.
 }
 
 // halt is the reason not to go on with the next job at once.
@@ -107,14 +121,15 @@ func (h *Handoff) round(ctx context.Context) time.Duration {
 		h.mark(ctx, Unconfigured)
 		return checkEvery
 	}
+	sends := h.sends(ctx)
 	if !h.Now().Before(h.fresh) {
 		if stop := h.ready(ctx); stop.code != "" {
 			return h.pause(ctx, stop)
 		}
-		h.mark(ctx, "")
+		h.mark(ctx, h.store.code)
 		h.fresh = h.Now().Add(checkEvery)
 	}
-	job, found, err := h.Registry.Take(ctx, h.Worker)
+	job, found, err := h.Registry.Take(ctx, h.Worker, sends)
 	if err != nil {
 		return h.pause(ctx, halt{code: "KYC_TAKE_FAILED"})
 	}
@@ -128,7 +143,7 @@ func (h *Handoff) round(ctx context.Context) time.Duration {
 	return 0
 }
 
-// ready looks at the account, and after a failure of the store also at that.
+// ready looks at the account.
 func (h *Handoff) ready(ctx context.Context) halt {
 	ctx, cancel := context.WithTimeout(ctx, h.Timeout)
 	defer cancel()
@@ -136,15 +151,32 @@ func (h *Handoff) ready(ctx context.Context) halt {
 		out, stop := h.judged(err)
 		return halt{out.Code, stop.wait, true}
 	}
-	if h.unread != "" {
-		_, err := h.Files.Get(ctx, docstore.Clean, h.unread)
-		if err != nil && !errors.Is(err, docstore.ErrMissing) && !h.serves(ctx) {
-			return halt{code: failure(err), whole: true}
-		}
-		h.unread = ""
-	}
 	return halt{}
 }
+
+// sends tells whether an application may go. While the store is away that takes a wait,
+// and then a look at the store or the one application that is tried.
+func (h *Handoff) sends(ctx context.Context) bool {
+	if h.store.code != "" && !h.Now().Before(h.store.next) {
+		h.store.next, h.store.try = h.Now().Add(checkEvery), true
+		ctx, cancel := context.WithTimeout(ctx, lookTime)
+		defer cancel()
+		if _, err := h.Files.Get(ctx, docstore.Clean, h.store.object); err == nil || errors.Is(err, docstore.ErrMissing) || h.serves(ctx) {
+			h.back()
+		}
+	}
+	return h.store.code == "" || h.store.try
+}
+
+// back notes that the store works. The desk hears of it with the next check.
+func (h *Handoff) back() {
+	if h.store.code != "" {
+		h.store, h.fresh = outage{}, time.Time{}
+	}
+}
+
+// longer is the wait after so many failures in a row.
+func longer(tries int) time.Duration { return min(checkEvery<<min(tries, 3), mostPause) }
 
 // serves tells whether the store still gives out what it has given out before.
 func (h *Handoff) serves(ctx context.Context) bool {
@@ -165,7 +197,7 @@ func (h *Handoff) pause(ctx context.Context, why halt) time.Duration {
 		h.mark(ctx, why.code)
 	}
 	h.fresh = time.Time{}
-	wait := min(checkEvery<<min(h.paused, 3), mostPause)
+	wait := longer(h.paused)
 	h.paused++
 	return min(max(wait, why.wait), mostPause)
 }
@@ -248,7 +280,6 @@ func (h *Handoff) send(ctx context.Context, job Job) (Result, halt) {
 	}
 	var gone error   // It is not ours any more, or nobody can say so.
 	var stuck Result // A document cannot be read. So nothing was handed in.
-	var stop halt
 	in := port.Submission{RequestID: job.RequestID, ApplicationID: job.ID, Version: int(job.Version), ApplicantType: job.Type, Level: job.Level, Fields: map[string]ports.Secret{}, VendorRef: job.Reference,
 		Hold: func(ctx context.Context, reference string) error {
 			if gone == nil {
@@ -262,7 +293,7 @@ func (h *Handoff) send(ctx context.Context, job Job) (Result, halt) {
 				return nil, gone
 			}
 			if out, err = h.open(ctx, held); err != nil {
-				stuck, stop = h.stuck(ctx, job, held, what.Papers, err)
+				stuck = h.stuck(ctx, job, held, what.Papers, err)
 			}
 			return out, err
 		}}
@@ -277,7 +308,7 @@ func (h *Handoff) send(ctx context.Context, job Job) (Result, halt) {
 	case gone != nil:
 		return Result{}, h.lost(gone)
 	case stuck.Answer != "":
-		return stuck, stop
+		return stuck, halt{}
 	case err != nil:
 		return h.judged(err)
 	case !receipt.Filed:
@@ -293,6 +324,7 @@ func (h *Handoff) open(ctx context.Context, held Held) ([]byte, error) {
 		return nil, err
 	}
 	h.proof = held.Object
+	h.back()
 	plain, ok := unseal(held.Key, place(h.Entity, held.UID, held.Paper), sealed)
 	if !ok {
 		return nil, errDamaged
@@ -301,13 +333,14 @@ func (h *Handoff) open(ctx context.Context, held Held) ([]byte, error) {
 }
 
 // stuck tells a document that nobody can read from a store that is away. The first is
-// about this application alone. The second is not its fault, and stops everything. Not
+// about this application alone. The second is not its fault, and stops the sending. Not
 // every store says that an object is missing: it may just deny it. So another object
 // decides, and if none was read before, then one of the same application.
-func (h *Handoff) stuck(ctx context.Context, job Job, held Held, all []Paper, err error) (Result, halt) {
+func (h *Handoff) stuck(ctx context.Context, job Job, held Held, all []Paper, err error) Result {
 	code := failure(err)
 	if errors.Is(err, errDamaged) || errors.Is(err, docstore.ErrMissing) {
-		return Result{Answer: Refused, Code: code}, halt{}
+		h.back()
+		return Result{Answer: Refused, Code: code}
 	}
 	served := h.serves(ctx)
 	for _, p := range all {
@@ -320,10 +353,12 @@ func (h *Handoff) stuck(ctx context.Context, job Job, held Held, all []Paper, er
 		}
 	}
 	if served {
-		return Result{Answer: Postponed, Code: code}, halt{}
+		h.back()
+		return Result{Answer: Postponed, Code: code}
 	}
-	h.unread = held.Object
-	return Result{Answer: Halted, Code: code}, halt{code: code, whole: true}
+	h.store = outage{code: code, object: held.Object, next: h.Now().Add(longer(h.store.tries)), tries: h.store.tries + 1}
+	h.fresh = time.Time{} // The desk hears of it at once.
+	return Result{Answer: Halted, Code: code}
 }
 
 // review is what the job is about, at the level that it was sent for.
@@ -352,6 +387,9 @@ func (h *Handoff) find(ctx context.Context, job Job) (Result, halt) {
 // asked again. An answer that nobody can use is reported, so that a person looks.
 func (h *Handoff) poll(ctx, asking context.Context, job Job) halt {
 	decision, err := h.Provider.QueryStatus(asking, job.review())
+	if err == nil && decision.Level == "" {
+		err = ports.ErrUpstream // It does not say what it has reviewed.
+	}
 	useless := ""
 	if err != nil {
 		out, stop := h.judged(err)

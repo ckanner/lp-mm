@@ -231,6 +231,7 @@ FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, appli
 WHERE s.entity_id = $1 AND s.step = 'KYC_SUBMIT' AND s.status <> 'DONE' AND s.due_at <= clock_timestamp() AND a.applicant_type = ANY ($2::text[])
     AND (s.attempts = 0 OR s.provider = $3::text AND s.environment = $4::text)
     AND (a.status = 'PENDING_KYC_VENDOR' OR a.status = 'APPROVED_INTERNAL' AND s.status = 'PENDING')
+    AND ($5::boolean OR s.status <> 'PENDING' OR s.heard_at IS NOT NULL)
 ORDER BY s.due_at LIMIT 1 FOR UPDATE OF a, s SKIP LOCKED
 `
 
@@ -239,6 +240,7 @@ type DueKycStepParams struct {
 	ApplicantTypes []string
 	Provider       string
 	Environment    string
+	Sends          bool
 }
 
 type DueKycStepRow struct {
@@ -259,13 +261,14 @@ type DueKycStepRow struct {
 }
 
 // What has to be sent or looked up, and has waited longest. Whoever holds the application or the step
-// right now is about to change it, so it is left alone.
+// right now is about to change it, so it is left alone. Without sends nothing that would go out is given.
 func (q *Queries) DueKycStep(ctx context.Context, arg DueKycStepParams) (DueKycStepRow, error) {
 	row := q.db.QueryRow(ctx, dueKycStep,
 		arg.EntityID,
 		arg.ApplicantTypes,
 		arg.Provider,
 		arg.Environment,
+		arg.Sends,
 	)
 	var i DueKycStepRow
 	err := row.Scan(
@@ -521,25 +524,6 @@ func (q *Queries) KycDossierPapers(ctx context.Context, arg KycDossierPapersPara
 		return nil, err
 	}
 	return items, nil
-}
-
-const kycHidden = `-- name: KycHidden :one
-SELECT EXISTS (SELECT FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
-    WHERE s.entity_id = $1 AND s.step = 'KYC_SUBMIT' AND s.provider = $2::text AND s.error_code IN ('APPLICANT_HIDDEN', 'REFERENCE_LOST')
-    AND a.status = 'PENDING_KYC_VENDOR')::boolean
-`
-
-type KycHiddenParams struct {
-	EntityID string
-	Provider string
-}
-
-// An application waits, and this provider does not show us what it has numbered.
-func (q *Queries) KycHidden(ctx context.Context, arg KycHiddenParams) (bool, error) {
-	row := q.db.QueryRow(ctx, kycHidden, arg.EntityID, arg.Provider)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
 }
 
 const kycReviewRequest = `-- name: KycReviewRequest :one

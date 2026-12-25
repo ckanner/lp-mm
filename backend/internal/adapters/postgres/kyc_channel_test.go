@@ -59,7 +59,7 @@ func TestKycTake(t *testing.T) {
 	var found bool
 	who := "worker-1"
 	take := func(s *WalletAuth) (err error) {
-		job, found, err = channelOf(t, s, new([]inbox.Incident)).Take(t.Context(), who)
+		job, found, err = channelOf(t, s, new([]inbox.Incident)).Take(t.Context(), who, true)
 		return err
 	}
 	nothing := sqlError("DueKycStep", pgx.ErrNoRows)
@@ -103,7 +103,7 @@ func TestKycTake(t *testing.T) {
 	often := []sqlStep{heard, rowOf("ReserveKycStep", int32(kyc.MostSearches+1), stamp(walletAt))}
 	tell := func(s *WalletAuth) (err error) {
 		alarms = nil
-		job, found, err = channelOf(t, s, &alarms).Take(t.Context(), who)
+		job, found, err = channelOf(t, s, &alarms).Take(t.Context(), who, true)
 		return err
 	}
 	if err := walletRun(t, often, nil, tell); err != nil || !found || job.Attempt != kyc.MostSearches+1 || len(alarms) != 1 || alarms[0].Kind != inbox.NeedsPerson || alarms[0].Subject != "kyc:sim:A1:2" ||
@@ -112,6 +112,15 @@ func TestKycTake(t *testing.T) {
 	}
 	if err := walletRun(t, often, io.EOF, tell); err == nil || alarms != nil {
 		t.Error("called without knowing", alarms, err)
+	}
+	// Whether an application may go is up to the caller.
+	for _, sends := range []bool{true, false} {
+		runs := &inboxRuns{t: t, args: map[string][]any{}, runs: []inboxRun{{steps: []sqlStep{nothing, sqlError("DueKycLookup", pgx.ErrNoRows)}}}}
+		s := authFor(t, nil)
+		s.store = New(runs)
+		if _, _, err := channelOf(t, s, new([]inbox.Incident)).Take(t.Context(), who, sends); err != nil || !slices.Contains(runs.args["DueKycStep"], any(sends)) {
+			t.Error(sends, runs.args["DueKycStep"], err)
+		}
 	}
 	who = "no name"
 	if err := take(authFor(t, nil)); err != (walletauth.Refusal{Code: kyc.Invalid}) {
@@ -359,20 +368,16 @@ func TestKycLearn(t *testing.T) {
 	// Approved, and at another level than it was sent for. The settings of today do
 	// not matter. Nothing is kept of it and nothing moves.
 	d.State = port.Approved
-	for _, level := range []string{"L2", "L-new", "", "l1", "L1 "} {
+	for _, level := range []string{"L2", "L-new", "l1", "L1 "} {
 		d.Level = level
 		if err := walletRun(t, []sqlStep{held, waiting, step, countOf("DisputeKycStep", 1), last}, nil, learn); err != nil || got != "" || len(alarms) != 1 || alarms[0].Source.Reference != kyc.LevelChanged {
 			t.Error("judged at another level", level, got, alarms, err)
 		}
 	}
-	d.Level, job.Level = "", ""
-	if err := walletRun(t, []sqlStep{held, waiting, step, countOf("DisputeKycStep", 1), last}, nil, learn); err != nil || len(alarms) != 1 {
-		t.Error("nobody knows the level", got, alarms, err)
-	}
-	d.Level, job.Level = "L1", "L1"
+	d.Level = "L1"
 	right, own := d, job
 	for name, change := range map[string]func(){"task": func() { job.Task = kyc.Find }, "application": func() { d.ApplicationID = "A2" }, "version": func() { d.Version = 1 }, "number": func() { d.VendorRef = "V2" },
-		"no number": func() { d.VendorRef, job.Reference = "", "" }} {
+		"no number": func() { d.VendorRef, job.Reference = "", "" }, "no level": func() { d.Level = "" }, "no level at all": func() { d.Level, job.Level = "", "" }} {
 		change()
 		if err := walletRun(t, nil, nil, learn); err != (walletauth.Refusal{Code: kyc.Invalid}) {
 			t.Error("the answer about another", name, err)
@@ -524,8 +529,9 @@ func TestKycHeard(t *testing.T) {
 // A message names a request that this provider has got from here, or nobody asks.
 func TestKycListener(t *testing.T) {
 	knows, hurry, elsewhere := rowOf("KnowsKycRequest", true, "L1"), countOf("HurryKycStep", 1), rowOf("KnowsKycRequest", true, "L2")
+	level := "L1"
 	message := func(provider string) inbox.Event {
-		return inbox.Event{Key: inbox.Key{Provider: provider, EventID: "E1"}, Kind: ports.EventDecision, Evidence: inbox.Decision(provider, port.Decision{ApplicationID: "A1", Version: 2, Level: "L1", VendorRef: "V9", State: port.Approved})}
+		return inbox.Event{Key: inbox.Key{Provider: provider, EventID: "E1"}, Kind: ports.EventDecision, Evidence: inbox.Decision(provider, port.Decision{ApplicationID: "A1", Version: 2, Level: level, VendorRef: "V9", State: port.Approved})}
 	}
 	var got inbox.Standing
 	hear := func(provider string) func(*WalletAuth) error {
@@ -556,6 +562,11 @@ func TestKycListener(t *testing.T) {
 			t.Error(name, got, err)
 		}
 	}
+	level = "" // It says nothing about the level, so it is only a reason to ask.
+	if err := walletRun(t, []sqlStep{knows, hurry}, nil, hear("sim")); err != nil || got != inbox.Recorded {
+		t.Error("without a level", got, err)
+	}
+	level = "L1"
 	for _, steps := range [][]sqlStep{{sqlError("KnowsKycRequest", io.EOF)}, {knows, sqlError("HurryKycStep", io.EOF)}, {elsewhere, sqlError("DisputeKycStep", io.EOF)}} {
 		if err := walletRun(t, steps, nil, hear("sim")); !errors.Is(err, io.EOF) {
 			t.Error(err)

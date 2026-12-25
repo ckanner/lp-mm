@@ -1,7 +1,9 @@
 package postgres
 
 import (
+	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +50,20 @@ func TestOpsStaffAdmin(t *testing.T) {
 	s.AllAccounts = false
 	opFail(t, prior, opRead(t, s, q), "FORBIDDEN")
 }
+
+// What is not shown and what is gone are two numbers for two different troubles.
+func TestOpsKycTroubles(t *testing.T) {
+	context := rowOf("OpsContext", orderUS, int64(1), "Asia/Hong_Kong")
+	at := stamp(time.UnixMicro(orderUS))
+	orderRun(t, []sqlStep{context, rowOf("OpsKycHealth", "ONLINE", "", at, at, int64(2), int64(3))}, func(f *Facts) error {
+		got, err := f.ReadOperations(t.Context(), staffAdmin(), ops.Query{Resource: "health"})
+		if said := fmt.Sprint(got); !strings.Contains(said, "不显示 2 份") || !strings.Contains(said, "查无 3 份") {
+			t.Error(said)
+		}
+		return err
+	}, nil)
+}
+
 func TestOpsSystemReads(t *testing.T) {
 	s := staffAdmin()
 	context := rowOf("OpsContext", orderUS, int64(1), "Asia/Hong_Kong")
@@ -58,7 +74,7 @@ func TestOpsSystemReads(t *testing.T) {
 			opSuccess(t, []sqlStep{context}, opRead(t, s, q))
 		}
 	}
-	for _, look := range []sqlStep{sqlError("OpsKycHealth", pgx.ErrNoRows), rowOf("OpsKycHealth", "UNKNOWN", "NOT_CONFIGURED", stamp(time.UnixMicro(orderUS)), pgtype.Timestamptz{})} {
+	for _, look := range []sqlStep{sqlError("OpsKycHealth", pgx.ErrNoRows), rowOf("OpsKycHealth", "UNKNOWN", "NOT_CONFIGURED", stamp(time.UnixMicro(orderUS)), pgtype.Timestamptz{}, int64(0), int64(0))} {
 		opSuccess(t, []sqlStep{context, look}, opRead(t, s, ops.Query{Resource: "health"}))
 	}
 	orderRun(t, []sqlStep{context, sqlError("OpsKycHealth", io.EOF)}, opRead(t, s, ops.Query{Resource: "health"}), io.EOF)

@@ -356,11 +356,11 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-channels -
 | `CREDENTIALS`、`ACCESS_DENIED` | 核对令牌与密钥是否成对、是否已停用、权限是否足够 |
 | `CLOCK_SKEW` | 校准主机时钟 |
 | `LEVEL_MISSING`、`LEVEL_UNSUITABLE` | 核对级别名称与内容。只出现在单张申请上时，是它送审时的旧级别已删除或改动 |
-| `APPLICANT_HIDDEN` | 厂商不再显示已有编号的申请。核对上述权限与 Source key，并在 Sumsub 后台按请求号查该申请人。程序只继续查询，**不会重送**，修好后自动继续 |
-| `REFERENCE_LOST` | 申请人已在 Sumsub 删除，或编号已换。不会重送，须人工核实后终止申请 |
+| `APPLICANT_HIDDEN` | 健康页列张数，通道不降级。厂商不再显示已有编号的申请。核对上述权限与 Source key，并在 Sumsub 后台按请求号查该申请人。程序只继续查询，**不会重送**，修好后自动继续 |
+| `REFERENCE_LOST` | 健康页列张数，通道不降级。申请人已在 Sumsub 删除，或编号已换。不会重送，须人工核实后终止申请 |
 | `LEVEL_CHANGED` | 申请人被移到别的级别。结论不采用，申请停下，须人工核实 |
 | `VERDICT_UNCLEAR` | 审核已结束，但没有可识别的结论或拒绝类型。在 Sumsub 后台补全结论，程序会继续查询 |
-| `DOCUMENT_STORE_DENIED`、`DOCUMENT_STORE_TIMEOUT`、`DOCUMENT_STORE_FAILED` | 健康页显示时，附件存储整体读不到，已暂停送审，不消耗申请的次数，恢复后自动继续。只在日志中出现时，是个别附件读不到，先查该对象是否存在 |
+| `DOCUMENT_STORE_DENIED`、`DOCUMENT_STORE_TIMEOUT`、`DOCUMENT_STORE_FAILED` | 健康页显示时，读不到附件，已暂停送审，结论照常查询，不消耗申请的次数。每次停满 1 至 5 分钟后放行一张申请探测，读到即自动恢复。只在日志中出现时，是个别附件读不到。**身份只有 `s3:GetObject`、没有 `s3:ListBucket` 时，对象不存在也可能答 403，即 `DOCUMENT_STORE_DENIED`**，因此先查该对象是否存在，再查权限 |
 | `BUSY` | 自动恢复，持续出现时核对是否有其他程序共用令牌 |
 | `KYC_STEP_LOST` | 步骤已由另一进程接手，不需处理 |
 

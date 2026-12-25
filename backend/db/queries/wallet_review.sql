@@ -56,13 +56,14 @@ WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_
 
 -- name: DueKycStep :one
 -- What has to be sent or looked up, and has waited longest. Whoever holds the application or the step
--- right now is about to change it, so it is left alone.
+-- right now is about to change it, so it is left alone. Without sends nothing that would go out is given.
 SELECT s.application_id, s.version, s.request_id, s.status, s.attempts, coalesce(s.external_reference, '')::text AS external_reference, coalesce(s.level, '')::text AS level, s.sent_at,
     (s.heard_at IS NOT NULL)::boolean AS heard, a.uid, a.applicant_type, a.purpose, a.status AS stands, a.revision
 FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND s.status <> 'DONE' AND s.due_at <= clock_timestamp() AND a.applicant_type = ANY (sqlc.arg(applicant_types)::text[])
     AND (s.attempts = 0 OR s.provider = sqlc.arg(provider)::text AND s.environment = sqlc.arg(environment)::text)
     AND (a.status = 'PENDING_KYC_VENDOR' OR a.status = 'APPROVED_INTERNAL' AND s.status = 'PENDING')
+    AND (sqlc.arg(sends)::boolean OR s.status <> 'PENDING' OR s.heard_at IS NOT NULL)
 ORDER BY s.due_at LIMIT 1 FOR UPDATE OF a, s SKIP LOCKED;
 
 -- name: DueKycLookup :one
@@ -139,12 +140,6 @@ WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_
 UPDATE wallet_provisioning_steps SET error_code = sqlc.arg(error_code)
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
     AND status = 'DONE' AND error_code NOT IN ('DIVERGENT', sqlc.arg(error_code));
-
--- name: KycHidden :one
--- An application waits, and this provider does not show us what it has numbered.
-SELECT EXISTS (SELECT FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
-    WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND s.provider = sqlc.arg(provider)::text AND s.error_code IN ('APPLICANT_HIDDEN', 'REFERENCE_LOST')
-    AND a.status = 'PENDING_KYC_VENDOR')::boolean;
 
 -- name: KycBacklog :one
 -- For the monitor. An application that was closed needs nobody any more, unless

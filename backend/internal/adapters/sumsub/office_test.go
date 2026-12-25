@@ -48,6 +48,7 @@ type reply struct {
 }
 
 type record struct {
+	unlabelled   bool // The provider leaves the level out.
 	id, request  string
 	level        string // The one that everybody asks for if it is missing here.
 	deleted      bool
@@ -199,8 +200,12 @@ func (o *office) serve(r *http.Request, line string, body []byte) (int, string) 
 }
 
 func (p *record) view() string {
+	level := cmp.Or(p.level, levelName)
+	if p.unlabelled {
+		level = ""
+	}
 	return fmt.Sprintf(`{"id":%q,"createdAt":%q,"externalUserId":%q,"deleted":%t,"type":%q,"info":{"firstName":"Ada"},"review":{"levelName":%q,"createDate":%q,"reviewDate":%q,"reviewResult":{%s},"reviewStatus":%q}}`,
-		p.id, created, p.request, p.deleted, p.kind, cmp.Or(p.level, levelName), p.stamp(), p.stamp(), p.result, p.status)
+		p.id, created, p.request, p.deleted, p.kind, level, p.stamp(), p.stamp(), p.result, p.status)
 }
 
 func (p *record) stamp() string { return p.reviewed.Format("2006-01-02 15:04:05-0700") }
