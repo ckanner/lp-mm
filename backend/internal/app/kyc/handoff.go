@@ -59,6 +59,9 @@ type Registry interface {
 	Renew(ctx context.Context, job Job, reference string) (Job, error)
 	Settle(context.Context, Job, Result) (Plan, error)
 	Learn(context.Context, Job, port.Decision) (string, error)
+	// Stall reports a POLL whose answer decides nothing and needs a person. The question
+	// is asked again later, except after LevelChanged.
+	Stall(ctx context.Context, job Job, code string) error
 }
 
 // Handoff takes approved applications to the provider and asks for its decisions.
@@ -77,15 +80,17 @@ type Handoff struct {
 	Wait     func(context.Context, time.Duration)
 	Report   func(code string) // Receives codes only.
 
-	fresh  time.Time // Until then the account counts as checked.
+	fresh  time.Time // Until then the account and the store count as checked.
 	paused int       // In a row.
+	unread string    // An object that the store has not given out. Until it gives one, no job is taken.
+	proof  string    // The last one that it has given out.
 }
 
 // halt is the reason not to go on with the next job at once.
 type halt struct {
-	code   string
-	wait   time.Duration
-	vendor bool // The provider would answer every other job in the same way.
+	code  string
+	wait  time.Duration
+	whole bool // Every other job would meet the same, so the desk is told.
 }
 
 // Run ends with ctx.
@@ -103,9 +108,8 @@ func (h *Handoff) round(ctx context.Context) time.Duration {
 		return checkEvery
 	}
 	if !h.Now().Before(h.fresh) {
-		if err := h.ready(ctx); err != nil {
-			out, stop := h.judged(err)
-			return h.pause(ctx, halt{out.Code, stop.wait, true})
+		if stop := h.ready(ctx); stop.code != "" {
+			return h.pause(ctx, stop)
 		}
 		h.mark(ctx, "")
 		h.fresh = h.Now().Add(checkEvery)
@@ -124,10 +128,31 @@ func (h *Handoff) round(ctx context.Context) time.Duration {
 	return 0
 }
 
-func (h *Handoff) ready(ctx context.Context) error {
+// ready looks at the account, and after a failure of the store also at that.
+func (h *Handoff) ready(ctx context.Context) halt {
 	ctx, cancel := context.WithTimeout(ctx, h.Timeout)
 	defer cancel()
-	return h.Provider.Ready(ctx)
+	if err := h.Provider.Ready(ctx); err != nil {
+		out, stop := h.judged(err)
+		return halt{out.Code, stop.wait, true}
+	}
+	if h.unread != "" {
+		_, err := h.Files.Get(ctx, docstore.Clean, h.unread)
+		if err != nil && !errors.Is(err, docstore.ErrMissing) && !h.serves(ctx) {
+			return halt{code: failure(err), whole: true}
+		}
+		h.unread = ""
+	}
+	return halt{}
+}
+
+// serves tells whether the store still gives out what it has given out before.
+func (h *Handoff) serves(ctx context.Context) bool {
+	if h.proof == "" {
+		return false
+	}
+	_, err := h.Files.Get(ctx, docstore.Clean, h.proof)
+	return err == nil
 }
 
 // pause waits longer each time. After it the account is checked first.
@@ -136,7 +161,7 @@ func (h *Handoff) pause(ctx context.Context, why halt) time.Duration {
 		return 0 // The process ends, and that is no failure.
 	}
 	h.Report(why.code)
-	if why.vendor {
+	if why.whole {
 		h.mark(ctx, why.code)
 	}
 	h.fresh = time.Time{}
@@ -190,12 +215,17 @@ func (h *Handoff) lost(err error) halt {
 	return halt{code: "KYC_REPORT_FAILED"}
 }
 
-// judged reads a failure of the provider. Only a Trouble is certain. Before the
-// next job the account is checked, so that a provider that is away is left alone.
+// judged reads a failure of the provider. Only a Trouble is certain, and a review at
+// another level. Before the next job the account is checked, so that a provider that
+// is away is left alone.
 func (h *Handoff) judged(err error) (Result, halt) {
 	h.fresh = time.Time{}
 	t, certain := errors.AsType[port.Trouble](err)
 	switch {
+	case errors.Is(err, port.ErrLevel):
+		return Result{Answer: Mismatched, Code: LevelChanged}, halt{}
+	case errors.Is(err, port.ErrHidden):
+		return Result{Answer: Unclear, Code: Hidden}, halt{}
 	case !certain && errors.Is(err, ports.ErrTimeout):
 		return Result{Answer: Unclear, Code: "TIMEOUT"}, halt{}
 	case !certain:
@@ -219,7 +249,7 @@ func (h *Handoff) send(ctx context.Context, job Job) (Result, halt) {
 	var gone error   // It is not ours any more, or nobody can say so.
 	var stuck Result // A document cannot be read. So nothing was handed in.
 	var stop halt
-	in := port.Submission{RequestID: job.RequestID, ApplicationID: job.ID, Version: int(job.Version), ApplicantType: job.Type, Fields: map[string]ports.Secret{}, VendorRef: job.Reference,
+	in := port.Submission{RequestID: job.RequestID, ApplicationID: job.ID, Version: int(job.Version), ApplicantType: job.Type, Level: job.Level, Fields: map[string]ports.Secret{}, VendorRef: job.Reference,
 		Hold: func(ctx context.Context, reference string) error {
 			if gone == nil {
 				_, gone = h.Registry.Renew(ctx, job, reference)
@@ -232,7 +262,7 @@ func (h *Handoff) send(ctx context.Context, job Job) (Result, halt) {
 				return nil, gone
 			}
 			if out, err = h.open(ctx, held); err != nil {
-				stuck, stop = unread(err)
+				stuck, stop = h.stuck(ctx, job, held, what.Papers, err)
 			}
 			return out, err
 		}}
@@ -262,6 +292,7 @@ func (h *Handoff) open(ctx context.Context, held Held) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	h.proof = held.Object
 	plain, ok := unseal(held.Key, place(h.Entity, held.UID, held.Paper), sealed)
 	if !ok {
 		return nil, errDamaged
@@ -269,23 +300,47 @@ func (h *Handoff) open(ctx context.Context, held Held) ([]byte, error) {
 	return plain, nil
 }
 
-// unread tells a document that nobody can read from a store that is away.
-func unread(err error) (Result, halt) {
+// stuck tells a document that nobody can read from a store that is away. The first is
+// about this application alone. The second is not its fault, and stops everything. Not
+// every store says that an object is missing: it may just deny it. So another object
+// decides, and if none was read before, then one of the same application.
+func (h *Handoff) stuck(ctx context.Context, job Job, held Held, all []Paper, err error) (Result, halt) {
 	code := failure(err)
 	if errors.Is(err, errDamaged) || errors.Is(err, docstore.ErrMissing) {
 		return Result{Answer: Refused, Code: code}, halt{}
 	}
-	return Result{Answer: Postponed, Code: code}, halt{code: code}
+	served := h.serves(ctx)
+	for _, p := range all {
+		if served || p.ID == held.ID {
+			continue
+		}
+		if other, lost := h.Registry.Open(ctx, job, p.ID); lost == nil {
+			h.proof = other.Object
+			served = h.serves(ctx)
+		}
+	}
+	if served {
+		return Result{Answer: Postponed, Code: code}, halt{}
+	}
+	h.unread = held.Object
+	return Result{Answer: Halted, Code: code}, halt{code: code, whole: true}
+}
+
+// review is what the job is about, at the level that it was sent for.
+func (j Job) review() port.Review {
+	return port.Review{RequestID: j.RequestID, VendorRef: j.Reference, Level: j.Level}
 }
 
 func (h *Handoff) find(ctx context.Context, job Job) (Result, halt) {
-	receipt, err := h.Provider.FindReview(ctx, job.RequestID)
+	receipt, err := h.Provider.FindReview(ctx, job.review())
 	switch {
 	case errors.Is(err, ports.ErrNotFound):
 		return Result{Answer: Absent}, halt{}
 	case err != nil:
 		out, stop := h.judged(err)
-		out.Answer = Unclear // Nothing was sent, but nothing is known either.
+		if out.Answer != Mismatched {
+			out.Answer = Unclear // Nothing was sent, but nothing is known either.
+		}
 		return out, stop
 	case !receipt.Filed:
 		return Result{Answer: Unfinished, Reference: receipt.VendorRef}, halt{}
@@ -294,21 +349,31 @@ func (h *Handoff) find(ctx context.Context, job Job) (Result, halt) {
 }
 
 // poll leaves a question that has no answer to the end of its lease. Then it is
-// asked again.
+// asked again. An answer that nobody can use is reported, so that a person looks.
 func (h *Handoff) poll(ctx, asking context.Context, job Job) halt {
-	decision, err := h.Provider.QueryStatus(asking, job.RequestID, job.Reference)
-	if errors.Is(err, ports.ErrNotFound) {
-		h.Report("KYC_DECISION_MISSING")
-		return halt{}
-	}
+	decision, err := h.Provider.QueryStatus(asking, job.review())
+	useless := ""
 	if err != nil {
 		out, stop := h.judged(err)
+		switch {
+		case errors.Is(err, ports.ErrNotFound):
+			out.Code, useless = Lost, Lost
+		case out.Answer == Refused, out.Answer == Mismatched, out.Code == Hidden:
+			useless = out.Code
+		}
 		h.Report(out.Code)
-		return stop
+		if useless == "" {
+			return stop
+		}
 	}
 	ctx, done := context.WithTimeout(context.WithoutCancel(ctx), reportTime)
 	defer done()
-	if _, err = h.Registry.Learn(ctx, job, decision); err != nil {
+	if useless != "" {
+		err = h.Registry.Stall(ctx, job, useless)
+	} else {
+		_, err = h.Registry.Learn(ctx, job, decision)
+	}
+	if err != nil {
 		return h.lost(err)
 	}
 	return halt{}

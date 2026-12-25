@@ -194,7 +194,7 @@ class TestSeoul(unittest.TestCase):
         self.one_more("documents", "wallet-documents")
 
     def test_channels_are_a_fourth_change(self):
-        self.one_more("channels", "wallet-channels")
+        self.one_more("channels", "wallet-channels", {"GOMEMLIMIT": "64MiB"})
         # Neither needs the other, and both together are the two changes and no more.
         opened, base = self.groups(wallet=True)
         papers, _ = self.groups(wallet=True, documents=True)
@@ -202,7 +202,7 @@ class TestSeoul(unittest.TestCase):
         self.assertEqual(self.groups(wallet=True, documents=True, channels=True), ({**opened, **papers, **channels}, base))
         self.assertNotEqual(*(g["Tasks"][0]["Config"]["ipv4_address"] for g in (papers["wallet-documents"], channels["wallet-channels"])))
 
-    def one_more(self, option, name):
+    def one_more(self, option, name, env=None):
         """The option adds this one background group beside the wallet, and touches nothing else."""
         closed, _ = self.groups()
         opened, base = self.groups(wallet=True)
@@ -217,7 +217,7 @@ class TestSeoul(unittest.TestCase):
         self.assertEqual(task["Config"]["args"], ["--action", name, "--wallet-file", "/srv/lpmm/wallet.json"])
         self.assertEqual((task["Config"]["image"], task["Config"]["network_mode"]), (self.images["backend"], "octoport-wallet"))
         self.assertNotIn(task["Config"]["ipv4_address"], {g["Tasks"][0]["Config"]["ipv4_address"] for g in opened.values()})
-        self.assertEqual((task["User"], task["Env"] or {}, task["Resources"]["MemoryMB"]), ("65532:65532", {}, 112))
+        self.assertEqual((task["User"], task["Env"] or {}, task["Resources"]["MemoryMB"]), ("65532:65532", env or {}, 112))
         # Its own directory, so that the API never sees what this process may read.
         self.assertEqual([(v["Source"], v["ReadOnly"]) for v in group["Volumes"].values()], [(name, True)])
         # The accounts of the API are another change. Neither touches the group of the other.

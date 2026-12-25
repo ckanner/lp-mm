@@ -68,11 +68,13 @@ func New(cfg Config) (*Adapter, error) {
 
 // Ready asks for the level. That needs a valid token and no applicant.
 func (a *Adapter) Ready(ctx context.Context) error {
-	_, err := a.scope(ctx)
+	_, err := a.scope(ctx, a.level)
 	return final(err)
 }
 
-func (a *Adapter) scope(ctx context.Context) (scope, error) {
+// scope reads what a level asks for. If it is the level of the account nothing else
+// could be sent either. An older request may still want one that is gone by now.
+func (a *Adapter) scope(ctx context.Context, name string) (scope, error) {
 	var out struct {
 		List struct {
 			Items []level `json:"items"`
@@ -81,13 +83,14 @@ func (a *Adapter) scope(ctx context.Context) (scope, error) {
 	if err := a.call(ctx, http.MethodGet, "/resources/applicants/-/levels", "", nil, &out); err != nil {
 		return scope{}, err
 	}
-	at := slices.IndexFunc(out.List.Items, func(l level) bool { return l.Name == a.level })
+	at := slices.IndexFunc(out.List.Items, func(l level) bool { return l.Name == name })
+	current := name == a.level
 	if at < 0 {
-		return scope{}, kyc.Trouble{Code: "LEVEL_MISSING", Again: true, Channel: true}
+		return scope{}, kyc.Trouble{Code: "LEVEL_MISSING", Again: current, Channel: current}
 	}
 	want, ok := out.List.Items[at].scope()
 	if !ok {
-		return scope{}, kyc.Trouble{Code: "LEVEL_UNSUITABLE", Again: true, Channel: true}
+		return scope{}, kyc.Trouble{Code: "LEVEL_UNSUITABLE", Again: current, Channel: current}
 	}
 	return want, nil
 }
@@ -108,6 +111,7 @@ type applicant struct {
 	Created  string `json:"createdAt"`
 	Inactive bool   `json:"deleted"`
 	Review   struct {
+		Level    string `json:"levelName"`
 		Status   string `json:"reviewStatus"`
 		Created  string `json:"createDate"`
 		Reviewed string `json:"reviewDate"`
@@ -119,19 +123,38 @@ type applicant struct {
 var identifier = regexp.MustCompile("^[A-Za-z0-9]{1,64}$")
 
 // find looks a request up by our number. An unknown one is an ordinary answer, so
-// that asking often does not make the provider slow the token down.
-func (a *Adapter) find(ctx context.Context, request string) (applicant, error) {
+// that asking often does not make the provider slow the token down. Only a plain no
+// is one: an empty or a strange answer says nothing, and an account without the
+// right to see an applicant gets a 404.
+func (a *Adapter) find(ctx context.Context, want kyc.Review) (applicant, error) {
 	var out struct {
-		Exists bool      `json:"exists"`
+		Exists *bool     `json:"exists"`
 		View   applicant `json:"applicant"`
 	}
-	if err := a.call(ctx, http.MethodGet, "/resources/applicants/-/byExternalUserId/"+url.PathEscape(request), "", nil, &out); err != nil {
+	err := a.call(ctx, http.MethodGet, "/resources/applicants/-/byExternalUserId/"+url.PathEscape(want.RequestID), "", nil, &out)
+	no, refused := errors.AsType[refusal](err)
+	switch {
+	case refused && no.status == http.StatusNotFound:
+		return applicant{}, kyc.ErrHidden
+	case err != nil:
 		return applicant{}, err
-	}
-	if !out.Exists {
+	case out.Exists == nil || !*out.Exists && out.View.ID != "":
+		return applicant{}, ports.ErrUpstream
+	case !*out.Exists && want.VendorRef != "":
+		return applicant{}, kyc.ErrHidden
+	case !*out.Exists:
 		return applicant{}, ports.ErrNotFound
 	}
-	return out.View, out.View.check(request)
+	if err = out.View.check(want.RequestID); err != nil {
+		return applicant{}, err
+	}
+	switch {
+	case want.VendorRef != "" && out.View.ID != want.VendorRef:
+		return applicant{}, ports.ErrConflict
+	case out.View.Review.Level != want.Level:
+		return applicant{}, kyc.ErrLevel
+	}
+	return out.View, nil
 }
 
 func (v applicant) check(request string) error {
@@ -188,7 +211,7 @@ func (f *filing) find(ctx context.Context) (applicant, error) {
 	if err := f.in.Hold(ctx, f.ref); err != nil {
 		return applicant{}, err
 	}
-	return f.Adapter.find(ctx, f.in.RequestID)
+	return f.Adapter.find(ctx, kyc.Review{RequestID: f.in.RequestID, VendorRef: f.ref, Level: f.in.Level})
 }
 
 func (f *filing) run(ctx context.Context) (kyc.VendorReceipt, error) {
@@ -196,13 +219,9 @@ func (f *filing) run(ctx context.Context) (kyc.VendorReceipt, error) {
 	at, err := f.find(ctx)
 	fresh := errors.Is(err, ports.ErrNotFound)
 	switch {
-	case fresh && f.ref != "":
-		return none, kyc.Trouble{Code: "APPLICANT_UNKNOWN"}
 	case fresh:
 	case err != nil:
 		return none, err
-	case f.ref != "" && at.ID != f.ref:
-		return none, ports.ErrConflict
 	case at.Inactive:
 		return none, kyc.Trouble{Code: "APPLICANT_DELETED"}
 	default:
@@ -214,7 +233,7 @@ func (f *filing) run(ctx context.Context) (kyc.VendorReceipt, error) {
 	if err = f.in.Hold(ctx, f.ref); err != nil {
 		return none, err
 	}
-	want, err := f.scope(ctx)
+	want, err := f.scope(ctx, f.in.Level)
 	if err != nil {
 		return none, err
 	}
@@ -244,7 +263,7 @@ func (f *filing) create(ctx context.Context, who profile) (applicant, error) {
 		return applicant{}, err
 	}
 	var out applicant
-	err := f.call(ctx, http.MethodPost, "/resources/applicants?levelName="+url.QueryEscape(f.level), "application/json", body, &out)
+	err := f.call(ctx, http.MethodPost, "/resources/applicants?levelName="+url.QueryEscape(f.in.Level), "application/json", body, &out)
 	if no, ok := errors.AsType[refusal](err); ok && no.status == http.StatusConflict {
 		return applicant{}, kyc.Trouble{Code: "ALREADY_THERE", Again: true} // An earlier attempt after all. The next one finds it.
 	}
@@ -252,6 +271,10 @@ func (f *filing) create(ctx context.Context, who profile) (applicant, error) {
 		err = out.check(who.Request)
 	}
 	f.ref = out.ID
+	// The answer may leave the level out. Every later look compares it.
+	if err == nil && out.Review.Level != "" && out.Review.Level != f.in.Level {
+		err = kyc.ErrLevel
+	}
 	return out, err
 }
 
@@ -275,6 +298,9 @@ func (f *filing) missing(ctx context.Context, papers []paper) ([]paper, error) {
 	}
 	if err := f.call(ctx, http.MethodGet, f.path("/metadata/resources"), "", nil, &out); err != nil {
 		return nil, err
+	}
+	if out.Items == nil {
+		return nil, ports.ErrUpstream // No list is not an empty one.
 	}
 	if out.Total > len(out.Items) {
 		return nil, kyc.Trouble{Code: "IMAGE_UNKNOWN"}
@@ -344,11 +370,11 @@ func (f *filing) request(ctx context.Context, at applicant) (kyc.VendorReceipt, 
 }
 
 // FindReview finds no applicant that was set inactive: nothing can become of it.
-func (a *Adapter) FindReview(ctx context.Context, request string) (kyc.VendorReceipt, error) {
-	if _, _, ok := kyc.Request(request); !ok {
+func (a *Adapter) FindReview(ctx context.Context, want kyc.Review) (kyc.VendorReceipt, error) {
+	if _, _, ok := kyc.Request(want.RequestID); !ok || want.Level == "" {
 		return kyc.VendorReceipt{}, ports.ErrInvalid
 	}
-	at, err := a.find(ctx, request)
+	at, err := a.find(ctx, want)
 	if err == nil && at.Inactive {
 		err = ports.ErrNotFound
 	}
@@ -359,28 +385,32 @@ func (a *Adapter) FindReview(ctx context.Context, request string) (kyc.VendorRec
 }
 
 // QueryStatus asks by our number, which proves whose decision this is, and
-// compares the number of the provider.
-func (a *Adapter) QueryStatus(ctx context.Context, request, ref string) (kyc.Decision, error) {
-	none := kyc.Decision{VendorRef: ref}
-	application, version, ok := kyc.Request(request)
-	if !ok {
+// compares the number of the provider and the level. A review that is over and says
+// neither yes nor no in any known way is for a person: asking again will not help.
+func (a *Adapter) QueryStatus(ctx context.Context, want kyc.Review) (kyc.Decision, error) {
+	none := kyc.Decision{VendorRef: want.VendorRef}
+	application, version, ok := kyc.Request(want.RequestID)
+	if !ok || want.Level == "" || want.VendorRef == "" {
 		return none, ports.ErrInvalid
 	}
-	at, err := a.find(ctx, request)
-	if err == nil && (at.ID != ref || at.Inactive) {
+	at, err := a.find(ctx, want)
+	if err == nil && at.Inactive || errors.Is(err, ports.ErrConflict) {
 		err = ports.ErrNotFound
 	}
 	if err != nil {
 		return none, final(err)
 	}
-	when := at.Review.Created
-	if at.Review.Status == "completed" {
+	when, over := at.Review.Created, at.Review.Status == "completed"
+	if over {
 		when = at.Review.Reviewed
 	}
 	moment, wrong := time.Parse("2006-01-02 15:04:05-0700", when)
 	state, reason := verdict(at.Review.Status, at.Review.Result)
-	if state == kyc.Unknown || wrong != nil {
+	switch unclear := state == kyc.Unknown || wrong != nil; {
+	case unclear && over:
+		return none, kyc.Trouble{Code: "VERDICT_UNCLEAR"}
+	case unclear:
 		return none, ports.ErrUpstream
 	}
-	return kyc.Decision{VendorRef: ref, ApplicationID: application, Version: version, State: state, Reason: reason, At: moment.UTC()}, nil
+	return kyc.Decision{VendorRef: at.ID, ApplicationID: application, Version: version, Level: at.Review.Level, State: state, Reason: reason, At: moment.UTC()}, nil
 }

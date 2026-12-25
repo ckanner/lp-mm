@@ -71,7 +71,7 @@ func Decision(provider string, d kyc.Decision) Evidence {
 	return Evidence{
 		Fact:    Fact{Subject: subject("kyc", provider, id), Stage: stage(d.State != kyc.Unknown, d.State.Final()), Outcome: string(d.State), At: d.At},
 		Content: content("vendor_ref", d.VendorRef),
-		Detail:  map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "reason": reason(d.Reason)},
+		Detail:  map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "level": d.Level, "reason": reason(d.Reason)},
 	}
 }
 

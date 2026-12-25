@@ -105,7 +105,7 @@ const walletGrant = `
  GRANT UPDATE(scan_status,scan_report,scanned_at,detached_at,deleted_at,purged_at,dek_cipher,dek_key_version) ON kyc_attachments TO lpmm_app;
  GRANT UPDATE(note_cipher,note_key_version) ON kyc_review_events TO lpmm_app;
  GRANT UPDATE(status,status_at) ON wallet_accounts TO lpmm_app;
- GRANT UPDATE(provider,environment,status,attempts,forgiven,lease_owner,lease_until,searches,due_at,heard_at,external_reference,error_code,status_at) ON wallet_provisioning_steps TO lpmm_app;
+ GRANT UPDATE(provider,environment,level,status,attempts,forgiven,lease_owner,lease_until,searches,due_at,heard_at,external_reference,error_code,status_at) ON wallet_provisioning_steps TO lpmm_app;
  GRANT UPDATE(status,status_at,account_hmac,account_hmac_key_version,details_cipher,details_key_version) ON wallet_virtual_accounts TO lpmm_app;
  GRANT UPDATE(verified_at,verified_by,deleted_at,intent_hmac,intent_hmac_key_version,target_cipher,target_key_version,target_hmac,target_hmac_key_version) ON wallet_beneficiaries TO lpmm_app;
  GRANT UPDATE(state,attempts,lease_until,due_at,failures,last_error,suspended_at,released_by,release_reference,released_at,

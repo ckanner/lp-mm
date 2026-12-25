@@ -1,9 +1,11 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
@@ -28,6 +30,7 @@ const (
 type walletChannel struct {
 	provider    port.Provider
 	environment string
+	level       string
 	sealer      *inbox.Sealer
 }
 
@@ -42,6 +45,10 @@ func (s *walletSetup) channels(in walletFile) error {
 	var current inbox.SealKey
 	var older []inbox.SealKey
 	for _, k := range in.Facts.Keys {
+		// Who holds a key of the customers could otherwise guess what a provider has said.
+		if slices.ContainsFunc(in.Keys, func(own walletFileKey) bool { return bytes.Equal(own.Secret, k.Secret) }) {
+			return errConfig
+		}
 		key := inbox.SealKey{Version: k.Version, Secret: ports.NewSecret(string(k.Secret))}
 		if k.Version == in.Facts.CurrentKey && current.Version == 0 {
 			current = key
@@ -61,8 +68,16 @@ func (s *walletSetup) channels(in walletFile) error {
 	if err != nil {
 		return err
 	}
-	s.channel = &walletChannel{provider, in.KYC.Environment, sealer}
+	s.channel = &walletChannel{provider, in.KYC.Environment, in.KYC.Level, sealer}
+	if !s.channel.account().Valid() {
+		return errConfig
+	}
 	return nil
+}
+
+// account is what the registry has to know about the channel.
+func (c *walletChannel) account() kyc.Channel {
+	return kyc.Channel{Provider: sumsub.Provider, Environment: c.environment, Level: c.level, Types: []string{kyc.Individual}, Lease: channelLease}
 }
 
 // fits tells whether a process may start with this file. The account at a provider
@@ -96,8 +111,7 @@ func newHandoff(in *walletSetup, db localCluster) (*kyc.Handoff, error) {
 		slog.Warn("未配置身份核验渠道的凭据，初审通过的申请停在等待送审，不会用模拟结果代替", "code", kyc.Unconfigured)
 		return out, nil
 	}
-	channel, err := postgres.NewKycChannel(store, in.channel.sealer, channelAlarm,
-		kyc.Channel{Provider: sumsub.Provider, Environment: in.channel.environment, Types: []string{kyc.Individual}, Lease: channelLease})
+	channel, err := postgres.NewKycChannel(store, in.channel.sealer, channelAlarm, in.channel.account())
 	if err != nil {
 		return nil, err
 	}

@@ -76,7 +76,7 @@ async function venueHealth(
   const card = cards.getByRole("article", { name: "币安交易接口" });
   await expect(cards.getByRole("heading", { name: "主数据库" })).toBeVisible();
   await expect(cards.getByRole("article")).toHaveCount(13);
-  await expect(page.getByText("查看诊断明细")).toHaveCount(detail ? 12 : 0);
+  await expect(page.getByText("查看诊断明细")).toHaveCount(detail ? 13 : 0);
   await expect(button(page, /重启|切主|切换主|测试发单/)).toHaveCount(0);
   if (detail) {
     await card.locator("summary").press("Enter");

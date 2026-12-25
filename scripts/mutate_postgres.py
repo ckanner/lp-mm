@@ -978,6 +978,16 @@ def kyc_review(probe):
     probe(sql, "wallet_review.sql.go", "s.status = 'DONE' AND a.applicant_type = ANY ($4::text[])", "s.status = 'DONE' AND $4::text[] IS NOT NULL", "TestWalletProviderQuestions")
     probe(sql, "wallet_review.sql.go", "AND s.step = 'KYC_SUBMIT' AND s.status = 'DONE' AND", "AND s.step = 'KYC_SUBMIT' AND", "TestWalletProviderMessages")
     probe(sql, "wallet_review.sql.go", "AND s.provider = $3::text AND s.environment = $4::text\n`", "AND $3::text <> '' AND $4::text <> ''\n`", "TestWalletProviderMessages")
+    # An answer counts at the level of the request only, and what is not shown is not lost.
+    probe(sql, "wallet_review.sql.go", "level = coalesce(level, $3::text)", "level = $3::text", "TestWalletProviderLevel")
+    probe(sql, "wallet_review.sql.go", "s.level::text AS level, a.applicant_type", "''::text AS level, a.applicant_type", "TestWalletProviderLevel")
+    probe(store, "kyc_channel.go", "if d.Level != job.Level || d.Level == \"\" {", "if d.Level == \"\" {", "TestWalletProviderLevel")
+    probe(store, "kyc_channel.go", "if err == nil && known.Level != e.Detail[\"level\"] {", "if err == nil && known.Level != e.Detail[\"level\"] && false {", "TestWalletProviderLevel")
+    probe(sql, "wallet_review.sql.go", "AND status = 'DONE' AND error_code NOT IN ('DIVERGENT', $1)", "AND status = 'DONE' AND error_code <> 'DIVERGENT'", "TestWalletProviderHidden")
+    probe(sql, "wallet_review.sql.go", "s.provider = $2::text AND s.error_code IN ('APPLICANT_HIDDEN', 'REFERENCE_LOST')", "$2::text <> '' AND s.error_code IN ('APPLICANT_HIDDEN', 'REFERENCE_LOST')", "TestWalletProviderHidden")
+    probe(sql, "wallet_review.sql.go", "s.error_code IN ('APPLICANT_HIDDEN', 'REFERENCE_LOST')", "s.error_code = 'APPLICANT_HIDDEN'", "TestWalletProviderHidden")
+    probe(sql, "wallet_review.sql.go", "s.error_code IN ('APPLICANT_HIDDEN', 'REFERENCE_LOST')\n    AND a.status = 'PENDING_KYC_VENDOR')::boolean", "s.error_code IN ('APPLICANT_HIDDEN', 'REFERENCE_LOST'))::boolean", "TestWalletProviderHidden")
+    probe(sql, "wallet_review.sql.go", " OR s.error_code = 'APPLICANT_HIDDEN') AND a.status", ") AND a.status", "TestWalletProviderHidden")
     asked = "lookups.sql.go"
     probe(sql, asked, "SELECT pg_advisory_xact_lock(hashtextextended(", "SELECT pg_try_advisory_xact_lock(hashtextextended(", "TestWalletProviderTurns")
     probe(sql, asked, "l.triggers + excluded.triggers", "l.triggers", "TestWalletProviderMessages")

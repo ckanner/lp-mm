@@ -906,7 +906,10 @@ def kyc_review():
     detect(engine, "steps.go", "case search && reference != \"\":", "case search && false:", "TestSettle")
     detect(engine, "steps.go", "r.Answer != Refused && plan.Code", "plan.Code", "TestSettle")
     detect(engine, "steps.go", "plan.Code != Lost && ", "", "TestSettle")
-    detect(engine, "steps.go", " && plan.Code != Divergent && at.Tries", " && at.Tries", "TestSettle")
+    detect(engine, "steps.go", " && plan.Code != Lost && plan.Code != Divergent; {", " && plan.Code != Lost; {", "TestSettle")
+    # A store that is away costs no attempt, and a review at another level never goes again.
+    detect(engine, "steps.go", "case goes && r.Answer == Halted:", "case goes && r.Answer == Halted && at.Tries < again.Limit:", "TestSettle")
+    detect(engine, "steps.go", "\tcase r.Answer == Mismatched:\n\t\tplan = Plan{Status: \"FAILED\", Code: Divergent}\n", "", "TestSettle")
     detect(engine, "steps.go", "at.Tries < again.Limit", "at.Tries <= again.Limit", "TestSettle")
     detect(engine, "steps.go", "\tif at.Code == Divergent {", "\tif false {", "TestSettle")
     detect(ports, "provider.go", " || s == RejectedFinal", "", "TestSubmissionShape")
@@ -941,16 +944,31 @@ def kyc_review():
     detect(store, "kyc_channel.go", "int(at.Attempts - at.Forgiven)", "int(at.Attempts)", "TestKycSettle")
     detect(store, "kyc_channel.go", "over = plan.Status == \"FAILED\" && !plan.Resend", "over = false", "TestKycSettle")
     detect(store, "kyc_channel.go", " && at.ExternalReference != \"\" && at.ExternalReference != reference {", " && at.ExternalReference == \"?\" {", "TestKycRenew")
-    detect(store, "kyc_channel.go", "at.Status == kyc.PendingVendor && step.ErrorCode", "step.ErrorCode", "TestKycLearn")
+    detect(store, "kyc_channel.go", "waits := at.Status == kyc.PendingVendor && step.ErrorCode", "waits := step.ErrorCode", "TestKycLearn")
+    detect(store, "kyc_channel.go", "case at.Status == kyc.PendingVendor && step.ErrorCode != kyc.Divergent:", "case at.Status != \"\" && step.ErrorCode != kyc.Divergent:", "TestKycStall")
+    detect(store, "kyc_channel.go", "case at.Status == kyc.PendingVendor && step.ErrorCode != kyc.Divergent:", "case at.Status == kyc.PendingVendor:", "TestKycStall")
+    # Only an answer at the level of the request is one, and nobody has to hear the same twice.
+    detect(store, "kyc_channel.go", "if d.Level != job.Level || d.Level == \"\" {", "if d.Level == \"\" {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "if d.Level != job.Level || d.Level == \"\" {", "if d.Level != c.channel.Level || d.Level == \"\" {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "if d.Level != job.Level || d.Level == \"\" {", "if d.Level != job.Level {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "result, wait, news = \"\", kyc.Pace(step.Now.Time.Sub(step.SentAt.Time)), n == 1", "result, wait, news = \"\", kyc.Pace(step.Now.Time.Sub(step.SentAt.Time)), n >= 0", "TestKycStall")
+    detect(store, "kyc_channel.go", "result, news = lookupMismatch, step.ErrorCode != kyc.Divergent", "result, news = lookupMismatch, true", "TestKycStall")
+    detect(store, "kyc_channel.go", "job.Task != kyc.Poll || code == kyc.Divergent || ", "job.Task != kyc.Poll || ", "TestKycStall")
+    detect(store, "kyc_channel.go", "if err == nil && known.Level != e.Detail[\"level\"] {", "if err == nil && known.Level != e.Detail[\"level\"] && false {", "TestKycListener")
+    detect(store, "kyc_channel.go", "if step.ErrorCode != \"\" && step.ErrorCode != kyc.Divergent {", "if false {", "TestKycLearn")
+    detect(store, "kyc_channel.go", "\t\t\t\tat.Forgiven++\n", "", "TestKycSettle")
+    detect(store, "kyc_channel.go", "hidden = plan.Code == kyc.Hidden && at.ErrorCode != kyc.Hidden", "hidden = plan.Code == kyc.Hidden", "TestKycSettle")
+    detect(store, "kyc_channel.go", "\t\tif r.Answer == kyc.Mismatched {\n\t\t\twhy = r.Code\n\t\t}\n", "", "TestKycSettle")
+    detect(store, "kyc_dossier.go", "\t\t\tif hidden {\n", "\t\t\tif hidden && false {\n", "TestMarkKyc")
     detect(store, "kyc_channel.go", " && step.ErrorCode != kyc.Divergent && known", " && known", "TestKycLearn")
     detect(store, "kyc_channel.go", " && known.Disposition != inbox.Divergent\n", "\n", "TestKycLearn")
-    detect(store, "kyc_channel.go", "step.Status != \"DONE\" || ", "", "TestKycLearn")
-    detect(store, "kyc_channel.go", "!c.has(step) || ", "", "TestKycLearn")
+    detect(store, "kyc_channel.go", "step.Status == \"DONE\" && c.has(step)", "c.has(step)", "TestKycLearn")
+    detect(store, "kyc_channel.go", "step.Status == \"DONE\" && c.has(step) && ", "step.Status == \"DONE\" && ", "TestKycLearn")
     detect(store, "kyc_channel.go", "if done && plan.Wait > 0 {", "if done {", "TestKycSettle")
     detect(store, "kyc_channel.go", "result = lookupDivergent //", "result = lookupFinal //", "TestKycQuestionEnds")
     detect(store, "kyc_channel.go", "\t\tcase waits:\n", "\t\tdefault:\n", "TestKycQuestionEnds")
     detect(store, "kyc_channel.go", "if e.Key.Provider != c.channel.Provider {", "if false {", "TestKycListener")
-    detect(store, "kyc_channel.go", "return inbox.Ended, x.fail(err)", "return inbox.Recorded, x.fail(err)", "TestKycListener")
+    detect(store, "kyc_channel.go", "if !known.Open {\n\t\treturn inbox.Ended, x.fail(err)", "if !known.Open {\n\t\treturn inbox.Recorded, x.fail(err)", "TestKycListener")
     detect(store, "kyc_channel.go", "\tif change.Disposition != inbox.Divergent {", "\tif change.Disposition == inbox.Unchanged {", "TestKycHeard")
     # A process that has lost its question leaves nothing of the answer.
     detect(store, "lookups.go", "if err == nil && n != 1 {", "if err == nil && n != 1 && false {", "TestKycLearn")
@@ -958,7 +976,7 @@ def kyc_review():
     detect(store, "lookups.go", "return n == 1, x.fail(err)", "return n >= 0, x.fail(err)", "TestInboxQuestions")
     detect(store, "lookups.go", "return x.fail(x.guard(ctx, x.entity, name))", "return x.guard(ctx, x.entity, name)", "TestInboxQuestions")
     detect(store, "kyc_channel.go", "int64(d.Version) != job.Version || ", "", "TestKycLearn")
-    detect(store, "kyc_channel.go", " || step.ExternalReference != d.VendorRef {", " {", "TestKycLearn")
+    detect(store, "kyc_channel.go", " && step.ExternalReference == job.Reference, err", ", err", "TestKycLearn")
     detect(store, "kyc_channel.go", "\tif err != nil || id == \"\" {", "\tif err != nil && false || id == \"?\" {", "TestKycHeard")
 
 
@@ -1262,6 +1280,8 @@ def wallet_channels():
         ("internal/ports/fiatrail", "provider.go", "ports.PlainName(r.HolderName.Reveal())", "r.HolderName.Reveal()", "TestWireTarget"),
         ("internal/ports/porttest", "contract.go", "&& kind == ports.EventPayout && got == want", "&& kind == ports.EventPayout", "TestRailDefects"),
         ("internal/ports/porttest", "contract.go", "&& e.Decision == d", "", "TestKYCDefects"),
+        ("internal/ports/porttest", "contract.go", "errors.Is(err, kyc.ErrLevel) && d.State == kyc.Unknown, ", "true, ", "TestKYCDefects"),
+        ("internal/ports/porttest", "contract.go", "s.rule(d.Level == h.Submission.Level, ", "s.rule(true, ", "TestKYCDefects"),
         ("internal/ports/porttest", "contract.go", "&& e.Account == a", "", "TestRailDefects"),
         ("internal/app/inbox", "fact.go", "if grown < 0 {", "if false {", "TestMerge"),
         ("internal/app/inbox", "service.go", "e.Digest != sha256.Sum256(e.Raw)", "len(e.Digest) != sha256.Size", "TestInvalidEvents"),
@@ -2730,8 +2750,20 @@ def testnet_book():
         # What leaves for the provider of identity reviews, what counts as its answer, and who may ask.
         ('internal/adapters/sumsub', 'adapter.go', '!strings.HasPrefix(token, mark) || ', '', 'TestSettings'),
         ('internal/adapters/sumsub', 'adapter.go', 'slices.Contains(cfg.Webhooks, ports.Secret{})', 'false', 'TestSettings'),
-        ('internal/adapters/sumsub', 'adapter.go', 'case fresh && f.ref != "":', 'case false:', 'TestResumed'),
-        ('internal/adapters/sumsub', 'adapter.go', 'case f.ref != "" && at.ID != f.ref:', 'case false:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case !*out.Exists && want.VendorRef != "":', 'case false:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case want.VendorRef != "" && out.View.ID != want.VendorRef:', 'case false:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case out.Exists == nil || !*out.Exists && out.View.ID != "":', 'case out.Exists == nil:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'out.View.ID != "":\n\t\treturn applicant{}, ports.ErrUpstream', 'out.View.ID != "":\n\t\treturn applicant{}, ports.ErrNotFound', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case refused && no.status == http.StatusNotFound:', 'case refused && no.status == 0:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case out.View.Review.Level != want.Level:', 'case false:', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case out.View.Review.Level != want.Level:', 'case out.View.Review.Level != a.level:', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'adapter.go', 'url.QueryEscape(f.in.Level)', 'url.QueryEscape(f.level)', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'adapter.go', 'current := name == a.level', 'current := true', 'TestLevelOfRequest'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case unclear && over:', 'case false:', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'adapter.go', '\tif out.Items == nil {', '\tif false {', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'make([]byte, 0, len(file)+2<<10)', 'append(make([]byte, 0, 24*len(file)), make([]byte, 20*len(file))...)[:0]', 'TestMemory'),
+        ('internal/adapters/sumsub', 'webhook.go', ' || in.Level == ""', '', 'TestWebhook'),
+        ('internal/adapters/s3store', 'store.go', 'why.Code == "NoSuchBucket"', 'false', 'TestRefusals'),
         ('internal/adapters/sumsub', 'adapter.go', 'case at.Inactive:', 'case false:', 'TestResumed'),
         ('internal/adapters/sumsub', 'adapter.go', 'if out, err := at.receipt(); err != nil || out.Filed {', 'if out, err := at.receipt(); err != nil {', 'TestSubmission'),
         ('internal/adapters/sumsub', 'adapter.go', 'if out.Total > len(out.Items) {', 'if false {', 'TestResumed'),
@@ -2742,7 +2774,7 @@ def testnet_book():
         ('internal/adapters/sumsub', 'adapter.go', '\tdefer func() { clear(body.Bytes()) }()\n', '', 'TestCleared'),
         ('internal/adapters/sumsub', 'adapter.go', 'err = f.in.Hold(ctx, f.ref); err != nil {\n\t\treturn err\n', 'err = f.in.Hold(ctx, f.ref); false {\n\t\treturn err\n', 'TestHeld'),
         ('internal/adapters/sumsub', 'adapter.go', 'if err == nil && at.Inactive {', 'if false {', 'TestDecisions'),
-        ('internal/adapters/sumsub', 'adapter.go', '(at.ID != ref || at.Inactive)', 'at.Inactive', 'TestContract'),
+        ('internal/adapters/sumsub', 'adapter.go', 'at.Inactive || errors.Is(err, ports.ErrConflict)', 'at.Inactive', 'TestContract'),
         ('internal/adapters/sumsub', 'adapter.go', 'v.Request != request || ', '', 'TestDecisions'),
         ('internal/adapters/sumsub', 'adapter.go', 'ok && no.code == sameImage', 'ok && false && no.code == sameImage', 'TestResumed'),
         ('internal/adapters/sumsub', 'client.go', 'return http.ErrUseLastResponse', 'return nil', 'TestAnswers'),
@@ -2754,7 +2786,8 @@ def testnet_book():
         ('internal/adapters/sumsub', 'client.go', 'len(text) > largest || ', '', 'TestAnswers'),
         ('internal/adapters/sumsub', 'client.go', ' && status != http.StatusRequestTimeout:', ':', 'TestAnswers'),
         ('internal/adapters/sumsub', 'client.go', '\treturn ports.ErrUnknown\n', '\treturn err\n', 'TestTransport'),
-        ('internal/adapters/sumsub', 'translate.go', 'if s.Video != "" && s.Video != "disabled" {', 'if false {', 'TestLevels'),
+        ('internal/adapters/sumsub', 'translate.go', 'if s.Video != "" && s.Video != "disabled" || ', 'if ', 'TestLevels'),
+        ('internal/adapters/sumsub', 'translate.go', ' || s.Input.Type != "" && s.Input.Type != "fileUpload" {', ' {', 'TestLevels'),
         ('internal/adapters/sumsub', 'translate.go', 'f.Required && !at && !slices.Contains(person, f.Name)', 'false', 'TestLevels'),
         ('internal/adapters/sumsub', 'translate.go', ' && seen["APPLICANT_DATA"]', '', 'TestLevels'),
         ('internal/adapters/sumsub', 'translate.go', 'if want.address {', 'if true {', 'TestSubmission'),
@@ -2776,6 +2809,17 @@ def testnet_book():
         ('internal/app/kyc', 'handoff.go', 'if errors.Is(err, walletauth.ErrConflict) {', 'if errors.Is(err, walletauth.ErrConflict) && false {', 'TestHandoffSend'),
         ('internal/app/kyc', 'handoff.go', 'case !receipt.Filed:\n\t\treturn Result{Answer: Unclear', 'case false:\n\t\treturn Result{Answer: Unclear', 'TestHandoffSend'),
         ('internal/app/kyc', 'handoff.go', 'case stuck.Answer != "":', 'case false:', 'TestHandoffSend'),
+        # The store of the documents is away for everybody, or lacks one object of one application.
+        ('internal/app/kyc', 'handoff.go', 'return Result{Answer: Halted, Code: code}, halt{code: code, whole: true}', 'return Result{Answer: Postponed, Code: code}, halt{code: code, whole: true}', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', '\th.unread = held.Object\n', '', 'TestHandoffWaitsForTheStore'),
+        ('internal/app/kyc', 'handoff.go', '!errors.Is(err, docstore.ErrMissing) && !h.serves(ctx)', '!h.serves(ctx)', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', '!errors.Is(err, docstore.ErrMissing) && !h.serves(ctx)', '!errors.Is(err, docstore.ErrMissing)', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', '\tif served {\n', '\tif served && false {\n', 'TestHandoffOneDocument'),
+        ('internal/app/kyc', 'handoff.go', 'case errors.Is(err, port.ErrLevel):', 'case false:', 'TestHandoffFind'),
+        ('internal/app/kyc', 'handoff.go', 'case errors.Is(err, port.ErrHidden):', 'case false:', 'TestHandoffPoll'),
+        ('internal/app/kyc', 'handoff.go', 'if out.Answer != Mismatched {', 'if true {', 'TestHandoffFind'),
+        ('internal/app/kyc', 'handoff.go', 'out.Answer == Mismatched, out.Code == Hidden:', 'out.Code == Hidden:', 'TestHandoffPoll'),
+        ('internal/app/kyc', 'handoff.go', 'VendorRef: j.Reference, Level: j.Level}', 'VendorRef: j.Reference}', 'TestHandoffFind'),
         ('internal/app/kyc', 'handoff.go', 'out.Answer = Unclear // Nothing was sent, but nothing is known either.', '_ = out', 'TestHandoffFind'),
         ('internal/app/kyc', 'handoff.go', 'return Result{Answer: Unclear, Code: "UNANSWERED"}, halt{}\n\tcase t.Channel:', 'return Result{Answer: Postponed, Code: "UNANSWERED"}, halt{}\n\tcase t.Channel:', 'TestHandoffSend'),
         ('internal/app/kyc', 'handoff.go', '\tif out.Answer == "" {\n\t\treturn stop\n\t}\n', '', 'TestHandoffLetsGo'),
@@ -2789,6 +2833,8 @@ def testnet_book():
         ('internal/bootstrap', 'wallet_channels.go', 'return s.files != nil && s.channel == nil', 'return s.files != nil', 'TestWalletChannelsFile'),
         ('internal/bootstrap', 'wallet_channels.go', 'return s.channel == nil || s.files != nil', 'return true', 'TestWalletChannelsFile'),
         ('internal/bootstrap', 'wallet_channels.go', '\treturn s.channel == nil\n', '\treturn true\n', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'return bytes.Equal(own.Secret, k.Secret)', 'return bytes.Equal(own.Secret, k.Secret) && false', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'if !s.channel.account().Valid() {', 'if false {', 'TestWalletChannelsFile'),
         ('internal/bootstrap', 'wallet_channels.go', 'slog.Warn("未配置', 'slog.Debug("未配置', 'TestHandoff'),
         ('internal/bootstrap', 'wallet_channels.go', '"subject", i.Subject)', '"subject", i.Subject, "source", i.Source)', 'TestHandoff'),
         ('internal/bootstrap', 'runtime.go', 'r.Action != "wallet" && !r.background() && !rekey', 'r.Action != "wallet" && r.Action != walletDocuments && !rekey', 'TestWalletChannelsProcess'),

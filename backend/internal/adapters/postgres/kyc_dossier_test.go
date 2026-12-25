@@ -76,8 +76,18 @@ func TestKycDossier(t *testing.T) {
 }
 
 func TestMarkKyc(t *testing.T) {
-	mark := func(s *WalletAuth) error {
-		return s.MarkKyc(context.Background(), "sim", kyc.Health{Status: "UNKNOWN", Code: kyc.Unconfigured})
-	}
+	at := kyc.Health{Status: "UNKNOWN", Code: kyc.Unconfigured}
+	mark := func(s *WalletAuth) error { return s.MarkKyc(context.Background(), "sim", at) }
 	walletPath(t, "mark", []sqlStep{countOf("MarkChannel", 1)}, nil, mark)
+	// The account answers. That is not enough while it keeps an application from us.
+	at = kyc.Health{Status: "ONLINE"}
+	walletPath(t, "online", []sqlStep{rowOf("KycHidden", false), countOf("MarkChannel", 1)}, nil, mark)
+	for hidden, want := range map[bool][]any{false: {"ONLINE", ""}, true: {"DEGRADED", kyc.Hidden}} {
+		runs := &inboxRuns{t: t, args: map[string][]any{}, runs: []inboxRun{{steps: []sqlStep{rowOf("KycHidden", hidden), countOf("MarkChannel", 1)}}}}
+		s := authFor(t, nil)
+		s.store = New(runs)
+		if err := mark(s); err != nil || !reflect.DeepEqual(runs.args["MarkChannel"][3:], want) {
+			t.Error(hidden, runs.args["MarkChannel"], err)
+		}
+	}
 }

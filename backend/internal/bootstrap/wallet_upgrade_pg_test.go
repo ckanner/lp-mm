@@ -268,7 +268,7 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	checkLocal(t, err)
 	sealer, err := inbox.NewSealer(inbox.SealKey{Version: 1, Secret: ports.NewSecret(rand.Text() + rand.Text())})
 	checkLocal(t, err)
-	channel, err := postgres.NewKycChannel(store, sealer, func(context.Context, inbox.Incident) {}, kyc.Channel{Provider: "sim", Environment: "sandbox", Types: []string{kyc.Individual}, Lease: time.Minute})
+	channel, err := postgres.NewKycChannel(store, sealer, func(context.Context, inbox.Incident) {}, kyc.Channel{Provider: "sim", Environment: "sandbox", Level: "L1", Types: []string{kyc.Individual}, Lease: time.Minute})
 	checkLocal(t, err)
 	revision := int64(1)
 	decide := func(action kyc.Action, want string) {
@@ -311,9 +311,14 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	checkLocal(t, err)
 	_, err = channel.Settle(ctx, take(kyc.Find), kyc.Result{Answer: kyc.Filed})
 	checkLocal(t, err)
-	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE channel_lookups SET due_at=now() WHERE entity_id='issuer'; COMMIT")
-	checkLocal(t, err)
-	if status, err := channel.Learn(ctx, take(kyc.Poll), port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 1, State: port.RejectedFinal, At: time.Now()}); err != nil || status != kyc.RejectedVendor {
+	poll := func() kyc.Job {
+		t.Helper()
+		_, err := owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; UPDATE channel_lookups SET due_at=now(),claimed_until=NULL,claimed_by=NULL WHERE entity_id='issuer'; COMMIT")
+		checkLocal(t, err)
+		return take(kyc.Poll)
+	}
+	checkLocal(t, channel.Stall(ctx, poll(), kyc.Hidden))
+	if status, err := channel.Learn(ctx, poll(), port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 1, Level: "L1", State: port.RejectedFinal, At: time.Now()}); err != nil || status != kyc.RejectedVendor {
 		t.Fatal(status, err)
 	}
 	revision++

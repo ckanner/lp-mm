@@ -74,6 +74,15 @@ func (c *KycChannel) Open(ctx context.Context, job kyc.Job, document string) (ou
 // without a provider too, and then says that there is none.
 func (s *WalletAuth) MarkKyc(ctx context.Context, provider string, at kyc.Health) error {
 	return s.decide(ctx, "mark kyc channel", func(f *Facts) (walletauth.Refusal, error) {
+		if at.Status == "ONLINE" {
+			hidden, err := f.q.KycHidden(ctx, db.KycHiddenParams{EntityID: s.entity, Provider: provider})
+			if err != nil {
+				return granted, err
+			}
+			if hidden {
+				at = kyc.Health{Status: "DEGRADED", Code: kyc.Hidden}
+			}
+		}
 		return granted, f.q.MarkChannel(ctx, db.MarkChannelParams{EntityID: s.entity, Provider: provider, Channel: "KYC", Status: at.Status, ErrorCode: at.Code})
 	})
 }

@@ -187,7 +187,7 @@ func TestHostileDeliveries(t *testing.T) {
 func TestDecisionsPerVersion(t *testing.T) {
 	s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(3), Keys: []ports.WebhookKey{key}}))
 	d := newDesk()
-	in := kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("canary")}, Hold: func(context.Context, string) error { return nil }}
+	in := kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Level: "L1", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("canary")}, Hold: func(context.Context, string) error { return nil }}
 	first := must(s.SubmitApplication(t.Context(), in))
 	in.RequestID, in.Version = "R2", 2
 	second := must(s.SubmitApplication(t.Context(), in))
@@ -199,6 +199,9 @@ func TestDecisionsPerVersion(t *testing.T) {
 	for _, p := range list {
 		e := must(inbox.FromKYC(p, must(s.VerifyWebhook(p)), nil))
 		subjects[e.Fact.Subject] = e.Fact.Outcome
+		if e.Detail["level"] != "L1" {
+			t.Fatal("nobody can tell for which level it was", e.Detail)
+		}
 		if strings.Contains(fmt.Sprint(e.Detail), "canary") || strings.Contains(string(e.Raw), "canary") {
 			t.Fatal("applicant data left the submission")
 		}

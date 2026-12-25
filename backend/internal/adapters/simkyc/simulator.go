@@ -74,6 +74,9 @@ func (s *Simulator) SubmitApplication(ctx context.Context, in kyc.Submission) (k
 	var out kyc.VendorReceipt
 	err := s.Call(ctx, OpSubmit, func() error {
 		if old := s.requests[in.RequestID]; old != nil {
+			if old.decision.Level != in.Level {
+				return kyc.ErrLevel
+			}
 			if old.content != content || in.VendorRef != "" && in.VendorRef != old.receipt.VendorRef {
 				return ports.ErrConflict
 			}
@@ -81,7 +84,7 @@ func (s *Simulator) SubmitApplication(ctx context.Context, in kyc.Submission) (k
 			return nil
 		}
 		if in.VendorRef != "" {
-			return kyc.Trouble{Code: "APPLICANT_UNKNOWN"}
+			return kyc.ErrHidden
 		}
 		v := version{in.ApplicationID, in.Version}
 		if s.versions[v] {
@@ -89,7 +92,7 @@ func (s *Simulator) SubmitApplication(ctx context.Context, in kyc.Submission) (k
 		}
 		s.versions[v] = true
 		r := &review{content: content, receipt: kyc.VendorReceipt{RequestID: in.RequestID, VendorRef: s.NextID("kyc"), Filed: true, At: s.Now()}}
-		r.decision = kyc.Decision{VendorRef: r.receipt.VendorRef, ApplicationID: in.ApplicationID, Version: in.Version, State: kyc.Pending, At: r.receipt.At}
+		r.decision = kyc.Decision{VendorRef: r.receipt.VendorRef, ApplicationID: in.ApplicationID, Version: in.Version, Level: in.Level, State: kyc.Pending, At: r.receipt.At}
 		s.requests[in.RequestID], s.reviews[r.receipt.VendorRef] = r, r
 		s.Emit(ports.EventDecision, r.decision)
 		out = r.receipt
@@ -101,12 +104,17 @@ func (s *Simulator) SubmitApplication(ctx context.Context, in kyc.Submission) (k
 	return out, nil
 }
 
-func (s *Simulator) FindReview(ctx context.Context, requestID string) (kyc.VendorReceipt, error) {
+func (s *Simulator) FindReview(ctx context.Context, at kyc.Review) (kyc.VendorReceipt, error) {
 	var out kyc.VendorReceipt
 	err := s.Call(ctx, OpFind, func() error {
-		r := s.requests[requestID]
-		if r == nil {
+		r := s.requests[at.RequestID]
+		switch {
+		case r == nil && at.VendorRef != "":
+			return kyc.ErrHidden
+		case r == nil:
 			return ports.ErrNotFound
+		case r.decision.Level != at.Level:
+			return kyc.ErrLevel
 		}
 		out = r.receipt
 		return nil
@@ -117,21 +125,23 @@ func (s *Simulator) FindReview(ctx context.Context, requestID string) (kyc.Vendo
 	return out, nil
 }
 
-func (s *Simulator) QueryStatus(ctx context.Context, requestID, vendorRef string) (kyc.Decision, error) {
-	out := kyc.Decision{VendorRef: vendorRef}
+func (s *Simulator) QueryStatus(ctx context.Context, at kyc.Review) (kyc.Decision, error) {
+	out := kyc.Decision{VendorRef: at.VendorRef}
 	err := s.Call(ctx, OpQuery, func() error {
-		r := s.reviews[vendorRef]
-		if r == nil {
-			return ports.ErrNotFound
-		}
-		if r.receipt.RequestID != requestID {
+		r := s.reviews[at.VendorRef]
+		switch {
+		case r == nil:
+			return kyc.ErrHidden
+		case r.receipt.RequestID != at.RequestID:
 			return ports.ErrConflict
+		case r.decision.Level != at.Level:
+			return kyc.ErrLevel
 		}
 		out = r.decision
 		return nil
 	})
 	if err != nil {
-		return kyc.Decision{VendorRef: vendorRef}, err
+		return kyc.Decision{VendorRef: at.VendorRef}, err
 	}
 	return out, nil
 }
@@ -161,7 +171,7 @@ func (s *Simulator) VerifyWebhook(p ports.SignedPayload) (kyc.WebhookEvent, erro
 		return kyc.WebhookEvent{Delivery: f.Delivery}, err
 	}
 	out := kyc.WebhookEvent{Delivery: f.Delivery, Kind: f.Kind}
-	if f.Into(&out.Decision) != nil || f.Kind != ports.EventDecision || out.Decision.ApplicationID == "" || out.Decision.State != kyc.Pending && !out.Decision.State.Final() {
+	if f.Into(&out.Decision) != nil || f.Kind != ports.EventDecision || out.Decision.ApplicationID == "" || out.Decision.Level == "" || out.Decision.State != kyc.Pending && !out.Decision.State.Final() {
 		return kyc.WebhookEvent{Delivery: f.Delivery}, ports.ErrMalformed
 	}
 	return out, nil

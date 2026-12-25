@@ -30,8 +30,8 @@ func TestContract(t *testing.T) {
 		Webhooks: porttest.Webhooks{Ageless: true,
 			Event: func() ports.SignedPayload {
 				p := o.people["A1:1"]
-				return o.callback("HMAC_SHA256_HEX", fmt.Sprintf(`{"applicantId":%q,"applicantType":"individual","externalUserId":"A1:1","type":"applicantReviewed","sandboxMode":true,"reviewStatus":"completed","reviewResult":{"reviewAnswer":"GREEN"},"createdAtMs":%q}`,
-					p.id, p.reviewed.Format("2006-01-02 15:04:05.000")))
+				return o.callback("HMAC_SHA256_HEX", fmt.Sprintf(`{"applicantId":%q,"applicantType":"individual","externalUserId":"A1:1","type":"applicantReviewed","levelName":%q,"sandboxMode":true,"reviewStatus":"completed","reviewResult":{"reviewAnswer":"GREEN"},"createdAtMs":%q}`,
+					p.id, levelName, p.reviewed.Format("2006-01-02 15:04:05.000")))
 			},
 			Garbled: func() ports.SignedPayload { return o.callback("HMAC_SHA512_HEX", "[") }},
 		Provider: a, Submission: submission(),
@@ -173,8 +173,36 @@ func TestResumed(t *testing.T) {
 			begun(o)
 			o.replies["GET /resources/applicants/65d8b80/metadata"] = reply{500, "", nil}
 		}, ports.ErrUpstream, 0},
-		"deleted":        {func(o *office, _ *kyc.Submission) { begun(o).deleted = true }, kyc.Trouble{Code: "APPLICANT_DELETED"}, 0},
-		"lost number":    {func(_ *office, in *kyc.Submission) { in.VendorRef = "65d8b80" }, kyc.Trouble{Code: "APPLICANT_UNKNOWN"}, 0},
+		"deleted":         {func(o *office, _ *kyc.Submission) { begun(o).deleted = true }, kyc.Trouble{Code: "APPLICANT_DELETED"}, 0},
+		"lost number":     {func(_ *office, in *kyc.Submission) { in.VendorRef = "65d8b80" }, kyc.ErrHidden, 0},
+		"not ours to see": {func(o *office, _ *kyc.Submission) { o.replies[lookup] = reply{404, `{"code":404}`, nil} }, kyc.ErrHidden, 0},
+		"empty answer":    {func(o *office, _ *kyc.Submission) { o.replies[lookup] = reply{200, "{}", nil} }, ports.ErrUpstream, 0},
+		"no answer":       {func(o *office, _ *kyc.Submission) { o.replies[lookup] = reply{200, "null", nil} }, ports.ErrUpstream, 0},
+		"no word of it":   {func(o *office, _ *kyc.Submission) { o.replies[lookup] = reply{200, `{"exists":null}`, nil} }, ports.ErrUpstream, 0},
+		"error as answer": {func(o *office, _ *kyc.Submission) {
+			o.replies[lookup] = reply{200, `{"code":500,"description":"Ada Example","errorCode":1}`, nil}
+		}, ports.ErrUpstream, 0},
+		"there and not there": {func(o *office, _ *kyc.Submission) {
+			o.replies[lookup] = reply{200, `{"exists":false,"applicant":` + begun(o).view() + "}", nil}
+		}, ports.ErrUpstream, 0},
+		"approved elsewhere": {func(o *office, _ *kyc.Submission) {
+			p := begun(o)
+			p.level, p.status, p.result = "another level", "completed", `"reviewAnswer":"GREEN"`
+		}, kyc.ErrLevel, 0},
+		"begun elsewhere": {func(o *office, in *kyc.Submission) { begun(o).level, in.VendorRef = "another level", "65d8b80" }, kyc.ErrLevel, 0},
+		"without a level": {func(o *office, _ *kyc.Submission) { begun(o).level = " " }, kyc.ErrLevel, 0},
+		"opened elsewhere": {func(o *office, _ *kyc.Submission) {
+			o.replies["POST /resources/applicants?"] = reply{201, (&record{id: "65d8b80", request: "A1:1", kind: "individual", level: "another level"}).view(), nil}
+		}, kyc.ErrLevel, 1},
+		"opened without a level": {func(o *office, _ *kyc.Submission) {
+			begun(o)
+			o.replies[lookup] = reply{200, `{"exists":false}`, nil}
+			o.replies["POST /resources/applicants?"] = reply{201, `{"id":"65d8b80","externalUserId":"A1:1","type":"individual"}`, nil}
+		}, nil, 5},
+		"list of nothing": {func(o *office, _ *kyc.Submission) {
+			begun(o)
+			o.replies["GET /resources/applicants/65d8b80/metadata"] = reply{200, `{"totalItems":0}`, nil}
+		}, ports.ErrUpstream, 0},
 		"another number": {func(o *office, in *kyc.Submission) { begun(o); in.VendorRef = "65d8b81" }, ports.ErrConflict, 0},
 		"new status":     {func(o *office, _ *kyc.Submission) { begun(o).status = "paused" }, ports.ErrUpstream, 0},
 		"a company":      {func(o *office, _ *kyc.Submission) { begun(o).kind = "company" }, ports.ErrUpstream, 0},
@@ -212,6 +240,43 @@ func TestResumed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLevelOfRequest goes on with a request that was sent before the account got
+// another level in its settings.
+func TestLevelOfRequest(t *testing.T) {
+	a, o := open(t, func(c *Config) { c.Level = "new level" })
+	begun(o)
+	if out, err := a.SubmitApplication(t.Context(), submission()); err != nil || !out.Filed || o.sent("POST /resources/applicants?") != 0 {
+		t.Fatal("the older request was not finished at its own level", out, err)
+	}
+	p := o.people["A1:1"]
+	p.status, p.result = "completed", `"reviewAnswer":"GREEN"`
+	if got, err := a.QueryStatus(t.Context(), asked(p.id)); err != nil || got.State != kyc.Approved || got.Level != levelName {
+		t.Fatal(got, err)
+	}
+	p.level = "new level"
+	if got, err := a.QueryStatus(t.Context(), asked(p.id)); !errors.Is(err, kyc.ErrLevel) || got.State != kyc.Unknown {
+		t.Fatal("the settings of today are not what was asked for", got, err)
+	}
+	// It never arrived. Then it goes out as it was meant.
+	delete(o.people, "A1:1")
+	if out, err := a.SubmitApplication(t.Context(), submission()); err != nil || !out.Filed || o.sent("POST /resources/applicants?levelName=individual+review") != 1 {
+		t.Fatal("sent for the level of today", out, err)
+	}
+	// Its level is gone. That stops this one request and no other.
+	delete(o.people, "A1:1")
+	o.levels = strings.Replace(levels(full), levelName, "new level", 1)
+	_, err := a.SubmitApplication(t.Context(), submission())
+	trouble(t, err, kyc.Trouble{Code: "LEVEL_MISSING"})
+	o.levels = strings.Replace(levels(full), "standalone", "module", 1)
+	_, err = a.SubmitApplication(t.Context(), submission())
+	trouble(t, err, kyc.Trouble{Code: "LEVEL_UNSUITABLE"})
+	in := submission()
+	in.Level = "new level"
+	o.levels = levels(full)
+	_, err = a.SubmitApplication(t.Context(), in)
+	trouble(t, err, kyc.Trouble{Code: "LEVEL_MISSING", Again: true, Channel: true})
 }
 
 // TestHeld takes the request away before each step. From then on nothing leaves.
@@ -279,6 +344,11 @@ func TestLevels(t *testing.T) {
 		"module":                    {strings.Replace(levels(full), "standalone", "module", 1), "LEVEL_UNSUITABLE"},
 		"company":                   {strings.Replace(levels(full), `"individual"`, `"company"`, 1), "LEVEL_UNSUITABLE"},
 		"no passport":               {set(`"PASSPORT",`, ""), "LEVEL_UNSUITABLE"},
+		"camera":                    {set(`"types":["SELFIE"]`, `"types":["SELFIE"],"captureParams":{"inputType":"cameraStream"}`), "LEVEL_UNSUITABLE"},
+		"living person, new":        {set(`"types":["SELFIE"]`, `"types":["SELFIE"],"captureParams":{"inputType":"liveness"}`), "LEVEL_UNSUITABLE"},
+		"photographed, new":         {set(`"videoRequired":"disabled"`, `"captureParams":{"inputType":"docapture"}`), "LEVEL_UNSUITABLE"},
+		"unheard way":               {set(`"types":["SELFIE"]`, `"types":["SELFIE"],"captureParams":{"inputType":"other"}`), "LEVEL_UNSUITABLE"},
+		"uploaded":                  {set(`"types":["SELFIE"]`, `"types":["SELFIE"],"captureParams":{"inputType":"fileUpload"}`), ""},
 		"living person":             {set(`"types":["SELFIE"],"videoRequired":"disabled"`, `"types":["SELFIE"],"videoRequired":"passiveLiveness"`), "LEVEL_UNSUITABLE"},
 		"photographed passport":     {set(`"videoRequired":"disabled"`, `"videoRequired":"docapture"`), "LEVEL_UNSUITABLE"},
 		"telephone":                 {set(`"idDocSetType":"PROOF_OF_RESIDENCE"`, `"idDocSetType":"PHONE_VERIFICATION"`), "LEVEL_UNSUITABLE"},
@@ -511,41 +581,81 @@ func TestDecisions(t *testing.T) {
 		"green again": {"completed", `"reviewAnswer":"green"`, kyc.Unknown, ""},
 	} {
 		p.status, p.result = c.status, c.result
-		got, err := a.QueryStatus(t.Context(), "A1:1", p.id)
-		want := kyc.Decision{VendorRef: p.id, ApplicationID: "A1", Version: 1, State: c.state, Reason: c.reason, At: time.Date(2026, 12, 23, 22, 0, 0, 0, time.UTC)}
+		got, err := a.QueryStatus(t.Context(), asked(p.id))
+		want := kyc.Decision{VendorRef: p.id, ApplicationID: "A1", Version: 1, Level: levelName, State: c.state, Reason: c.reason, At: time.Date(2026, 12, 23, 22, 0, 0, 0, time.UTC)}
 		if c.state == kyc.Unknown {
 			want = kyc.Decision{VendorRef: p.id}
 		}
-		if got != want || errors.Is(err, ports.ErrUpstream) != (c.state == kyc.Unknown) {
+		var unclear error
+		switch {
+		case c.state != kyc.Unknown:
+		case c.status == "completed": // It will not get any clearer.
+			unclear = kyc.Trouble{Code: "VERDICT_UNCLEAR"}
+		default:
+			unclear = ports.ErrUpstream
+		}
+		if got != want || !errors.Is(err, unclear) {
 			t.Error(name, got, err)
 		}
+		// The very same answer at another level is none.
+		p.level = "another level"
+		if got, err = a.QueryStatus(t.Context(), asked(p.id)); got != (kyc.Decision{VendorRef: p.id}) || !errors.Is(err, kyc.ErrLevel) {
+			t.Error("judged at another level", name, got, err)
+		}
+		if out, err := a.FindReview(t.Context(), asked(p.id)); out != (kyc.VendorReceipt{}) || !errors.Is(err, kyc.ErrLevel) {
+			t.Error("found at another level", name, out, err)
+		}
+		p.level = ""
 	}
 	p.status = "pending"
-	o.replies[lookup] = reply{200, fmt.Sprintf(`{"exists":true,"applicant":{"id":%q,"externalUserId":"A1:1","type":"individual","review":{"reviewStatus":"pending","createDate":"yesterday"}}}`, p.id), nil}
-	if got, err := a.QueryStatus(t.Context(), "A1:1", p.id); got != (kyc.Decision{VendorRef: p.id}) || !errors.Is(err, ports.ErrUpstream) {
+	o.replies[lookup] = reply{200, fmt.Sprintf(`{"exists":true,"applicant":{"id":%q,"externalUserId":"A1:1","type":"individual","review":{"levelName":%q,"reviewStatus":"pending","createDate":"yesterday"}}}`, p.id, levelName), nil}
+	if got, err := a.QueryStatus(t.Context(), asked(p.id)); got != (kyc.Decision{VendorRef: p.id}) || !errors.Is(err, ports.ErrUpstream) {
 		t.Error("a review without a time", got, err)
 	}
 	o.replies[lookup] = reply{400, "", nil}
-	_, err := a.QueryStatus(t.Context(), "A1:1", p.id)
+	_, err := a.QueryStatus(t.Context(), asked(p.id))
 	trouble(t, err, kyc.Trouble{Code: "HTTP_400"})
-	_, err = a.FindReview(t.Context(), "A1:1")
+	_, err = a.FindReview(t.Context(), asked(""))
 	trouble(t, err, kyc.Trouble{Code: "HTTP_400"})
 	o.replies[lookup] = reply{200, fmt.Sprintf(`{"exists":true,"applicant":{"id":%q,"externalUserId":"A2:1","type":"individual"}}`, p.id), nil}
-	if _, err = a.FindReview(t.Context(), "A1:1"); !errors.Is(err, ports.ErrUpstream) {
+	if _, err = a.FindReview(t.Context(), asked("")); !errors.Is(err, ports.ErrUpstream) {
 		t.Error("an answer about somebody else", err)
 	}
 	delete(o.replies, lookup)
 	p.deleted = true
-	if _, err = a.QueryStatus(t.Context(), "A1:1", p.id); !errors.Is(err, ports.ErrNotFound) {
+	if _, err = a.QueryStatus(t.Context(), asked(p.id)); !errors.Is(err, ports.ErrNotFound) {
 		t.Error(err)
 	}
-	if out, err := a.FindReview(t.Context(), "A1:1"); !errors.Is(err, ports.ErrNotFound) || out != (kyc.VendorReceipt{}) {
+	if out, err := a.FindReview(t.Context(), asked("")); !errors.Is(err, ports.ErrNotFound) || out != (kyc.VendorReceipt{}) {
 		t.Error(out, err)
 	}
+	p.deleted = false
+	if _, err = a.QueryStatus(t.Context(), asked("65d8b81")); !errors.Is(err, ports.ErrNotFound) {
+		t.Error("the decision about somebody else", err)
+	}
+	// What has a number there is not missing because this account does not see it.
+	o.people = map[string]*record{}
+	for name, body := range map[string]reply{"no": {200, `{"exists":false}`, nil}, "404": {404, `{"code":404}`, nil}} {
+		o.replies[lookup] = body
+		if _, err = a.QueryStatus(t.Context(), asked(p.id)); !errors.Is(err, kyc.ErrHidden) {
+			t.Error(name, err)
+		}
+		if _, err = a.FindReview(t.Context(), asked(p.id)); !errors.Is(err, kyc.ErrHidden) {
+			t.Error(name, err)
+		}
+	}
+	if _, err = a.FindReview(t.Context(), asked("")); !errors.Is(err, kyc.ErrHidden) {
+		t.Error("a 404 is no plain no", err)
+	}
 	n := len(o.seen)
-	_, one := a.QueryStatus(t.Context(), "A1", p.id)
-	if _, two := a.FindReview(t.Context(), "A1"); !errors.Is(one, ports.ErrInvalid) || !errors.Is(two, ports.ErrInvalid) || len(o.seen) != n {
-		t.Error(one, two)
+	for _, bad := range []kyc.Review{{RequestID: "A1", VendorRef: p.id, Level: levelName}, {RequestID: "A1:1", VendorRef: p.id}} {
+		_, one := a.QueryStatus(t.Context(), bad)
+		if _, two := a.FindReview(t.Context(), bad); !errors.Is(one, ports.ErrInvalid) || !errors.Is(two, ports.ErrInvalid) || len(o.seen) != n {
+			t.Error(one, two)
+		}
+	}
+	if _, err = a.QueryStatus(t.Context(), asked("")); !errors.Is(err, ports.ErrInvalid) {
+		t.Error("a decision without a number", err)
 	}
 }
 
@@ -566,7 +676,7 @@ func TestReasons(t *testing.T) {
 
 func TestWebhook(t *testing.T) {
 	a, o := open(t, func(c *Config) { c.Webhooks = append([]ports.Secret{ports.NewSecret("the next one")}, c.Webhooks...) })
-	const good = `{"applicantId":"65d8b80","applicantType":"individual","externalUserId":"A1:2","type":"applicantReviewed","sandboxMode":true,"testMode":false,"reviewStatus":"completed",` +
+	const good = `{"applicantId":"65d8b80","applicantType":"individual","externalUserId":"A1:2","type":"applicantReviewed","levelName":"another level","sandboxMode":true,"testMode":false,"reviewStatus":"completed",` +
 		`"reviewResult":{"reviewAnswer":"RED","reviewRejectType":"RETRY","rejectLabels":["EXPIRATION_DATE"]},"createdAtMs":"2026-12-24 05:06:07.890"}`
 	for name, c := range map[string]struct {
 		from, to string
@@ -579,6 +689,7 @@ func TestWebhook(t *testing.T) {
 		"without a mode":    {`"sandboxMode":true,`, "", ports.ErrMalformed, true},
 		"unknown result":    {"RETRY", "LATER", ports.ErrMalformed, true},
 		"no time":           {"2026-12-24", "today", ports.ErrMalformed, true},
+		"without a level":   {`"levelName":"another level",`, "", ports.ErrMalformed, true},
 		"test":              {`"testMode":false`, `"testMode":true`, ports.ErrUnneeded, true},
 		"created":           {"applicantReviewed", "applicantCreated", ports.ErrUnneeded, true},
 		"company":           {"individual", "company", ports.ErrUnneeded, true},
@@ -600,7 +711,7 @@ func TestWebhook(t *testing.T) {
 		}
 	}
 	e, _ := a.VerifyWebhook(o.callback("HMAC_SHA256_HEX", good))
-	if e.Decision != (kyc.Decision{VendorRef: "65d8b80", ApplicationID: "A1", Version: 2, State: kyc.Rejected, Reason: "DOCUMENT_EXPIRED", At: time.Date(2026, 12, 24, 5, 6, 7, 0, time.UTC)}) ||
+	if e.Decision != (kyc.Decision{VendorRef: "65d8b80", ApplicationID: "A1", Version: 2, Level: "another level", State: kyc.Rejected, Reason: "DOCUMENT_EXPIRED", At: time.Date(2026, 12, 24, 5, 6, 7, 0, time.UTC)}) ||
 		!e.Delivery.OccurredAt.Equal(time.Date(2026, 12, 24, 5, 6, 7, 890e6, time.UTC)) {
 		t.Fatal(e)
 	}

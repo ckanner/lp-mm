@@ -17,11 +17,14 @@ type level struct {
 }
 
 type step struct {
-	Kind   string   `json:"idDocSetType"`
-	Types  []string `json:"types"`
-	Video  string   `json:"videoRequired"`
-	Fields []field  `json:"fields"`
-	Custom []field  `json:"customFields"`
+	Kind  string   `json:"idDocSetType"`
+	Types []string `json:"types"`
+	Video string   `json:"videoRequired"`
+	Input struct {
+		Type string `json:"inputType"`
+	} `json:"captureParams"`
+	Fields []field `json:"fields"`
+	Custom []field `json:"customFields"`
 }
 
 type field struct {
@@ -54,9 +57,9 @@ func (l level) scope() (out scope, ok bool) {
 		if !known || seen[s.Kind] || paper != "" && !slices.Contains(s.Types, paper) {
 			return scope{}, false
 		}
-		// Anything but these two asks for a camera or a check of a living person,
-		// which only the software of the provider can do.
-		if s.Video != "" && s.Video != "disabled" {
+		// Anything but these asks for a camera or a check of a living person, which only
+		// the software of the provider can do. A level says it in one way or the other.
+		if s.Video != "" && s.Video != "disabled" || s.Input.Type != "" && s.Input.Type != "fileUpload" {
 			return scope{}, false
 		}
 		for _, f := range slices.Concat(s.Fields, s.Custom) {

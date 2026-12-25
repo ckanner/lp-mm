@@ -17,7 +17,7 @@ func fields(pairs ...string) map[string]ports.Secret {
 }
 
 func TestSubmissionShape(t *testing.T) {
-	good := Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: fields("lastName", "x"), Hold: func(context.Context, string) error { return nil }}
+	good := Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Level: "L1", Fields: fields("lastName", "x"), Hold: func(context.Context, string) error { return nil }}
 	company := good
 	company.ApplicantType = "BUSINESS"
 	company.Documents, company.Open = []Document{{DocumentID: "D1"}}, func(context.Context, string) ([]byte, error) { return nil, nil }
@@ -26,7 +26,7 @@ func TestSubmissionShape(t *testing.T) {
 	}
 	for name, change := range map[string]func(*Submission){
 		"request": func(s *Submission) { s.RequestID = "" }, "application": func(s *Submission) { s.ApplicationID = "a b" },
-		"version": func(s *Submission) { s.Version = 0 }, "type": func(s *Submission) { s.ApplicantType = "" }, "fields": func(s *Submission) { s.Fields = nil },
+		"version": func(s *Submission) { s.Version = 0 }, "type": func(s *Submission) { s.ApplicantType = "" }, "fields": func(s *Submission) { s.Fields = nil }, "level": func(s *Submission) { s.Level = "" },
 		"nobody holds it": func(s *Submission) { s.Hold = nil }, "closed documents": func(s *Submission) { s.Documents = []Document{{DocumentID: "D1"}} },
 	} {
 		bad := good
@@ -44,7 +44,7 @@ func TestSubmissionShape(t *testing.T) {
 
 func TestSubmissionCanonical(t *testing.T) {
 	make := func() Submission {
-		return Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "BUSINESS", Fields: fields("a", "1", "b", "2"),
+		return Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "BUSINESS", Level: "L1", Fields: fields("a", "1", "b", "2"),
 			Owners: []Owner{{OwnerID: "O1", Fields: fields("c", "3")}}, Documents: []Document{{"D1", "slot", "O1", "hash", "image/png"}}}
 	}
 	good := make().Canonical()
@@ -55,7 +55,7 @@ func TestSubmissionCanonical(t *testing.T) {
 	}
 	for name, change := range map[string]func(*Submission){
 		"request": func(s *Submission) { s.RequestID = "R2" }, "application": func(s *Submission) { s.ApplicationID = "A2" }, "version": func(s *Submission) { s.Version = 2 },
-		"type": func(s *Submission) { s.ApplicantType = "INDIVIDUAL" }, "value": func(s *Submission) { s.Fields = fields("a", "9", "b", "2") },
+		"type": func(s *Submission) { s.ApplicantType = "INDIVIDUAL" }, "level": func(s *Submission) { s.Level = "L2" }, "value": func(s *Submission) { s.Fields = fields("a", "9", "b", "2") },
 		"name": func(s *Submission) { s.Fields = fields("a", "1", "z", "2") }, "fewer": func(s *Submission) { s.Fields = fields("a", "1") },
 		"owner": func(s *Submission) { s.Owners[0].OwnerID = "O2" }, "owner value": func(s *Submission) { s.Owners[0].Fields = fields("c", "9") },
 		"owners": func(s *Submission) { s.Owners = nil }, "document": func(s *Submission) { s.Documents[0].SHA256 = "other" },

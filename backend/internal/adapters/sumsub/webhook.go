@@ -32,6 +32,7 @@ type callback struct {
 	Applicant string `json:"applicantId"`
 	Request   string `json:"externalUserId"`
 	Kind      string `json:"applicantType"`
+	Level     string `json:"levelName"`
 	Type      string `json:"type"`
 	Sandbox   bool   `json:"sandboxMode"`
 	Test      bool   `json:"testMode"`
@@ -54,7 +55,7 @@ func (a *Adapter) genuine(p ports.SignedPayload) bool {
 
 // VerifyWebhook gives every callback a number made of its bytes, because the
 // provider sends none. ErrUnneeded is genuine and of no use here. One from the
-// other environment is kept as unreadable for a person.
+// other environment, or without its level, is kept as unreadable for a person.
 func (a *Adapter) VerifyWebhook(p ports.SignedPayload) (kyc.WebhookEvent, error) {
 	if len(a.webhooks) == 0 {
 		return kyc.WebhookEvent{}, ports.ErrUnkeyed
@@ -75,10 +76,10 @@ func (a *Adapter) VerifyWebhook(p ports.SignedPayload) (kyc.WebhookEvent, error)
 	}
 	at, err := time.Parse(time.DateTime, in.Created) // It takes the milliseconds too.
 	state, reason := verdict(in.Status, in.Result)
-	if err != nil || state == kyc.Unknown || in.Sandbox != a.sandbox {
+	if err != nil || state == kyc.Unknown || in.Level == "" || in.Sandbox != a.sandbox {
 		return out, ports.ErrMalformed
 	}
 	out.Delivery.OccurredAt, out.Kind = at, ports.EventDecision
-	out.Decision = kyc.Decision{VendorRef: in.Applicant, ApplicationID: application, Version: version, State: state, Reason: reason, At: at.Truncate(time.Second)}
+	out.Decision = kyc.Decision{VendorRef: in.Applicant, ApplicationID: application, Version: version, Level: in.Level, State: state, Reason: reason, At: at.Truncate(time.Second)}
 	return out, nil
 }

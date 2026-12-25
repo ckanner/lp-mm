@@ -30,7 +30,7 @@ func channelSettings(t *testing.T) (settings map[string]any, dir string) {
 func TestWalletChannelsFile(t *testing.T) {
 	settings, dir := channelSettings(t)
 	got, err := readWallet(walletSettingsFile(t, dir, settings), walletSite)
-	if err != nil || got.channel == nil || got.channel.provider == nil || got.channel.sealer == nil || got.channel.environment != "sandbox" {
+	if err != nil || got.channel == nil || got.channel.provider == nil || got.channel.sealer == nil || got.channel.environment != "sandbox" || got.channel.account().Level != "sample-level" {
 		t.Fatal("refused a complete file", err)
 	}
 	change := func(section, key string, value any) func(map[string]any) {
@@ -45,8 +45,17 @@ func TestWalletChannelsFile(t *testing.T) {
 		"account without keys": func(s map[string]any) { delete(s, "facts") }, "keys without an account": func(s map[string]any) { delete(s, "kyc") },
 		"unknown field": change("kyc", "simulate", true), "no environment": change("kyc", "environment", ""), "another environment": change("kyc", "environment", "test"),
 		"sandbox token in production": change("kyc", "environment", "production"), "production token in the sandbox": change("kyc", "token", "prd:"+strings.TrimPrefix(token, "sbx:")),
-		"no token": change("kyc", "token", ""), "no secret": change("kyc", "secret", ""), "no level": change("kyc", "level", ""), "empty webhook secret": change("kyc", "webhooks", []string{""}),
+		"no token": change("kyc", "token", ""), "no secret": change("kyc", "secret", ""), "no level": change("kyc", "level", ""), "level that no request can keep": change("kyc", "level", strings.Repeat("x", 513)), "empty webhook secret": change("kyc", "webhooks", []string{""}),
 		"no current key": change("facts", "currentKey", 3), "short key": change("facts", "keys", []any{map[string]any{"version": 2, "secret": []byte("short")}}),
+		"key of the customers": func(s map[string]any) {
+			own := s["keys"].([]any)[0].(map[string]any)["secret"]
+			change("facts", "keys", []any{map[string]any{"version": 2, "secret": own}})(s)
+		},
+		"older key of the customers": func(s map[string]any) {
+			own := s["keys"].([]any)
+			own = own[len(own)-1:]
+			change("facts", "keys", []any{map[string]any{"version": 1, "secret": own[0].(map[string]any)["secret"]}, map[string]any{"version": 2, "secret": bytes.Repeat([]byte{4}, 32)}})(s)
+		},
 	} {
 		changed := maps.Clone(settings)
 		change(changed)

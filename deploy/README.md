@@ -337,9 +337,13 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-channels -
 ```
 
 - `facts` 与 `kyc` 须同时提供，并须有 `documents`。只给一部分、令牌与 `environment` 不符或字段写错时拒绝启动，不会当作没有配置。含 `kyc` 的文件，其他进程一律拒绝。
-- `facts` 的密钥用来比对厂商前后的结论，与 `keys` 分开，**须长期保留旧版本**，见 [OC03](../docs/delivery/OC03.md)。
+- `facts` 的密钥用来比对厂商前后的结论，**须长期保留旧版本**，见 [OC03](../docs/delivery/OC03.md)。它不得与 `keys` 的任一版本相同，否则拒绝启动。
 - `environment` 目前只用 `sandbox`，**只送合成资料与官方证件模板**。沙盒与生产是同一地址，由令牌决定去向，切换生产须另行授权。
-- 验证级别在 Sumsub 后台建立，类型为个人，须含护照、自拍与申请人资料，视频要求为关闭。要求活体、现场拍摄、电话或其他资料的级别会报 `LEVEL_UNSUITABLE`。
+- 验证级别在 Sumsub 后台建立，类型为个人，须含护照、自拍与申请人资料，视频要求为关闭。采集方式只能是文件上传（`fileUpload`）。要求活体、现场拍摄、电话或其他资料的级别会报 `LEVEL_UNSUITABLE`。
+- **更换级别只影响之后首次送审的申请。** 已送过的仍按送审时的级别续传与核对，所以旧级别须保留到这些申请都有结论。不要在 Sumsub 后台把申请人移到别的级别，移动后的结论一律不采用，该申请停下等人处理。
+- **令牌须有以下权限**，缺一项就会报 `ACCESS_DENIED` 或 `APPLICANT_HIDDEN`：`View applicants`、`View applicant's personal data`、`View approved applicants`、`Create applicants`、`Change applicant's personal data`。其中 `View approved applicants` 最容易漏：没有它时，申请人一旦通过就答 404，结论永远取不回来。
+- **令牌不要设 Source key。** 设了以后只看得见同一来源的申请人，也只收到它们的通知，其余一律像不存在。换令牌时新旧令牌的设置须一致。
+- 令牌建好后不能改设置，连续 90 天未用会自动停用。设了到期日或 IP 白名单的，须同时登记到期提醒与出口地址。
 - 存储身份与另两个进程分开，只给 `clean/*` 的 `s3:GetObject` 与 `kms:Decrypt`，来源限制同上。
 - 须能访问 `api.sumsub.com` 与桶域名的 TCP 443。首尔目前没有这两条出口。
 - `webhooks` 是通知的签名密钥。收件入口还没有开放，留空即可。
@@ -351,7 +355,12 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-channels -
 | `NOT_CONFIGURED` | 文件里没有 `kyc`，补上后重启 |
 | `CREDENTIALS`、`ACCESS_DENIED` | 核对令牌与密钥是否成对、是否已停用、权限是否足够 |
 | `CLOCK_SKEW` | 校准主机时钟 |
-| `LEVEL_MISSING`、`LEVEL_UNSUITABLE` | 核对级别名称与内容 |
+| `LEVEL_MISSING`、`LEVEL_UNSUITABLE` | 核对级别名称与内容。只出现在单张申请上时，是它送审时的旧级别已删除或改动 |
+| `APPLICANT_HIDDEN` | 厂商不再显示已有编号的申请。核对上述权限与 Source key，并在 Sumsub 后台按请求号查该申请人。程序只继续查询，**不会重送**，修好后自动继续 |
+| `REFERENCE_LOST` | 申请人已在 Sumsub 删除，或编号已换。不会重送，须人工核实后终止申请 |
+| `LEVEL_CHANGED` | 申请人被移到别的级别。结论不采用，申请停下，须人工核实 |
+| `VERDICT_UNCLEAR` | 审核已结束，但没有可识别的结论或拒绝类型。在 Sumsub 后台补全结论，程序会继续查询 |
+| `DOCUMENT_STORE_DENIED`、`DOCUMENT_STORE_TIMEOUT`、`DOCUMENT_STORE_FAILED` | 健康页显示时，附件存储整体读不到，已暂停送审，不消耗申请的次数，恢复后自动继续。只在日志中出现时，是个别附件读不到，先查该对象是否存在 |
 | `BUSY` | 自动恢复，持续出现时核对是否有其他程序共用令牌 |
 | `KYC_STEP_LOST` | 步骤已由另一进程接手，不需处理 |
 

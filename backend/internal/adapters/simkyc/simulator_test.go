@@ -30,7 +30,7 @@ func start(t *testing.T) *simkyc.Simulator {
 }
 
 func submission() kyc.Submission {
-	return kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("Lovelace")},
+	return kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Level: "L1", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("Lovelace")},
 		Hold: func(context.Context, string) error { return nil }}
 }
 
@@ -50,8 +50,9 @@ func TestContract(t *testing.T) {
 		},
 		Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
 	}.Run(t.Context(), t)
-	// Five for the lost, repeated and altered request, and two for the one that was stopped.
-	if s.Calls(simkyc.OpSubmit) != 7 {
+	// Five for the lost, repeated and altered request, two for the one that was stopped,
+	// and one at another level.
+	if s.Calls(simkyc.OpSubmit) != 8 {
 		t.Fatal(s.Calls(simkyc.OpSubmit))
 	}
 }
@@ -89,10 +90,10 @@ func TestDecisions(t *testing.T) {
 	if err := s.Decide(first.VendorRef, kyc.Approved, ""); !errors.Is(err, ports.ErrConflict) {
 		t.Fatal("a final decision changed", err)
 	}
-	if d, err := s.QueryStatus(t.Context(), second.RequestID, second.VendorRef); err != nil || d.State != kyc.Pending || d.Version != 2 {
+	if d, err := s.QueryStatus(t.Context(), kyc.Review{RequestID: second.RequestID, VendorRef: second.VendorRef, Level: "L1"}); err != nil || d.State != kyc.Pending || d.Version != 2 {
 		t.Fatal("the decision reached another version", d, err)
 	}
-	if d, err := s.QueryStatus(t.Context(), second.RequestID, first.VendorRef); !errors.Is(err, ports.ErrConflict) || d.State != kyc.Unknown {
+	if d, err := s.QueryStatus(t.Context(), kyc.Review{RequestID: second.RequestID, VendorRef: first.VendorRef, Level: "L1"}); !errors.Is(err, ports.ErrConflict) || d.State != kyc.Unknown {
 		t.Fatal("the review of another request", d, err)
 	}
 	in.VendorRef = first.VendorRef
@@ -100,7 +101,7 @@ func TestDecisions(t *testing.T) {
 		t.Fatal("two numbers for one request", err)
 	}
 	s.FailNext(simkyc.OpQuery, simkit.TimeoutExecuted)
-	if d, err := s.QueryStatus(t.Context(), first.RequestID, first.VendorRef); !errors.Is(err, ports.ErrUnknown) || d != (kyc.Decision{VendorRef: first.VendorRef}) {
+	if d, err := s.QueryStatus(t.Context(), kyc.Review{RequestID: first.RequestID, VendorRef: first.VendorRef, Level: "L1"}); !errors.Is(err, ports.ErrUnknown) || d != (kyc.Decision{VendorRef: first.VendorRef}) {
 		t.Fatal(d, err)
 	}
 	events := s.Drain()
@@ -108,14 +109,14 @@ func TestDecisions(t *testing.T) {
 	if err != nil || len(events) != 3 || e.Kind != ports.EventDecision || e.Decision.State != kyc.Rejected || e.Decision.Version != 1 || e.Decision.Reason != "DOCUMENT_UNREADABLE" {
 		t.Fatal(e, err)
 	}
-	if d, _ := s.QueryStatus(t.Context(), first.RequestID, first.VendorRef); d != e.Decision {
+	if d, _ := s.QueryStatus(t.Context(), kyc.Review{RequestID: first.RequestID, VendorRef: first.VendorRef, Level: "L1"}); d != e.Decision {
 		t.Fatal("the event differs from the query", d, e)
 	}
 }
 
 func TestMalformedDecision(t *testing.T) {
 	s := start(t)
-	good := kyc.Decision{ApplicationID: "A1", Version: 1, State: kyc.Approved}
+	good := kyc.Decision{ApplicationID: "A1", Version: 1, Level: "L1", State: kyc.Approved}
 	emit := func(kind ports.EventKind, data any) error {
 		s.Emit(kind, data)
 		e, err := s.VerifyWebhook(s.Drain()[0])
@@ -129,8 +130,9 @@ func TestMalformedDecision(t *testing.T) {
 	}
 	for name, err := range map[string]error{
 		"kind": emit(ports.EventPayout, good), "shape": emit(ports.EventDecision, json.RawMessage("[]")),
-		"application": emit(ports.EventDecision, kyc.Decision{State: kyc.Approved}), "state": emit(ports.EventDecision, kyc.Decision{ApplicationID: "A1", State: "MAYBE"}),
-		"no state": emit(ports.EventDecision, kyc.Decision{ApplicationID: "A1"}),
+		"application": emit(ports.EventDecision, kyc.Decision{Level: "L1", State: kyc.Approved}), "state": emit(ports.EventDecision, kyc.Decision{ApplicationID: "A1", Level: "L1", State: "MAYBE"}),
+		"level":    emit(ports.EventDecision, kyc.Decision{ApplicationID: "A1", State: kyc.Approved}),
+		"no state": emit(ports.EventDecision, kyc.Decision{ApplicationID: "A1", Level: "L1"}),
 	} {
 		if !errors.Is(err, ports.ErrMalformed) {
 			t.Error(name, err)

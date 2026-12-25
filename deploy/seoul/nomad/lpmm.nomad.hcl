@@ -160,7 +160,9 @@ locals {
       ip     = "172.28.24.23"
       net    = "wallet"
       args   = ["--action", name, "--wallet-file", "/srv/lpmm/wallet.json"]
-      env    = {}
+      # Two copies of a document of 5 MiB and the request are held at a time. TestMemory
+      # of the adapter reads both numbers and sends as much under this limit.
+      env    = { GOMEMLIMIT = "64MiB" }
       memory = 112
     } if var.wallet_enabled && var.wallet_channels_enabled },
     {

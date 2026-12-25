@@ -29,6 +29,8 @@ type counter struct {
 	fail    map[string]error
 	settled []Result
 	learned []port.Decision
+	stalled []string
+	served  []string // The objects that the store was asked for.
 	renewed []string
 	ended   bool // The context of the last report was over.
 	did     []string
@@ -50,7 +52,12 @@ func (c *counter) Dossier(context.Context, Job) (Dossier, error) {
 
 func (c *counter) Open(_ context.Context, _ Job, id string) (Held, error) {
 	c.did = append(c.did, "open "+id)
-	return c.held, c.fail["open"]
+	held := c.held
+	if id != "D1" {
+		held.Object, held.ID = "OBJ-"+id, id
+		return held, c.fail["open "+id]
+	}
+	return held, c.fail["open"]
 }
 
 func (c *counter) Renew(_ context.Context, job Job, reference string) (Job, error) {
@@ -68,9 +75,18 @@ func (c *counter) Learn(ctx context.Context, _ Job, d port.Decision) (string, er
 	return "", c.fail["learn"]
 }
 
+func (c *counter) Stall(ctx context.Context, _ Job, code string) error {
+	c.stalled, c.ended = append(c.stalled, code), ctx.Err() != nil
+	return c.fail["learn"]
+}
+
 func (c *counter) Get(_ context.Context, area docstore.Area, name string) ([]byte, error) {
-	if area != docstore.Clean || name != "OBJ" {
+	c.served = append(c.served, name)
+	if area != docstore.Clean || !strings.HasPrefix(name, "OBJ") {
 		c.t.Error("reads", area, name)
+	}
+	if name != "OBJ" {
+		return nil, c.fail[name]
 	}
 	return slices.Clone(c.object), c.fail["store"]
 }
@@ -99,6 +115,7 @@ type bureau struct {
 	answer  port.Decision
 	err     error
 	checks  int
+	asked   []port.Review
 }
 
 func (b *bureau) Ready(ctx context.Context) error {
@@ -116,14 +133,18 @@ func (b *bureau) SubmitApplication(ctx context.Context, in port.Submission) (por
 	return b.submit(ctx, in)
 }
 
-func (b *bureau) FindReview(_ context.Context, request string) (port.VendorReceipt, error) {
-	b.receipt.RequestID = request
+func (b *bureau) FindReview(_ context.Context, at port.Review) (port.VendorReceipt, error) {
+	b.receipt.RequestID, b.asked = at.RequestID, append(b.asked, at)
 	return b.receipt, b.err
 }
 
-func (b *bureau) QueryStatus(context.Context, string, string) (port.Decision, error) {
+func (b *bureau) QueryStatus(_ context.Context, at port.Review) (port.Decision, error) {
+	b.asked = append(b.asked, at)
 	return b.answer, b.err
 }
+
+// sentFor is what every question about the job has to name.
+var sentFor = port.Review{RequestID: "A1:2", VendorRef: "V1", Level: "L1"}
 
 var sealedKey = strings.Repeat("k", 32)
 
@@ -140,7 +161,7 @@ type handoffRun struct {
 func openHandoff(t *testing.T, task Task) *handoffRun {
 	t.Helper()
 	doc := Paper{Document: Document{Slot: "passport"}, ID: "D1", MediaType: "image/png", SHA256: "ab", Size: 3}
-	d := &counter{t: t, jobs: []Job{{Task: task, ID: "A1", Type: Individual, Version: 2, RequestID: "A1:2", Reference: "V1", Owner: "w1", Attempt: 1}},
+	d := &counter{t: t, jobs: []Job{{Task: task, ID: "A1", Type: Individual, Version: 2, RequestID: "A1:2", Reference: "V1", Level: "L1", Owner: "w1", Attempt: 1}},
 		dossier: Dossier{Fields: map[string]string{"firstName": "Ada"}, Papers: []Paper{doc}},
 		held:    Held{UID: "U1", Paper: doc, Sealed: Sealed{Object: "OBJ", Key: ports.NewSecret(sealedKey)}}, fail: map[string]error{}}
 	d.object = seal(d.held.Key, place("issuer", "U1", doc), append(make([]byte, 0, 64), "png"...))
@@ -195,7 +216,7 @@ func TestHandoffSend(t *testing.T) {
 	if wait := h.round(t.Context()); wait != 0 || h.reports != nil || !slices.Equal(h.marks, []Health{online}) {
 		t.Fatal(wait, h.reports, h.marks)
 	}
-	if !got.Valid() || got.RequestID != "A1:2" || got.ApplicationID != "A1" || got.Version != 2 || got.VendorRef != "V1" || !maps.Equal(got.Fields, map[string]ports.Secret{"firstName": ports.NewSecret("Ada")}) ||
+	if !got.Valid() || got.RequestID != "A1:2" || got.ApplicationID != "A1" || got.Version != 2 || got.VendorRef != "V1" || got.Level != "L1" || !maps.Equal(got.Fields, map[string]ports.Secret{"firstName": ports.NewSecret("Ada")}) ||
 		!slices.Equal(got.Documents, []port.Document{{DocumentID: "D1", Slot: "passport", SHA256: "ab", MediaType: "image/png"}}) || string(file) != "png" {
 		t.Fatal("something else was sent")
 	}
@@ -229,8 +250,10 @@ func TestHandoffSend(t *testing.T) {
 		"sealed":      {func(h *handoffRun) { h.desk.fail["dossier"] = ErrSealed }, Result{Answer: Refused, Code: "APPLICATION_SEALED"}, []string{"APPLICATION_SEALED"}, 0, online},
 		"damaged":     {func(h *handoffRun) { h.desk.object[3] ^= 1 }, Result{Answer: Refused, Code: "DOCUMENT_DAMAGED"}, []string{"DOCUMENT_DAMAGED"}, 0, online},
 		"missing":     {func(h *handoffRun) { h.desk.fail["store"] = docstore.ErrMissing }, Result{Answer: Refused, Code: "DOCUMENT_STORE_MISSING"}, []string{"DOCUMENT_STORE_MISSING"}, 0, online},
-		"no store": {func(h *handoffRun) { h.desk.fail["store"] = docstore.ErrDenied }, Result{Answer: Postponed, Code: "DOCUMENT_STORE_DENIED"},
-			[]string{"DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED"}, time.Minute, online},
+		"no store": {func(h *handoffRun) { h.desk.fail["store"] = docstore.ErrDenied }, Result{Answer: Halted, Code: "DOCUMENT_STORE_DENIED"},
+			[]string{"DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED"}, time.Minute, Health{"DISCONNECTED", "DOCUMENT_STORE_DENIED"}},
+		"another level": {func(h *handoffRun) { h.vendor.err = port.ErrLevel }, Result{Answer: Mismatched, Code: "LEVEL_CHANGED"}, []string{"LEVEL_CHANGED"}, 0, online},
+		"not shown":     {func(h *handoffRun) { h.vendor.err = port.ErrHidden }, Result{Answer: Unclear, Code: "APPLICANT_HIDDEN"}, []string{"APPLICANT_HIDDEN"}, 0, online},
 		// Somebody else has it by now, or nobody can say so. Then nothing is reported.
 		"lost":            {func(h *handoffRun) { h.desk.fail["renew"] = walletauth.ErrConflict }, Result{}, []string{"KYC_STEP_LOST"}, 0, online},
 		"lost early":      {func(h *handoffRun) { h.desk.fail["dossier"] = walletauth.ErrConflict }, Result{}, []string{"KYC_STEP_LOST"}, 0, online},
@@ -282,11 +305,13 @@ func TestHandoffFind(t *testing.T) {
 		"absent":     {port.VendorReceipt{}, ports.ErrNotFound, Result{Answer: Absent}, 0},
 		"silent":     {port.VendorReceipt{}, ports.ErrUnknown, Result{Answer: Unclear, Code: "UNANSWERED"}, 0},
 		"refused":    {port.VendorReceipt{}, port.Trouble{Code: "HTTP_400"}, Result{Answer: Unclear, Code: "HTTP_400"}, 0},
+		"elsewhere":  {port.VendorReceipt{}, port.ErrLevel, Result{Answer: Mismatched, Code: "LEVEL_CHANGED"}, 0},
+		"not shown":  {port.VendorReceipt{}, port.ErrHidden, Result{Answer: Unclear, Code: "APPLICANT_HIDDEN"}, 0},
 		"locked out": {port.VendorReceipt{}, port.Trouble{Code: "ACCESS_DENIED", Channel: true}, Result{Answer: Unclear, Code: "ACCESS_DENIED"}, time.Minute},
 	} {
 		h := openHandoff(t, Find)
 		h.vendor.receipt, h.vendor.err = c.receipt, c.err
-		if wait := h.round(t.Context()); wait != c.wait || !slices.Equal(h.desk.settled, []Result{c.want}) || h.desk.renewed != nil {
+		if wait := h.round(t.Context()); wait != c.wait || !slices.Equal(h.desk.settled, []Result{c.want}) || h.desk.renewed != nil || !slices.Equal(h.vendor.asked, []port.Review{sentFor}) {
 			t.Error(name, wait, h.desk.settled)
 		}
 	}
@@ -297,20 +322,109 @@ func TestHandoffPoll(t *testing.T) {
 	for name, c := range map[string]struct {
 		err, learn error
 		learned    int
+		stalled    []string
 		reports    []string
 		wait       time.Duration
 	}{
-		"decided":   {nil, nil, 1, nil, 0},
-		"nothing":   {ports.ErrNotFound, nil, 0, []string{"KYC_DECISION_MISSING"}, 0},
-		"silent":    {ports.ErrTimeout, nil, 0, []string{"TIMEOUT"}, 0},
-		"too often": {port.Trouble{Code: "BUSY", Channel: true}, nil, 0, []string{"BUSY", "BUSY"}, time.Minute},
-		"lost":      {nil, walletauth.ErrConflict, 1, []string{"KYC_STEP_LOST"}, 0},
-		"unsaved":   {nil, errAway, 1, []string{"KYC_REPORT_FAILED"}, time.Minute},
+		"decided":       {nil, nil, 1, nil, nil, 0},
+		"nothing":       {ports.ErrNotFound, nil, 0, []string{"REFERENCE_LOST"}, []string{"REFERENCE_LOST"}, 0},
+		"not shown":     {port.ErrHidden, nil, 0, []string{"APPLICANT_HIDDEN"}, []string{"APPLICANT_HIDDEN"}, 0},
+		"another level": {port.ErrLevel, nil, 0, []string{"LEVEL_CHANGED"}, []string{"LEVEL_CHANGED"}, 0},
+		"unclear":       {port.Trouble{Code: "VERDICT_UNCLEAR"}, nil, 0, []string{"VERDICT_UNCLEAR"}, []string{"VERDICT_UNCLEAR"}, 0},
+		"silent":        {ports.ErrTimeout, nil, 0, nil, []string{"TIMEOUT"}, 0},
+		"later":         {port.Trouble{Code: "SOON", Again: true}, nil, 0, nil, []string{"SOON"}, 0},
+		"too often":     {port.Trouble{Code: "BUSY", Channel: true}, nil, 0, nil, []string{"BUSY", "BUSY"}, time.Minute},
+		"lost":          {nil, walletauth.ErrConflict, 1, nil, []string{"KYC_STEP_LOST"}, 0},
+		"unsaved":       {nil, errAway, 1, nil, []string{"KYC_REPORT_FAILED"}, time.Minute},
+		"stalled late":  {port.ErrHidden, walletauth.ErrConflict, 0, []string{"APPLICANT_HIDDEN"}, []string{"APPLICANT_HIDDEN", "KYC_STEP_LOST"}, 0},
 	} {
 		h := openHandoff(t, Poll)
 		h.vendor.answer, h.vendor.err, h.desk.fail["learn"] = yes, c.err, c.learn
-		if wait := h.round(t.Context()); wait != c.wait || len(h.desk.learned) != c.learned || c.learned == 1 && !reflect.DeepEqual(h.desk.learned[0], yes) || !slices.Equal(h.reports, c.reports) || h.desk.settled != nil {
-			t.Error(name, wait, h.desk.learned, h.reports)
+		if wait := h.round(t.Context()); wait != c.wait || len(h.desk.learned) != c.learned || c.learned == 1 && !reflect.DeepEqual(h.desk.learned[0], yes) || !slices.Equal(h.reports, c.reports) || h.desk.settled != nil || !slices.Equal(h.desk.stalled, c.stalled) || h.desk.ended ||
+			!slices.Equal(h.vendor.asked, []port.Review{sentFor}) {
+			t.Error(name, wait, h.desk.learned, h.desk.stalled, h.reports)
+		}
+	}
+}
+
+// While the store is away nothing is claimed, nobody loses an attempt, and the desk can
+// see why. It goes on by itself.
+func TestHandoffWaitsForTheStore(t *testing.T) {
+	h := openHandoff(t, Send)
+	job := h.desk.jobs[0]
+	h.desk.jobs = []Job{job, job}
+	h.desk.fail["store"] = docstore.ErrDenied
+	away := Health{"DISCONNECTED", "DOCUMENT_STORE_DENIED"}
+	for n, want := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute} {
+		if wait := h.round(t.Context()); wait != want || len(h.desk.did) != 2 || len(h.desk.settled) != 1 || h.marks[len(h.marks)-1] != away || len(h.marks) != n+2 {
+			t.Fatal(n, wait, h.desk.did, h.desk.settled, h.marks)
+		}
+		h.now = h.now.Add(want)
+	}
+	if h.desk.settled[0] != (Result{Answer: Halted, Code: "DOCUMENT_STORE_DENIED"}) {
+		t.Fatal("the application has to pay for it", h.desk.settled)
+	}
+	delete(h.desk.fail, "store")
+	if wait := h.round(t.Context()); wait != 0 || h.marks[len(h.marks)-1] != online || len(h.desk.settled) != 2 || h.desk.settled[1].Answer != Filed {
+		t.Fatal("does not go on", wait, h.marks, h.desk.settled)
+	}
+	n := len(h.desk.served)
+	h.now = h.now.Add(time.Minute)
+	if h.round(t.Context()); len(h.desk.served) != n {
+		t.Fatal("still asks the store", h.desk.served[n:])
+	}
+}
+
+// A store may deny an object that is not there. If it gives out another one, that
+// application is the only one in trouble.
+func TestHandoffOneDocument(t *testing.T) {
+	one, halted := Result{Answer: Postponed, Code: "DOCUMENT_STORE_DENIED"}, Result{Answer: Halted, Code: "DOCUMENT_STORE_DENIED"}
+	second := Paper{Document: Document{Slot: "selfie"}, ID: "D2"}
+	for name, c := range map[string]struct {
+		change func(*handoffRun)
+		want   Result
+		served []string
+	}{
+		"nothing to compare":      {func(*handoffRun) {}, halted, []string{"OBJ"}},
+		"another of its own":      {func(h *handoffRun) { h.desk.dossier.Papers = append(h.desk.dossier.Papers, second) }, one, []string{"OBJ", "OBJ-D2"}},
+		"one that was read":       {func(h *handoffRun) { h.proof = "OBJ-D9" }, one, []string{"OBJ", "OBJ-D9"}},
+		"one that is gone by now": {func(h *handoffRun) { h.proof, h.desk.fail["OBJ-D9"] = "OBJ-D9", docstore.ErrDenied }, halted, []string{"OBJ", "OBJ-D9"}},
+		"gone, and one of its own": {func(h *handoffRun) {
+			h.proof, h.desk.fail["OBJ-D9"] = "OBJ-D9", docstore.ErrDenied
+			h.desk.dossier.Papers = append(h.desk.dossier.Papers, second)
+		}, one, []string{"OBJ", "OBJ-D9", "OBJ-D2"}},
+		"none of its own": {func(h *handoffRun) {
+			h.desk.dossier.Papers = append(h.desk.dossier.Papers, second)
+			h.desk.fail["OBJ-D2"] = docstore.ErrDenied
+		}, halted, []string{"OBJ", "OBJ-D2"}},
+		"not ours to open": {func(h *handoffRun) {
+			h.desk.dossier.Papers = append(h.desk.dossier.Papers, second)
+			h.desk.fail["open D2"] = walletauth.ErrConflict
+		}, halted, []string{"OBJ"}},
+	} {
+		h := openHandoff(t, Send)
+		h.desk.fail["store"] = docstore.ErrDenied
+		c.change(h)
+		wait := h.round(t.Context())
+		if !slices.Equal(h.desk.settled, []Result{c.want}) || !slices.Equal(h.desk.served, c.served) || (wait == 0) != (c.want == one) {
+			t.Error(name, h.desk.settled, h.desk.served, wait)
+		}
+	}
+	// The store is back, and the object was not there in the first place.
+	for name, c := range map[string]struct {
+		change func(*handoffRun)
+		online bool
+	}{
+		"missing":       {func(h *handoffRun) { h.desk.fail["store"] = docstore.ErrMissing }, true},
+		"others served": {func(h *handoffRun) { h.proof = "OBJ-D9" }, true},
+		"still away":    {func(h *handoffRun) { h.proof, h.desk.fail["OBJ-D9"] = "OBJ-D9", docstore.ErrDenied }, false},
+	} {
+		h := openHandoff(t, Send)
+		h.desk.fail["store"] = docstore.ErrDenied
+		h.unread, h.desk.jobs = "OBJ", nil
+		c.change(h)
+		if h.round(t.Context()); (h.marks[0] == online) != c.online || (h.unread == "") != c.online || (h.desk.did != nil) != c.online {
+			t.Error(name, h.marks, h.unread, h.desk.did)
 		}
 	}
 }

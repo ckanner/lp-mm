@@ -15,6 +15,15 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
+var (
+	// ErrLevel means that the provider reviews this applicant at another level than
+	// the request was sent for. Whatever it says then is no answer to the request.
+	ErrLevel = fmt.Errorf("%w: reviewed at another level", ports.ErrUnknown)
+	// ErrHidden means that the provider has numbered this request before and does not
+	// show it now. It may only keep it from this account, so it is not missing.
+	ErrHidden = fmt.Errorf("%w: known, and not shown to this account", ports.ErrUnknown)
+)
+
 // number is what the database takes as the number of a request or a provider.
 var number = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$")
 
@@ -26,10 +35,20 @@ type Provider interface {
 	Ready(context.Context) error
 	SubmitApplication(context.Context, Submission) (VendorReceipt, error)
 	// FindReview looks a request up by its own number, after an answer got lost.
-	// ErrNotFound means only that the provider shows none now.
-	FindReview(ctx context.Context, requestID string) (VendorReceipt, error)
-	QueryStatus(ctx context.Context, requestID, vendorRef string) (Decision, error)
+	// ErrNotFound means only that the provider shows none now, and has never given us
+	// a number for it.
+	FindReview(context.Context, Review) (VendorReceipt, error)
+	QueryStatus(context.Context, Review) (Decision, error)
 	VerifyWebhook(ports.SignedPayload) (WebhookEvent, error)
+}
+
+// Review names a request that may be at the provider. All three together say which
+// answer counts: SubmitApplication, FindReview and QueryStatus return ErrLevel for a
+// review at any other level, and ErrHidden if VendorRef is known there no more.
+type Review struct {
+	RequestID string
+	VendorRef string // Missing until the provider has numbered it.
+	Level     string // As the account named it when the request was first sent.
 }
 
 // Trouble is a failure with a certain consequence: whatever the provider has got
@@ -65,6 +84,7 @@ type Submission struct {
 	ApplicationID string
 	Version       int
 	ApplicantType string // INDIVIDUAL or BUSINESS
+	Level         string // What the provider has to verify. It never changes for one request.
 	Fields        map[string]ports.Secret
 	Owners        []Owner
 	Documents     []Document
@@ -92,13 +112,13 @@ type Document struct {
 
 func (s Submission) Valid() bool {
 	return number.MatchString(s.RequestID) && number.MatchString(s.ApplicationID) && s.Version > 0 &&
-		(s.ApplicantType == "INDIVIDUAL" || s.ApplicantType == "BUSINESS") && len(s.Fields) > 0 && s.Hold != nil && (s.Open != nil || len(s.Documents) == 0)
+		(s.ApplicantType == "INDIVIDUAL" || s.ApplicantType == "BUSINESS") && len(s.Fields) > 0 && s.Level != "" && s.Hold != nil && (s.Open != nil || len(s.Documents) == 0)
 }
 
 // Canonical covers the whole content, so that a repeated RequestID can be told
 // from a changed one. It contains the applicant's data.
 func (s Submission) Canonical() ports.Secret {
-	parts := []string{s.RequestID, s.ApplicationID, fmt.Sprint(s.Version), s.ApplicantType}
+	parts := []string{s.RequestID, s.ApplicationID, fmt.Sprint(s.Version), s.ApplicantType, s.Level}
 	fields := func(m map[string]ports.Secret) {
 		parts = append(parts, fmt.Sprint(len(m)))
 		for _, name := range slices.Sorted(maps.Keys(m)) {
@@ -140,10 +160,11 @@ const (
 func (s State) Final() bool { return s == Approved || s == Rejected || s == RejectedFinal }
 
 // Decision names the application version it judges, so that a late reply
-// cannot decide a newer version.
+// cannot decide a newer version, and the level at which it was judged.
 type Decision struct {
 	VendorRef, ApplicationID string
 	Version                  int
+	Level                    string
 	State                    State
 	Reason                   string
 	At                       time.Time

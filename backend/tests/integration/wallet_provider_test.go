@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -29,14 +30,18 @@ type reviews struct {
 	keys   inboxKeys
 	alarms []inbox.Incident
 	orders int
+	spoken string // The level that messages name. Without it they name the right one.
 }
+
+// sentAt is the level that every request here goes out for.
+const sentAt = "level one"
 
 func (c *customers) reviews(t *testing.T, d *walletTables, keys inboxKeys) *reviews {
 	t.Helper()
 	r := &reviews{d: d, store: c.store, keys: keys}
 	var err error
 	r.KycChannel, err = postgres.NewKycChannel(c.store, keys.sealer(t, 1), func(_ context.Context, i inbox.Incident) { r.alarms = append(r.alarms, i) },
-		kyc.Channel{Provider: simkyc.Provider, Environment: "sandbox", Types: []string{kyc.Individual}, Lease: time.Minute})
+		kyc.Channel{Provider: simkyc.Provider, Environment: "sandbox", Level: sentAt, Types: []string{kyc.Individual}, Lease: time.Minute})
 	requireOK(t, err)
 	store, err := postgres.NewInbox(postgres.New(inboxPool(t, d.cfg.RuntimeParams["search_path"])), "issuer", keys.vault(t, 1), quick)
 	requireOK(t, err)
@@ -82,7 +87,7 @@ func (r *reviews) others(t *testing.T) {
 	t.Helper()
 	for _, other := range []kyc.Channel{{Provider: "other", Environment: "sandbox", Types: []string{kyc.Individual}}, {Provider: simkyc.Provider, Environment: "production", Types: []string{kyc.Individual}},
 		{Provider: simkyc.Provider, Environment: "sandbox", Types: []string{kyc.Business}}} {
-		other.Lease = time.Minute
+		other.Lease, other.Level = time.Minute, sentAt
 		stranger, err := postgres.NewKycChannel(r.store, r.keys.sealer(t, 1), func(context.Context, inbox.Incident) {}, other)
 		requireOK(t, err)
 		if job, found, err := stranger.Take(t.Context(), "worker-3"); found || err != nil {
@@ -103,7 +108,7 @@ func (r *reviews) settle(t *testing.T, job kyc.Job, in kyc.Result, want string) 
 
 func (r *reviews) learn(t *testing.T, job kyc.Job, state port.State, reason, want string) {
 	t.Helper()
-	got, err := r.Learn(t.Context(), job, port.Decision{VendorRef: job.Reference, ApplicationID: job.ID, Version: int(job.Version), State: state, Reason: reason, At: time.Now()})
+	got, err := r.Learn(t.Context(), job, port.Decision{VendorRef: job.Reference, ApplicationID: job.ID, Version: int(job.Version), Level: job.Level, State: state, Reason: reason, At: time.Now()})
 	if err != nil || got != want {
 		t.Fatalf("want %q, got %q %v", want, got, err)
 	}
@@ -115,7 +120,7 @@ func (r *reviews) hears(t *testing.T, id, app string, version int, state port.St
 	t.Helper()
 	raw := []byte(id + string(state))
 	event, err := inbox.FromKYC(ports.SignedPayload{RawBody: raw}, port.WebhookEvent{Kind: ports.EventDecision, Delivery: ports.Delivery{Provider: simkyc.Provider, EventID: id, Digest: sha256.Sum256(raw), OccurredAt: time.Now()},
-		Decision: port.Decision{VendorRef: "X-" + app, ApplicationID: app, Version: version, State: state, At: time.Now()}}, nil)
+		Decision: port.Decision{VendorRef: "X-" + app, ApplicationID: app, Version: version, Level: cmp.Or(r.spoken, sentAt), State: state, At: time.Now()}}, nil)
 	requireOK(t, err)
 	got, err := r.inbox.Accept(t.Context(), event)
 	if err != nil || got.State != inbox.Processed {
@@ -317,7 +322,6 @@ func TestWalletReviewAccounts(t *testing.T) {
 	r.decide(t, kyc.Close, "app1", 2, "")
 }
 
-// The way of one request through crashes and lost answers. Its number stays.
 // What leaves for the provider is read under the request, and each document that is
 // opened leaves a record. The last look at the channel is kept apart from all.
 func TestWalletProviderDossier(t *testing.T) {
@@ -362,6 +366,7 @@ func TestWalletProviderDossier(t *testing.T) {
 	expect(t, d.b, "(SELECT last_success_at<checked_at FROM channel_health)")
 }
 
+// The way of one request through crashes and lost answers. Its number stays.
 func TestWalletProviderSteps(t *testing.T) {
 	d, c, r := openReviews(t, 2)
 	ctx := t.Context()
@@ -457,7 +462,7 @@ func TestWalletProviderSteps(t *testing.T) {
 	r.later(t, "31 seconds")
 	stale := poll
 	poll = r.take(t, kyc.Poll, "app1", 1)
-	approved := port.Decision{VendorRef: "V-app1", ApplicationID: "app1", Version: 1, State: port.Approved, At: time.Now()}
+	approved := port.Decision{VendorRef: "V-app1", ApplicationID: "app1", Version: 1, Level: sentAt, State: port.Approved, At: time.Now()}
 	if _, err = r.Learn(ctx, stale, approved); codeOf(err) != "CONFLICT" {
 		t.Fatal("answered to an older question", err)
 	}
@@ -477,7 +482,7 @@ func TestWalletProviderSteps(t *testing.T) {
 	r.later(t, "2 days")
 	r.take(t, "", "", 0)
 	r.stands(t, "app1", 1, "APPROVED_KYC_VENDOR")
-	expect(t, d.b, "(SELECT count(*)=1 AND bool_and((request_id,provider,environment,attempts,status,external_reference)=('app1:1','simkyc','sandbox',3,'DONE','V-app1') AND due_at IS NULL) FROM wallet_provisioning_steps)")
+	expect(t, d.b, "(SELECT count(*)=1 AND bool_and((request_id,provider,environment,attempts,status,external_reference)=('app1:1','simkyc','sandbox',3,'DONE','V-app1') AND level=$1 AND due_at IS NULL) FROM wallet_provisioning_steps)", sentAt)
 	expect(t, d.b, "(SELECT count(*)=4 AND count(*) FILTER (WHERE source='KYC_VENDOR')=1 FROM kyc_review_events WHERE application_id='app1')")
 	// What was closed before it was sent never goes out.
 	r.decide(t, kyc.Approve, "app2", 1, "")
@@ -487,6 +492,198 @@ func TestWalletProviderSteps(t *testing.T) {
 	if len(r.alarms) != 0 {
 		t.Fatal("somebody was called", r.alarms)
 	}
+}
+
+// Only an answer at the level that the request was sent for counts. Whatever is said at
+// another one stops the application, and a person has to look.
+func TestWalletProviderLevel(t *testing.T) {
+	d, c, r := openReviews(t, 6)
+	ctx := t.Context()
+	stopped := func(app string, alarms int) {
+		t.Helper()
+		if len(r.alarms) != alarms || r.alarms[alarms-1].Kind != inbox.NeedsPerson || r.alarms[alarms-1].Subject != "kyc:simkyc:"+app+":1" {
+			t.Fatal("nobody was called", app, r.alarms)
+		}
+		r.stands(t, app, 1, "PENDING_KYC_VENDOR")
+		expect(t, d.b, "NOT EXISTS (SELECT FROM channel_facts WHERE subject=$1) AND NOT EXISTS (SELECT FROM kyc_review_events WHERE application_id=$2 AND source='KYC_VENDOR') AND (SELECT error_code='DIVERGENT' FROM wallet_provisioning_steps WHERE application_id=$2)",
+			"kyc:simkyc:"+app+":1", app)
+		r.later(t, "2 days")
+		r.take(t, "", "", 0)
+		r.decide(t, kyc.Retry, app, 1, "CONFLICT")
+	}
+	// Approved, and moved to another level after it was sent.
+	r.filed(t, "app1", 1)
+	job := r.take(t, kyc.Poll, "app1", 1)
+	if job.Level != sentAt {
+		t.Fatal(job)
+	}
+	moved := port.Decision{VendorRef: "V-app1", ApplicationID: "app1", Version: 1, Level: "level two", State: port.Approved, At: time.Now()}
+	if status, err := r.Learn(ctx, job, moved); status != "" || err != nil {
+		t.Fatal(status, err)
+	}
+	stopped("app1", 1)
+	if r.alarms[0].Source.Reference != kyc.LevelChanged {
+		t.Fatal(r.alarms)
+	}
+	expect(t, d.b, "(SELECT array_agg(result)=ARRAY['MISMATCH'] FROM channel_lookups WHERE reference='app1:1')")
+	if got, err := c.store.KycBacklog(ctx); err != nil || got.Divergent != 1 || got.Reviewing != 0 {
+		t.Fatal(got, err)
+	}
+	r.decide(t, kyc.Close, "app1", 1, "")
+
+	// Found, or there already, at another level.
+	r.decide(t, kyc.Approve, "app2", 1, "")
+	if plan := r.settle(t, r.take(t, kyc.Send, "app2", 1), kyc.Result{Answer: kyc.Mismatched, Code: kyc.LevelChanged}, "FAILED DIVERGENT"); plan.Resend || plan.Wait != 0 {
+		t.Fatal(plan)
+	}
+	stopped("app2", 2)
+	r.decide(t, kyc.Approve, "app3", 1, "")
+	r.settle(t, r.take(t, kyc.Send, "app3", 1), kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	r.later(t, "10 minutes")
+	r.settle(t, r.take(t, kyc.Find, "app3", 1), kyc.Result{Answer: kyc.Mismatched, Code: kyc.LevelChanged}, "FAILED DIVERGENT")
+	stopped("app3", 3)
+
+	// A message says so. It is no fact, but nothing may go on after it, not even with
+	// an answer that looks right.
+	r.filed(t, "app4", 1)
+	job = r.take(t, kyc.Poll, "app4", 1)
+	r.spoken = "level two"
+	if got := r.hears(t, "E1", "app4", 1, port.Approved); got != (inbox.Result{Disposition: inbox.Unasked, Reference: "app4:1"}) || len(r.alarms) != 4 {
+		t.Fatal(got, r.alarms)
+	}
+	r.spoken = ""
+	r.learn(t, job, port.Approved, "", "PENDING_KYC_VENDOR")
+	r.stands(t, "app4", 1, "PENDING_KYC_VENDOR")
+	expect(t, d.b, "NOT EXISTS (SELECT FROM kyc_review_events WHERE application_id='app4' AND source='KYC_VENDOR')")
+
+	// The settings get another level. What was sent before keeps its own, in every
+	// further attempt, and what goes out now has the new one.
+	r.decide(t, kyc.Approve, "app5", 1, "")
+	r.settle(t, r.take(t, kyc.Send, "app5", 1), kyc.Result{Answer: kyc.Postponed, Code: "RATE_LIMITED"}, "FAILED RATE_LIMITED")
+	var alarms []inbox.Incident
+	next, err := postgres.NewKycChannel(c.store, r.keys.sealer(t, 1), func(_ context.Context, i inbox.Incident) { alarms = append(alarms, i) },
+		kyc.Channel{Provider: simkyc.Provider, Environment: "sandbox", Level: "level two", Types: []string{kyc.Individual}, Lease: time.Minute})
+	requireOK(t, err)
+	r.KycChannel = next
+	r.later(t, "61 seconds")
+	job = r.take(t, kyc.Send, "app5", 1)
+	if job.Level != sentAt || job.Attempt != 2 {
+		t.Fatal("sent for something else", job)
+	}
+	r.settle(t, job, kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	r.later(t, "10 minutes")
+	if job = r.take(t, kyc.Find, "app5", 1); job.Level != sentAt {
+		t.Fatal(job)
+	}
+	r.settle(t, job, kyc.Result{Answer: kyc.Filed, Reference: "V-app5"}, "DONE")
+	r.later(t, "31 seconds")
+	r.learn(t, r.take(t, kyc.Poll, "app5", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+	r.decide(t, kyc.Approve, "app6", 1, "")
+	if job = r.take(t, kyc.Send, "app6", 1); job.Level != "level two" {
+		t.Fatal(job)
+	}
+	r.settle(t, job, kyc.Result{Answer: kyc.Filed, Reference: "V-app6"}, "DONE")
+	r.later(t, "31 seconds")
+	moved = port.Decision{VendorRef: "V-app6", ApplicationID: "app6", Version: 1, Level: sentAt, State: port.Approved, At: time.Now()}
+	if status, err := r.Learn(ctx, r.take(t, kyc.Poll, "app6", 1), moved); status != "" || err != nil || len(alarms) != 1 {
+		t.Fatal("the older level is not the one of this request", status, alarms, err)
+	}
+	r.stands(t, "app6", 1, "PENDING_KYC_VENDOR")
+	expect(t, d.b, "(SELECT array_agg(level ORDER BY application_id)=ARRAY['level one','level one','level one','level one','level one','level two'] FROM wallet_provisioning_steps)")
+}
+
+// What the provider has numbered and does not show is not missing: it is never sent
+// again, a person hears of it once, and the desk sees it as long as it lasts.
+func TestWalletProviderHidden(t *testing.T) {
+	d, c, r := openReviews(t, 3)
+	ctx := t.Context()
+	health := func(want string) {
+		t.Helper()
+		requireOK(t, c.store.MarkKyc(ctx, simkyc.Provider, kyc.Health{Status: "ONLINE"}))
+		expect(t, d.b, "(SELECT concat_ws(' ',status,error_code)=$1 FROM channel_health WHERE provider='simkyc')", want)
+	}
+	r.filed(t, "app1", 1)
+	health("ONLINE")
+	for i := range 3 {
+		requireOK(t, r.Stall(ctx, r.take(t, kyc.Poll, "app1", 1), kyc.Hidden))
+		r.stands(t, "app1", 1, "PENDING_KYC_VENDOR")
+		health("DEGRADED APPLICANT_HIDDEN")
+		if got, err := c.store.KycBacklog(ctx); err != nil || got.Doubtful != 1 || got.Reviewing != 0 || got.Lost != 0 || len(r.alarms) != 1 || r.alarms[0].Source.Reference != kyc.Hidden {
+			t.Fatal(i, got, r.alarms, err)
+		}
+		r.take(t, "", "", 0)
+		r.later(t, "6 minutes")
+	}
+	requireOK(t, c.store.MarkKyc(ctx, "other", kyc.Health{Status: "ONLINE"}))
+	expect(t, d.b, "(SELECT status='ONLINE' FROM channel_health WHERE provider='other')")
+	// Somebody has given the account the right to see it.
+	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Pending, "", "PENDING_KYC_VENDOR")
+	health("ONLINE")
+	if got, err := c.store.KycBacklog(ctx); err != nil || got.Doubtful != 0 || got.Reviewing != 1 {
+		t.Fatal(got, err)
+	}
+	// A verdict that nobody can read says nothing about the account.
+	r.later(t, "6 minutes")
+	requireOK(t, r.Stall(ctx, r.take(t, kyc.Poll, "app1", 1), "VERDICT_UNCLEAR"))
+	health("ONLINE")
+	if got, err := c.store.KycBacklog(ctx); err != nil || got.Doubtful != 1 || len(r.alarms) != 2 {
+		t.Fatal(got, r.alarms, err)
+	}
+	r.later(t, "6 minutes")
+	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+	// A message asks again, and by now it is out of sight. That changes nothing.
+	r.asks(t, "E1", "app1", 1, port.Approved)
+	r.gap(t)
+	requireOK(t, r.Stall(ctx, r.take(t, kyc.Poll, "app1", 1), kyc.Hidden))
+	r.stands(t, "app1", 1, "APPROVED_KYC_VENDOR")
+	expect(t, d.b, "(SELECT array_agg(result ORDER BY lookup_id)=ARRAY['FINAL','NOT_FOUND'] FROM channel_lookups) AND (SELECT error_code='' FROM wallet_provisioning_steps WHERE application_id='app1')")
+	health("ONLINE")
+
+	// It has a number, and the answer to the last request got lost.
+	r.alarms = nil
+	r.decide(t, kyc.Approve, "app2", 1, "")
+	job, err := r.Renew(ctx, r.take(t, kyc.Send, "app2", 1), "V-app2")
+	requireOK(t, err)
+	r.settle(t, job, kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	for range 4 {
+		r.later(t, "2 hours")
+		r.settle(t, r.take(t, kyc.Find, "app2", 1), kyc.Result{Answer: kyc.Unclear, Code: kyc.Hidden}, "UNKNOWN APPLICANT_HIDDEN")
+		health("DEGRADED APPLICANT_HIDDEN")
+	}
+	if got, err := c.store.KycBacklog(ctx); err != nil || got.Doubtful != 1 || got.Waiting != 1 || len(r.alarms) != 1 {
+		t.Fatal(got, r.alarms, err)
+	}
+	expect(t, d.b, "(SELECT attempts=1 FROM wallet_provisioning_steps WHERE application_id='app2')")
+	r.later(t, "2 hours")
+	r.settle(t, r.take(t, kyc.Find, "app2", 1), kyc.Result{Answer: kyc.Filed}, "DONE")
+	health("ONLINE")
+
+	// Asked for by its number, and gone for good. That also shows until somebody has
+	// closed the application.
+	r.later(t, "31 seconds")
+	requireOK(t, r.Stall(ctx, r.take(t, kyc.Poll, "app2", 1), kyc.Lost))
+	health("DEGRADED APPLICANT_HIDDEN")
+	if len(r.alarms) != 2 {
+		t.Fatal(r.alarms)
+	}
+	r.later(t, "2 days")
+	r.decide(t, kyc.Close, "app2", 1, "")
+	health("ONLINE")
+
+	// While our own store is away an application waits, and loses none of its attempts.
+	r.decide(t, kyc.Approve, "app3", 1, "")
+	for try := range 9 {
+		plan := r.settle(t, r.take(t, kyc.Send, "app3", 1), kyc.Result{Answer: kyc.Halted, Code: "DOCUMENT_STORE_DENIED"}, "FAILED DOCUMENT_STORE_DENIED")
+		if !plan.Resend || plan.Wait != time.Minute {
+			t.Fatal("given up", try, plan)
+		}
+		d.past(t, "UPDATE wallet_provisioning_steps SET due_at=due_at-interval '61 seconds' WHERE application_id='app3'")
+	}
+	expect(t, d.b, "(SELECT (attempts,forgiven,status)=(9,9,'PENDING') FROM wallet_provisioning_steps WHERE application_id='app3')")
+	if len(r.alarms) != 2 {
+		t.Fatal("called for a store that comes back", r.alarms)
+	}
+	r.settle(t, r.take(t, kyc.Send, "app3", 1), kyc.Result{Answer: kyc.Filed, Reference: "V-app3"}, "DONE")
 }
 
 // What needs a person stops there, and goes on or ends as he decides.
@@ -631,7 +828,7 @@ func TestWalletProviderMessages(t *testing.T) {
 		}
 	}
 	// Nor does a message from the other place concern what was sent to this one.
-	production, err := postgres.NewKycChannel(c.store, r.keys.sealer(t, 1), func(context.Context, inbox.Incident) {}, kyc.Channel{Provider: simkyc.Provider, Environment: "production", Types: []string{kyc.Individual}, Lease: time.Minute})
+	production, err := postgres.NewKycChannel(c.store, r.keys.sealer(t, 1), func(context.Context, inbox.Incident) {}, kyc.Channel{Provider: simkyc.Provider, Environment: "production", Level: sentAt, Types: []string{kyc.Individual}, Lease: time.Minute})
 	requireOK(t, err)
 	store, err := postgres.NewInbox(postgres.New(inboxPool(t, d.cfg.RuntimeParams["search_path"])), "issuer", r.keys.vault(t, 1), quick)
 	requireOK(t, err)
@@ -717,7 +914,7 @@ func TestWalletProviderQuestions(t *testing.T) {
 	ctx := t.Context()
 	elsewhere := openCustomers(t, d.b, walletKey(1)).reviews(t, d, r.keys)
 	decision := func(job kyc.Job, state port.State) port.Decision {
-		return port.Decision{VendorRef: job.Reference, ApplicationID: job.ID, Version: int(job.Version), State: state, At: time.Now()}
+		return port.Decision{VendorRef: job.Reference, ApplicationID: job.ID, Version: int(job.Version), Level: job.Level, State: state, At: time.Now()}
 	}
 	r.filed(t, "app1", 1)
 	r.others(t)
@@ -1304,7 +1501,7 @@ func TestWalletHandoff(t *testing.T) {
 	r.later(t, "10 minutes")
 	works(vendor, "ONLINE")
 	expect(t, d.b, "(SELECT (status,searches)=('DONE',1) FROM wallet_provisioning_steps)")
-	receipt, err := sim.FindReview(ctx, draft.ID+":1")
+	receipt, err := sim.FindReview(ctx, port.Review{RequestID: draft.ID + ":1", Level: sentAt})
 	requireOK(t, err)
 	requireOK(t, sim.Decide(receipt.VendorRef, port.Approved, ""))
 	r.later(t, "1 day")

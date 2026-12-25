@@ -2,6 +2,7 @@ package sumsub
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -48,6 +49,7 @@ type reply struct {
 
 type record struct {
 	id, request  string
+	level        string // The one that everybody asks for if it is missing here.
 	deleted      bool
 	status, kind string
 	result       string
@@ -197,8 +199,8 @@ func (o *office) serve(r *http.Request, line string, body []byte) (int, string) 
 }
 
 func (p *record) view() string {
-	return fmt.Sprintf(`{"id":%q,"createdAt":%q,"externalUserId":%q,"deleted":%t,"type":%q,"info":{"firstName":"Ada"},"review":{"createDate":%q,"reviewDate":%q,"reviewResult":{%s},"reviewStatus":%q}}`,
-		p.id, created, p.request, p.deleted, p.kind, p.stamp(), p.stamp(), p.result, p.status)
+	return fmt.Sprintf(`{"id":%q,"createdAt":%q,"externalUserId":%q,"deleted":%t,"type":%q,"info":{"firstName":"Ada"},"review":{"levelName":%q,"createDate":%q,"reviewDate":%q,"reviewResult":{%s},"reviewStatus":%q}}`,
+		p.id, created, p.request, p.deleted, p.kind, cmp.Or(p.level, levelName), p.stamp(), p.stamp(), p.result, p.status)
 }
 
 func (p *record) stamp() string { return p.reviewed.Format("2006-01-02 15:04:05-0700") }
@@ -217,7 +219,7 @@ var secrets = map[string]string{"ssn": "078-05-1120", "chinaIdNumber": "11010119
 var papers = map[string][]byte{"DOC-PASS": []byte("synthetic passport"), "DOC-SELF": []byte("synthetic selfie"), "DOC-BILL": []byte("synthetic bill"), "DOC-RICH": []byte("synthetic wealth"), "DOC-IDC": []byte("synthetic card")}
 
 func submission() kyc.Submission {
-	in := kyc.Submission{RequestID: "A1:1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{},
+	in := kyc.Submission{RequestID: "A1:1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Level: levelName, Fields: map[string]ports.Secret{},
 		Hold: func(context.Context, string) error { return nil },
 		Open: func(_ context.Context, id string) ([]byte, error) { return slices.Clone(papers[id]), nil }}
 	for name, value := range map[string]string{"firstName": "Ada", "middleName": "Byron", "lastName": "Example", "birthDate": "1990-01-02", "gender": "FEMALE", "nationality": "GB",
@@ -233,6 +235,11 @@ func submission() kyc.Submission {
 		in.Documents = append(in.Documents, d)
 	}
 	return in
+}
+
+// asked is the request of submission, with or without the number of the provider.
+func asked(ref string) kyc.Review {
+	return kyc.Review{RequestID: "A1:1", VendorRef: ref, Level: levelName}
 }
 
 // sent counts the requests that begin so.
