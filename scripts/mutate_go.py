@@ -2870,6 +2870,10 @@ def main():
         ('internal/bootstrap', 'testnet_hedge.go', '&& t.UntilUS > seeded.UnixMicro()', '', 'TestTestnetInitialWallet'),
         ('internal/bootstrap', 'testnet_hedge.go', 'rate.String() == t.FeeRate', 'rate.Sign() >= 0', 'TestTestnetInitialWallet'),
         ('internal/bootstrap', 'testnet_hedge.go', 'if rate.Cmp(w.fee) > 0 {', 'if false {', 'TestTestnetWorker'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if !initial && errors.Is(err, venue.ErrUnavailable) {', 'if errors.Is(err, venue.ErrUnavailable) {', 'TestTestnetSnapshotMiss'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if !initial && errors.Is(err, venue.ErrUnavailable) {', 'if !initial && err != nil {', 'TestTestnetSnapshotMiss'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if !initial && errors.Is(err, venue.ErrUnavailable) {', 'if false {', 'TestTestnetSnapshotMiss'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'errors.Join(errDepthDisconnected, err)', 'errDepthDisconnected', 'TestTestnetSnapshotMiss'),
         ('internal/bootstrap', 'testnet_hedge.go', 'if rate.Cmp(w.fee) > 0 {', 'if rate.Cmp(w.fee) != 0 {', 'TestTestnetWorker'),
         ('internal/bootstrap', 'runtime_database.go', 'cfg.Market, cfg.Testnet = "testnet", &keys.Testnet', 'cfg.Market = "testnet"', 'TestRuntimeTestnetTerms'),
         # An ended hedge waits for one operator to confirm that exact end.
