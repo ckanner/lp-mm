@@ -1,16 +1,23 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/halts"
 	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
 
@@ -266,4 +273,123 @@ func TestOperationsAfterDeadlock(t *testing.T) {
 	runAccess(t, []sqlStep{sessionSQL("LockSession", accessProfile, 320000), meterSQL, auditSQL, sessionSQL("ReadSession", accessProfile, 320000), auditSQL}, func(s *Store) error {
 		return s.WithAccess(t.Context(), authReq, authPolicy, tk, x, func(*Facts, Grant) error { return deadlock })
 	}, deadlock, 2)
+}
+
+// haltSQL is a session that ended at the clock of the database, less what is given.
+func haltSQL(p identity.Profile, idle, end, renewed int64) sqlStep {
+	return rowOf("HaltSession", p.Principal, int64(1), asJSON(p), 300000-idle, 300000-end, renewed, int64(300000))
+}
+
+// argument reads what a statement was sent, by its position.
+type argument struct {
+	*scriptTx
+	taken map[string][][]any
+}
+
+func (a *argument) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+	_, err := a.scriptTx.BeginTx(ctx, opts)
+	return a, err
+}
+
+func (a *argument) keep(sql string, args []any) {
+	name, _, _ := strings.Cut(strings.TrimPrefix(sql, "-- name: "), " ")
+	a.taken[name] = append(a.taken[name], args)
+}
+
+func (a *argument) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	a.keep(sql, args)
+	return a.scriptTx.QueryRow(ctx, sql, args...)
+}
+
+func (a *argument) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	a.keep(sql, args)
+	return a.scriptTx.Exec(ctx, sql, args...)
+}
+
+// A halt is judged by the moment it arrived. Its session may have ended or been renewed
+// since. One that was over by then, or has been revoked, does not stop anything.
+func TestHaltSession(t *testing.T) {
+	dealer := accessProfile
+	dealer.Account, dealer.Role = "", identity.Trader
+	buyer := accessProfile
+	note, missing := countOf("AuditHalt", 1), sqlError("HaltSession", pgx.ErrNoRows)
+	synctest.Test(t, func(t *testing.T) {
+		req := authReq
+		req.Arrived = time.Now()
+		time.Sleep(20 * time.Second)
+		tk := authn.Issue()
+		for name, c := range map[string]struct {
+			steps   []sqlStep
+			want    error
+			commits int
+		}{
+			"still valid":       {[]sqlStep{haltSQL(dealer, -1, -1, 0), note, haltSQL(dealer, -1, -1, 0), note}, nil, 2},
+			"idle meanwhile":    {[]sqlStep{haltSQL(dealer, 19999, -1, 0), note, haltSQL(dealer, 19999, -1, 0), note}, nil, 2},
+			"over meanwhile":    {[]sqlStep{haltSQL(dealer, 19999, 19999, 0), note, haltSQL(dealer, 19999, 19999, 0), note}, nil, 2},
+			"idle before":       {[]sqlStep{haltSQL(dealer, 20000, -1, 0), note}, identity.ErrLogin, 1},
+			"over before":       {[]sqlStep{haltSQL(dealer, -1, 20000, 0), note}, identity.ErrLogin, 1},
+			"renewed meanwhile": {[]sqlStep{haltSQL(dealer, -1, -1, 280001), note, missing, haltSQL(dealer, -1, -1, 280001), note}, nil, 2},
+			"renewed before":    {[]sqlStep{haltSQL(dealer, -1, -1, 280000), note}, identity.ErrLogin, 1},
+			"revoked":           {[]sqlStep{missing, missing, note}, identity.ErrLogin, 1},
+			"revoked meanwhile": {[]sqlStep{haltSQL(dealer, -1, -1, 0), note, missing, missing, note}, identity.ErrLogin, 2},
+			"no trader":         {[]sqlStep{haltSQL(buyer, -1, -1, 0), note}, identity.ErrDenied, 1},
+			"broken line":       {[]sqlStep{sqlError("HaltSession", io.EOF)}, io.EOF, 0},
+			"no audit":          {[]sqlStep{haltSQL(dealer, -1, -1, 0), note, haltSQL(dealer, -1, -1, 0), sqlError("AuditHalt", io.EOF), note}, io.EOF, 2},
+		} {
+			t.Log(name)
+			runAccess(t, c.steps, func(s *Store) error {
+				return s.WithAccess(t.Context(), req, authPolicy, tk, identity.Access{Action: identity.Halt}, func(_ *Facts, g Grant) error {
+					if g.Principal != dealer.Principal {
+						t.Error("wrong grant")
+					}
+					return nil
+				})
+			}, c.want, c.commits)
+		}
+		// Only a halt that says when it arrived is judged by it.
+		for _, q := range []struct {
+			action  identity.Action
+			arrived time.Time
+		}{{identity.Desk, req.Arrived}, {identity.Halt, time.Time{}}} {
+			ordinary, first := req, sessionSQL("LockSession", dealer, 300000)
+			ordinary.Arrived = q.arrived
+			if q.action == identity.Halt {
+				first = sessionSQL("ReadSession", dealer, 300000)
+			}
+			runAccess(t, []sqlStep{first, auditSQL}, func(s *Store) error {
+				return s.WithAccess(t.Context(), ordinary, authPolicy, tk, identity.Access{Action: q.action}, func(*Facts, Grant) error { return nil })
+			}, identity.ErrLogin, 1)
+		}
+	})
+}
+
+// A renewal leaves a trace of the ticket it replaces, and a lost halt says when it arrived.
+func TestHaltTraces(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tk := authn.Issue()
+		steps := []sqlStep{sessionSQL("LockSession", accessProfile, 320000), rowOf("MeterSession", true, false), countOf("DropSession", 1), countOf("CreateSession", 1), auditSQL, countOf("AuditLostHalt", 1)}
+		tx := &argument{&scriptTx{fakeTx: &fakeTx{t: t}, script: steps}, make(map[string][][]any)}
+		for _, s := range steps {
+			tx.steps = append(tx.steps, s.step)
+		}
+		s := New(tx)
+		_, err := s.Session(t.Context(), authReq, authPolicy, tk, identity.Renew)
+		if err != nil {
+			t.Fatal(err)
+		}
+		created := tx.taken["CreateSession"][0]
+		if !bytes.Equal(created[7].([]byte), tk.Digest()) || created[8] != (pgtype.Int8{Int64: 300000, Valid: true}) {
+			t.Error("no trace", created)
+		}
+		o := halts.Order{Request: authReq, Ticket: tk, Number: "stop-1"}
+		o.Request.Arrived = time.Now()
+		time.Sleep(3 * time.Second)
+		if err = NewHalts(tx).Record(t.Context(), o); err != nil {
+			t.Fatal(err)
+		}
+		want := []any{authReq.Organization, authReq.RequestID, string(authReq.Surface), authReq.Address, "stop-1", int64(3000000), tk.Digest()}
+		if got := tx.taken["AuditLostHalt"][0]; !reflect.DeepEqual(got, want) {
+			t.Error(got, want)
+		}
+	})
 }

@@ -120,12 +120,18 @@ func runIsolated(ctx context.Context, v localSetup, open poolMaker, start func(c
 	}
 
 	var dbs localCluster
-	for _, slot := range []*localDB{&dbs.trading, &dbs.control, &dbs.ops} {
-		db, err := open(ctx, config.Copy())
+	var opened []localDB
+	defer func() { parted(opened) }()
+	for _, slot := range []*localDB{&dbs.trading, &dbs.control, &dbs.ops, &dbs.halts} {
+		own := config.Copy()
+		if slot == &dbs.halts {
+			own = postgres.HaltPool(config)
+		}
+		db, err := open(ctx, own)
 		if err != nil {
 			return errIsolation
 		}
-		defer db.Close()
+		opened = append(opened, db)
 		*slot = db
 	}
 	if err = migrateLocal(ctx, dbs.trading, v); err != nil {

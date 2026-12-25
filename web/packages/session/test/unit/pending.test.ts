@@ -26,11 +26,15 @@ test("只存原操作号、固定页码和身份键，同主体续期必须先�
   same.release("U7");
   expect(recorder.read()).toBeUndefined();
 });
-test("控制指令与运营操作不能混用，拒绝损坏、非法或扩展本地记录", () => {
+test("控制指令与运营操作不能混用，控制指令可重发或换号，拒绝损坏、非法或扩展本地记录", () => {
   const recorder = pending(session("dealer"), "controls");
   expect(() => recorder.reserve("a/b", "halt")).toThrow();
   expect(() => recorder.reserve("A7", "cash")).toThrow();
   recorder.reserve("A7", "halt");
+  for (const next of ["A7", "A8", "A7"]) {
+    recorder.reserve(next, "halt");
+    expect(recorder.read()).toEqual({ operationId: next, page: "halt" });
+  }
   const key = String(sessionStorage.key(0));
   for (const invalid of [
     null,
@@ -42,5 +46,7 @@ test("控制指令与运营操作不能混用，拒绝损坏、非法或扩展�
   ]) {
     sessionStorage.setItem(key, JSON.stringify(invalid));
     expect(() => recorder.read()).toThrow();
+    expect(() => recorder.reserve("A9", "halt")).toThrow();
+    expect(sessionStorage.getItem(key)).toBe(JSON.stringify(invalid));
   }
 });

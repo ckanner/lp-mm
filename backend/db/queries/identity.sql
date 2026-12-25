@@ -23,9 +23,9 @@ FROM access_users WHERE entity_id=$1 AND principal=$2;
 SELECT revision,profile,enabled,locked,last_step FROM access_users
 WHERE entity_id=$1 AND principal=$2 FOR UPDATE;
 
+-- name: HoldReviewer :one
 -- The agreement of a first person takes effect by the decision of a second one.
 -- Nobody takes the right away from the first one in between.
--- name: HoldReviewer :one
 SELECT profile,enabled FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE;
 
 -- name: LoginFailure :one
@@ -40,8 +40,8 @@ WHERE entity_id=$1 AND principal=$2;
 SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms;
 
 -- name: CreateSession :exec
-INSERT INTO access_sessions(digest,entity_id,principal,revision,site,idle_until,deadline)
-VALUES ($1,$2,$3,$4,$5,$6,$7);
+INSERT INTO access_sessions(digest,entity_id,principal,revision,site,idle_until,deadline,previous,renewed_ms)
+VALUES ($1,$2,$3,$4,$5,$6,$7,sqlc.narg(previous),sqlc.narg(renewed_ms));
 
 -- Read the primary clock only after the inner row locks have been taken.
 -- name: ReadSession :one
@@ -52,6 +52,20 @@ WITH locked_session AS MATERIALIZED (
     FOR SHARE OF a,s
 )
 SELECT principal,revision,profile,idle_until,deadline,
+       floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms
+FROM locked_session;
+
+-- A halt may have waited for the database. The ticket it came with may have been
+-- renewed since, which is no revocation. Every other end of a session removes it.
+-- name: HaltSession :one
+WITH locked_session AS MATERIALIZED (
+    SELECT a.principal,a.revision,a.profile,s.idle_until,s.deadline,
+           CASE WHEN s.digest=$1 THEN 0 ELSE s.renewed_ms END AS renewed
+    FROM access_users a JOIN access_sessions s USING(entity_id,principal,revision)
+    WHERE (s.digest=$1 OR s.previous=$1) AND s.entity_id=$2 AND s.site=$3 AND a.enabled AND NOT a.locked
+    FOR SHARE OF a,s
+)
+SELECT principal,revision,profile,idle_until,deadline,coalesce(renewed,0)::bigint AS renewed_ms,
        floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at_ms
 FROM locked_session;
 
@@ -116,6 +130,19 @@ RETURNING used;
 -- name: AuditAccess :exec
 INSERT INTO access_events(entity_id,request_id,site,peer,principal,revision,action,target,resource,outcome)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
+
+-- name: AuditHalt :exec
+INSERT INTO access_events(entity_id,request_id,site,peer,principal,revision,action,target,resource,outcome,arrived_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,clock_timestamp()-sqlc.arg(waited_us)::bigint*interval '1 microsecond');
+
+-- Nobody was admitted, so the ticket alone may name who asked.
+-- name: AuditLostHalt :exec
+INSERT INTO access_events(entity_id,request_id,site,peer,principal,revision,action,target,resource,outcome,arrived_at)
+SELECT sqlc.arg(entity_id)::text,sqlc.arg(request_id)::text,sqlc.arg(site)::text,sqlc.arg(peer)::text,
+       coalesce(s.principal,''),coalesce(s.revision,0),'HALT','',sqlc.arg(command)::text,'LOST',
+       clock_timestamp()-sqlc.arg(waited_us)::bigint*interval '1 microsecond'
+FROM (VALUES(1)) AS once LEFT JOIN access_sessions s
+  ON (s.digest=sqlc.arg(digest)::bytea OR s.previous=sqlc.arg(digest)::bytea) AND s.entity_id=sqlc.arg(entity_id)::text;
 
 -- A business success is provisional until this post-work expiry check and COMMIT.
 -- name: AuditActiveAccess :execrows

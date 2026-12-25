@@ -9,7 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import metrics  # noqa: E402
 
-DATA = b"2|1|1|0|3|4|5|6|1798099200|7\n1|1500000\n1|4000000\n0|-1\n"
+DATA = b"2|1|1|0|3|4|5|6|1798099200|7|8|9\n1|1500000\n1|4000000\n0|-1\n"
 
 
 class Exporter(unittest.TestCase):
@@ -18,7 +18,7 @@ class Exporter(unittest.TestCase):
         for fact in ('market_up{venue="binance"} 1', 'market_up{venue="bitstamp"} 0',
                      'market_age_seconds{venue="kraken"} -1', 'market_age_seconds{venue="binance"} 1.500000',
                      "manual_probes 1", "sending_halted 1", "open_probes 2", "venue_fills 5", "hedge_withdrawals 6",
-                     "testnet_paused_until 1798099200", "reconciliation_unconfirmed 7"):
+                     "testnet_paused_until 1798099200", "reconciliation_unconfirmed 7", "lost_halts 8", "late_halts 9"):
             self.assertIn("lpmm_" + fact, text)
         for corrupt in (b"", DATA[:-6], DATA.replace(b"|1|", b"|secret|"), DATA.replace(b"0|-1", b"2|1"),
                         DATA.replace(b"2|1|1", b"-1|1|1")):
@@ -31,7 +31,7 @@ class Exporter(unittest.TestCase):
         source = (root / "backend/internal/bootstrap/testnet_pause.go").read_text(encoding="utf-8")
         self.assertIn("lpmm_runtime_signals(name,observed,state,pending) VALUES('testnet-pause',", source)
         self.assertIn(b"FROM lpmm_runtime_signals\n WHERE name='testnet-pause' AND observed>statement_timestamp()),0)", metrics.QUERY)
-        self.assertIn("|testnet_paused_until|reconciliation_unconfirmed)\"", (root / "deploy/monitoring/collector.yml").read_text(encoding="utf-8"))
+        self.assertIn("|testnet_paused_until|reconciliation_unconfirmed|lost_halts|late_halts)\"", (root / "deploy/monitoring/collector.yml").read_text(encoding="utf-8"))
         rules = (root / "deploy/monitoring/rules.yml").read_text(encoding="utf-8")
         # Up to the longest ban of the exchange it ends by itself. Beyond that a person has to act.
         self.assertIn("expr: lpmm_testnet_paused_until > time() and lpmm_testnet_paused_until <= time() + 259200\n", rules)
@@ -51,6 +51,22 @@ class Exporter(unittest.TestCase):
         self.assertIn("expr: lpmm_reconciliation_unconfirmed - min_over_time(lpmm_reconciliation_unconfirmed[24h]) >= 5\n", rules)
         self.assertIn('log.Warn("对账看到差异', source)
         self.assertIn("「对账看到差异」", rules)
+
+    def test_halts_are_told(self):
+        # What the sites write, counted for an hour, with the threshold of the log.
+        root = Path(__file__).resolve().parents[1]
+        source = (root / "backend/internal/app/halts/halts.go").read_text(encoding="utf-8")
+        self.assertRegex(source, r"\bLate\s*= 10 \* time\.Second")
+        self.assertRegex(source, r"\bLimit\s*= time\.Minute")
+        self.assertIn("急停未生效", source)
+        queries = (root / "backend/db/queries/identity.sql").read_text(encoding="utf-8")
+        self.assertRegex(queries, r"(?s)AuditLostHalt :.*arrived_at.*'LOST'")
+        self.assertIn(b"FILTER (WHERE outcome='LOST' AND principal<>'') AS lost", metrics.QUERY)
+        self.assertIn(b"WHERE outcome='OK' AND occurred_at-arrived_at>interval '10 seconds') AS late", metrics.QUERY)
+        rules = (root / "deploy/monitoring/rules.yml").read_text(encoding="utf-8")
+        for name, words in (("lost", "急停未生效：一小时内有"), ("late", "急停迟到生效：一小时内有")):
+            self.assertIn(f"expr: lpmm_{name}_halts > 0\n        labels: {{severity: critical}}\n", rules)
+            self.assertIn(words, rules)
 
     def test_listener(self):
         with tempfile.TemporaryDirectory() as temp:

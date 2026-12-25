@@ -7,6 +7,10 @@ import tempfile
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 
 CASES = (
+    ("00011_identity", "arrived_at timestamptz CHECK(arrived_at IS NULL OR action='HALT')", "arrived_at timestamptz",
+     "TestHaltGivenUp", "accepted INSERT"),
+    ("00011_identity", "CHECK(outcome<>'LOST' OR arrived_at IS NOT NULL)", "CHECK(true)",
+     "TestHaltGivenUp", "accepted INSERT"),
     ("00038_wallet_auth", "CONSTRAINT wallet_users_email UNIQUE (entity_id, email_hmac)", "CONSTRAINT wallet_users_email CHECK (true)",
      "TestWalletEmailCase", "the same mailbox registered twice"),
     ("00038_wallet_auth", "CREATE UNIQUE INDEX wallet_totp_one_active", "CREATE INDEX wallet_totp_one_active",

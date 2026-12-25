@@ -321,21 +321,58 @@ func TestWalletRecoveryGuards(t *testing.T) {
 	expect(t, d.b, "(SELECT count(*)=12 FROM wallet_security_events WHERE kind='RECOVERY_REVIEW' AND reason_code='REJECTED')")
 
 	// The newest version that somebody has accepted, not the one that waits.
-	d.run(t, kycApplies("app20", "u20")...)
-	d.run(t, kycPath("app20", 1, "ACTIVE")...)
-	d.loses(t, "r20", "u20", true)
-	d.run(t, strings.Replace(kycSubmit, "schema_version)", "schema_version,purpose)", 1)+"'app20',2,'u20','INDIVIDUAL','sub2',1,#c#,1,~p~,1,0,1,3,'RENEWAL');"+kycBind+"'app20',2,'u20',@u20doc@)"+kycFirst("app20", 2, "u20"))
-	if at := open.recovery(t, "r20"); at.ApplicationID != "app20" || at.Version != "1" || at.ApplicationStatus != "ACTIVE" {
-		t.Errorf("%+v", at)
+	renews := func(uid string, version int, document string) {
+		t.Helper()
+		app := "app" + uid[1:]
+		d.run(t, fmt.Sprintf(strings.Replace(kycSubmit, "schema_version)", "schema_version,purpose)", 1)+"'%[1]s',%[2]d,'%[3]s','INDIVIDUAL','sub%[2]d',1,#c#,1,~p~,1,0,1,3,'RENEWAL');"+kycBind+"'%[1]s',%[2]d,'%[3]s',@%[4]s@)", app, version, uid, document)+kycFirst(app, version, uid))
 	}
-	d.run(t, kycMove("app20", 2, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL")+";"+kycStep+"'app20',2,'KYC_SUBMIT','app20:2:KYC_SUBMIT')")
-	if at := open.recovery(t, "r20"); at.Version != "2" || at.ApplicationStatus != "APPROVED_INTERNAL" {
-		t.Errorf("%+v", at)
+	// replaces puts another document in the place of the passport.
+	replaces := func(uid, document, content string) {
+		t.Helper()
+		d.run(t, "UPDATE kyc_attachments SET detached_at=now() WHERE uid='"+uid+"' AND slot='passport' AND detached_at IS NULL",
+			kycAttachment+"@"+document+"@,'"+uid+"','passport',NULL,'image/png',1,#"+content+"#,'kyc/"+document+"',~"+document+"~,1)", kycClean+"@"+document+"@")
 	}
+	compares := func(uid, version, status, document string) {
+		t.Helper()
+		at := open.recovery(t, "r"+uid[1:])
+		if at.Version != version || at.ApplicationStatus != status || version != "" && (len(at.Enrolled) != 1 || at.Enrolled[0].AttachmentID != numbered(document) || at.Blocked != "") || version == "" && at.Blocked != ops.RecoveryUnmatched {
+			t.Errorf("%+v", at)
+		}
+	}
+	for _, uid := range []string{"u20", "u21", "u22"} {
+		app := "app" + uid[1:]
+		d.run(t, kycApplies(app, uid)...)
+		d.run(t, kycPath(app, 1, "ACTIVE")...)
+		d.loses(t, "r"+uid[1:], uid, true)
+	}
+	replaces("u20", "u20b", "u20b")
+	renews("u20", 2, "u20b")
+	compares("u20", "1", "ACTIVE", "u20doc")
+	d.run(t, kycPath("app20", 2, "APPROVED_INTERNAL")...)
+	compares("u20", "2", "APPROVED_INTERNAL", "u20b")
 	// The provider refuses the new one, so the one before counts again.
-	d.run(t, kycMove("app20", 2, "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR")+";"+kycSent("app20", 2, "KYC_SUBMIT"), kycMove("app20", 2, "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"))
-	if at := open.recovery(t, "r20"); at.Version != "1" || at.ApplicationStatus != "ACTIVE" || len(at.Enrolled) != 1 || at.Enrolled[0].AttachmentID != numbered("u20doc") {
-		t.Errorf("%+v", at)
+	const waits, refused = "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"
+	d.run(t, kycPath("app20", 2, waits)[1], kycMove("app20", 2, "KYC_VENDOR", waits, refused))
+	compares("u20", "1", "ACTIVE", "u20doc")
+	// Nor does one count about which it contradicts itself.
+	replaces("u20", "u20c", "u20c")
+	renews("u20", 3, "u20c")
+	d.run(t, kycPath("app20", 3, waits)...)
+	compares("u20", "3", waits, "u20c")
+	d.run(t, "UPDATE wallet_provisioning_steps SET error_code='DIVERGENT' WHERE application_id='app20' AND version=3")
+	compares("u20", "1", "ACTIVE", "u20doc")
+
+	// The refused document was good enough before. It is no evidence any more, nor is
+	// the same file under another number.
+	replaces("u22", "u22b", "u22")
+	for uid, document := range map[string]string{"u21": "u21doc", "u22": "u22b"} {
+		renews(uid, 2, document)
+		app := "app" + uid[1:]
+		d.run(t, kycPath(app, 2, waits)...)
+		compares(uid, "2", waits, document)
+		d.run(t, kycMove(app, 2, "KYC_VENDOR", waits, refused))
+		compares(uid, "", "", "")
+		open.says(t, verdict("r"+uid[1:], "AGREE", "seen"), ops.RecoveryUnmatched)
 	}
 }
 

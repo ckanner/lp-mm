@@ -108,7 +108,7 @@ type Dispatch = Readonly<{
   body: string;
 }>;
 export type Outcome =
-  | { kind: "unknown"; pointer: Pointer; note?: string }
+  | { kind: "unknown"; pointer: Pointer; note?: string; declined?: boolean }
   | {
       kind: "saved" | "rejected";
       pointer: Pointer;
@@ -574,6 +574,7 @@ export function transactions(
     request: () => Promise<Reply>,
     command: Command | undefined,
     signal: AbortSignal,
+    earlier?: Pointer,
   ): Promise<Outcome> {
     try {
       const reviews =
@@ -689,12 +690,16 @@ export function transactions(
           };
         // The archive limit rejects the original write before it can commit.
         // This error also exists on read paths, which never release a pointer.
-        const message =
-          reply.status === 422 &&
-          issue.code === "REPORT_TOO_LARGE" &&
-          command?.kind === "rule" &&
-          command.row.detail &&
-          issue.operationId === pointer.operationId
+        // Only a halt gets this answer without having been tried. It cannot take effect any more.
+        const declined =
+          command?.kind === "halt" && reply.status === 429 && issue.code === "RATE_LIMITED";
+        const message = declined
+          ? "本次未受理，请立即重试或联系他人急停。"
+          : reply.status === 422 &&
+              issue.code === "REPORT_TOO_LARGE" &&
+              command?.kind === "rule" &&
+              command.row.detail &&
+              issue.operationId === pointer.operationId
             ? "变更记录过长，未保存。请精简原因或请审批人核对模板，再重新确认。"
             : refusals.get(`${reply.status}:${issue.code}`);
         if (
@@ -703,6 +708,13 @@ export function transactions(
           (issue.operationId && issue.operationId !== pointer.operationId)
         )
           return { kind: "unknown", pointer };
+        // This halt was refused. The one before it, maybe of the same number, is still open.
+        if (earlier) {
+          record.reserve(earlier.operationId, earlier.page);
+          const said = declined ? "本次未受理" : "本次未执行";
+          const note = `${said}，先前的指令仍待核实。`;
+          return { kind: "unknown", pointer: earlier, note, declined };
+        }
         result = { kind: "rejected", pointer, message };
       }
       if (reviews) signal.throwIfAborted();
@@ -747,9 +759,11 @@ export function transactions(
         posting || (command.kind === "rule" && command.row.kind === "PAIR_SETUP")
           ? structuredClone(command)
           : undefined;
+      const earlier = record.read();
       record.reserve(operationId, page);
       if (snapshot) expectations.set(access, { operationId, page, command: snapshot });
-      return attempt({ operationId, page }, () => access.request(path, { body }), command, signal);
+      const send = () => access.request(path, { body });
+      return attempt({ operationId, page }, send, command, signal, earlier);
     },
     inspect(signal: AbortSignal) {
       const pointer = record.read();

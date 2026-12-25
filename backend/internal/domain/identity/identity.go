@@ -210,6 +210,9 @@ type Session struct {
 type Request struct {
 	Surface                          Surface
 	Organization, Address, RequestID string
+	// Arrived is set for a halt alone. It may have to wait for the database, and
+	// its session is judged by the moment it arrived.
+	Arrived time.Time
 }
 
 func (r Request) Valid() bool {
