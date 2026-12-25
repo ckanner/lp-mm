@@ -23,7 +23,8 @@ export function keeps(kind: string): boolean {
   }
 }
 
-// How long a confirmation waits for that of another tab. No quote and no code lasts longer.
+// How long a confirmation waits for that of another tab. The order has its own limits: a quote
+// and a code are checked again once the turn comes.
 const longest = 15000;
 
 /**
