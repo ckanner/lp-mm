@@ -36,7 +36,7 @@ RETURNING created_at;
 
 -- name: LockKycPair :one
 -- By its number, or without one the review that waits. A week after it was opened nobody can agree on it any more.
-SELECT review_id, application_id, version, kind, revision, status, proposed_by, (clock_timestamp() >= created_at + interval '168 hours')::boolean AS expired
+SELECT review_id, application_id, version, kind, revision, status, proposed_by, reason_code, reference, (clock_timestamp() >= created_at + interval '168 hours')::boolean AS expired
 FROM kyc_paired_reviews
 WHERE entity_id = sqlc.arg(entity_id) AND CASE WHEN sqlc.arg(review_id)::text <> '' THEN review_id = sqlc.arg(review_id)::text
     ELSE application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND kind = sqlc.arg(kind) AND status = 'PENDING' END FOR UPDATE;

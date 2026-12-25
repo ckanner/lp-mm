@@ -428,7 +428,7 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	if draft, err := papers.ReadDraft(ctx, me); err != nil || draft.Form.Fields["companyName"] != "Second Ltd" {
 		t.Fatal("the draft did not move to the next key", err)
 	}
-	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=15 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
+	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=17 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=7 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
 		FROM wallet_key_versions WHERE key_version=3 AND registered_by='owner' AND reference='case-3'`).Scan(&ok))
 	if !ok {
 		t.Fatal("the change of keys left no complete history")

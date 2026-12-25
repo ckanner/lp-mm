@@ -145,7 +145,7 @@ func TestWalletNewKey(t *testing.T) {
 	close(stop)
 	group.Wait()
 	requireOK(t, err)
-	if len(got) != 10 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 3}) {
+	if len(got) != 11 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 3}) {
 		t.Fatal("wrong users", got)
 	}
 	// Nobody knows the first address of the one who left it.
@@ -188,7 +188,7 @@ func TestWalletNewKey(t *testing.T) {
 	requireOK(t, err)
 	rekeyed(t, got, "wallet_users 0 0 0;wallet_email_changes 0 0 1;wallet_email_tokens 0 0 2;wallet_totp_factors 0 0 0;wallet_mail_outbox 0 0 0;"+
 		"kyc_drafts 0 0 0;kyc_applications 0 0 0;kyc_beneficial_owners 0 0 0;kyc_paired_reviews 0 0 0;kyc_review_events 0 0 0;kyc_attachments 0 0 0;")
-	expect(t, d.a, "(SELECT count(*)=15 AND bool_and(reference='case-1') FROM wallet_key_versions)")
+	expect(t, d.a, "(SELECT count(*)=17 AND bool_and(reference='case-1') FROM wallet_key_versions)")
 	answered(t, before.register(t, 5, "late@example.test"), "")
 	if got, err = service.store.Rekey(ctx, owner, "owner", "case-3"); !errors.Is(err, postgres.ErrRekeyClosed) || got != nil {
 		t.Fatal("used a closed key", got, err)
@@ -369,7 +369,7 @@ func TestWalletNewKeyPapers(t *testing.T) {
 	stuck := func(replaced, left string) {
 		t.Helper()
 		got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
-		if !errors.Is(err, postgres.ErrRekeyLeft) || len(got) != 10 {
+		if !errors.Is(err, postgres.ErrRekeyLeft) || len(got) != 11 {
 			t.Fatal("replaced what does not open", got, err)
 		}
 		out := ""
@@ -453,12 +453,12 @@ func TestWalletNewKeyElsewhere(t *testing.T) {
 	if !errors.Is(err, postgres.ErrRekeyOther) {
 		t.Fatal("said that all is done", got, err)
 	}
-	if len(got) != 11 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1}) || got[10] != (postgres.Rekeyed{Table: "wallet_beneficiaries", Left: 1}) {
+	if len(got) != 12 || got[0] != (postgres.Rekeyed{Table: "wallet_users", Replaced: 1}) || got[11] != (postgres.Rekeyed{Table: "wallet_beneficiaries", Left: 1}) {
 		t.Fatal("wrong tables", got)
 	}
 	d.past(t, "UPDATE wallet_beneficiaries SET intent_hmac_key_version=2,target_key_version=2,target_hmac_key_version=2")
 	got, err = service.store.Rekey(ctx, owner, "owner", "case-1")
-	if requireOK(t, err); len(got) != 10 {
+	if requireOK(t, err); len(got) != 11 {
 		t.Fatal("wrong tables", got)
 	}
 

@@ -171,7 +171,7 @@ func (d kycDesk) pair(ctx context.Context, f *Facts, at application, in kyc.Orde
 		if by == in.By {
 			p.DecisionCode, p.DecisionReference, p.KeyVersion = in.Code, in.Reference, d.kyc.current
 			p.DecisionCipher = d.kyc.seal(kycDecisionPlace(d.entity, at.Uid, db.KycPairKeysRow{ReviewID: row.ReviewID, ApplicationID: at.id, Version: at.version, Kind: row.Kind, Revision: row.Revision, ProposedBy: row.ProposedBy,
-				Status: status, DecidedBy: by, DecisionRequest: request, DecisionCode: in.Code, DecisionReference: in.Reference}), []byte(in.Note))
+				ReasonCode: row.ReasonCode, Reference: row.Reference, Status: status, DecidedBy: by, DecisionRequest: request, DecisionCode: in.Code, DecisionReference: in.Reference}), []byte(in.Note))
 		}
 		when, err := f.q.EndKycPair(ctx, p)
 		answer.Outcome, answer.At = outcome, moment(when)

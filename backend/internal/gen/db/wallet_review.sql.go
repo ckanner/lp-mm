@@ -785,7 +785,7 @@ func (q *Queries) LockKycApplication(ctx context.Context, arg LockKycApplication
 }
 
 const lockKycPair = `-- name: LockKycPair :one
-SELECT review_id, application_id, version, kind, revision, status, proposed_by, (clock_timestamp() >= created_at + interval '168 hours')::boolean AS expired
+SELECT review_id, application_id, version, kind, revision, status, proposed_by, reason_code, reference, (clock_timestamp() >= created_at + interval '168 hours')::boolean AS expired
 FROM kyc_paired_reviews
 WHERE entity_id = $1 AND CASE WHEN $2::text <> '' THEN review_id = $2::text
     ELSE application_id = $3 AND version = $4 AND kind = $5 AND status = 'PENDING' END FOR UPDATE
@@ -807,6 +807,8 @@ type LockKycPairRow struct {
 	Revision      int64
 	Status        string
 	ProposedBy    string
+	ReasonCode    string
+	Reference     string
 	Expired       bool
 }
 
@@ -828,6 +830,8 @@ func (q *Queries) LockKycPair(ctx context.Context, arg LockKycPairParams) (LockK
 		&i.Revision,
 		&i.Status,
 		&i.ProposedBy,
+		&i.ReasonCode,
+		&i.Reference,
 		&i.Expired,
 	)
 	return i, err

@@ -176,7 +176,7 @@ func TestWalletReviewAgain(t *testing.T) {
 
 // pairRow is a review by two people while it is locked.
 func pairRow(status, by string, revision int64, expired bool) sqlStep {
-	return rowOf("LockKycPair", "P1", "A1", int64(2), "RESUME", revision, status, by, expired)
+	return rowOf("LockKycPair", "P1", "A1", int64(2), "RESUME", revision, status, by, "ASKED", "case-9", expired)
 }
 
 // Two people: the first one opens a review, the second one agrees or refuses.
@@ -261,6 +261,42 @@ func TestWalletReviewPairs(t *testing.T) {
 	if err := walletRun(t, steps, nil, review); err != nil || got != (kyc.Verdict{Status: "REJECTED_KYC_VENDOR", Revision: 4, At: walletAt, Pair: "P1"}) {
 		t.Error("released", got, err)
 	}
+}
+
+// What is sealed opens for whoever reads the row afterwards: the same request again
+// and the next key.
+func TestWalletPairKept(t *testing.T) {
+	sent := func(in kyc.Order, name string, steps ...sqlStep) (*WalletAuth, []any) {
+		t.Helper()
+		tx := &scriptTx{fakeTx: &fakeTx{t: t}, heard: map[string][]any{}, script: append([]sqlStep{held, reviewed("SUSPENDED", 3, false, false), sqlError("KycReviewRequest", pgx.ErrNoRows), sqlError("KycPairRequest", pgx.ErrNoRows)}, steps...)}
+		for _, k := range tx.script {
+			tx.steps = append(tx.steps, k.step)
+		}
+		s := authFor(t, tx)
+		if _, err := s.ReviewApplication(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+		return s, tx.heard[name]
+	}
+	opens := func(s *WalletAuth, place []byte, given []any) {
+		t.Helper()
+		for _, v := range given {
+			if sealed, ok := v.([]byte); ok {
+				if text, err := s.kyc.unseal(s.kyc.current, place, sealed); err != nil || string(text) != "Heard the customer." {
+					t.Error("does not open beside its row", err)
+				}
+				return
+			}
+		}
+		t.Error("nothing was sealed", given)
+	}
+	in := staffOrder(kyc.Resume)
+	s, given := sent(in, "AddKycPair", sqlError("LockKycPair", pgx.ErrNoRows), rowOf("KycDisputed", false), rowOf("AddKycPair", stamp(walletAt)))
+	opens(s, kycReasonPlace("issuer", "U1", db.KycPairKeysRow{ReviewID: "R1", ApplicationID: "A1", Version: 2, Kind: "RESUME", Revision: 3, ProposedBy: "ops-1", ReasonCode: "TEST", Reference: "case-1"}), given)
+	in.Pair, in.Refuse = "P1", true
+	s, given = sent(in, "EndKycPair", pairRow("PENDING", "ops-2", 3, false), rowOf("EndKycPair", stamp(walletAt)))
+	opens(s, kycDecisionPlace("issuer", "U1", db.KycPairKeysRow{ReviewID: "P1", ApplicationID: "A1", Version: 2, Kind: "RESUME", Revision: 3, ProposedBy: "ops-2", ReasonCode: "ASKED", Reference: "case-9", Status: "REJECTED", DecidedBy: "ops-1",
+		DecisionRequest: "R1", DecisionCode: "TEST", DecisionReference: "case-1"}), given)
 }
 
 // What two people have done gets the same answer again as well.
