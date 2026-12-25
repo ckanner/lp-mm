@@ -167,7 +167,7 @@ func openReviews(t *testing.T, applicants int) (*walletTables, *customers, *revi
 }
 
 func TestWalletReviewOrders(t *testing.T) {
-	d, c, r := openReviews(t, 3)
+	d, c, r := openReviews(t, 5)
 	ctx := t.Context()
 	approve := r.order(t, kyc.Approve, "app1", 1)
 	approve.Note = "Seen the original."
@@ -224,6 +224,49 @@ func TestWalletReviewOrders(t *testing.T) {
 		t.Fatal("two answers", one, two)
 	}
 	expect(t, d.b, "(SELECT count(*)=2 FROM kyc_review_events WHERE application_id='app3')")
+
+	// Somebody else gives the number to another application at the same moment.
+	tx, err := d.a.Begin(ctx)
+	requireOK(t, err)
+	_, err = tx.Exec(ctx, kycRefuse("app4", 1))
+	requireOK(t, err)
+	order := kyc.Order{RequestID: "app4:1:2", By: "ops-1", Reference: "case-1", ID: "app5", Version: 1, Revision: 1, Action: kyc.Approve, Code: "TEST"}
+	late := make(chan error, 1)
+	go func() { _, err := next.store.ReviewApplication(ctx, order); late <- err }()
+	for n := 0; n == 0; time.Sleep(5 * time.Millisecond) {
+		select {
+		case err := <-late:
+			t.Fatal("did not wait", err)
+		default:
+			_, err = tx.Exec(ctx, "SELECT pg_stat_clear_snapshot()")
+			requireOK(t, err)
+			requireOK(t, tx.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%AddKycReview%' AND datname=current_database()").Scan(&n))
+		}
+	}
+	requireOK(t, tx.Commit(ctx))
+	if err := <-late; codeOf(err) != "CONFLICT" {
+		t.Fatal("one number for two applications", err)
+	}
+	r.stands(t, "app5", 1, "PENDING_INTERNAL")
+	expect(t, d.b, "NOT EXISTS (SELECT FROM wallet_provisioning_steps WHERE application_id='app5')")
+
+	// The answer is lost, and then nobody gets to see whether the number was used.
+	order.RequestID = "app5-1"
+	first, err = next.store.ReviewApplication(ctx, order)
+	requireOK(t, err)
+	tx, err = d.a.Begin(ctx)
+	requireOK(t, err)
+	_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('channel/issuer/kyc:app5:1',0))")
+	requireOK(t, err)
+	hurried, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if _, err := next.store.ReviewApplication(hurried, order); codeOf(err) != "RESULT_UNKNOWN" {
+		t.Fatal("says that nothing was accepted", err)
+	}
+	requireOK(t, tx.Rollback(ctx))
+	if again, err := r.store.ReviewApplication(ctx, order); err != nil || again != first {
+		t.Fatal("another answer", again, err)
+	}
 }
 
 // The bank account and the addresses come later. Until then their part of the

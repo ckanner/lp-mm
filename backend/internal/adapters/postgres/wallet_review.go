@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
@@ -59,8 +60,9 @@ func (s *WalletAuth) ReviewApplication(ctx context.Context, in kyc.Order) (out k
 	if err = in.Check(); err != nil {
 		return out, err
 	}
-	err = s.decide(ctx, "review application", func(f *Facts) (walletauth.Refusal, error) {
-		out = kyc.Verdict{}
+	first := false
+	err = s.conclude(ctx, "review application", &first, func(f *Facts) (walletauth.Refusal, error) {
+		out, first = kyc.Verdict{}, false
 		if err := s.guard(ctx, f, in.ID, in.Version); err != nil {
 			return granted, err
 		}
@@ -81,7 +83,7 @@ func (s *WalletAuth) ReviewApplication(ctx context.Context, in kyc.Order) (out k
 			out = kyc.Verdict{Status: old.ToStatus, Revision: old.Revision, At: moment(old.CreatedAt)}
 			return granted, nil
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		if first = errors.Is(err, pgx.ErrNoRows); !first {
 			return granted, err
 		}
 		if at.Revision != in.Revision {
@@ -104,6 +106,9 @@ func (s *WalletAuth) ReviewApplication(ctx context.Context, in kyc.Order) (out k
 			event.NoteCipher, event.KeyVersion = s.vault.kyc.seal(s.notePlace(at.Uid, event), []byte(in.Note)), s.vault.current
 		}
 		when, err := s.advance(ctx, f, &at, change, event)
+		if refused, ok := errors.AsType[*pgconn.PgError](err); ok && refused.ConstraintName == "kyc_review_request" {
+			return granted, withdrawn{walletauth.ErrConflict} // Taken meanwhile, for another application.
+		}
 		out = kyc.Verdict{Status: at.Status, Revision: at.Revision, At: when}
 		if err == nil && in.Action == kyc.Close {
 			err = f.q.CloseChannelLookup(ctx, db.CloseChannelLookupParams{EntityID: s.entity, Kind: string(ports.EventDecision), Reference: kycRequest(at.id, at.version)})
