@@ -132,7 +132,7 @@ SELECT table_name, count(*) FROM wallet_rekeys GROUP BY table_name;
 
 ### API 和任务
 
-各后端主机独立创建 0700 的 `/srv/lpmm`。通过受控通道分别配置该测试库的 `keys.json`、本站数据库客户端证书及私钥、数据库 CA、连接文件 `db`。私钥、连接文件和 `keys.json` 权限 0600。每个 API 还需 `crt`、`key`，证书 SAN 对应网页代理连接的 API 地址。任务机无须 API 证书。`users*.json` 保留在开户机上，不分发给服务。不要设置 `PG*` 环境变量。连接文件示意如下。
+各后端主机独立创建 0700 的 `/srv/lpmm`。通过受控通道分别配置该测试库的 `keys.json`、本站数据库客户端证书及私钥、数据库 CA、连接文件 `db`。私钥、连接文件和 `keys.json` 权限 0600。每个 API 还需 `crt`、`key`，证书 SAN 对应网页代理连接的 API 地址。任务机无须 API 证书。`users*.json` 与 `wallet-staff.json` 保留在开户机上，不分发给服务。不要设置 `PG*` 环境变量。连接文件示意如下。
 
 ```text
 postgresql://lpmm_app@10.20.0.10:59871/postgres?sslmode=verify-full&sslrootcert=/srv/lpmm/ca&sslcert=/srv/lpmm/client.crt&sslkey=/srv/lpmm/client.key
