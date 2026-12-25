@@ -8,12 +8,15 @@ import {
   brand,
   type Currency,
   compareAmounts,
+  countryCodes,
+  countryNames,
   decodeWallet,
   encodeWallet,
   file_wallet,
   formatAmount,
   formatUnits,
   isCountry,
+  isMessage,
   KycDraftRequestSchema,
   KycDraftSchema,
   kycFields,
@@ -161,6 +164,20 @@ describe("中英双语文案", () => {
   const tables: Record<string, Record<string, string>> = { "zh-CN": zhCN, "en-US": enUS };
   const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
   const keys = Object.keys(zhCN);
+
+  test("开户文案里的持股比例取自契约，不写死", () => {
+    const share = `${Number(kycFields.ownershipThreshold)}`;
+    const naming = keys.filter((key) =>
+      placeholders(zhCN[key as keyof typeof zhCN]).includes("ownership"),
+    );
+    expect(naming).toHaveLength(5);
+    for (const locale of walletValues.locales) {
+      for (const key of naming)
+        expect(translate(locale, key as keyof typeof zhCN, { max: "20" }), key).toContain(share);
+      for (const key of keys.filter((name) => name.startsWith("kyc.")))
+        expect(tables[locale]?.[key]?.match(/\d+/g) ?? [], key).not.toContain(share);
+    }
+  });
 
   test("键集合与占位符一致，没有空文案，品牌不写死", () => {
     expect(Object.keys(tables)).toEqual([...walletValues.locales]);
@@ -497,3 +514,22 @@ test("合法提现单投影出的交易记录可编码，反之亦然", () => {
     }
   }
 }, 120_000);
+
+test("国家都有名称，共享文案优先，其余由浏览器给出", () => {
+  for (const [locale, shared, other] of [
+    ["zh-CN", zhCN, "法国"],
+    ["en-US", enUS, "France"],
+  ] as const) {
+    const name = countryNames(locale);
+    expect(name("FR")).toBe(other);
+    expect(name("KP")).toBe(shared["country.KP"]);
+    for (const code of countryCodes) expect(name(code), code).not.toBe(code);
+  }
+  expect(countryCodes.every(isCountry)).toBe(true);
+});
+
+test("只有共享文案里的键才算文案", () => {
+  expect(isMessage("kyc.save")).toBe(true);
+  expect(isMessage("kyc.nothing")).toBe(false);
+  expect(isMessage("constructor")).toBe(false);
+});

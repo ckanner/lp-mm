@@ -4,6 +4,7 @@ import type { Session } from "./api";
 import { focused, Problem, type Visit } from "./Form";
 import { formatTime } from "./format";
 import { ForgotPassword, Register, ResetPassword, SignIn } from "./Guest";
+import { Onboarding } from "./Onboarding";
 import { Recovery } from "./Recovery";
 import { hrefOf, type Page } from "./route";
 import {
@@ -114,6 +115,9 @@ function NotOpen() {
   );
 }
 
+/** What somebody types in or chooses from. */
+export const fields = "input, select, textarea";
+
 /** The letter belongs to another customer, who may still use it. */
 function Refused({ visit }: { visit: Visit }) {
   const { t } = useText();
@@ -135,6 +139,7 @@ const guests: Partial<Record<Page, FunctionComponent<{ visit: Visit }>>> = {
 };
 const customers: Partial<Record<Page, FunctionComponent<Own>>> = {
   verifyEmail: VerifyEmail,
+  onboarding: Onboarding,
   account: Account,
   changePassword: ChangePassword,
   changeEmail: ChangeEmail,
@@ -175,7 +180,7 @@ export function PageBody({
     () => () => {
       // Covered or left. The desk forgets it with everything else of a page left.
       const field = document.activeElement;
-      desk.type(view, focused, field instanceof HTMLInputElement ? field.name : "");
+      desk.type(view, focused, field?.matches(fields) ? (field as HTMLInputElement).name : "");
     },
     [desk, view],
   );

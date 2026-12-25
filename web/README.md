@@ -50,6 +50,7 @@
 | `LPMM_SITE_LISTEN`、`LPMM_SITE_PORT` | 本机监听 IP 和端口。默认 `127.0.0.1`，平台 `5173`，运营 `5174`，钱包 `5175`       |
 | `LPMM_SITE_ORIGIN`                   | 浏览器访问本站的 HTTPS 源。默认 `https://<站点>.localhost:<端口>`，随监听端口调整 |
 | `LPMM_SITE_API`                      | 对应 Go API 的 HTTPS 源。默认 `https://127.0.0.1:8080`、`8081`，钱包为 `8082`     |
+| `LPMM_SITE_ENVIRONMENT`              | 只影响钱包的合成资料提示。默认 `sandbox`，可设 `production`，其他值拒绝启动       |
 
 分机运行时同时显式设置 `LPMM_SITE_ORIGIN` 和 `LPMM_SITE_API`，均不含路径、尾斜杠或凭据。Go API 配置的浏览器来源须等于本站 `LPMM_SITE_ORIGIN`。HTTPS 使用 TLS 1.3，浏览器需信任本站证书。服务启动校验包内站点标识和静态资源摘要。API 不可达或证书验证失败时，`/app` 仍可加载，但接口返回 502，代理不会自动重发或跟随重定向。证书或资源更新后重启对应站点。
 

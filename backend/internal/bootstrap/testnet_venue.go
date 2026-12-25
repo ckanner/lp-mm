@@ -9,6 +9,7 @@ import (
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -29,6 +30,9 @@ type testnetVenue interface {
 	// Snapshot also reports the taker rate the account really pays.
 	Snapshot(context.Context) (spot.Rules, []venue.Balance, amount.Decimal, error)
 	Validate(context.Context, venue.Order) error
+	// Statement is the account as the exchange itself lists it, without
+	// what happened before the given time.
+	Statement(context.Context, time.Time) (recon.Sheet, error)
 	// Depth is the public book of the same exchange. It needs no key, but
 	// shares the request allowance of this address.
 	Depth(context.Context, uint64, func(venue.Book) error) error

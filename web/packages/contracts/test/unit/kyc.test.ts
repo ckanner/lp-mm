@@ -1,6 +1,18 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { checkKyc, checkKycDraft, type KycDocument, type KycForm } from "../../src/kyc";
+import {
+  checkKyc,
+  checkKycDraft,
+  isBlank,
+  type KycDocument,
+  type KycForm,
+  type KycPlan,
+  kycKind,
+  kycOwners,
+  kycTypeOf,
+  planKyc,
+  planKycOwner,
+} from "../../src/kyc";
 
 type Change = Record<string, string | null>;
 interface Case extends Partial<KycForm> {
@@ -49,4 +61,54 @@ test("对象自带的名称不当作答案或申请类型", () => {
     "applicantType",
   ]);
   expect(checkKyc({ ...form, applicantType: "INDIVIDUAL" }, samples.today)).toContain("firstName");
+});
+
+const ids = ({ questions }: KycPlan, must?: boolean) =>
+  questions.filter((q) => must === undefined || q.must === must).map((q) => q.id);
+const slots = ({ papers }: KycPlan) => papers.map((paper) => paper.slot);
+
+test("要问的项目与校验用同一份规则：完整样例全部问到，必填缺一即报错", () => {
+  for (const [name, sample] of Object.entries(samples.forms)) {
+    const form = { ...sample, owners: sample.owners ?? [] };
+    const plan = planKyc(form.applicantType as "INDIVIDUAL", form.fields);
+    expect(ids(plan), name).toEqual(expect.arrayContaining(Object.keys(form.fields)));
+    const wanted = form.documents.filter((d) => !d.ownerId).map((d) => d.slot);
+    expect(slots(plan), name).toEqual(expect.arrayContaining(wanted));
+    for (const id of ids(plan, true)) {
+      const fields = Object.fromEntries(Object.entries(form.fields).filter(([key]) => key !== id));
+      expect(checkKyc({ ...form, fields }, samples.today), id).toContain(id);
+    }
+    for (const id of ids(plan, false)) {
+      const fields = Object.fromEntries(Object.entries(form.fields).filter(([key]) => key !== id));
+      expect(checkKyc({ ...form, fields }, samples.today), id).toEqual([]);
+    }
+  }
+});
+
+test("条件不成立的项目不问，可选的照常问，类型随答案改变", () => {
+  const china = planKyc("INDIVIDUAL", { nationality: "CN", residenceCountry: "CN" });
+  const nobody = planKyc("INDIVIDUAL", {});
+  expect(ids(china)).toContain("chinaIdNumber");
+  expect(slots(china)).toContain("chinaIdFront");
+  expect(ids(nobody)).not.toContain("chinaIdNumber");
+  expect(slots(nobody)).not.toContain("chinaIdFront");
+  expect(ids(nobody, false)).toEqual(["middleName", "state", "postalCode"]);
+  const state = (country: string) =>
+    planKyc("INDIVIDUAL", { residenceCountry: country }).questions.find((q) => q.id === "state");
+  expect(state("US")).toMatchObject({ type: "usState", must: true });
+  expect(state("CA")?.type).toBe("text");
+  expect(ids(planKycOwner({ ownership: "true" }))).toContain("percent");
+  expect(ids(planKycOwner({ ownership: "false" }))).not.toContain("percent");
+  expect(slots(planKycOwner({}))).toEqual(["ownerId"]);
+  expect(planKyc("BUSINESS", {}).papers).toContainEqual({ slot: "amlPolicy", must: false });
+});
+
+test("人数上限、控件信息、空白与字段类型取自同一份资料", () => {
+  expect(kycOwners("BUSINESS")).toEqual({ min: 1, max: 20 });
+  expect(kycOwners("INDIVIDUAL")).toEqual({ min: 0, max: 0 });
+  expect(kycKind("gender").values).toEqual(["MALE", "FEMALE", "OTHER"]);
+  expect([isBlank(" \n"), isBlank(""), isBlank("a")]).toEqual([true, true, false]);
+  expect(kycTypeOf("BUSINESS", "percent", true)).toBe("percent");
+  expect(kycTypeOf("INDIVIDUAL", "declaration", false)).toBe("accepted");
+  expect(kycTypeOf("INDIVIDUAL", "percent", false)).toBe("text");
 });
