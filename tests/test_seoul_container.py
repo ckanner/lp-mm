@@ -5,12 +5,13 @@ import ipaddress
 import json
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "deploy/seoul"))
@@ -30,8 +31,8 @@ COMMANDS = [
     'echo "Image build or smoke test failed"',
     "exit 1",
     "fi",
-    # First what the wallet API needs. The other one takes the limit of the job, and may stop there.
-    'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native --accounts --subnet 172.28.25.0/24 '
+    # First whether the wallet API can do with what the job gives it. The other one takes the same limits.
+    'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native --accounts --api-memory job --subnet 172.28.25.0/24 '
     '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
     'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native '
     '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
@@ -95,7 +96,9 @@ class TestStep(unittest.TestCase):
             ("            exit 1\n", ""),
             (" --native", ""),
             (" --accounts", ""),
-            (" --accounts", " --accounts --api-memory 256"),
+            (" --api-memory job", ""),
+            (" --api-memory job", " --api-memory 128"),
+            (" --api-memory job", " --api-memory job --api-memory 256"),
             ("timeout-minutes: 15", "timeout-minutes: 12"),
             ("check_container.py --native", "check_container.py --memory 256,256 --native"),
             ('lpmm-ci-wallet:$commit-amd64"', 'lpmm-ci-wallet:$commit-amd64" || true'),
@@ -270,8 +273,8 @@ def complete(module):
 MIXTURES = [(whole, count, logins) for whole in (True, False) for count, logins in ((40, 40), (20, 20), (10, 10), (0, 40))]
 
 
-def sign(module, need, *options, spoil=None):
-    """Run main with --accounts on an API that holds from so many MiB on. Return the rounds, the jobs, the output and the error."""
+def sign(module, need, *options, spoil=None, given=112):
+    """Run main with --accounts on an API that holds from so many MiB on, in a job that gives it so many. Return the rounds, the jobs, the output and the error."""
     seen, jobs = [], []
 
     def measure(tasks, _volumes, _platform, target, count, _seconds, logins):
@@ -287,7 +290,7 @@ def sign(module, need, *options, spoil=None):
 
     def job(_images):
         jobs.append((module.DATABASE, module.STORE, module.LOADER))
-        return {name: {"Resources": {"MemoryMB": 112}, "Env": {}} for name in ("api", "site")}
+        return {name: {"Resources": {"MemoryMB": given}, "Env": {}} for name in ("api", "site")}
 
     out, error = io.StringIO(), None
     with patch.multiple(module, measure=measure, job=job, cluster=lambda *_: nullcontext({}), docker=lambda *_: "amd64"), \
@@ -320,6 +323,14 @@ def signing_holds(module):
     expect(isinstance(error, module.Short) and "通过" not in text and seen == [(112, 40, 40)], "指定的限额不够时没有失败")
     seen, _, _, error = sign(module, 128, "--api-memory", "128")
     expect(error is None and seen == rounds(128), "指定的限额够用时没有通过")
+
+    # The limit of the job itself, whatever that is. No larger one is tried.
+    for need, given in ((112, 112), (128, 112), (128, 128), (144, 128)):
+        seen, _, text, error = sign(module, need, "--api-memory", "job", given=given)
+        if need <= given:
+            expect(error is None and seen == rounds(given), "作业的限额够用时没有通过")
+        else:
+            expect(isinstance(error, module.Short) and "通过" not in text and seen == [(given, 40, 40)], "作业的限额不够时没有失败")
 
     # In every round: a kill is a lack of memory. What the program does wrong never is, and ends the check.
     for index, (whole, count, logins) in enumerate(MIXTURES):
@@ -356,7 +367,7 @@ def strangers_differ(module):
     volumes, started = {"site": "v", "api": "v"}, []
     tasks = {"api": {"local": "b", "Config": {"ipv4_address": "172.28.24.21", "args": ["--wallet", "172.28.24.21:8082"]}},
              "site": {"local": "w", "Config": {"ipv4_address": "172.28.24.31"}, "Env": {"LPMM_SITE_ORIGIN": "https://wallet.localhost:15175"}}}
-    seen = json.dumps({"wrong": []}).encode()
+    seen = json.dumps({"wrong": [], "late": []}).encode()
 
     class Popen:
         returncode = 0
@@ -375,7 +386,7 @@ def strangers_differ(module):
         def __exit__(self, *_):
             return None
 
-    with patch.multiple(module, docker=lambda *a: "true false" if a[0] == "inspect" else "", evict=lambda *_: True, start=lambda *_: None,
+    with patch.multiple(module, docker=lambda *a, **_: "true false" if a[0] == "inspect" else "", evict=lambda *_: True, start=lambda *_: None,
                         folder=lambda _: "/cgroup", counters=lambda _: {}), \
             patch.object(module.subprocess, "Popen", Popen), patch.object(module.subprocess, "run"):
         for _ in range(9):
@@ -396,6 +407,184 @@ def strangers_differ(module):
             networks.add(network)
     if len(emails) < 9 * 4:
         raise AssertionError("没有登录")
+
+
+# Ends or keeps a connection in one way each. The attachment is read, so that its sender comes to the end.
+UNKIND = r"""
+import {createServer} from "node:tls";
+import {createServer as plain} from "node:net";
+import {readFileSync} from "node:fs";
+const [folder, manner] = process.argv.slice(1);
+const says = {mute: "", half: "HTTP/1.1 401 X\r\ncontent-length: 9\r\n\r\nabc", upgrade: "HTTP/1.1 101 X\r\nconnection: upgrade\r\nupgrade: x\r\n\r\n"};
+const talk = socket => socket.on("error", () => {}).once("data", () => manner === "ends" ? socket.end() : says[manner] && socket.write(says[manner])).resume();
+const server = manner === "deaf" ? plain(socket => socket.on("error", () => {}).resume()) : createServer({key: readFileSync(folder + "/key"), cert: readFileSync(folder + "/ca")}, talk);
+server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+"""
+CLIENTS = {"附件": 2, "普通请求": 1, "登录": 2}
+
+
+def pressed(module, manner):
+    """What the load script says about a server that behaves in one way. The times are shorter, nothing else."""
+    script = module.LOAD.replace('{"附件": 35000, "普通请求": 15000, "登录": 15000}', '{"附件": 900, "普通请求": 600, "登录": 600}')
+    assert script != module.LOAD
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=check", "-addext",
+                        "subjectAltName=DNS:wallet.localhost", "-keyout", "key", "-out", "ca"], cwd=folder, check=True, capture_output=True)
+        Path(folder, "customers").write_text("[{}]")
+        with subprocess.Popen(["node", "--input-type=module", "-e", UNKIND, folder, manner], stdout=subprocess.PIPE, text=True) as server:
+            try:
+                done = subprocess.run(["node", "--input-type=module", "-e", script.replace("/srv/lpmm/", folder + "/"),
+                                       "127.0.0.1:" + server.stdout.readline().strip(), "https://wallet.localhost:15175", "2", "1.5", "2", "1"],
+                                      capture_output=True, text=True, timeout=12)
+            except subprocess.TimeoutExpired:
+                raise AssertionError("负载脚本没有自己结束") from None
+            finally:
+                server.kill()
+    if done.returncode:
+        raise ValueError(done.stderr[-500:])
+    return json.loads(done.stdout)
+
+
+def requests_end(module):
+    """Raise unless every request that gets no whole answer is counted as late, once for each client and by what it waited for."""
+    for manner, at in (("deaf", "等待握手"), ("mute", "已发完，等待应答"), ("half", "等待应答读完")):
+        seen = pressed(module, manner)
+        if sorted(seen["late"]) != sorted(f"{kind} {at}" for kind, n in CLIENTS.items() for _ in range(n)):
+            raise AssertionError(f"{manner} 的超时没有如实计入 {seen}")
+        if any(seen[key] for key in ("read", "refused", "closed", "judged", "busy", "wrong")):
+            raise AssertionError("超时又算成了别的结果")
+    # A connection that is over is no timeout, whatever ended it.
+    for manner in ("ends", "upgrade"):
+        seen = pressed(module, manner)
+        if seen["late"] or not seen["closed"] or seen["read"]:
+            raise AssertionError(f"{manner} 被当成超时 {seen}")
+
+
+def setup_ends(module):
+    """Raise unless the program that signs the customers up stops at the first request that gets no answer, and names it."""
+    script = module.CUSTOMERS.replace("}, 15000);", "}, 600);")
+    assert script != module.CUSTOMERS
+    with tempfile.TemporaryDirectory() as folder, socket.create_server(("127.0.0.1", 0)) as deaf:
+        Path(folder, "ca").write_text("")
+        address = f"127.0.0.1:{deaf.getsockname()[1]}"
+        try:
+            done = subprocess.run(["node", "--input-type=module", "-e", script.replace("/srv/lpmm/", folder + "/"), address,
+                                   "https://wallet.localhost:15175", address, "3"], capture_output=True, text=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("准备客户的脚本没有结束") from None
+    # The line of the step stands before the request, for whoever stops the script instead.
+    if done.returncode == 0 or "超时 GET /wallet/v1/session" not in done.stderr or done.stderr.splitlines()[:1] != ["第 1 位 GET /wallet/v1/session"]:
+        raise AssertionError(done.stderr[-300:])
+
+
+LATE = ["附件 已发完，等待应答", "附件 已发完，等待应答", "登录 等待握手"]
+COUNTERS = f"peak {84 << 20}\nlimit {84 << 20}\nswap 0\nlow 0\nhigh 0\nmax 122\noom 0\noom_kill 0"
+STRAIN = "pressure some avg10=31.00 avg60=9.00 avg300=2.00 total=99\npgmajfault 77\nworkingset_refault_file 88"
+
+
+def measured(module, answers, killed="false", deaf=False):
+    """Run one measurement whose load programs answer like this. Return how many ran and the error.
+
+    Once a load program is late, docker may stop answering as well. Nothing may then wait for long."""
+    tasks = {"api": {"local": "b", "Config": {"ipv4_address": "172.28.24.21", "args": ["--wallet", "172.28.24.21:8082"]}, "Resources": {"MemoryMB": 84}},
+             "site": {"local": "w", "Config": {"ipv4_address": "172.28.24.31"}, "Env": {"LPMM_SITE_ORIGIN": "https://wallet.localhost:15175"}}}
+    left, ran, over = iter(answers), [], []
+
+    class Popen:
+        returncode = 0
+
+        def __init__(self, args, **_):
+            self.sampler, self.ended = module.SAMPLER in args, False
+
+        def communicate(self, timeout):
+            if self.sampler:
+                self.ended = True
+                return b"api 1\n", b""
+            ran.append(timeout)
+            late = next(left)
+            if late != []:
+                over.append(True)
+            if late is None:
+                raise subprocess.TimeoutExpired("docker", timeout)
+            return json.dumps({"wrong": [], "late": late}).encode(), b""
+
+        def kill(self):
+            self.ended = True
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            if not self.ended:
+                raise AssertionError("还在等采样程序")
+
+    def docker(*args, timeout=300):
+        if over and timeout != module.GLANCE:
+            raise AssertionError(f"取现场的 docker {args[0]} 没有短时限")
+        if over and deaf:
+            raise module.LocalError(f"docker {args[0]} 超过 {timeout} 秒没有结束")
+        if module.ACTIVITY in args:
+            return "active/Lock/tuple=3"
+        if args[0] != "inspect":
+            return "/cgroup" if "for f in" in args[-1] else COUNTERS if "memory.peak" in args[-1] else STRAIN if "memory.pressure" in args[-1] else ""
+        return {"{{.State.Running}} {{.State.OOMKilled}}": "true " + killed, "{{.State.OOMKilled}}": killed}.get(args[2], "running 0 " + killed)
+
+    def run(args, timeout=None, **_):
+        if over and timeout is None:
+            raise AssertionError(f"{args[1]} 没有时限")
+        if over and deaf:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return subprocess.CompletedProcess(args, 0, b"private log", b"")
+
+    with patch.multiple(module, docker=docker, evict=lambda *_: True, start=lambda *_: None), \
+            patch.object(module.subprocess, "Popen", Popen), patch.object(module.subprocess, "run", run), redirect_stdout(io.StringIO()):
+        try:
+            module.measure(tasks, {"site": "v", "api": "v"}, "linux/amd64", "api", 40, 6, 40)
+        except module.LocalError as error:
+            return len(ran), error
+    return len(ran), None
+
+
+def timeouts_fail(module):
+    """Raise unless a request or a program that does not end fails the check at once, and says where, what and in which state."""
+    def expect(value, message):
+        if not value:
+            raise AssertionError(message)
+
+    expect(measured(module, [[], []]) == (2, None), "正常结果没有通过")
+    told = ("直连 api", "限额 api 84 MiB", "附件并发 40、登录并发 40", "api 状态、退出码、OOMKilled 为 running 0 false", "max=122", "oom_kill=0", "峰值 84/84 MiB", "store 为 running", "postgres 为 running",
+            "pressure some avg10=31.00", "pgmajfault 77", "workingset_refault_file 88", "数据库连接按状态与等待计数 active/Lock/tuple=3")
+    # While the service starts, and under the load.
+    for before in ([], [[]]):
+        for late, what in ((LATE, ("请求超时 附件 已发完，等待应答 2 个，登录 等待握手 1 个",)), (None, ("负载程序 120 秒没有结束",))):
+            ran, error = measured(module, [*before, late, [], []])
+            expect(error is not None and not isinstance(error, module.Short), "超时没有使检查失败")
+            expect(ran == len(before) + 1, "超时后又重试")
+            expect(all(part in str(error) for part in told + what) and "private log" not in str(error), f"报告不全 {error}")
+            _, error = measured(module, [*before, late, [], []], killed="true")
+            expect(isinstance(error, module.Short) and all(part in str(error) for part in what), "内存不足没有如实说明")
+            # Docker does not answer either. What is known by then is still told, and remains a fault.
+            for state in ("false", "true"):
+                ran, error = measured(module, [*before, late, [], []], killed=state, deaf=True)
+                expect(isinstance(error, module.LocalError) and not isinstance(error, module.Short) and ran == len(before) + 1, "取不到现场时没有如实失败")
+                expect(all(part in str(error) for part in told[:3] + what + ("api 状态、退出码、OOMKilled 为 读不到", "数据库连接按状态与等待计数 读不到")), f"取不到现场时丢了报告 {error}")
+
+
+def enrolment_ends(module):
+    """Raise unless a setup that takes too long names its stage and its last step."""
+    tasks = {"api": {"Config": {"args": ["--wallet", "172.28.24.21:8082"]}},
+             "site": {"Config": {"ipv4_address": "172.28.24.31"}, "Env": {"LPMM_SITE_ORIGIN": "https://wallet.localhost:15175"}}}
+    said = "第 1 位 GET /wallet/v1/session\n第 2 位 POST /wallet/v1/email/verify\nprivate\n第 3 位 GET /ma".encode()
+    for stderr, at in ((said, "停在 第 3 位 GET /ma。"), (said + " il".encode(), "停在 第 2 位 POST /wallet/v1/email/verify。"), (None, "停在 脚本启动之前。")):
+        with patch.multiple(module, scene=lambda names: "现场 " + " ".join(names)), \
+                patch.object(module.subprocess, "run", side_effect=subprocess.TimeoutExpired("docker", 120, stderr=stderr)):
+            try:
+                module.enrol(tasks, {"site": "v"})
+            except module.LocalError as error:
+                if "准备测试客户 120 秒没有结束，" + at + "现场 api" not in str(error) or "private" in str(error):
+                    raise AssertionError(f"没有报明阶段 {error}") from None
+            else:
+                raise AssertionError("准备超时没有失败")
 
 
 class TestMain(unittest.TestCase):
@@ -456,7 +645,9 @@ class TestMain(unittest.TestCase):
             ('require(not count or got["read"] and got["refused"] + got["closed"], "附件的', 'require(True, "附件的'),
             ("except Short as error", "except LocalError as error"),
             ('    raise Short(f"API 限额 {limits[-1]}', '    return limits[-1]\n    raise Short(f"API 限额 {limits[-1]}'),
-            ("[args.api_memory] if args.api_memory else LIMITS", "LIMITS"),
+            (".get(args.api_memory, [args.api_memory])", "[None]"),
+            ('"job": [tasks["api"]["Resources"]["MemoryMB"]]', '"job": LIMITS'),
+            ('"job": [tasks["api"]["Resources"]["MemoryMB"]]', '"job": [112]'),
             ('DATABASE, STORE, LOADER = (args.subnet + part for part in ("11", "41", "42"))', 'DATABASE = args.subnet + "11"'),
         ):
             with self.subTest(new=new.strip()):
@@ -478,6 +669,110 @@ class TestMain(unittest.TestCase):
                 self.assertEqual(text.count(old), 1)
                 with self.assertRaises(AssertionError):
                     strangers_differ(load(text.replace(old, new)))
+
+    def test_every_request_ends(self):
+        requests_end(load(SOURCE.read_text(encoding="utf-8")))
+
+    def test_endless_requests_are_noticed(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        for old, new in (
+            ("  }, PATIENCE[kind]);", "  }, 1e6);"),
+            ('    seen.late.push(kind + " " + at);\n', ""),
+            ("    resolve(null);\n", '    resolve([null, ""]);\n'),
+            ('.on("close", () => answered || done([null, ""]))', ""),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(text.count(old), 1)
+                with self.assertRaises(AssertionError):
+                    requests_end(load(text.replace(old, new)))
+        # A client that asks again hides the first timeout behind the next answer.
+        with self.assertRaises(AssertionError):
+            requests_end(load(text.replace("    if (!got) return;\n", "    if (!got) continue;\n")))
+
+    def test_setup_ends(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        setup_ends(load(text))
+        for old in ("!left || error.late", "{late: true}"):
+            self.assertEqual(text.count(old), 1)
+            with self.assertRaises(AssertionError):
+                setup_ends(load(text.replace(old, {"!left || error.late": "!left", "{late: true}": "{}"}[old])))
+
+    def test_local_check_has_no_quiet_timeout(self):
+        import check_memory
+        peer = MagicMock()
+        peer.__enter__.return_value = peer
+        with patch.object(check_memory.socket, "create_connection"), patch.object(check_memory.ssl, "SSLContext") as tls, \
+                patch.object(check_memory.time, "sleep"):
+            tls.return_value.wrap_socket.return_value = peer
+            peer.recv.side_effect = ConnectionResetError
+            self.assertEqual(check_memory.upload(Path("/"), 1, b"body", {}, 1), "closed")
+            peer.recv.side_effect = TimeoutError
+            with self.assertRaisesRegex(check.LocalError, "没有应答"):
+                check_memory.upload(Path("/"), 1, b"body", {}, 1)
+
+    def test_timeouts(self):
+        timeouts_fail(load(SOURCE.read_text(encoding="utf-8")))
+
+    def test_excused_timeouts_are_noticed(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        for old, new in (
+            ('        if seen["late"]:\n', "        if False:\n"),
+            ('        if seen["late"]:\n', '        if len(seen["late"]) > 9:\n'),
+            ('            stuck("负载程序 120 秒没有结束")\n', '            return {"wrong": [], "late": []}\n'),
+            ("        require(False, text)\n", "        return None\n"),
+            ("        require(False, text)\n", "        raise Short(text)\n"),
+            ('enough(killed != "true", text)', 'require(killed != "true", text)'),
+            ("{what}。{scene(names)}", "{what}"),
+            # Something that waits for docker, or a report that is lost with it.
+            ('f"{NAME}-{name}", timeout=GLANCE)\n            except LocalError:\n                continue', 'f"{NAME}-{name}")\n            except LocalError:\n                continue'),
+            ("            except LocalError:\n                continue  # Nobody", "            except ZeroDivisionError:\n                continue  # Nobody"),
+            ("lambda: status(name, GLANCE))}\")\n", "lambda: status(name))}\")\n"),
+            ("lambda: folder(f\"{NAME}-{name}\", GLANCE)", "lambda: folder(f\"{NAME}-{name}\")"),
+            ("counters(path, GLANCE)", "counters(path)"),
+            ("strain(path, GLANCE)", "strain(path)"),
+            ("ACTIVITY, timeout=GLANCE)", "ACTIVITY)"),
+            ("sampler.kill()", "pass"),
+            ("capture_output=True, timeout=60)", "capture_output=True)"),
+            ("    except subprocess.TimeoutExpired:\n        print(", "    except ZeroDivisionError:\n        print("),
+            ("附件并发 {count}、登录并发 {logins}：{what}", "{what}"),
+        ):
+            with self.subTest(new=new.strip()):
+                self.assertEqual(text.count(old), 1)
+                with self.assertRaises((AssertionError, TypeError, check.LocalError, subprocess.TimeoutExpired)):
+                    timeouts_fail(load(text.replace(old, new)))
+
+    def test_enrolment_ends(self):
+        text = SOURCE.read_text(encoding="utf-8")
+        enrolment_ends(load(text))
+        for old, new in (("steps[-1] if", "steps[0] if"), ("    except subprocess.TimeoutExpired as error:\n        steps", "    except ZeroDivisionError as error:\n        steps"),
+                         ('(error.stderr or b"")', "error.stderr")):
+            with self.subTest(new=new):
+                self.assertEqual(text.count(old), 1)
+                with self.assertRaises((AssertionError, AttributeError, subprocess.TimeoutExpired)):
+                    enrolment_ends(load(text.replace(old, new)))
+
+    def test_logs_have_a_limit(self):
+        # Only for a terminal, and never in the way of the state.
+        for details, timeouts in ((False, []), (True, [check.GLANCE])):
+            with patch.object(check, "DETAILS", details), patch.object(check, "docker", return_value="running 0 false"), \
+                    patch.object(check.subprocess, "run", side_effect=subprocess.TimeoutExpired("docker", 10)) as run:
+                self.assertEqual(check.status("api", check.GLANCE), "running 0 false" + (" 日志读不到" if details else ""))
+            self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], timeouts)
+
+    def test_no_text_of_a_query(self):
+        self.assertNotIn("query", check.ACTIVITY.replace("pg_stat_activity", ""))
+
+    def test_limits_of_the_api(self):
+        self.assertEqual([check.megabytes(text) for text in ("job", "112", "256")], ["job", 112, 256])
+        for text in ("", "0", "100", "272", "-112", "112.0", "Job"):
+            with self.subTest(text=text), self.assertRaises(check.argparse.ArgumentTypeError):
+                check.megabytes(text)
+
+    def test_docker_has_a_limit(self):
+        with patch.object(check.subprocess, "run", side_effect=subprocess.TimeoutExpired("docker", 300)) as run, \
+                self.assertRaisesRegex(check.LocalError, "docker ps 超过 300 秒没有结束"):
+            check.docker("ps")
+        self.assertEqual(run.call_args.kwargs["timeout"], 300)
 
     def test_temporary_network(self):
         self.assertEqual(check.subnet("172.28.25.0/24"), "172.28.25.")

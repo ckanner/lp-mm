@@ -60,6 +60,9 @@ SURFACES = [
     ("internal/adapters/httpapi", "wallet.go", "slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "slices.Min(slices.Collect(maps.Values(routes.BodyLimits)))", "TestWalletTotalLimit"),
     ("internal/adapters/httpapi", "wallet.go", "slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "4*slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "TestWalletTotalLimit"),
     ("internal/adapters/httpapi", "wallet.go", "_ = conn.SetReadDeadline(time.Now().Add(walletRead))", "_ = conn.SetReadDeadline(time.Now().Add(2 * walletRead))", "TestWalletBodyAdmission"),
+    ("internal/adapters/httpapi", "wallet.go", "ctx, cancel := context.WithTimeout(ctx, walletTotal)", "ctx, cancel := context.WithCancel(ctx)", "TestWalletSilentStore"),
+    ("internal/adapters/httpapi", "wallet.go", "walletTotal = 8 * time.Second", "walletTotal = 80 * time.Second", "TestWalletSilentStore"),
+    ("internal/adapters/httpapi", "wallet_papers.go", "context.WithTimeout(ctx, uploadTotal)", "context.WithTimeout(ctx, 2*uploadTotal)", "TestWalletUpload"),
     ("internal/adapters/httpapi", "wallet_papers.go", "_ = conn.SetReadTimeout(uploadRead)", "_ = conn.SetReadTimeout(2 * uploadRead)", "TestWalletUploadShares"),
     ("internal/adapters/httpapi", "router.go", "time.Sleep(parting)", "_ = parting", "TestWalletBodyAdmission"),
     ("internal/adapters/httpapi", "wallet.go", "io.LimitReader(c.RequestBodyStream(), int64(most))", "c.RequestBodyStream()", "TestWalletBodyAdmission"),
@@ -711,7 +714,12 @@ def wallet_signin():
     detect(http, "wallet_accounts.go", "	if len(found) != 1 {", "	if len(found) == 0 {", "TestWalletDevice")
     detect(auth, "service.go", "	if scope == ScopeFull {", "	if true {", "TestDevices")
     detect(auth, "service.go", "s.Step-s.Now().Sub(from)%s.Step", "s.Step-s.Now().Sub(from)", "TestSteps")
-    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)", "context.WithTimeout(ctx, 5*time.Second)", "TestRegister")
+    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), time.Second)", "context.WithTimeout(ctx, time.Second)", "TestRegister")
+    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), time.Second)", "context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)", "TestRegister")
+    detect(auth, "service.go", "err == ErrUnavailable {", "err != nil {", "TestUnstoredSignIn")
+    detect(auth, "service.go", "		err = s.unjudged(ctx, waive, err)\n", "", "TestUnstoredSignIn")
+    detect(auth, "service.go", "			return refuse(s.unjudged(ctx, waive, err))\n		}\n	}\n	out := Pass{", "			return refuse(err)\n		}\n	}\n	out := Pass{", "TestSecondFactor")
+    detect(auth, "security.go", "	who.Locale = locale\n	return who, nil\n", "	return s.Store.Read(ctx, Entry{})\n", "TestLocale")
     detect(auth, "rules.go", "2*r.Pair.Wide < r.Email && ", "", "TestRules")
 
 
@@ -869,7 +877,9 @@ def wallet_submit():
     detect(store, "wallet_submit.go", " || row.DraftRevision != in.Revision {", " {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "if !user.Verified {", "if false {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "	first := false\n", "	first := true\n", "TestWalletSubmit")
-    detect(store, "wallet_submit.go", "out, wrong, first = kyc.Standing{}, nil, false", "out, wrong = kyc.Standing{}, nil", "TestWalletSubmit")
+    detect(store, "wallet_auth.go", "		*first = before\n", "		_ = before\n", "TestWalletSubmit")
+    detect(http, "wallet_accounts.go", "var numbered = []string{submitRoute}", "var numbered = []string{progressRoute}", "TestWalletSameNumberWhileFrozen")
+    detect(http, "wallet_accounts.go", "errors.Is(err, auth.ErrUnavailable) && slices.Contains(numbered, route) {", "errors.Is(err, auth.ErrUnavailable) {", "TestWalletSameNumberWhileFrozen")
     detect(store, "wallet_submit.go", "if first = errors.Is(err, pgx.ErrNoRows); !first {", "if !errors.Is(err, pgx.ErrNoRows) {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "if err != nil || busy {", "if err != nil || busy && false {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", " || err == nil && draft.ApplicationID != in.ID {", " {", "TestWalletSubmit")
@@ -913,7 +923,6 @@ def kyc_review():
     detect(store, "wallet_review.go", "if at.Revision != in.Revision {", "if false {", "TestWalletReviewApplication")
     detect(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "errors.Is(err, ErrCommitUnknown) {", "TestWalletReviewAgain")
     detect(store, "wallet_review.go", "	first := false\n", "	first := true\n", "TestWalletReviewApplication")
-    detect(store, "wallet_review.go", "out, first = kyc.Verdict{}, false", "out = kyc.Verdict{}", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "if first = errors.Is(err, pgx.ErrNoRows); !first {", "if !errors.Is(err, pgx.ErrNoRows) {", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", 'refused.ConstraintName == "kyc_review_request"', 'refused.ConstraintName == "kyc_review_once"', "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "!at.RefusalFinal", "TestWalletReviewApplication")

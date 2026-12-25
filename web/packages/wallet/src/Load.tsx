@@ -18,23 +18,24 @@ type Found<N extends Reads> = Readonly<{ value?: Output<N>; issue?: Issue }>;
 export function Load<N extends Reads>({
   visit,
   name,
-  cursor,
+  by,
   children,
 }: {
   visit: Visit;
   name: N;
-  /** Where the next page of a list starts. */
-  cursor?: string | undefined;
+  /** Which one, or which page of a list. */
+  by?: Input<N> | undefined;
   children: (value: Output<N> | undefined, show: (value?: Output<N>) => void) => ReactNode;
 }) {
   const { t } = useText();
   const { desk, session } = visit;
   const [found, find] = useState<Found<N>>();
   const [round, again] = useState(0);
+  const asked = JSON.stringify(by ?? {});
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new round reads again.
   useEffect(() => {
     let live = true;
-    desk.call(name, (cursor ? { cursor } : {}) as Input<N>, session).then(
+    desk.call(name, JSON.parse(asked) as Input<N>, session).then(
       (value) => {
         if (live) find({ value });
       },
@@ -50,7 +51,7 @@ export function Load<N extends Reads>({
     return () => {
       live = false;
     };
-  }, [desk, name, cursor, session, round]);
+  }, [desk, name, asked, session, round]);
 
   if (!found) return <p role="status">{t("form.loading")}</p>;
   if (!found.issue) return children(found.value, (value) => find(value ? { value } : {}));

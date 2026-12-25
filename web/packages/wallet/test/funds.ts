@@ -1,8 +1,17 @@
-import type { ProblemCode } from "@lpmm/contracts/wallet";
-import type { CallName, Input, Output } from "../src/api";
+import {
+  amountUnits,
+  type Currency,
+  compareAmounts,
+  formatUnits,
+  type ProblemCode,
+  type Rail,
+  walletValues,
+} from "@lpmm/contracts/wallet";
+import type { CallName, Input, Limit, Output } from "../src/api";
 
 type Saved = Output<"addBeneficiary">;
 type Target = Input<"sendBeneficiaryMail">;
+type Order = Output<"submitWithdrawal">;
 type Handlers = { [N in CallName]?: (input: Input<N>) => Output<N> };
 
 export const code = "123456";
@@ -53,14 +62,19 @@ function keysOf(target: Target) {
   return { rail, key, full, holderName: names[0], bankName: names[1], number: accountNumber };
 }
 
+const currencyOf = (rail: string): Currency => walletValues.rails[rail as Rail];
+
 /**
- * The payout methods of one customer, by the rules of the contract. Every answer is
- * judged in the order of the server: a replay first, then the secrets, then the target.
+ * The payout methods and withdrawals of one customer, by the rules of the contract. Every
+ * answer is judged in the order of the server: a replay first, then the account, then the
+ * secrets, then the target, the fee, the limits and the balance.
  */
-export function fundsServer(refuse: (code: ProblemCode) => Error) {
+export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: Limit) => Error) {
   const letters = new Map<string, string>();
   const digests = new Map<string, string>();
   const used = new Set<string>();
+  const sent = new Map<string, string>();
+  let conflicts = 0;
   let count = 0;
   const funds = {
     overview,
@@ -73,6 +87,28 @@ export function fundsServer(refuse: (code: ProblemCode) => Error) {
     size: 20,
     /** The letter that was sent last. */
     token: "",
+    orders: [] as Order[],
+    /** The end of a pause after a security change. */
+    cooldown: undefined as string | undefined,
+    /** Something is owed and still being checked. */
+    due: false,
+    halted: false,
+    fee: { revision: "4", amount: "2", minimum: "10", maximum: "1000" },
+    /** What became of the last order. */
+    move(detailStatus: keyof typeof walletValues.withdrawalStatuses, change: Partial<Order> = {}) {
+      const order = funds.orders.at(-1) as Order;
+      const displayStatus = walletValues.withdrawalStatuses[detailStatus];
+      const { completedAt: _, ...open } = order;
+      const ended =
+        displayStatus === "PROCESSING" ? {} : { completedAt: "2026-12-24T04:00:00.000Z" };
+      funds.orders[funds.orders.length - 1] = {
+        ...open,
+        ...ended,
+        detailStatus,
+        displayStatus,
+        ...change,
+      };
+    },
     resendAt: () => new Date(Date.now() + 60000).toISOString(),
     /** Accepted before this page was opened. */
     keep(label: string, target: Omit<Target, "label"> | Record<string, unknown>) {
@@ -94,6 +130,34 @@ export function fundsServer(refuse: (code: ProblemCode) => Error) {
     },
   };
   const listed = () => funds.saved.filter((row) => row.deletedAt === undefined);
+  function admit() {
+    if (funds.cooldown) throw refuse("SECURITY_COOLDOWN", funds.cooldown);
+  }
+  function prove(input: Readonly<{ otp: string; fundPassword: string }>) {
+    if (!funds.codes.includes(input.otp) || used.has(input.otp)) throw refuse("OTP_INVALID");
+    if (funds.once) used.add(input.otp);
+    if (input.fundPassword !== fundPassword) throw refuse("FUND_PASSWORD_INVALID");
+  }
+  function terms(rail: string, amount: string, chargeBearer?: string) {
+    const { fee, due, halted } = funds;
+    const currency = currencyOf(rail);
+    if (halted) throw refuse("WITHDRAWALS_HALTED");
+    if (due) throw refuse("OUTSTANDING_DUE");
+    if (compareAmounts(amount, fee.minimum, currency) < 0)
+      throw refuse("AMOUNT_BELOW_MINIMUM", undefined, { amount: fee.minimum, currency });
+    if (compareAmounts(amount, fee.maximum, currency) > 0)
+      throw refuse("AMOUNT_ABOVE_MAXIMUM", undefined, { amount: fee.maximum, currency });
+    const units = [amount, fee.amount].map((text) => amountUnits(text, currency, true));
+    const [whole, part] = units as [bigint, bigint];
+    return {
+      rail,
+      currency,
+      requestedAmount: formatUnits(whole, currency),
+      feeAmount: formatUnits(part, currency),
+      netAmount: formatUnits(whole - part, currency),
+      ...(chargeBearer ? { chargeBearer } : {}),
+    };
+  }
   const handlers = {
     readAssets: () => funds.overview,
     readDepositInstructions: () => funds.instructions,
@@ -109,16 +173,15 @@ export function fundsServer(refuse: (code: ProblemCode) => Error) {
       return { resendAt: funds.resendAt() };
     },
     addBeneficiary(input) {
-      const { clientBeneficiaryId, label, otp, mailToken } = input;
+      const { clientBeneficiaryId, label, mailToken } = input;
       const { key, full } = keysOf(input);
       const before = funds.saved.find((row) => row.clientBeneficiaryId === clientBeneficiaryId);
       if (before) {
         if (digests.get(clientBeneficiaryId) === `${label} ${full}`) return before;
         throw refuse("CONFLICT");
       }
-      if (!funds.codes.includes(otp) || used.has(otp)) throw refuse("OTP_INVALID");
-      if (funds.once) used.add(otp);
-      if (input.fundPassword !== fundPassword) throw refuse("FUND_PASSWORD_INVALID");
+      admit();
+      prove(input);
       if (letters.get(mailToken) !== full) throw refuse("TOKEN_INVALID");
       if (listed().some((row) => digests.get(row.beneficiaryId) === key))
         throw refuse("BENEFICIARY_EXISTS");
@@ -141,6 +204,92 @@ export function fundsServer(refuse: (code: ProblemCode) => Error) {
       if (!row) throw refuse("NOT_FOUND");
       funds.saved[at] = { ...row, deletedAt: "2026-12-24T03:00:00.000Z" };
       return {};
+    },
+    previewWithdrawal({ rail, amount, chargeBearer }) {
+      admit();
+      const { revision, minimum, maximum } = funds.fee;
+      return {
+        ...terms(rail, amount, chargeBearer),
+        minimum,
+        maximum,
+        feeRevision: revision,
+      };
+    },
+    submitWithdrawal(input) {
+      const { clientWithdrawalId, fundPassword: _, otp: __, mailToken = "", ...content } = input;
+      const digest = JSON.stringify(content);
+      const before = funds.orders.find((row) => row.clientWithdrawalId === clientWithdrawalId);
+      if (before) {
+        if (conflicts >= 3) throw refuse("RATE_LIMITED");
+        if (sent.get(clientWithdrawalId) === digest) return before;
+        conflicts += 1;
+        throw refuse("CONFLICT");
+      }
+      admit();
+      prove(input);
+      const saved =
+        "beneficiaryId" in input
+          ? listed().find((row) => row.beneficiaryId === input.beneficiaryId)
+          : undefined;
+      if ("beneficiaryId" in input && !saved) throw refuse("NOT_FOUND");
+      const label = input.label ?? "";
+      const wanted = "beneficiaryId" in input ? undefined : ({ ...input, label } as Target);
+      const keys = wanted && keysOf(wanted);
+      if (input.saveBeneficiary && letters.get(mailToken) !== keys?.full)
+        throw refuse("TOKEN_INVALID");
+      if (input.feeRevision !== funds.fee.revision) throw refuse("FEE_CHANGED");
+      const rail = `${saved?.rail ?? keys?.rail}`;
+      const agreed = terms(rail, input.amount, input.chargeBearer);
+      if (input.saveBeneficiary && wanted && keys) {
+        const same = listed().find((row) => digests.get(row.beneficiaryId) === keys.key);
+        if (same && (same.holderName !== keys.holderName || same.bankName !== keys.bankName))
+          throw refuse("BENEFICIARY_EXISTS");
+        if (!same) funds.keep(label, wanted);
+        letters.delete(mailToken);
+      }
+      const balance = funds.overview.items.find((row) => row.currency === agreed.currency);
+      if (
+        !balance ||
+        compareAmounts(agreed.requestedAmount, balance.available, agreed.currency) > 0
+      )
+        throw refuse("INSUFFICIENT_BALANCE");
+      const zero = formatUnits(0n, agreed.currency);
+      const order: Order = {
+        withdrawalId: `W${++count}`,
+        clientWithdrawalId,
+        ...agreed,
+        displayTarget: saved?.displayTarget ?? `****${keys?.number.slice(-4)}`,
+        settledAmount: zero,
+        chargedFeeAmount: zero,
+        refundedAmount: zero,
+        returnedAmount: zero,
+        displayStatus: "PROCESSING",
+        detailStatus: "PENDING_REVIEW",
+        createdAt: "2026-12-24T03:30:00.000Z",
+      };
+      const part = (text: string, change: bigint) =>
+        formatUnits(amountUnits(text, agreed.currency, true) + change, agreed.currency);
+      const frozen = amountUnits(agreed.requestedAmount, agreed.currency);
+      const after = {
+        ...balance,
+        available: part(balance.available, -frozen),
+        frozen: part(balance.frozen, frozen),
+      };
+      const items = funds.overview.items.map((row) => (row === balance ? after : row));
+      funds.overview = { ...funds.overview, items };
+      funds.orders.push(order);
+      sent.set(clientWithdrawalId, digest);
+      return order;
+    },
+    readWithdrawal({ withdrawalId }) {
+      const order = funds.orders.find((row) => row.withdrawalId === withdrawalId);
+      if (!order) throw refuse("NOT_FOUND");
+      return order;
+    },
+    lookupWithdrawal({ clientWithdrawalId }) {
+      const order = funds.orders.find((row) => row.clientWithdrawalId === clientWithdrawalId);
+      if (!order) throw refuse("NOT_FOUND");
+      return order;
     },
   } satisfies Handlers;
   return { funds, handlers };
