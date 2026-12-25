@@ -30,7 +30,7 @@ useradd --system --uid 990 lpmm
 chown lpmm:lpmm /srv/lpmm
 chmod 0700 /srv/lpmm
 runuser -u lpmm -- initdb -D /srv/lpmm/data -U lpmm_test --locale=C --encoding=UTF8 --auth-local=trust --auth-host=reject >/dev/null
-printf "%s\n" "listen_addresses = ''" 'port = 59871' "unix_socket_directories = '/srv/lpmm'" >> /srv/lpmm/data/postgresql.conf
+printf "%s\n" "listen_addresses = ''" 'port = 59871' "unix_socket_directories = '/srv/lpmm'" 'log_error_verbosity = terse' >> /srv/lpmm/data/postgresql.conf
 systemctl daemon-reload
 systemctl start octo-pg.service
 runuser -u lpmm -- psql -X -q -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -c 'CREATE TABLE kept (id text PRIMARY KEY)'

@@ -146,6 +146,7 @@ jobs:
           POSTGRES_USER: lpmm_test
           POSTGRES_DB: postgres
           POSTGRES_PASSWORD: local-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_INITDB_ARGS: --set log_error_verbosity=terse
         ports:
           - 5432/tcp
         options: >-
@@ -328,6 +329,7 @@ jobs:
           POSTGRES_USER: lpmm_test
           POSTGRES_DB: postgres
           POSTGRES_PASSWORD: local-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_INITDB_ARGS: --set log_error_verbosity=terse
         ports:
           - 5432/tcp
         options: >-

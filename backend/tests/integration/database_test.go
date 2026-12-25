@@ -196,4 +196,6 @@ func TestEmptyRollbackAndDataProtection(t *testing.T) {
 		code(t, err, "23514")
 	}
 	expect(t, d.b, "(SELECT max(ceiling) FROM capacity_usage)=20")
+	// What was refused above belongs in no log, see tests/test_pg_logs.py.
+	expect(t, d.b, "current_setting('log_error_verbosity')='terse'")
 }
