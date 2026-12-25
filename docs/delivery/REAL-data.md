@@ -500,11 +500,15 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 | 发布版源码不得导入 `simvenue` | `scripts/go_quality.py` 按两种构建分别核对导入与源码清单 | `probe_go.py`、`test_channel_ports.py` |
 | 发布包：依赖图、构建信息、函数名、固定数据标记四项都查 | `deploy/release.py` 的 `graph`、`settings`、`program` | `test_staging_release.py` |
 | 镜像：打包前对后端程序执行同一检查 | `deploy/docker/images.py` | `test_staging_docker.py` |
-| 首尔步骤演练：用同样参数构建并检查 | `deploy/seoul/check_steps.py` | 用的是同一个 `program`，反例见上两行 |
+| 镜像建好后：从镜像取出 `/lpmm` 再查，入口须是它 | `deploy/release.py image`，由 `images.py --smoke` 与首尔 N1 调用 | `test_staging_release.py`、`test_staging_docker.py` |
+| 首尔步骤演练：N1 在移动数据前核对镜像内的程序 | `deploy/seoul/check_steps.py` | 用带标签的程序真实构建一个镜像，N1 须拒绝且不改数据 |
+| 发布版单测独自覆盖发布版全部语句，不与测试程序合并 | `scripts/go_quality.py` | `probe_go.py` 中只由测试程序走到的语句 |
 | 真实构建带标签、带注入、重新导入的程序，逐个确认被拒 | `scripts/probe_release.py`，由 `check_go.sh` 执行 | 脚本自身即反例 |
 | 发布版每个接缝有单测和变异，变异在发布版中运行 | `release_test.go`、`origin_release_test.go`、`mutate_go.py` | `test_go_targets.py` 核对接缝与变异逐一对应 |
 
-构建信息用白名单：出现 `-tags` 等未登记的参数就拒绝。它与函数名、依赖图互相独立，固定数据标记改名后仍会失败。`-trimpath` 会让 Go 省略构建信息中的 `-ldflags`，但发布版里已没有可供 `-X` 写入的变量，注入不起作用，`probe_release.py` 已核对。手工核对用 `python3 -B deploy/release.py program <lpmm>`。
+构建信息用白名单：出现 `-tags` 等未登记的参数就拒绝。它与函数名、依赖图互相独立，固定数据标记改名后仍会失败。`-trimpath` 会让 Go 省略构建信息中的 `-ldflags`，但发布版里已没有可供 `-X` 写入的变量，注入不起作用，`probe_release.py` 已核对。手工核对用 `python3 -B deploy/release.py program <lpmm>`，核对镜像用 `release.py image <镜像>`。后者只创建容器取文件，不启动。
+
+此前两种程序的覆盖率合在一起算，发布版单测没走到的 20 处语句因此没有暴露。现已逐处补上发布版用例，门禁要求发布版单独也是 100%，不设豁免清单。
 
 ### 发布版真实启动的进程
 
@@ -515,7 +519,7 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 | `migrate`、`seed` | 退出 0，核对写入 | `check_steps.py` |
 | `worker --market testnet` | 输出 `LPMM_WORKER_READY` | `check_steps.py`，币安测试网由容器内的受控应答代替，网络为 internal，不访问外网 |
 
-没有覆盖 `onboard`、`rekey`、收款子命令和 `worker --market multi`。`check_services.py` 的常驻一段需要模拟盘口，其中的 `worker`、`seed`、`platform` 仍用测试程序。
+以下命令没有用发布版程序真实执行过，只有单测或集成用例：`serve`、`onboard`、`rekey`、`receipt-scope`、`receipt-authorize`、`receipt-disable`、`receipt-import`、`receipt-lookup`、`receipt-reconcile`，以及 `worker --market multi`。`check_services.py` 的常驻一段需要模拟盘口，其中的 `worker`、`seed`、`platform` 仍用测试程序。
 
 ### 发布程序中其余固定值
 
@@ -525,7 +529,12 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 
 | 内容 | 位置 | 性质与建议 |
 |---|---|---|
-| 单笔、敞口、持仓、亏损上限，数量档与每日额度 | `local_seed.go` 的 `demoSizes`、`testnetSizes` 等 | 配置上限，不是价格。没有真实账户的模式也写入 `demoSizes`，但不能成交。待甲方回签后改由审批导入 |
-| 锚定汇率 1，区间 0.99～1.01，批准缓冲 500 bps，加点 10、30 bps，授信 200000 | `local_seed.go` | 审批参数，不用作行情。报价仍取真实 USDT/USD，过期或偏离即停。待甲方回签 |
+| 单笔、敞口、总敞口、亏损、持仓上限与三个数量档。公开模式依次为 500000、200000、300000、1000 USD，2 BTC，0.05／0.1／0.2。测试网依次为 500、5000、10000、250 USD，0.05 BTC，0.0002／0.0005／0.001 | `local_seed.go` 的 `demoSizes`、`testnetSizes` | 配置上限，不是价格。公开模式没有账户，不能成交。待甲方回签后改由审批导入 |
+| 全局日限额 500000 USD，两种模式相同 | `local_seed.go` 的 `terms` | 同上 |
+| 每个客户的授信 200000 USD，运营可选 100000、150000、200000。BTC 方向预算多头 3、空头 2、阈值 1。USDT 持有上限 300000 | `openParty`、`persistent.go` | 同上。`onboard` 新开的客户也用这组值 |
+| 公开模式的 `FeeRate` 为 0、行情时效 60 秒 | `localApproval` | 0 不是真实费率。公开模式没有账户，不报价也不对冲，费率不进入计算。测试网改用账户实际返回的费率，时效 5 秒。接入真实账户的模式必须同样改取实际费率 |
+| 锚定汇率 1，区间 0.99～1.01，批准缓冲 500 bps，加点 10、30 bps，运营可选 10、20 bps | `local_seed.go` | 审批参数，不用作行情。报价仍取真实 USDT/USD，过期或偏离即停。待甲方回签 |
+| 最小对冲量 0.0001 BTC，容差 1% 与 2%，超限等待 10 秒，盘口至多 5 档，精度 8／2／2 位，报价 30 秒，结算 24 小时，全天开放 | `localApproval`、`openParty` | 产品目录与对冲规则的上下限，待甲方回签 |
 | 批准凭据名 `local-demo-only`、`demo-` 前缀，账户别名 `alpha`、`demo` | `local_seed.go`、`testnet_hedge.go`、`cex/testnet_orders.go` | 只是名称，但会写入测试网数据库，容易误读。改名牵涉测试网原单编号与授权核对，应单独做 |
+| 执行节点名 `executor-1` | `local_seed.go` | 原名 `simulation-1`，会入库并显示在运营台停发面板，容易误认为模拟数据，已改名。旧库登记的仍是旧名，新程序的停发应答对不上，**须重建库**，不做兼容 |
 | 回环行情与路由回放 `cex/replay.go`、`fx/replay.go`、`bootstrap/routing.go` | 源码仍在发布包的 Go 包内 | 没有入口调用，链接器已去掉，只连回环地址。集成测试大量使用，移到测试目录属大项，应单独做 |
