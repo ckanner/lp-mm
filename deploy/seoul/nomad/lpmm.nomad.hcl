@@ -136,7 +136,9 @@ locals {
       ip    = split(":", s.api)[0]
       net   = k
       args = concat(["--action", k, "--${k}", s.api, "--${k}-origin", s.origin, "--${k}-proxy", s.ip],
-      [for part in ["--wallet-file", "/srv/lpmm/wallet.json"] : part if k == "wallet" && var.wallet_file])
+        [for part in ["--wallet-file", "/srv/lpmm/wallet.json"] : part if k == "wallet" && var.wallet_file],
+        # Part of the image. Without the keys and the store of the documents nothing uses it.
+      [for part in ["--preview-dir", "/page"] : part if k == "ops"])
       # The binary keeps both institution switches off unless set by name. A password hash takes
       # 19 MiB beside four attachments, so the wallet collects garbage before it reaches its limit.
       env = merge({ for name in ["LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"] : name => "true" if k == "platform" },

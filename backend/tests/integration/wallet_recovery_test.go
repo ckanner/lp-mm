@@ -340,6 +340,8 @@ func TestWalletRecoveryGuards(t *testing.T) {
 	compares("u20", "1", "ACTIVE", "u20doc")
 	// Whoever agrees has compared with this version, and not with the one after it.
 	open.says(t, verdict("r20", "AGREE", "seen"), "")
+	d.run(t, kycApplies("app24", "u24")...) // Nor does another customer change anything.
+	d.run(t, kycPath("app24", 1, "APPROVED_INTERNAL")...)
 	if at := second.recovery(t, "r20"); at.AgreedBy != "compliance-a" || at.AgreementLapsed {
 		t.Errorf("%+v", at)
 	}
