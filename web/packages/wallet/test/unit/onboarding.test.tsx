@@ -197,16 +197,21 @@ test("改选国家后原来的州名不在名单里，要求重新选择；回�
 });
 
 test("已保存的资料一次显示完整，不先闪出空表单", async () => {
+  // At the very moment when the form enters the page.
   const seen: number[] = [];
-  const watch = new MutationObserver(() => {
-    if (document.querySelector(".kyc-form")) seen.push(document.querySelectorAll("select").length);
-  });
-  watch.observe(document.body, { childList: true, subtree: true });
+  for (const way of ["appendChild", "insertBefore"] as const) {
+    const plain = Node.prototype[way] as (...args: unknown[]) => Node;
+    vi.spyOn(Node.prototype, way).mockImplementation(function (this: Node, ...args: unknown[]) {
+      const [node] = args as unknown as [Element];
+      if (this.isConnected && node.matches?.(".kyc-form"))
+        seen.push(node.querySelectorAll("select").length);
+      return plain.apply(this, args) as never;
+    });
+  }
   open([draftOf("elsewhere")]);
   await form();
-  watch.disconnect();
-  expect(seen.length).toBeGreaterThan(0);
-  expect(Math.min(...seen)).toBeGreaterThan(0);
+  expect(seen).toEqual([document.querySelectorAll("select").length]);
+  expect(seen).not.toEqual([0]);
 });
 
 test("别处已更新时列出不同之处，选择前不能保存，选择后焦点回到资料", async () => {
@@ -390,6 +395,7 @@ test("冲突未解决时不能重传", async () => {
   await user.click(again);
   await press(t("kyc.scan.refresh"));
   expect(gateway.upload).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(t("kyc.paper.waiting"))).toBeNull();
   expect(gateway.call).toHaveBeenCalledTimes(reads);
 });
 
@@ -530,6 +536,29 @@ test("保存之后不再提醒，已弹出的退出提示随之收起", async ()
   await press(t("kyc.save"));
   await screen.findByText(/^已保存于/);
   expect(screen.queryByText(t("shell.signOutUnsaved"))).toBeNull();
+  go("#/account");
+  await screen.findByRole("heading", { level: 1, name: t("page.account") });
+  expect(screen.queryByText(t("notice.kycUnsaved", { page: t("page.onboarding") }))).toBeNull();
+});
+
+test("取消勾选的声明不算数，还有没传成的附件时不提交", async () => {
+  const { server } = open([draftOf("elsewhere")]);
+  await form();
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByRole("checkbox"));
+  await press(t("kyc.submit"));
+  expect(await screen.findByText(t("kyc.wrong.accepted"))).toBeVisible();
+  await user.click(screen.getByRole("checkbox"));
+  picked = image("a.gif", "image/gif");
+  const slot = t("kyc.slot.passport");
+  await press(`${t("kyc.paper.replace")} ${slot}`);
+  await press(t("kyc.submit"));
+  expect(await screen.findByText(t("kyc.uploading"))).toBeVisible();
+  expect(server.submitted).toHaveLength(0);
+  await press(`${t("kyc.paper.discard")} ${slot}`);
+  await press(t("kyc.submit"));
+  await screen.findByText(t("kyc.locked"));
+  expect(server.submitted).toHaveLength(1);
 });
 
 test("测试环境提示默认显示，只有明确写明生产才不显示", async () => {

@@ -6,8 +6,8 @@ from pathlib import Path
 
 REPORT = Path(__file__).resolve().parents[1] / "web/artifacts/browser/results.json"
 # Update these together after reviewing additions, renames or removals.
-EXPECTED = 310
-INVENTORY = "3fe9c94b94235f0536fd3ae633b49b342bb866e246b9f573f93105fe53980799"
+EXPECTED = 322
+INVENTORY = "bfe89b653e6b45b1316a3fbf62c40c6e10aa55418b7c4341ee4805208a5e91a1"
 
 
 def require(row, **fields):

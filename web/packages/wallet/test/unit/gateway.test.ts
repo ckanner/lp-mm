@@ -270,7 +270,13 @@ test("上传名额已满时按 Retry-After 给出可重试时刻，站点没有�
   mock.mockResolvedValueOnce(busy(null, "10"));
   const other = await gateway.call("readKyc", {}, account).catch((reason) => reason);
   expect(other).not.toBeInstanceOf(WalletFailure);
-  const closed = { ...problem("UPLOADS_CLOSED") };
+  // Only a refusal for the moment has such a time.
+  const missing = answer(404, problem("NOT_FOUND"));
+  missing.headers.set("Retry-After", "10");
+  mock.mockResolvedValueOnce(missing);
+  const gone = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+  expect(gone).toMatchObject({ code: "NOT_FOUND", retryAt: undefined });
+  const closed = problem("UPLOADS_CLOSED");
   mock.mockResolvedValueOnce(answer(422, closed));
   await expect(gateway.upload(purpose, file, account, never)).rejects.toMatchObject({
     code: "UPLOADS_CLOSED",

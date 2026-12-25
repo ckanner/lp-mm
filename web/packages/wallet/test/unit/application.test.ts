@@ -126,10 +126,12 @@ test("别处保存的内容与本页相同则直接沿用新版本", async () =>
 });
 
 test("本页没有修改时沿用别处的新内容，但须重新声明才能提交", async () => {
-  const { app, server } = start(draftOf("elsewhere"));
+  const { app, server, saves } = start(draftOf("elsewhere"));
   app.write("declaration", "true");
-  server.change({ city: "Elsewhere" });
+  server.change({ city: "Elsewhere", declaration: "true" });
   expect(await app.submit(account)).toBe("same");
+  // Nor is what somebody declared there taken back unasked.
+  expect(saves()).toHaveLength(1);
   expect(server.submitted).toHaveLength(0);
   expect(app.value("city")).toBe("Elsewhere");
   expect(app.read().flaws).toEqual(["declaration"]);
@@ -540,12 +542,14 @@ test("换了客户即清空，同一客户不受影响；晚到的答复不落�
   app.write("city", "Mine");
   const saving = app.save(account);
   app.own("U0002");
+  app.choose("INDIVIDUAL");
   answer(paperOf(1, "passport") as never);
   save(draftOf("elsewhere") as never);
   await saving;
   await flush();
   expect(saves()).toHaveLength(1);
-  expect(app.read()).toMatchObject({ type: undefined, draft: undefined, papers: [], uploads: [] });
+  expect(app.read()).toMatchObject({ draft: undefined, papers: [], uploads: [] });
+  expect(app.content()?.fields).toEqual({});
   // Nor do late failures.
   let refuse: (reason: unknown) => void = () => undefined;
   gateway.upload.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
