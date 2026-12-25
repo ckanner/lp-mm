@@ -319,6 +319,10 @@ CREATE TABLE wallet_beneficiaries (
     verified_at timestamptz,
     verified_by text CHECK (verified_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     deleted_at timestamptz,
+    -- The compliance staff has closed the target for good. Nothing may be paid to it.
+    revoked_at timestamptz,
+    revoked_by text CHECK (revoked_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    revoke_reference text CHECK (revoke_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     PRIMARY KEY (entity_id, beneficiary_id),
     CONSTRAINT wallet_beneficiary_request UNIQUE (entity_id, wallet_account_id, client_beneficiary_id),
     UNIQUE (entity_id, wallet_account_id, beneficiary_id, rail, currency),
@@ -326,6 +330,7 @@ CREATE TABLE wallet_beneficiaries (
     CONSTRAINT wallet_beneficiary_rail CHECK ((rail IN ('USD_ABA', 'USD_SWIFT')) = (currency = 'USD')),
     CONSTRAINT wallet_beneficiary_masked CHECK (currency <> 'USD' OR display_target !~ '[0-9]{5}'),
     CONSTRAINT wallet_beneficiary_reviewer CHECK ((verified_at IS NULL) = (verified_by IS NULL)),
+    CONSTRAINT wallet_beneficiary_revoker CHECK (num_nulls(revoked_at, revoked_by, revoke_reference) IN (0, 3)),
     CONSTRAINT wallet_beneficiary_intent CHECK (num_nulls(client_beneficiary_id, intent_hmac, intent_hmac_key_version) IN (0, 3)),
     CONSTRAINT wallet_beneficiary_saved CHECK (saved OR num_nonnulls(client_beneficiary_id, deleted_at) = 0)
 );
@@ -333,15 +338,19 @@ CREATE TABLE wallet_beneficiaries (
 -- under every key first, while the customer is locked.
 CREATE UNIQUE INDEX wallet_beneficiary_target ON wallet_beneficiaries (entity_id, wallet_account_id, target_hmac) WHERE saved AND deleted_at IS NULL;
 CREATE TRIGGER wallet_beneficiaries_clock BEFORE INSERT OR UPDATE ON wallet_beneficiaries
-    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'verified_at', 'deleted_at');
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'verified_at', 'deleted_at', 'revoked_at');
 CREATE TRIGGER wallet_beneficiaries_columns BEFORE UPDATE OR DELETE ON wallet_beneficiaries
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('verified_at', 'verified_by', 'deleted_at');
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('verified_at', 'verified_by', 'deleted_at', 'revoked_at', 'revoked_by', 'revoke_reference');
 CREATE TRIGGER wallet_beneficiaries_once_added BEFORE INSERT ON wallet_beneficiaries
-    FOR EACH ROW WHEN (num_nonnulls(NEW.verified_at, NEW.deleted_at) > 0) EXECUTE FUNCTION wallet_once();
+    FOR EACH ROW WHEN (num_nonnulls(NEW.verified_at, NEW.deleted_at, NEW.revoked_at) > 0) EXECUTE FUNCTION wallet_once();
+-- After it was deleted a target can still be revoked: a payment to it may be waiting.
 CREATE TRIGGER wallet_beneficiaries_once_deleted BEFORE UPDATE ON wallet_beneficiaries
-    FOR EACH ROW WHEN (OLD.deleted_at IS NOT NULL AND (NEW.intent_hmac_key_version, NEW.target_hmac_key_version) IS NOT DISTINCT FROM (OLD.intent_hmac_key_version, OLD.target_hmac_key_version)) EXECUTE FUNCTION wallet_once();
+    FOR EACH ROW WHEN (OLD.deleted_at IS NOT NULL AND (NEW.intent_hmac_key_version, NEW.target_hmac_key_version) IS NOT DISTINCT FROM (OLD.intent_hmac_key_version, OLD.target_hmac_key_version)
+        AND (NEW.revoked_at IS NULL OR (NEW.verified_at, NEW.verified_by, NEW.deleted_at) IS DISTINCT FROM (OLD.verified_at, OLD.verified_by, OLD.deleted_at))) EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER wallet_beneficiaries_once_revoked BEFORE UPDATE OF revoked_at, revoked_by, revoke_reference ON wallet_beneficiaries
+    FOR EACH ROW WHEN (OLD.revoked_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_beneficiaries_once_verified BEFORE UPDATE OF verified_at, verified_by ON wallet_beneficiaries
-    FOR EACH ROW WHEN (OLD.verified_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
+    FOR EACH ROW WHEN (OLD.verified_at IS NOT NULL OR OLD.revoked_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
 
 -- The provider's message is stored before anybody acts on it. The digest is
 -- keyed: a plain one would let a reader guess the account number inside.
