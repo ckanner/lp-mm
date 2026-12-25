@@ -812,6 +812,39 @@ def wallet_kyc():
     detect(store, "wallet_auth.go", " || !vault.kyc.usable() {", " {", "TestWalletRekeyPapers")
 
 
+def wallet_submit():
+    """OC05: what a submitted version consists of, and who gets which answer."""
+    store, engine, http = "internal/adapters/postgres", "internal/app/kyc", "internal/adapters/httpapi"
+    detect(engine, "submit.go", "if r.Schema != s.Matrix.Version {", "if false {", "TestSubmitRefusals")
+    detect(engine, "submit.go", 'case "REJECTED":', 'case "HARMFUL":', "TestSubmitRefusals")
+    detect(engine, "submit.go", "if waiting != nil {", "if false {", "TestSubmitRefusals")
+    detect(engine, "submit.go", "harmful...)); wrong != nil {", "harmful...)); wrong != nil && waiting == nil {", "TestSubmitRefusals")
+    detect(engine, "submit.go", "s.Matrix.Check(d.Form, s.Now())", "s.Matrix.Check(d.Form, s.Now().AddDate(0, 0, 1))", "TestSubmitRefusals")
+    detect(engine, "submit.go", 'if o.Fields["ownership"] == "true" {', "if true {", "TestSubmit")
+    detect(engine, "submit.go", 'Controls: o.Fields["control"] == "true"', 'Controls: o.Fields["principal"] == "true"', "TestSubmit")
+    detect(engine, "submit.go", "string(sealable(d.Form))", "string(sealable(Form{Fields: d.Form.Fields}))", "TestSubmit")
+    detect(engine, "submit.go", "parts = append(parts, p.ID, ", "parts = append(parts, ", "TestSubmit")
+    detect(engine, "submit.go", "p.Slot, p.Owner, p.MediaType, p.SHA256)", "p.Slot, p.MediaType, p.SHA256)", "TestSubmit")
+    detect(engine, "submit.go", "p.MediaType, p.SHA256)", "p.MediaType)", "TestSubmit")
+    detect(engine, "submit.go", "at.Reached[k.passed]", "at.Reached[at.Status]", "TestReadProgress")
+    detect(engine, "submit.go", 'here.next == "REJECTED" {', 'here.next != "" {', "TestReadProgress")
+    detect(engine, "submit.go", "	if !ok {", "	if false && !ok {", "TestReadProgress")
+    detect(http, "wallet_kyc.go", "RejectionReason: known(p.Reason)", "RejectionReason: nil", "TestWalletSubmit")
+    detect(http, "wallet_kyc.go", 'if text == "" {', "if false {", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", 'user.Status != "ACTIVE" || ', "", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", " || user.IdentityRevision != who.Revision {", " {", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", "row.ApplicationID != in.ID || ", "", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", " || row.DraftRevision != in.Revision {", " {", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", "if !user.Verified {", "if false {", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", "if err != nil || busy {", "if err != nil || busy && false {", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", " || err == nil && draft.ApplicationID != in.ID {", " {", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", "if draft.Revision != in.Revision {", "if draft.Revision < in.Revision {", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", "wrong = refused", "_ = refused", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", "last.Version+1, ", "1+0*last.Version, ", "TestWalletSubmit")
+    detect(store, "wallet_submit.go", ' && strings.HasPrefix(r.ToStatus, "REJECTED_")', ' && strings.HasPrefix(r.ToStatus, "")', "TestWalletStanding")
+    detect(store, "wallet_submit.go", "!before {", "!before || true {", "TestWalletStanding")
+
+
 def wallet_papers():
     """OC05: attachments, their store and scanner, and who may send how many."""
     store, engine, http, boot = "internal/adapters/postgres", "internal/app/kyc", "internal/adapters/httpapi", "internal/bootstrap"
@@ -1102,6 +1135,7 @@ def main():
     wallet_signin()
     wallet_security()
     wallet_kyc()
+    wallet_submit()
     wallet_papers()
     wallet_channels()
     position_engine()

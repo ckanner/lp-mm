@@ -135,6 +135,7 @@ func (w Wallet) calls() map[string]walletCall {
 		changeRoute: w.changeEmail, readChangeRoute: w.readEmailChange, cancelChangeRoute: w.cancelEmailChange, confirmChangeRoute: w.confirmEmailChange,
 		enrollRoute: w.enrollTotp, bindRoute: w.confirmTotp, recoveryMailRoute: w.sendRecoveryMail, recoverRoute: w.startRecovery, readRecoveryRoute: w.readRecovery,
 		localeRoute: w.setLocale, readDraftRoute: w.readDraft, saveDraftRoute: w.saveDraft, dropPaperRoute: w.dropPaper,
+		submitRoute: w.submit, progressRoute: w.readProgress,
 	}
 }
 

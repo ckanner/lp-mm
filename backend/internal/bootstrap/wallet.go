@@ -168,7 +168,7 @@ func walletApplications(in *walletSetup, db localCluster) (kyc.Service, error) {
 	if in.files == nil {
 		slog.Warn("钱包未配置附件存储，上传接口不可用")
 	}
-	return kyc.Service{Entity: issuer, Store: store, Matrix: matrix, Files: in.files, Report: documentTrouble}, errors.Join(missing, unknown)
+	return kyc.Service{Entity: issuer, Store: store, Matrix: matrix, Files: in.files, Report: documentTrouble, Now: time.Now}, errors.Join(missing, unknown)
 }
 
 // walletAccounts assembles the use cases and, with a mail server, the courier.

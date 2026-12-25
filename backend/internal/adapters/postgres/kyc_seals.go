@@ -26,6 +26,14 @@ func kycDraftPlace(entity, uid, application string, revision int64, applicant st
 	return kycPlace("kyc_drafts", "payload", entity, uid, application, revision, applicant, schema)
 }
 
+func kycVersionPlace(entity, uid, application string, version int64, applicant string, schema int32) []byte {
+	return kycPlace("kyc_applications", "payload", entity, uid, application, version, applicant, schema)
+}
+
+func kycOwnerPlace(entity, uid, application string, version int64, owner string, principal bool, percent string, controls bool) []byte {
+	return kycPlace("kyc_beneficial_owners", "details", entity, uid, application, version, owner, principal, percent, controls)
+}
+
 func kycDocumentPlace(entity, uid, attachment, slot, owner, media string, size int32, content []byte, object string) []byte {
 	return kycPlace("kyc_attachments", "dek", entity, uid, attachment, slot, owner, media, size, hex.EncodeToString(content), object)
 }
@@ -95,7 +103,7 @@ func (s *WalletAuth) rekeyDrafts(ctx context.Context, q *db.Queries, who db.KycD
 func (s *WalletAuth) rekeyApplications(ctx context.Context, q *db.Queries, who db.KycDraftKeysParams) (int64, error) {
 	rows, err := q.KycApplicationKeys(ctx, db.KycApplicationKeysParams(who))
 	return resealed(rows, err, func(r db.KycApplicationKeysRow) (bool, error) {
-		place := kycPlace("kyc_applications", "payload", who.EntityID, who.Uid, r.ApplicationID, r.Version, r.ApplicantType, r.SchemaVersion)
+		place := kycVersionPlace(who.EntityID, who.Uid, r.ApplicationID, r.Version, r.ApplicantType, r.SchemaVersion)
 		text, next, ok := s.vault.kyc.again(r.PayloadKeyVersion, place, r.PayloadCipher)
 		var content kycContent
 		old, missing := s.vault.kyc.key(r.ContentHmacKeyVersion)
@@ -111,7 +119,7 @@ func (s *WalletAuth) rekeyApplications(ctx context.Context, q *db.Queries, who d
 func (s *WalletAuth) rekeyOwners(ctx context.Context, q *db.Queries, who db.KycDraftKeysParams) (int64, error) {
 	rows, err := q.KycOwnerKeys(ctx, db.KycOwnerKeysParams(who))
 	return resealed(rows, err, func(r db.KycOwnerKeysRow) (bool, error) {
-		place := kycPlace("kyc_beneficial_owners", "details", who.EntityID, who.Uid, r.ApplicationID, r.Version, r.OwnerID, r.Principal, r.Percent, r.Controls)
+		place := kycOwnerPlace(who.EntityID, who.Uid, r.ApplicationID, r.Version, r.OwnerID, r.Principal, r.Percent, r.Controls)
 		_, next, ok := s.vault.kyc.again(r.DetailsKeyVersion, place, r.DetailsCipher)
 		if !ok {
 			return false, nil

@@ -901,6 +901,13 @@ def wallet_kyc(probe):
     probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "slot <> 'recoveryIdentity'", "TestWalletDraft")
     probe(sql, "wallet_kyc.sql.go", "detached_at IS NULL AND slot <> 'recoveryIdentity'", "detached_at IS NULL", "TestWalletDraft")
     probe(store, "wallet_papers.go", "terms.Most - 1", "terms.Most", "TestWalletPaperQuota")
+    versions = sql, "wallet_kyc.sql.go"
+    probe(*versions, "uid = $2 AND client_submission_id = $3", "$2::text <> '' AND client_submission_id = $3", "TestWalletSubmit")
+    probe(*versions, "WHERE entity_id = $1 AND uid = $2 ORDER BY version DESC LIMIT 1", "WHERE entity_id = $1 AND $2::text <> '' ORDER BY version DESC LIMIT 1", "TestWalletSubmit")
+    probe(*versions, "ORDER BY version DESC LIMIT 1", "ORDER BY version LIMIT 1", "TestWalletSubmit")
+    probe(*versions, "AND version = $3 ORDER BY event_id", "AND $3::bigint > 0 ORDER BY event_id", "TestWalletSubmit")
+    probe(store, "wallet_submit.go", "o.ID, o.Principal, o.Percent, o.Controls)", 'o.ID, o.Principal, "", o.Controls)', "TestWalletSubmitBusiness")
+    probe(store, "wallet_submit.go", "number, v.Digest)", 'number, "")', "TestWalletSubmitBusiness")
     papers = sql, "wallet_papers.sql.go"
     probe(*papers, "WHERE entity_id = $1 AND uid = $2 AND attachment_id = $3\n`", "WHERE entity_id = $1 AND $2::text <> '' AND attachment_id = $3\n`", "TestWalletPapers")
     probe(*papers, "coalesce(owner_id, '') = $4::text", "$4::text IS NOT NULL", "TestWalletPapers")
