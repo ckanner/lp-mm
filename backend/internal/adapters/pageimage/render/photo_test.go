@@ -3,6 +3,7 @@ package render
 import (
 	"bytes"
 	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/color/palette"
@@ -40,10 +41,18 @@ func noted(photo []byte, order binary.AppendByteOrder, tag, value uint16) []byte
 	return slices.Concat(photo[:2], []byte{0xff}, marked(0xe1, []byte("http://ns.adobe.com/")...), marked(0xe1, notes...), photo[2:])
 }
 
+// clear makes one shade of this grey PNG transparent.
+func clear(b []byte) []byte {
+	at := bytes.Index(b, []byte("IDAT")) - 4
+	part := []byte("tRNS\x00\x01")
+	return slices.Concat(b[:at], []byte{0, 0, 0, 2}, part, binary.BigEndian.AppendUint32(nil, crc32.ChecksumIEEE(part)), b[at:])
+}
+
 func TestMemoryOfPhotos(t *testing.T) {
 	const w, h = 33, 17
 	encoded := func(img image.Image) []byte { return asPNG(t, img) }
 	deep, list := image.NewNRGBA64(image.Rect(0, 0, w, h)), image.NewPaletted(image.Rect(0, 0, w, h), palette.Plan9)
+	grey, deepGrey := encoded(image.NewGray(image.Rect(0, 0, w, h))), encoded(image.NewGray16(image.Rect(0, 0, w, h)))
 	interlaced := encoded(photo(w, h, color.White))
 	interlaced[28] = 1
 	printed := bytes.Clone(gradual(w, h))
@@ -56,6 +65,7 @@ func TestMemoryOfPhotos(t *testing.T) {
 	}{
 		"colours": {pageimage.PNG, encoded(photo(w, h, color.White)), 4 * w * h}, "deep ones": {pageimage.PNG, encoded(deep), 8 * w * h}, "a list of them": {pageimage.PNG, encoded(list), w * h},
 		"in passes": {pageimage.PNG, interlaced, 8 * w * h},
+		"grey":      {pageimage.PNG, grey, w * h}, "deep grey": {pageimage.PNG, deepGrey, 2 * w * h}, "grey with a clear shade": {pageimage.PNG, clear(grey), 4 * w * h}, "deep grey with a clear shade": {pageimage.PNG, clear(deepGrey), 8 * w * h},
 		// Go's own photos halve two of the three parts in both directions.
 		"photo": {pageimage.JPEG, asJPEG(t, photo(w, h, color.White)), 3 * 2 * 16 * 16 * 3 / 2}, "with notes": {pageimage.JPEG, noted(asJPEG(t, photo(w, h, color.White)), binary.BigEndian, 1, 1), 3 * 2 * 16 * 16 * 3 / 2},
 		"in scans": {pageimage.JPEG, gradual(w, h), 5 * 5 * 3 * 64 * 3}, "for a printer": {pageimage.JPEG, four, 5*3*64*4 + 4*w*h},
@@ -68,7 +78,7 @@ func TestMemoryOfPhotos(t *testing.T) {
 		}
 	}
 	// The largest that still fit, and the next ones.
-	thin := asPNG(t, list)
+	thin, plain := asPNG(t, list), encoded(image.NewGray(image.Rect(0, 0, 1, 1)))
 	for name, x := range map[string]struct {
 		kind string
 		body []byte
@@ -76,6 +86,9 @@ func TestMemoryOfPhotos(t *testing.T) {
 	}{
 		"fits": {pageimage.PNG, claims(asPNG(t, photo(1, 1, color.Black)), 8192, 5120), pageimage.Damaged}, "does not fit": {pageimage.PNG, claims(asPNG(t, photo(1, 1, color.Black)), 8192, 5121), pageimage.TooLarge},
 		"many pixels": {pageimage.PNG, claims(thin, 8192, 6400), pageimage.Damaged}, "too many": {pageimage.PNG, claims(thin, 8192, 6401), pageimage.TooLarge},
+		// A scan in grey takes one byte a pixel, so only the number of pixels stops it.
+		"grey": {pageimage.PNG, claims(plain, 8192, 6400), pageimage.Damaged}, "too much grey": {pageimage.PNG, claims(plain, 8192, 6401), pageimage.TooLarge},
+		"clear grey": {pageimage.PNG, claims(clear(plain), 8192, 5120), pageimage.Damaged}, "too much clear grey": {pageimage.PNG, claims(clear(plain), 8192, 5121), pageimage.TooLarge},
 		"scans": {pageimage.JPEG, gradual(3352, 3352), pageimage.TooLarge}, "an empty photo": {pageimage.JPEG, gradual(8, 0), pageimage.Damaged},
 	} {
 		if h, _ := view(t, x.kind, x.body); h.Refused != x.want {
@@ -144,13 +157,14 @@ func TestUpright(t *testing.T) {
 
 // The estimates are what Go really takes, give or take what it needs to read.
 func TestEstimates(t *testing.T) {
-	soft := image.NewNRGBA64(image.Rect(0, 0, 1024, 1024))
+	soft, shades := image.NewNRGBA64(image.Rect(0, 0, 1024, 1024)), image.NewGray(image.Rect(0, 0, 1024, 1024))
 	for name, x := range map[string]struct {
 		kind   string
 		body   []byte
 		decode func(io.Reader) (image.Image, error)
 	}{
 		"colours": {pageimage.PNG, asPNG(t, photo(1024, 1024, color.White)), png.Decode}, "deep ones": {pageimage.PNG, asPNG(t, soft), png.Decode},
+		"grey": {pageimage.PNG, asPNG(t, shades), png.Decode}, "deep grey": {pageimage.PNG, asPNG(t, image.NewGray16(shades.Rect)), png.Decode}, "grey with a clear shade": {pageimage.PNG, clear(asPNG(t, shades)), png.Decode},
 		"photo": {pageimage.JPEG, asJPEG(t, photo(1024, 1024, color.White)), jpeg.Decode}, "in scans": {pageimage.JPEG, gradual(1024, 1024), jpeg.Decode},
 	} {
 		var before, after runtime.MemStats

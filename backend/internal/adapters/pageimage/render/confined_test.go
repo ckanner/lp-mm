@@ -12,15 +12,44 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/pageimage"
 )
 
-// try does what no document may do, after the process has given it up or before.
+// released is this test program without C, as a release is built. With C, every
+// thread has a stack from the system, and all of it counts as data of the process.
+var released = sync.OnceValues(func() (string, error) {
+	name := filepath.Join(scratch, "released")
+	c := exec.Command("go", "test", "-c", "-mod=readonly", "-buildvcs=false", "-trimpath", "-o", name, ".") //nolint:gosec // A place of its own.
+	c.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := c.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("%w: %s", err, out)
+	}
+	return name, nil
+})
+
+// try does what no document may do, after the process has given it up or before. Or
+// it draws like the program, with this many MiB of data instead of the usual limit.
 func try(what string) int {
+	if room, ok := strings.CutPrefix(what, "room "); ok {
+		most, err := strconv.ParseUint(room, 10, 64)
+		if err != nil {
+			return 3
+		}
+		k := kernel{"linux", "amd64", raw, func(resource int, l *syscall.Rlimit) error {
+			if resource == syscall.RLIMIT_DATA {
+				l = &syscall.Rlimit{Cur: most << 20, Max: most << 20}
+			}
+			return syscall.Setrlimit(resource, l)
+		}, os.WriteFile}
+		return k.run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	}
 	what, sealed := strings.CutPrefix(what, "sealed ")
 	if sealed {
 		if err := (kernel{os: "linux", arch: "amd64", call: raw}).seal(); err != nil {
@@ -62,13 +91,17 @@ func try(what string) int {
 }
 
 func TestConfined(t *testing.T) {
+	program, err := released()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, what := range []string{"nothing", "network", "file", "program", "process", "another process", "code", "code later"} {
 		for _, sealed := range []bool{false, true} {
 			name := what
 			if sealed {
 				name = "sealed " + what
 			}
-			c := exec.Command(os.Args[0]) //nolint:gosec // The test program itself.
+			c := exec.Command(program) //nolint:gosec // The test program itself.
 			c.Env = []string{"GOMAXPROCS=2", "LPMM_PAGE_TRY=" + name}
 			out, err := c.CombinedOutput()
 			var ended *exec.ExitError
@@ -79,10 +112,30 @@ func TestConfined(t *testing.T) {
 	}
 }
 
+// draws runs the program on this document and says how many MiB of memory it took.
+func draws(t *testing.T, kind string, body []byte, more ...string) (out []byte, memory int, err error) {
+	t.Helper()
+	program, err := released()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(program, "-code", compiled(), "-type", kind) //nolint:gosec // The test program itself.
+	c.Env = append([]string{"GOMAXPROCS=2", "GOMEMLIMIT=64MiB", "GOTRACEBACK=none"}, more...)
+	c.Stdin = bytes.NewReader(body)
+	out, err = c.Output()
+	var ended *exec.ExitError
+	if errors.As(err, &ended) {
+		err = fmt.Errorf("%w: %s", err, ended.Stderr)
+	}
+	return out, int(c.ProcessState.SysUsage().(*syscall.Rusage).Maxrss) >> 10, err
+}
+
+// largest has exactly as much memory as a picture may have.
+func largest(t *testing.T) []byte { return asPNG(t, photo(8192, 5120, color.White)) }
+
 // The program as it is released, with its real limits.
 func TestDrawsConfined(t *testing.T) {
-	small, large := asPNG(t, photo(20, 10, color.White)), asJPEG(t, photo(4000, 3000, color.Gray{Y: 200}))
-	whole := asPNG(t, photo(8192, 5120, color.White)) // Exactly as much memory as a picture may have.
+	small, large, whole := asPNG(t, photo(20, 10, color.White)), asJPEG(t, photo(4000, 3000, color.Gray{Y: 200})), largest(t)
 	for name, x := range map[string]struct {
 		kind    string
 		body    []byte
@@ -96,10 +149,7 @@ func TestDrawsConfined(t *testing.T) {
 		"the largest": {pageimage.PNG, whole, pageimage.Side, ""}, "the largest in scans": {pageimage.JPEG, gradual(3344, 3344), pageimage.Side, ""}, "one more": {pageimage.PNG, claims(whole, 8192, 5121), 0, pageimage.TooLarge},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := exec.Command(os.Args[0], "-code", compiled(), "-type", x.kind) //nolint:gosec // The test program itself.
-			c.Env = []string{"GOMAXPROCS=2", "GOMEMLIMIT=64MiB"}
-			c.Stdin = bytes.NewReader(x.body)
-			out, err := c.Output()
+			out, _, err := draws(t, x.kind, x.body)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,5 +159,33 @@ func TestDrawsConfined(t *testing.T) {
 				t.Fatal(string(line), len(out), err)
 			}
 		})
+	}
+}
+
+// What the largest documents take of the limits. The notes for operators quote it.
+func TestRoom(t *testing.T) {
+	const limit = 2 * linear >> 20
+	for name, x := range map[string]struct {
+		kind string
+		body []byte
+	}{"a page of a PDF": {pageimage.PDF, pictured(t, 30000)}, "a picture": {pageimage.PNG, largest(t)}, "a picture in scans": {pageimage.JPEG, gradual(3344, 3344)}} {
+		_, memory, err := draws(t, x.kind, x.body)
+		if err != nil {
+			t.Error(name, err)
+		}
+		least, enough := 0, 2*limit
+		for enough-least > 4 {
+			room := (least + enough) / 2
+			if _, _, err = draws(t, x.kind, x.body, "LPMM_PAGE_TRY=room "+strconv.Itoa(room)); err == nil {
+				enough = room
+			} else {
+				least = room
+			}
+		}
+		t.Logf("%s needs %d of %d MiB of data, and %d MiB of memory", name, enough, limit, memory)
+		// The next version of Go may take a little more.
+		if limit-enough < 16 {
+			t.Error("too little to spare")
+		}
 	}
 }

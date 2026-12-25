@@ -210,6 +210,38 @@ class DockerReleaseTest(unittest.TestCase):
                     smoke.site("local", "wallet", self.tools["node"], ["docker", "run"])
         output.assert_called_once_with("backend isolated smoke OK")
 
+    def test_smoke_draws_in_the_image_for_amd64_only(self):
+        self.assertEqual(smoke.picture(8, 2)[:33], b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x08\0\0\0\x02\x08\x02\0\0\0" + smoke.zlib.crc32(b"IHDR\0\0\0\x08\0\0\0\x02\x08\x02\0\0\0").to_bytes(4))
+        half = bytes(800 * 3) + b"\xff" * (800 * 3)
+
+        def drawn(cmd, **options):
+            self.assertEqual(cmd[:2] + cmd[-5:], ["docker", "run", "local", "-code", "/page/code", "-type", cmd[-1]])
+            self.assertIn("/page/lpmm-page", cmd)
+            height = {"application/pdf": 800, "image/png": 1000}[cmd[-1]]
+            self.assertTrue(options["input"].startswith(b"%PDF" if height == 800 else b"\x89PNG"))
+            head = json.dumps({"Width": 1600, "Height": height, "Pages": 1, "Refused": "", **change.pop("head", {})}).encode()
+            answer = {"returncode": 0, "stdout": head + b"\n" + half * height, "stderr": b"", **change}
+            return Mock(**answer)
+
+        for change in ({}, {"returncode": 1}, {"head": {"Refused": "TOO_LARGE"}}, {"stdout": b'{"Width":1600,"Height":800,"Pages":1,"Refused":""}\n'},
+                       {"stdout": b'{"Width":1600,"Height":800,"Pages":1,"Refused":""}\n' + b"\xff" * (4800 * 800)}):
+            wrong = bool(change)
+            with self.subTest(change=str(change)[:60]), patch.object(smoke.subprocess, "run", side_effect=drawn) as run, \
+                    patch.object(smoke, "picture", return_value=b"\x89PNG"):
+                if wrong:
+                    with self.assertRaisesRegex(ValueError, "没有画出 application/pdf"):
+                        smoke.pages("local", ["docker", "run"])
+                else:
+                    smoke.pages("local", ["docker", "run"])
+                    self.assertEqual(run.call_count, 2)
+        for arch in ("amd64", "arm64"):
+            image = {"Os": "linux", "Architecture": arch, "Id": "sha256:local", "Config": {
+                "User": "65532:65532", "Labels": {"org.lpmm.release.sha256": self.digest, "org.opencontainers.image.revision": self.commit}}}
+            with patch.object(smoke.subprocess, "check_output", return_value=json.dumps([image])), patch.object(smoke.release, "image"), \
+                    patch.object(smoke.subprocess, "run"), patch.object(smoke, "refuse_start"), patch.object(smoke, "pages") as pages, patch("builtins.print"):
+                smoke.check({"backend": "test"}, self.tools["node"], self.commit, arch, self.digest)
+            self.assertEqual(pages.call_count, arch == "amd64")
+
     @patch("builtins.print")
     def test_smoke_checks_loaded_image_before_use(self, output):
         labels = {"org.lpmm.release.sha256": self.digest, "org.opencontainers.image.revision": self.commit}

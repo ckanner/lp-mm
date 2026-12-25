@@ -38,11 +38,11 @@ var compiled = sync.OnceValue(func() string {
 })
 
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "-code" {
-		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
-	}
 	if what := os.Getenv("LPMM_PAGE_TRY"); what != "" {
 		os.Exit(try(what))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "-code" {
+		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	var err error
 	if scratch, err = os.MkdirTemp("", "lpmm-page"); err != nil {
