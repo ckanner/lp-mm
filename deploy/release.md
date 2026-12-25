@@ -24,6 +24,21 @@ mise exec -- python3 -B deploy/release.py build artifacts/staging-amd64 --arch a
 
 钱包包的 `site.json` 另带契约生成的逐路由正文上限，缺失或无效时拒绝打包和校验。平台 API 角色启动时须显式设置两个机构开关，见[运行手册](README.md#api-和任务)。
 
+### 附件转换程序
+
+amd64 的程序包另含 `page/`，运营 API 用它把客户附件画成图片：
+
+| 文件 | 内容 |
+|---|---|
+| `lpmm-page` | 转换程序，内含 PDFium 的 WebAssembly 模块 |
+| `code/…` | 该模块预编译的机器码，运行时不再编译 |
+| `LICENSES.txt` | Go、各依赖与 PDFium 各组件的许可文本，随包交付 |
+| `SHA256SUMS` | 前三项的摘要，程序启动时核对 |
+
+- **amd64 包只能在 linux/amd64 上构建。** 机器码只能由同架构的主机编译，在其他系统上构建即报错退出。arm64 包不含 `page/`，可在任意平台构建，其预览始终不可用。
+- 打包与校验都核对 PDFium 模块的长度与 SHA256，取值写在 [release.py](release.py) 的 `MODULE_SIZE`、`MODULE_DIGEST`。升级 go-pdfium 时须一并更新这两项和 `backend/cmd/lpmm-page/licenses/`，来源不明的模块不出包。
+- **每月核对一次** [PDFium](https://pdfium.googlesource.com/pdfium/) 与 [go-pdfium](https://github.com/klippa-app/go-pdfium) 的安全更新（待运维确认）。`govulncheck` 不覆盖 PDFium 本体。
+
 ## 校验与分发
 
 将最后一行的 `SHA256SUMS=` 后 64 位摘要连同提交号、架构存入独立可信的构建记录。校验机用可信版本的脚本执行下列命令，`RELEASE_DIGEST` 取自该记录。只从下载目录读取一个新算的摘要不能证明来源。
@@ -36,7 +51,7 @@ python3 -B deploy/release.py verify artifacts/staging-amd64 --digest "$RELEASE_D
 
 | 包 | 接收方和运行要求 |
 |---|---|
-| `lpmm-linux-amd64.tar` 或 `lpmm-linux-arm64.tar` | 含可执行文件 `lpmm`。维护、平台 API、运营 API 和单个 worker 分别指定角色。数据库服务单独部署 |
+| `lpmm-linux-amd64.tar` 或 `lpmm-linux-arm64.tar` | 含可执行文件 `lpmm`，amd64 另含 `page/`。维护、平台 API、运营 API 和单个 worker 分别指定角色。数据库服务单独部署 |
 | `platform.tar` | 平台 Web 服务独占。用锁版 Node.js 执行 `node site.mjs platform` |
 | `ops.tar` | 仅分发至运营内网站点。用锁版 Node.js 执行 `node site.mjs ops` |
 | `wallet.tar` | 钱包 Web 服务独占。用锁版 Node.js 执行 `node site.mjs wallet`。业务接口尚未开放，只用于私有预览 |
