@@ -93,6 +93,8 @@ func (w Wallet) pending(route string, taken *slots) app.HandlerFunc {
 			w.reply(c, r, out, err)
 			return
 		}
+		ctx, cancel := context.WithTimeout(ctx, total)
+		defer cancel()
 		if size <= limit {
 			if size, err = receive(c, limit, 0); err != nil {
 				c.AbortWithStatus(consts.StatusRequestTimeout)

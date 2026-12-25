@@ -3,10 +3,7 @@ package walletauth
 import (
 	"context"
 	"crypto/rand"
-	"regexp"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
@@ -88,24 +85,4 @@ func (s Service) StartRecovery(ctx context.Context, from Origin, who Session, in
 
 func (s Service) ReadRecovery(ctx context.Context, who Session) (Recovery, error) {
 	return s.Store.Recovery(ctx, who.UID)
-}
-
-// Review is the decision of one member of the staff. Who may decide is up to the
-// operations console. By is the number that a person keeps for good, never a
-// name that can be changed or given to somebody else.
-type Review struct {
-	ID, By, Reason string
-	Approve        bool
-}
-
-var staff = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,119}$`)
-
-// ReviewRecovery releases an account after two different people agreed. One is
-// enough to refuse. Both say why.
-func (s Service) ReviewRecovery(ctx context.Context, from Origin, in Review) (Recovery, error) {
-	in.By, in.Reason = strings.ToLower(strings.TrimSpace(in.By)), strings.TrimSpace(in.Reason)
-	if !staff.MatchString(in.By) || in.Reason == "" || utf8.RuneCountInString(in.Reason) > 500 {
-		return Recovery{}, ErrInvalid
-	}
-	return s.Store.Review(ctx, from, in)
 }

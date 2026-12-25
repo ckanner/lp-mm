@@ -101,7 +101,7 @@ lpmm --runtime /srv/lpmm --action seed
 
 首次部署不登记任何版本，新写入的行直接使用当前密钥。以后更换摘要或加密密钥时，服务只能把已有行换到属主登记过的版本。流程见[带密钥摘要的换密钥](../docs/delivery/OC02.md#带密钥摘要的换密钥)，登记与关闭由数据库属主在本机专用套接字上执行，不用 `lpmm_app`，两人复核。
 
-**客户认证与开户资料的表**（用户、换邮箱单、邮件链接、动态码、发件箱，草稿、申请、受益人、审核备注、附件数据密钥）用一条命令完成登记、替换与关闭。先按下文“启用新密钥分两步”让全部钱包进程改用新版本，再在数据库所在主机上执行：
+**客户认证与开户资料的表**（用户、换邮箱单、邮件链接、动态码、发件箱，草稿、申请、受益人、两人复核单、审核备注、附件数据密钥）用一条命令完成登记、替换与关闭。先按下文“启用新密钥分两步”让全部钱包进程**和运营端**改用新版本，运营端用重新派生的[复核密钥](#运营端开户复核密钥)，再在数据库所在主机上执行：
 
 ```sh
 lpmm --runtime /srv/lpmm --action wallet-rekey --wallet-file /srv/lpmm/wallet.json --operator <登记人> --reference <工单号>
@@ -110,10 +110,10 @@ lpmm --runtime /srv/lpmm --action wallet-rekey --wallet-file /srv/lpmm/wallet.js
 - 配置文件须同时含新旧密钥，`currentKey` 为新版本。只在执行期间放在数据库主机上，权限 0600，用后删除。钱包可以继续服务。
 - 全部分组结束后，命令在同一个事务里再核对一次所有表。仍有行停在旧版本时以失败结束，并列出真实的 `left`。
 - 第二人核对输出：每张表 `left=0`。`kept` 是仍用旧密钥的历史行。移除旧密钥后，已结束的换邮箱单不能再读取，接口答 `NOT_FOUND`；登录与其他操作不受影响。
-- 开户资料要保存多年，五张表的 `kept` 恒为 0。附件只重新加密数据密钥，对象不动。
+- 开户资料要保存多年，六张表的 `kept` 恒为 0。附件只重新加密数据密钥，对象不动。
 - 其余表只要有其他密钥版本的行，命令就列出表名与行数并以失败结束，此时旧密钥必须保留。已接入的表已经替换并关闭登记，不必重做；其余表接入后再跑一次，直到命令成功。
 - 报告有行没有替换时，该组登记保持打开。先查明，再用同一条命令重跑。报告替换记录与本次行数不符，说明期间有别的程序替换过，须按安全事件处理。
-- **移除旧密钥之前**，先确认全部钱包进程的 `currentKey` 已是新版本并已重启，再原样跑一次命令。须退出 0，且每张表 `replaced=0`、`left=0`。命令核对之后才写入的行只有这一次能发现，不要省略。
+- **移除旧密钥之前**，先确认全部钱包进程的 `currentKey` 与运营端的复核密钥都已是新版本并已重启，再原样跑一次命令。须退出 0，且每张表 `replaced=0`、`left=0`。命令核对之后才写入的行只有这一次能发现，不要省略。
 - 命令报「登记已关闭」，说明关闭之后又有进程写了旧版本的行。先找出并停掉该进程，再启用更高的版本：按下文分两步发到全部进程，然后重跑。登记不得重开，也不得手工改写；完成之前旧密钥一直保留。
 - 登录计数在 15 分钟后不再用到旧密钥。`kept` 不为 0，或仍要核对安全事件里的旧来源摘要时，旧密钥须另行保管，不要销毁。
 
@@ -132,7 +132,7 @@ SELECT table_name, count(*) FROM wallet_rekeys GROUP BY table_name;
 
 ### API 和任务
 
-各后端主机独立创建 0700 的 `/srv/lpmm`。通过受控通道分别配置该测试库的 `keys.json`、本站数据库客户端证书及私钥、数据库 CA、连接文件 `db`。私钥、连接文件和 `keys.json` 权限 0600。每个 API 还需 `crt`、`key`，证书 SAN 对应网页代理连接的 API 地址。任务机无须 API 证书。`users*.json` 保留在开户机上，不分发给服务。不要设置 `PG*` 环境变量。连接文件示意如下。
+各后端主机独立创建 0700 的 `/srv/lpmm`。通过受控通道分别配置该测试库的 `keys.json`、本站数据库客户端证书及私钥、数据库 CA、连接文件 `db`。私钥、连接文件和 `keys.json` 权限 0600。每个 API 还需 `crt`、`key`，证书 SAN 对应网页代理连接的 API 地址。任务机无须 API 证书。`users*.json` 与 `wallet-staff.json` 保留在开户机上，不分发给服务。不要设置 `PG*` 环境变量。连接文件示意如下。
 
 ```text
 postgresql://lpmm_app@10.20.0.10:59871/postgres?sslmode=verify-full&sslrootcert=/srv/lpmm/ca&sslcert=/srv/lpmm/client.crt&sslkey=/srv/lpmm/client.key
@@ -195,10 +195,10 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet --wallet 1
 ```
 
 - 密钥丢失后，客户邮箱无法解密，也无法再登录。须与数据库备份分开保管。旧版本密钥在换密钥完成并关闭登记之前不得从文件中移除。
-- 启用新密钥分两步。先在每个钱包进程的 `keys` 里加入新版本，`currentKey` 不变，全部重启。确认没有遗漏后，再把 `currentKey` 改为新版本并逐个重启。跳过第一步时，读不到新版本的进程对注册答 `UNAVAILABLE`，用新密钥登记的客户在那里也登录不了。
+- 启用新密钥分两步，**每一步都包含运营端**，它的文件须[重新派生](#运营端开户复核密钥)。先在每个钱包进程的 `keys` 里加入新版本，`currentKey` 不变，全部重启。确认没有遗漏后，再把 `currentKey` 改为新版本并逐个重启。跳过第一步时，读不到新版本的进程对注册答 `UNAVAILABLE`，用新密钥登记的客户在那里也登录不了。
 - `security` 只能是 `tls`（通常 465）或 `starttls`（通常 587），没有明文方式。`authorityFile` 为空时使用系统信任的证书机构。缺少整段 `smtp` 时，注册、重发、找回密码、换邮箱与恢复不可用，已有客户仍可登录和修改密码。
 - 钱包 API 需能访问发信服务器。它必须能取得真实的客户来源地址，否则按来源的限流会由全部客户共用。
-- 除钱包 API、`wallet-documents` 与换密钥命令外，其他进程带上这个参数会拒绝启动。
+- 除钱包 API、`wallet-documents`、`wallet-channels` 与换密钥命令外，其他进程带上这个参数会拒绝启动。
 
 ### 附件存储与病毒扫描
 
@@ -313,6 +313,77 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
    - 在 `/etc/octoport/wallet-documents` 中各写成 `.new` 文件，属主 65532，权限 0600，再依次改名替换。`wallet.json`、`db` 与 `ca` 不动，不要移走或重建目录，里面有客户资料的密钥。
    - 只重启 `wallet-documents`，确认它连上主库且没有报错。运行中的进程继续用旧证书，中断时先补齐两个文件再重启。更换期间新附件停在隔离区，不会放行。
 9. 停用时从钱包 API 的文件移除 `documents` 并重启，已存附件不受影响。
+
+### 身份核验送审
+
+**默认关闭，且没有连接过真实账号。** `--action wallet-channels` 是独立进程，不监听端口，把初审通过的个人申请送往 Sumsub 并查回结论，做法与未验证项见 [OC06](../docs/delivery/OC06.md#b-批)。没有凭据时它照常运行，但不送审，运营端健康页显示「未配置渠道凭据，已停止送审」。
+
+它另用一份 0600 文件，`keys` 与钱包 API 相同。均为占位：
+
+```json
+{
+  "currentKey": 1,
+  "keys": [{"version": 1, "secret": "<base64>"}],
+  "documents": {"endpoint": "https://<桶名>.s3.<区域>.amazonaws.com", "region": "<区域>",
+                "accessKey": "<本进程的访问标识>", "secretKey": "<本进程的访问密钥>", "authorityFile": ""},
+  "facts": {"currentKey": 1, "keys": [{"version": 1, "secret": "<另一个 base64>"}]},
+  "kyc": {"environment": "sandbox", "token": "<沙盒令牌，以 sbx: 开头>", "secret": "<令牌的密钥>",
+          "level": "<验证级别名称>", "webhooks": []}
+}
+```
+
+```sh
+lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-channels --wallet-file /srv/lpmm/wallet.json
+```
+
+- `facts` 与 `kyc` 须同时提供，并须有 `documents`。只给一部分、令牌与 `environment` 不符或字段写错时拒绝启动，不会当作没有配置。含 `kyc` 的文件，其他进程一律拒绝。
+- `facts` 的密钥用来比对厂商前后的结论，**须长期保留旧版本**，见 [OC03](../docs/delivery/OC03.md)。它不得与 `keys` 的任一版本相同，否则拒绝启动。
+- `environment` 目前只用 `sandbox`，**只送合成资料与官方证件模板**。沙盒与生产是同一地址，由令牌决定去向，切换生产须另行授权。
+- 验证级别在 Sumsub 后台建立，类型为个人，须含护照、自拍与申请人资料，视频要求为关闭。采集方式只能是文件上传（`fileUpload`）。要求活体、现场拍摄、电话或其他资料的级别会报 `LEVEL_UNSUITABLE`。
+- **更换级别只影响之后首次送审的申请。** 已送过的仍按送审时的级别续传与核对，所以旧级别须保留到这些申请都有结论。不要在 Sumsub 后台把申请人移到别的级别，移动后的结论一律不采用，该申请停下等人处理。
+- **令牌须有以下权限**，缺一项就会报 `ACCESS_DENIED` 或 `APPLICANT_HIDDEN`：`View applicants`、`View applicant's personal data`、`View approved applicants`、`Create applicants`、`Change applicant's personal data`。其中 `View approved applicants` 最容易漏：没有它时，申请人一旦通过就答 404，结论永远取不回来。
+- **令牌不要设 Source key。** 设了以后只看得见同一来源的申请人，也只收到它们的通知，其余一律像不存在。换令牌时新旧令牌的设置须一致。
+- 令牌建好后不能改设置，连续 90 天未用会自动停用。设了到期日或 IP 白名单的，须同时登记到期提醒与出口地址。
+- 存储身份与另两个进程分开，只给 `clean/*` 的 `s3:GetObject` 与 `kms:Decrypt`，来源限制同上。
+- 须能访问 `api.sumsub.com` 与桶域名的 TCP 443。首尔目前没有这两条出口。
+- `webhooks` 是通知的签名密钥。收件入口还没有开放，留空即可。
+
+首尔启用时另需：为 172.28.24.23 签发数据库客户端证书并加入 `pg_hba.conf` 与主机防火墙；先建 `/etc/octoport/wallet-channels`，再在 `agent.hcl` 加同名只读 `host_volume`；按 worker 的受控出网方式加出口；节点另留 112 MiB。发布加 `-var wallet_channels_enabled=true`，计划只应新增 `wallet-channels`。以上均须先取得用户授权。
+
+| 健康页或日志中的原因 | 处理 |
+|---|---|
+| `NOT_CONFIGURED` | 文件里没有 `kyc`，补上后重启 |
+| `CREDENTIALS`、`ACCESS_DENIED` | 核对令牌与密钥是否成对、是否已停用、权限是否足够 |
+| `CLOCK_SKEW` | 校准主机时钟 |
+| `LEVEL_MISSING`、`LEVEL_UNSUITABLE` | 核对级别名称与内容。只出现在单张申请上时，是它送审时的旧级别已删除或改动 |
+| `APPLICANT_HIDDEN` | 健康页列张数，通道不降级。厂商不再显示已有编号的申请。核对上述权限与 Source key，并在 Sumsub 后台按请求号查该申请人。程序只继续查询，**不会重送**，修好后自动继续 |
+| `REFERENCE_LOST` | 健康页列张数，通道不降级。申请人已在 Sumsub 删除，或编号已换。不会重送，须人工核实后终止申请 |
+| `LEVEL_CHANGED` | 申请人被移到别的级别。结论不采用，申请停下，须人工核实 |
+| `VERDICT_UNCLEAR` | 审核已结束，但没有可识别的结论或拒绝类型。在 Sumsub 后台补全结论，程序会继续查询 |
+| `DOCUMENT_STORE_DENIED`、`DOCUMENT_STORE_TIMEOUT`、`DOCUMENT_STORE_FAILED` | 健康页显示时，读不到附件，已暂停送审，结论照常查询，不消耗申请的次数。每次停满 1 至 5 分钟后放行一张申请探测，读到即自动恢复。只在日志中出现时，是个别附件读不到。**身份只有 `s3:GetObject`、没有 `s3:ListBucket` 时，对象不存在也可能答 403，即 `DOCUMENT_STORE_DENIED`**，因此先查该对象是否存在，再查权限 |
+| `BUSY` | 自动恢复，持续出现时核对是否有其他程序共用令牌 |
+| `KYC_STEP_LOST` | 步骤已由另一进程接手，不需处理 |
+
+凭据修好后不必改动申请，进程最迟 5 分钟内自动继续。
+
+### 运营端开户复核密钥
+
+运营端打开[开户申请](../docs/delivery/OC07.md#运营端的密钥文件)只需要开户资料的密钥，**不要把钱包配置文件交给运营端**。在持有钱包配置的主机上派生，不连接数据库，也不覆盖已有文件：
+
+```sh
+lpmm --runtime /srv/lpmm --action wallet-review-keys --wallet-file /srv/lpmm/wallet.json --review-file /srv/lpmm/review-2.json
+```
+
+文件权限为 0600，经受控通道送到运营 API 主机，启动时加 `--review-file /srv/lpmm/review-2.json`。文件仍能打开全部开户资料，按密钥保管。
+
+- 不带该参数时运营端照常启动，日志有一行「运营端未配置开户复核密钥」。名单可看，申请内容、通过、拒绝与两人放行不可用。
+- 带了参数但文件无效、权限过宽或误用钱包配置时，拒绝启动。
+- **换密钥时运营端跟着走**，每次用新文件名重新派生：
+  1. 钱包配置加入新版本、`currentKey` 不变之后，派生并重启运营端，使它先能读新版本。
+  2. 全部钱包进程切换 `currentKey` 后，再派生并重启一次，使运营端也用新版本加密备注与理由。
+  3. 执行 `wallet-rekey`。旧密钥移除后，再派生一次，去掉旧版本，删除旧文件。
+- 查看附件的功能上线前，初审的「通过」默认关闭。`--approve-unviewed` 可在合成资料的测试环境打开，真实客户的环境不得带此参数，见[说明](../docs/delivery/OC07.md#a-批)。
+- 离职的复核人只停用，不删除，编号不得再分配给别人。
 
 ### 网页
 

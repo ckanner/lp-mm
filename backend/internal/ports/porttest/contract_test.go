@@ -99,6 +99,30 @@ type double[R any] struct {
 	initiate func(context.Context, R) (observation, error)
 	query    func(context.Context, string) (observation, error)
 	list     func(context.Context, ports.Cursor) (page, error)
+	trace    func(context.Context, ports.TransferID) (ports.Transfer, error)
+}
+
+func (d *double[R]) QueryTransfer(ctx context.Context, id ports.TransferID) (ports.Transfer, error) {
+	return d.trace(ctx, id)
+}
+
+func (d *double[R]) onTrace(change func(*ports.Transfer, error) error) {
+	sound := d.trace
+	d.trace = func(ctx context.Context, id ports.TransferID) (ports.Transfer, error) {
+		line, err := sound(ctx, id)
+		err = change(&line, err)
+		return line, err
+	}
+}
+
+// hasty turns one kind of open question into an empty but certain answer.
+func (d *double[R]) hasty(open error) {
+	d.onTrace(func(_ *ports.Transfer, err error) error {
+		if errors.Is(err, open) {
+			return nil
+		}
+		return err
+	})
 }
 
 func (d *double[R]) QueryPayout(ctx context.Context, id string) (observation, error) {
@@ -148,6 +172,9 @@ func (r *rail) QueryPayout(ctx context.Context, id string) (observation, error) 
 }
 func (r *rail) ListBalancesAndTransfers(ctx context.Context, c ports.Cursor) (page, error) {
 	return r.double.ListBalancesAndTransfers(ctx, c)
+}
+func (r *rail) QueryTransfer(ctx context.Context, id ports.TransferID) (ports.Transfer, error) {
+	return r.double.QueryTransfer(ctx, id)
 }
 func (r *rail) InitiateWirePayout(ctx context.Context, in fiatrail.WirePayoutRequest) (observation, error) {
 	return r.initiate(ctx, in)
@@ -409,6 +436,23 @@ func TestRailDefects(t *testing.T) {
 				return fiatrail.VirtualAccount{}, ports.ErrNotFound
 			}
 		}},
+		"canceled search read as absence": {"a canceled search for a movement is unknown", func(r *rail) { r.hasty(context.Canceled) }},
+		"lost search read as absence":     {"a lost search for a movement is unknown", func(r *rail) { r.hasty(ports.ErrTimeout) }},
+		"nothing found read as reversal":  {"a movement that is not found is unknown", func(r *rail) { r.hasty(ports.ErrNotFound) }},
+		"another rail in the answer": {"found by its number as it is listed", func(r *rail) {
+			r.onTrace(func(line *ports.Transfer, err error) error { line.ID.Network = "USD_SWIFT"; return err })
+		}},
+		"another payer in the answer": {"found by its number as it is listed", func(r *rail) {
+			r.onTrace(func(line *ports.Transfer, err error) error { line.Counterparty = ports.NewSecret("ADA L"); return err })
+		}},
+		"later screening in the answer": {"", func(r *rail) {
+			r.onTrace(func(line *ports.Transfer, err error) error {
+				if err == nil {
+					line.Risk = ports.RiskClear
+				}
+				return err
+			})
+		}},
 		"endless statement": {"the statement ends", func(r *rail) {
 			r.list = func(ctx context.Context, _ ports.Cursor) (page, error) {
 				p, err := r.Simulator.ListBalancesAndTransfers(ctx, "")
@@ -474,7 +518,7 @@ func TestRailDefects(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := must(simva.New(simva.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 2, Opening: dec("9000")}))
-			r := &rail{s, double[fiatrail.WirePayoutRequest]{s.InitiateWirePayout, s.QueryPayout, s.ListBalancesAndTransfers}, s.OpenVirtualAccount, s.FindAccount, s.VerifyWebhook}
+			r := &rail{s, double[fiatrail.WirePayoutRequest]{s.InitiateWirePayout, s.QueryPayout, s.ListBalancesAndTransfers, s.QueryTransfer}, s.OpenVirtualAccount, s.FindAccount, s.VerifyWebhook}
 			c.spoil(r)
 			sent, other := payout(), "YYYYUS00"
 			if strings.Contains(name, "domestic") {
@@ -504,6 +548,9 @@ func (v *vault) QueryPayout(ctx context.Context, id string) (observation, error)
 }
 func (v *vault) ListBalancesAndTransfers(ctx context.Context, c ports.Cursor) (page, error) {
 	return v.double.ListBalancesAndTransfers(ctx, c)
+}
+func (v *vault) QueryTransfer(ctx context.Context, id ports.TransferID) (ports.Transfer, error) {
+	return v.double.QueryTransfer(ctx, id)
 }
 func (v *vault) InitiateCryptoPayout(ctx context.Context, in custody.CryptoPayoutRequest) (observation, error) {
 	return v.initiate(ctx, in)
@@ -562,16 +609,34 @@ func TestCustodyDefects(t *testing.T) {
 			})
 		}},
 		"gas dropped": {"the statement shows every channel cost", func(v *vault) { v.drop(ports.ChannelCost) }},
+		"token account instead of the owner": {"names the account as it was handed out", func(v *vault) {
+			v.onList(func(p *page) {
+				for i := range p.Transfers {
+					p.Transfers[i].Destination = simcobo.Alias(p.Transfers[i].Destination)
+				}
+			})
+		}},
+		"no contract in the answer": {"found by its number as it is listed", func(v *vault) {
+			v.onTrace(func(line *ports.Transfer, err error) error { line.Contract = ""; return err })
+		}},
+		"more confirmations in the answer": {"", func(v *vault) {
+			v.onTrace(func(line *ports.Transfer, err error) error {
+				if err == nil {
+					line.Confirmations += 6
+				}
+				return err
+			})
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := must(simcobo.New(simcobo.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}, PageSize: 2,
 				Opening: map[string]simcobo.Stock{"SOL": {Token: dec("9000"), Gas: dec("1")}}}))
-			v := &vault{s, double[custody.CryptoPayoutRequest]{s.InitiateCryptoPayout, s.QueryPayout, s.ListBalancesAndTransfers}, s.AllocateDepositAddress}
+			v := &vault{s, double[custody.CryptoPayoutRequest]{s.InitiateCryptoPayout, s.QueryPayout, s.ListBalancesAndTransfers, s.QueryTransfer}, s.AllocateDepositAddress}
 			c.spoil(v)
 			expect(t, porttest.Custody{
 				Webhooks: deliveries(s), Provider: v, Fail: lose(s.FailNext), ValidAddress: simcobo.ValidAddress, Other: another,
 				Script: script(s, "SOL", func(to string) error {
-					_, err := s.Deliver(simcobo.Coin{Address: to, From: another, Amount: dec("5")})
+					_, err := s.Deliver(simcobo.Coin{Address: simcobo.Alias(to), From: another, Amount: dec("5")})
 					return err
 				}),
 				Address: custody.AddressRequest{RequestID: "R1", CustomerRef: "W1", Asset: "USDT", Network: "SOL"},
@@ -586,6 +651,53 @@ type reviewer struct {
 	hasty error
 	// severe reads every decision event as a rejection.
 	severe bool
+	spoil  string
+}
+
+func (r reviewer) Ready(ctx context.Context) error {
+	if r.spoil == "closed" {
+		return ports.ErrUpstream
+	}
+	return r.Simulator.Ready(ctx)
+}
+
+func (r reviewer) SubmitApplication(ctx context.Context, in kyc.Submission) (kyc.VendorReceipt, error) {
+	hold := in.Hold
+	switch r.spoil {
+	case "deaf":
+		in.Hold = func(ctx context.Context, ref string) error { _ = hold(ctx, ref); return nil }
+	case "early":
+		out, err := r.Simulator.SubmitApplication(ctx, in)
+		in.Hold = func(context.Context, string) error { return nil }
+		if err != nil && in.VendorRef == "" {
+			_, _ = r.Simulator.SubmitApplication(ctx, in)
+		}
+		return out, err
+	case "forgetful":
+		in.VendorRef = ""
+	case "obliging":
+		in.Level = "L1"
+	case "restless":
+		in.Hold = func(ctx context.Context, _ string) error { return hold(ctx, "another") }
+	}
+	return r.Simulator.SubmitApplication(ctx, in)
+}
+
+func (r reviewer) FindReview(ctx context.Context, at kyc.Review) (kyc.VendorReceipt, error) {
+	switch r.spoil {
+	case "careless":
+		at.VendorRef = ""
+	case "generous":
+		at.Level = "L1"
+	}
+	out, err := r.Simulator.FindReview(ctx, at)
+	if r.spoil == "blind" {
+		return kyc.VendorReceipt{}, ports.ErrNotFound
+	}
+	if r.spoil == "sure" && err != nil {
+		err = nil
+	}
+	return out, err
 }
 
 func (r reviewer) VerifyWebhook(p ports.SignedPayload) (kyc.WebhookEvent, error) {
@@ -596,8 +708,14 @@ func (r reviewer) VerifyWebhook(p ports.SignedPayload) (kyc.WebhookEvent, error)
 	return e, err
 }
 
-func (r reviewer) QueryStatus(ctx context.Context, ref string) (kyc.Decision, error) {
-	d, err := r.Simulator.QueryStatus(ctx, ref)
+func (r reviewer) QueryStatus(ctx context.Context, at kyc.Review) (kyc.Decision, error) {
+	if r.spoil == "lenient" {
+		at.Level = "L1"
+	}
+	d, err := r.Simulator.QueryStatus(ctx, at)
+	if r.spoil == "silent" {
+		d.Level = ""
+	}
 	if r.hasty != nil && errors.Is(err, r.hasty) {
 		d.State, err = kyc.Rejected, nil
 	}
@@ -606,14 +724,33 @@ func (r reviewer) QueryStatus(ctx context.Context, ref string) (kyc.Decision, er
 
 func TestKYCDefects(t *testing.T) {
 	for spoil, rule := range map[reviewer]string{
-		{}: "", {hasty: ports.ErrNotFound}: "an empty query is unknown", {hasty: context.Canceled}: "a canceled query is unknown", {hasty: ports.ErrTimeout}: "a lost query is unknown",
-		{severe: true}: "a webhook reports the decision a query reports",
+		{}: "", {hasty: kyc.ErrHidden}: "an empty query is unknown", {hasty: context.Canceled}: "a canceled query is unknown", {hasty: ports.ErrTimeout}: "a lost query is unknown",
+		{severe: true}: "a webhook reports the decision a query reports", {spoil: "closed"}: "the account can be used", {spoil: "deaf"}: "a refused submission stops",
+		{spoil: "early"}: "a stopped submission is not in review", {spoil: "forgetful"}: "a number that the provider has lost opens nothing new",
+		{spoil: "restless"}: "a request has one number at the provider", {spoil: "blind"}: "the request number finds the review", {spoil: "sure"}: "a request that was never sent is not found",
+		{spoil: "careless"}: "a request with a number is not simply missing", {spoil: "silent"}: "a decision names its level", {spoil: "lenient"}: "an approval at another level is no answer",
+		{spoil: "generous"}: "a review at another level is not the one", {spoil: "obliging"}: "a review at another level is not continued",
 	} {
 		s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}}))
 		spoil.Simulator = s
 		expect(t, porttest.KYC{
 			Webhooks: deliveries(s), Provider: spoil, Fail: lose(s.FailNext), Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
-			Submission: kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"a": ports.NewSecret("b")}},
+			Submission: kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Level: "L1", Fields: map[string]ports.Secret{"a": ports.NewSecret("b")},
+				Hold: func(context.Context, string) error { return nil }},
+		}.Run, rule)
+	}
+}
+
+// A provider without a signed time has no window. A harness has to say so.
+func TestAgelessWebhooks(t *testing.T) {
+	for ageless, rule := range map[bool]string{true: "", false: "whether the signature has a time"} {
+		s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(1), Keys: []ports.WebhookKey{key}}))
+		hooks := deliveries(s)
+		hooks.Expired, hooks.Ageless = nil, ageless
+		expect(t, porttest.KYC{
+			Webhooks: hooks, Provider: s, Fail: lose(s.FailNext), Decide: func(ref string) error { return s.Decide(ref, kyc.Approved, "") },
+			Submission: kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Level: "L1", Fields: map[string]ports.Secret{"a": ports.NewSecret("b")},
+				Hold: func(context.Context, string) error { return nil }},
 		}.Run, rule)
 	}
 }

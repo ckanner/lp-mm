@@ -35,8 +35,38 @@ func kycMove(app string, version int, source, from, to string) string {
 	if strings.HasPrefix(to, "REJECTED") {
 		reason = "The document is unreadable."
 	}
-	return "UPDATE kyc_applications SET revision=revision+1,status='" + to + "'" + row + ";" + strings.Replace(kycReview, "VALUES('issuer',", "SELECT 'issuer',", 1) +
+	answer := ""
+	if source == "KYC_VENDOR" {
+		answer = "DO $a$ BEGIN IF to_regclass('channel_facts') IS NOT NULL THEN " + kycAnswer(app, version, "QUERY", strings.TrimSuffix(to, "_KYC_VENDOR")) + "; END IF; END $a$;"
+	}
+	review := kycReview
+	if kind := map[string]string{"SUSPENDED>ACTIVE": "RESUME", "REJECTED_KYC_VENDOR>REJECTED_KYC_VENDOR": "RELEASE"}[from+">"+to]; kind != "" {
+		answer, basis = kycPair(app, version, kind)+";"+kycAgree(app, version, kind)+";", basis+",'"+kind+":'||application_id||':'||version||':'||revision-1"
+		review = strings.Replace(kycReview, "reference)", "reference,paired_review)", 1)
+	}
+	return answer + "UPDATE kyc_applications SET revision=revision+1,status='" + to + "'" + row + ";" + strings.Replace(review, "VALUES('issuer',", "SELECT 'issuer',", 1) +
 		fmt.Sprintf("application_id,version,'ops-1','%s','%s','%s','%s',revision,%s FROM kyc_applications", source, from, to, reason, basis) + row
+}
+
+// kycPair is what the first of two people does, about the version as it is now.
+func kycPair(app string, version int, kind string) string {
+	return fmt.Sprintf("INSERT INTO kyc_paired_reviews(entity_id,review_id,application_id,version,kind,revision,proposed_by,reason_code,reference,reason_cipher,reason_key_version)"+
+		" SELECT entity_id,'%[3]s:'||application_id||':'||version||':'||revision,application_id,version,'%[3]s',revision,'ops-2','TEST','case-1',~why~,1 FROM kyc_applications WHERE application_id='%[1]s' AND version=%[2]d", app, version, kind)
+}
+
+// kycWeek lets the week pass that a second person has.
+const kycWeek = "SET LOCAL session_replication_role=replica;UPDATE kyc_paired_reviews SET created_at=clock_timestamp()-interval '168 hours' WHERE status='PENDING';SET LOCAL session_replication_role=origin"
+
+// kycAgree is what the second one adds, with the number of the event that follows.
+func kycAgree(app string, version int, kind string) string {
+	return fmt.Sprintf("UPDATE kyc_paired_reviews SET status='APPROVED',decided_by='ops-1',decision_request=application_id||':'||version||':'||revision+1,decision_code='TEST',decision_reference='case-1',"+
+		"decision_cipher=~yes~,decision_key_version=1,decided_at='2001-01-01' WHERE application_id='%s' AND version=%d AND kind='%s' AND status='PENDING'", app, version, kind)
+}
+
+// kycAnswer is what the provider of the request has said at last.
+func kycAnswer(app string, version int, channel, outcome string) string {
+	return fmt.Sprintf("INSERT INTO channel_facts(entity_id,subject) SELECT entity_id,'kyc:'||provider||':%s:%d' FROM wallet_provisioning_steps WHERE application_id='%[1]s' AND version=%[2]d AND step='KYC_SUBMIT'"+
+		";UPDATE channel_facts SET stage='FINAL',outcome='%[3]s',source_channel='%[4]s' WHERE stage='NONE'", app, version, outcome, channel)
 }
 
 func kycRefuse(app string, version int) string {
@@ -46,7 +76,7 @@ func kycRefuse(app string, version int) string {
 // kycSent claims a step and ends it with the number of the provider.
 func kycSent(app string, version int, step string) string {
 	row := fmt.Sprintf(" WHERE application_id='%s' AND version=%d AND step='%s'", app, version, step)
-	return "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=attempts+1,provider='sim',environment='sandbox',lease_owner='w1',lease_until={600}" + row +
+	return "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=attempts+1,level=(SELECT 'L1' WHERE step LIKE 'KYC%'),provider='sim',environment='sandbox',lease_owner='w1',lease_until={600}" + row +
 		";UPDATE wallet_provisioning_steps SET status='DONE',lease_owner=NULL,lease_until=NULL,external_reference='ref-'||application_id||version,due_at=NULL" + row
 }
 
@@ -110,7 +140,7 @@ func (d *walletTables) applicants(t *testing.T) {
 func TestWalletKYCTables(t *testing.T) {
 	d := openTables(t, "00038_wallet_auth")
 	d.reversible(t, "00039_wallet_kyc")
-	tables := []string{"kyc_drafts", "kyc_applications", "kyc_beneficial_owners", "kyc_attachments", "kyc_application_attachments", "kyc_review_events",
+	tables := []string{"kyc_drafts", "kyc_applications", "kyc_beneficial_owners", "kyc_attachments", "kyc_application_attachments", "kyc_paired_reviews", "kyc_review_events",
 		"kyc_attachment_views", "wallet_accounts", "wallet_provisioning_steps"}
 	d.names = append(d.names, tables...)
 	d.applicants(t)
@@ -122,7 +152,7 @@ func TestWalletKYCTables(t *testing.T) {
 	// Another customer waits for the bank and for addresses.
 	d.run(t, kycApplies("app4", "u4")...)
 	d.run(t, kycPath("app4", 1, "PENDING_VA_PROVIDER")...)
-	const claim = "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=1,provider='sim',environment='sandbox',lease_owner='w1',lease_until="
+	const claim = "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=1,level=(SELECT 'L1' WHERE step LIKE 'KYC%'),provider='sim',environment='sandbox',lease_owner='w1',lease_until="
 	d.run(t,
 		claim+"{600} WHERE step='VA_OPEN'",
 		"UPDATE wallet_provisioning_steps SET status='UNKNOWN',error_code='TIMEOUT',lease_owner=NULL,lease_until=NULL WHERE step='VA_OPEN'",
@@ -132,6 +162,15 @@ func TestWalletKYCTables(t *testing.T) {
 		claim+"clock_timestamp()+interval '500 milliseconds' WHERE step='ADDRESS:ERC20'",
 		"SELECT pg_sleep(0.55)",
 	)
+	// Two people have released a final refusal. Another one waits for the
+	// second person.
+	for app, uid := range map[string]string{"app5": "u5", "app6": "u6"} {
+		d.run(t, kycApplies(app, uid)...)
+		d.run(t, kycPath(app, 1, "PENDING_KYC_VENDOR")...)
+		d.run(t, strings.Replace(kycMove(app, 1, "KYC_VENDOR", "PENDING_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET revision", "SET refusal_final=true,revision", 1))
+	}
+	d.run(t, strings.Replace(kycMove("app5", 1, "OPERATOR", "REJECTED_KYC_VENDOR", "REJECTED_KYC_VENDOR"), "SET revision", "SET released_by='ops-1',release_reference='case-1',released_at='2001-01-01',revision", 1),
+		kycPair("app6", 1, "RELEASE"))
 	expect(t, d.b, "(SELECT bool_and(scanned_at>=created_at) AND bool_and(deleted_at IS NULL OR deleted_at>=scanned_at) FROM kyc_attachments)")
 	expect(t, d.b, "(SELECT updated_at>created_at FROM kyc_drafts WHERE application_id='app1') AND (SELECT status_at>submitted_at FROM kyc_applications WHERE application_id='app2')")
 	expect(t, d.b, "(SELECT status_at>created_at FROM wallet_accounts WHERE wallet_account_id='w2') AND (SELECT status_at>created_at FROM wallet_provisioning_steps WHERE step='VA_OPEN')")
@@ -216,12 +255,13 @@ func TestWalletKYCTables(t *testing.T) {
 		{"expired step passed on", "LP013 another worker", "UPDATE wallet_provisioning_steps SET attempts=2,lease_owner='w2',lease_until={600} WHERE step='ADDRESS:ERC20'"},
 		{"step with a new number", "LP003", "UPDATE wallet_provisioning_steps SET request_id='q9' WHERE step='VA_OPEN'"},
 		{"two steps with one number", "23505 wallet_step_request", kycStep + "'app4',1,'ADDRESS:TRC20','q3')"},
-		{"step done without a result", "23514 wallet_step_result", "UPDATE wallet_provisioning_steps SET status='DONE' WHERE step='VA_OPEN'"},
+		{"step done without a result", "23514 wallet_step_result", "UPDATE wallet_provisioning_steps SET status='DONE',due_at=NULL WHERE step='VA_OPEN'"},
+		{"step done and still due", "23514 wallet_step_due", "UPDATE wallet_provisioning_steps SET status='DONE',external_reference='x9' WHERE step='VA_OPEN'"},
 		{"step result replaced", "LP013 was already decided", "UPDATE wallet_provisioning_steps SET external_reference='case2' WHERE step='KYC_SUBMIT'"},
 		{"step claimed without a lease", "23514 wallet_step_lease", "UPDATE wallet_provisioning_steps SET status='FAILED',error_code='REFUSED' WHERE step='ADDRESS:ERC20'"},
 		{"step without an address chain", "23514 wallet_provisioning_steps_step_check", kycStep + "'app1',1,'ADDRESS:BTC','q9')"},
 	})
-	d.rekey(t, "kyc_drafts", "kyc_applications", "kyc_beneficial_owners", "kyc_attachments", "kyc_review_events")
+	d.rekey(t, "kyc_drafts", "kyc_applications", "kyc_beneficial_owners", "kyc_attachments", "kyc_paired_reviews", "kyc_review_events")
 	t.Run("malformed", func(t *testing.T) { d.malformed(t, "draft_revision", tables...) })
 	t.Run("downgrade", func(t *testing.T) { d.keeps(t, "00039_wallet_kyc", tables...) })
 
@@ -264,7 +304,7 @@ func TestWalletKYCRaces(t *testing.T) {
 	d.onlyOne(t, "UPDATE wallet_users SET status='DISABLED',identity_revision=identity_revision+1 WHERE uid='u2'", kycSubmit+"'app2',2,'u2','BUSINESS','sub2',1,#c#,1,~p~,1,1,1,3);"+kycOwner+"'app2',2,@o1@,~o1~,1,true,NULL,false);"+kycBind+"'app2',2,'u2',@b1@)"+kycFirst("app2", 2, "u2"), "LP013 stopped")
 	save := "UPDATE kyc_drafts SET revision=3 WHERE application_id='app1'"
 	d.onlyOne(t, save, save+" AND revision=2", "")
-	step := "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=1,provider='sim',environment='sandbox',lease_owner='W',lease_until={600} WHERE step='KYC_SUBMIT'"
+	step := "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=1,level=(SELECT 'L1' WHERE step LIKE 'KYC%'),provider='sim',environment='sandbox',lease_owner='W',lease_until={600} WHERE step='KYC_SUBMIT'"
 	d.run(t, kycPath("app1", 3, "APPROVED_INTERNAL")...)
 	d.run(t, kycMove("app1", 3, "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR"))
 	d.onlyOne(t, strings.Replace(step, "'W'", "'w1'", 1), strings.Replace(step, "'W'", "'w2'", 1), "LP013 another worker")

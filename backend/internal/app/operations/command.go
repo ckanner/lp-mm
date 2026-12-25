@@ -35,6 +35,7 @@ type Query struct {
 	Until                                                                              string
 	Resource                                                                           string
 	ID                                                                                 string
+	Version                                                                            string
 	Section                                                                            string
 	Cursor                                                                             string
 	Limit                                                                              int32

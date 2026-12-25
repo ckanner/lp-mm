@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -35,8 +36,52 @@ func sealer(current int32, older ...int32) *inbox.Sealer {
 
 type memTx = *inboxmem.Tx
 
-func service(m *inboxmem.Store, handle inbox.Handler[memTx]) *inbox.Service[memTx] {
-	return must(inbox.New(m, must(inbox.NewMerger(sealer(1), handle, unheard))))
+// listens knows everything, and does something with it before it is asked about.
+func listens(do func(context.Context, memTx, inbox.Event) error) inbox.Listener[memTx] {
+	l := inbox.Listener[memTx]{Environment: "sandbox", Rules: map[ports.EventKind]inbox.Rule[memTx]{}}
+	for _, kind := range []ports.EventKind{ports.EventDecision, ports.EventAccount, ports.EventPayout, ports.EventTransfer, ports.EventScreening} {
+		l.Rules[kind] = inbox.Rule[memTx]{Lock: func(e inbox.Event) string { return e.Fact.Subject }, Knows: func(ctx context.Context, tx memTx, e inbox.Event) (inbox.Standing, error) {
+			return inbox.Recorded, do(ctx, tx, e)
+		}}
+	}
+	return l
+}
+
+func nothing(context.Context, memTx, inbox.Event) error { return nil }
+
+// asker is the platform and a provider whose answers say the same as its messages.
+type asker struct {
+	*inbox.Service[memTx]
+	merger *inbox.Merger[memTx]
+	store  *inboxmem.Store
+}
+
+func service(m *inboxmem.Store, handle inbox.Handler[memTx]) asker {
+	merger := must(inbox.NewMerger(sealer(1), handle, unheard))
+	return asker{must(inbox.New(m, merger, listens(nothing))), merger, m}
+}
+
+func (a asker) learn(ctx context.Context, from inbox.Source, e inbox.Evidence) (out inbox.Result, err error) {
+	err = a.store.Within(ctx, func(ctx context.Context, tx memTx) (err error) {
+		out, err = a.merger.Apply(ctx, tx, from, e)
+		return err
+	})
+	return out, err
+}
+
+// tell delivers a message and asks the question that it causes. The message alone
+// has no effect.
+func (a asker) tell(ctx context.Context, e inbox.Event) (inbox.Record, error) {
+	before := len(a.store.Effects())
+	r, err := a.Accept(ctx, e)
+	if err != nil || r.Replay || r.Result.Disposition != inbox.Triggered {
+		return r, err
+	}
+	if len(a.store.Effects()) != before {
+		return r, errors.New("a message had an effect")
+	}
+	r.Result, err = a.learn(ctx, inbox.Source{Channel: inbox.Query, Reference: e.Key.EventID}, e.Evidence)
+	return r, err
 }
 
 // recorder applies queries directly and keeps what the handler was told.
@@ -425,13 +470,29 @@ func TestUnconfigured(t *testing.T) {
 	if m, err := inbox.NewMerger(sealer(1), handle, nil); m != nil || !errors.Is(err, inbox.ErrUnconfigured) {
 		t.Error("a merger that nobody would hear")
 	}
-	good := must(inbox.NewMerger(sealer(1), handle, unheard))
+	good, all := must(inbox.NewMerger(sealer(1), handle, unheard)), listens(nothing)
 	store := inboxmem.New()
-	if s, err := inbox.New(nil, good); s != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+	if s, err := inbox.New(nil, good, all); s != nil || !errors.Is(err, inbox.ErrUnconfigured) {
 		t.Error("a service without a store")
 	}
+	rule := all.Rules[ports.EventPayout]
+	for name, change := range map[string]func(*inbox.Listener[memTx]){
+		"an environment": func(l *inbox.Listener[memTx]) { l.Environment = "" }, "rules": func(l *inbox.Listener[memTx]) { l.Rules = nil },
+		"a lock":    func(l *inbox.Listener[memTx]) { l.Rules[ports.EventPayout] = inbox.Rule[memTx]{Knows: rule.Knows} },
+		"knowledge": func(l *inbox.Listener[memTx]) { l.Rules[ports.EventPayout] = inbox.Rule[memTx]{Lock: rule.Lock} },
+		"room": func(l *inbox.Listener[memTx]) {
+			l.Rules[ports.EventPayout] = inbox.Rule[memTx]{Lock: rule.Lock, Knows: rule.Knows, Room: -1}
+		},
+		"a readable event": func(l *inbox.Listener[memTx]) { l.Rules[ports.EventUnreadable] = rule },
+	} {
+		l := listens(nothing)
+		change(&l)
+		if s, err := inbox.New(store, good, l); s != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+			t.Error("a service that listens without", name)
+		}
+	}
 	for name, m := range map[string]*inbox.Merger[memTx]{"nil": nil, "zero": {}} {
-		if s, err := inbox.New(store, m); s != nil || !errors.Is(err, inbox.ErrUnconfigured) {
+		if s, err := inbox.New(store, m, all); s != nil || !errors.Is(err, inbox.ErrUnconfigured) {
 			t.Error("a service with a merger that is", name)
 		}
 		err := store.Within(t.Context(), func(ctx context.Context, tx memTx) error {
@@ -466,7 +527,7 @@ func TestTimePrecision(t *testing.T) {
 
 func event(id, body string, stage inbox.Stage, outcome, progress string) inbox.Event {
 	return inbox.Event{Key: inbox.Key{Provider: "simva", EventID: id}, Digest: sha256.Sum256([]byte(body)), Raw: []byte(body), Kind: ports.EventPayout,
-		Evidence: inbox.Evidence{Fact: inbox.Fact{Subject: "payout:P1", Stage: stage, Outcome: outcome, Progress: dec(progress)}, Detail: map[string]string{"payout_id": "P1"}}}
+		Evidence: inbox.Evidence{Fact: inbox.Fact{Subject: "payout:simva:P1", Stage: stage, Outcome: outcome, Progress: dec(progress)}, Detail: map[string]string{"payout_id": "P1"}}}
 }
 
 func post(_ context.Context, tx memTx, c inbox.Change) (string, error) {
@@ -479,7 +540,7 @@ func TestReplayAndConflict(t *testing.T) {
 	s := service(m, post)
 	e := event("e1", "one", inbox.Final, "SUCCEEDED", "1000")
 	first, err := s.Accept(t.Context(), e)
-	if err != nil || first.Replay || first.State != inbox.Processed || first.Result != (inbox.Result{Disposition: inbox.Applied, Reference: "J-e1"}) {
+	if err != nil || first.Replay || first.State != inbox.Processed || first.Result != (inbox.Result{Disposition: inbox.Triggered, Reference: "P1"}) {
 		t.Fatal(first.Result, err)
 	}
 	again, err := s.Accept(t.Context(), e)
@@ -498,11 +559,181 @@ func TestReplayAndConflict(t *testing.T) {
 	}
 	// The unique key covers both columns.
 	other := event("e1", "two", inbox.Final, "SUCCEEDED", "1000")
-	other.Key.Provider = "simcobo"
-	if r, err := s.Accept(t.Context(), other); err != nil || r.Result.Disposition != inbox.Unchanged {
+	other.Key.Provider, other.Fact.Subject = "simcobo", "payout:simcobo:P1"
+	if r, err := s.Accept(t.Context(), other); err != nil || r.Replay || r.Result.Disposition != inbox.Triggered {
 		t.Fatal(r.Result, err)
 	}
-	equal(t, m.Effects(), "APPLIED:SUCCEEDED")
+	// Another event that says the same is one more reason to ask.
+	if r, err := s.Accept(t.Context(), event("e2", "one", inbox.Final, "SUCCEEDED", "1000")); err != nil || r.Replay || r.Result != first.Result {
+		t.Fatal(r.Result, err)
+	}
+	ask := inbox.Lookup{Provider: "simva", Environment: "sandbox", Kind: ports.EventPayout, Reference: "P1", Recorded: true}
+	elsewhere := ask
+	elsewhere.Provider = "simcobo"
+	if got := m.Questions(); !maps.Equal(got, map[inbox.Lookup]int{ask: 2, elsewhere: 1}) || len(m.Effects()) != 0 || known(t, m, "payout:simva:P1").Stage != inbox.None {
+		t.Fatal(got, m.Effects())
+	}
+}
+
+// A message about nothing of ours is kept and told, and nobody asks about it.
+func TestStrangers(t *testing.T) {
+	ask := func(name string) inbox.Lookup {
+		return inbox.Lookup{Provider: "simva", Environment: "sandbox", Kind: ports.EventPayout, Reference: name}
+	}
+	broken := errors.New("connection lost")
+	for name, c := range map[string]struct {
+		change func(*inbox.Event)
+		rule   func(*inbox.Rule[memTx])
+		want   inbox.Disposition
+		called inbox.IncidentKind
+	}{
+		"expected": {want: inbox.Triggered},
+		"unknown": {rule: func(r *inbox.Rule[memTx]) {
+			r.Knows = func(context.Context, memTx, inbox.Event) (inbox.Standing, error) { return inbox.Stranger, nil }
+		}, want: inbox.UnknownReference, called: inbox.Unheard},
+		"ended": {rule: func(r *inbox.Rule[memTx]) {
+			r.Knows = func(context.Context, memTx, inbox.Event) (inbox.Standing, error) { return inbox.Ended, nil }
+		}, want: inbox.Unasked, called: inbox.NeedsPerson},
+		"no name to lock": {rule: func(r *inbox.Rule[memTx]) { r.Lock = func(inbox.Event) string { return "" } }, want: inbox.UnknownReference, called: inbox.Unheard},
+		"no rule":         {change: func(e *inbox.Event) { e.Kind = ports.EventTransfer }, want: inbox.UnknownReference, called: inbox.Unheard},
+		"other provider":  {change: func(e *inbox.Event) { e.Fact.Subject = "payout:simcobo:P1" }, want: inbox.UnknownReference, called: inbox.Unheard},
+		"no number":       {change: func(e *inbox.Event) { e.Fact.Subject = "payout:simva:P 1" }, want: inbox.UnknownReference, called: inbox.Unheard},
+		"no room":         {rule: func(r *inbox.Rule[memTx]) { r.Room = 0 }, want: inbox.Overloaded, called: inbox.Crowded},
+		"broken": {rule: func(r *inbox.Rule[memTx]) {
+			r.Knows = func(context.Context, memTx, inbox.Event) (inbox.Standing, error) { return inbox.Recorded, broken }
+		}},
+	} {
+		var heard []inbox.Incident
+		m := inboxmem.New()
+		rule := inbox.Rule[memTx]{Lock: func(inbox.Event) string { return "P1" }, Room: 1, Knows: func(context.Context, memTx, inbox.Event) (inbox.Standing, error) { return inbox.Expected, nil }}
+		if c.rule != nil {
+			c.rule(&rule)
+		}
+		s := must(inbox.New(m, must(inbox.NewMerger(sealer(1), post, func(_ context.Context, i inbox.Incident) { heard = append(heard, i) })),
+			inbox.Listener[memTx]{Environment: "sandbox", Rules: map[ports.EventKind]inbox.Rule[memTx]{ports.EventPayout: rule}}))
+		e := event("e1", "1", inbox.Final, "SUCCEEDED", "1000")
+		if c.change != nil {
+			c.change(&e)
+		}
+		if c.want == "" {
+			if r, err := s.Accept(t.Context(), e); !errors.Is(err, broken) || r.State != inbox.Received || r.Result != (inbox.Result{}) || heard != nil {
+				t.Error(name, r.State, r.Result, heard, err)
+			}
+			continue
+		}
+		for _, replay := range []bool{false, true} {
+			if r, err := s.Accept(t.Context(), e); err != nil || r.State != inbox.Processed || r.Replay != replay || r.Result.Disposition != c.want {
+				t.Error(name, r.State, r.Replay, r.Result, err)
+			}
+		}
+		asked := map[inbox.Lookup]int{}
+		if c.want == inbox.Triggered {
+			asked[ask("P1")] = 1
+		}
+		if got := m.Questions(); !maps.Equal(got, asked) || len(m.Effects()) != 0 {
+			t.Error(name, got, m.Effects())
+		}
+		if c.called == "" && heard != nil || c.called != "" && (len(heard) != 1 || heard[0].Kind != c.called || heard[0].Subject != e.Fact.Subject || heard[0].Source != (inbox.Source{Channel: inbox.Webhook, Reference: "e1"})) {
+			t.Error(name, "called", heard)
+		}
+	}
+}
+
+// A message about a movement, or about its screening, asks for the movement by the
+// whole of its identity. If a part is missing or belongs elsewhere, nobody could ask.
+func TestMovementsAreAskedInFull(t *testing.T) {
+	id := ports.TransferID{Env: "SIMULATED", ProviderAccount: "vault", Asset: "USDT", Network: "TRC20", ExternalTxID: "0xabc", LineIndex: 7}
+	line := func(change func(*ports.Transfer)) ports.Transfer {
+		x := ports.Transfer{ID: id, Kind: ports.Deposit, Status: ports.Booked, Risk: ports.RiskClear, Amount: dec("100"), Destination: "to", At: clock()}
+		change(&x)
+		return x
+	}
+	same := func(*ports.Transfer) {}
+	ask := inbox.Lookup{Provider: "sim", Environment: "SIMULATED", Kind: ports.EventTransfer, Reference: id.Key(), Transfer: id, Recorded: true}
+	for name, c := range map[string]struct {
+		kind   ports.EventKind
+		change func(*inbox.Event)
+		of     func(*ports.Transfer)
+		want   bool
+	}{
+		"transfer":            {kind: ports.EventTransfer, want: true},
+		"screening":           {kind: ports.EventScreening, want: true},
+		"no line":             {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.LineIndex = 0 }, change: func(e *inbox.Event) { delete(e.Detail, "line_index") }},
+		"line beyond a table": {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.LineIndex = 1 << 31 }},
+		"other environment":   {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.Env, x.ID.ExternalTxID = "PRODUCTION", strings.Repeat("ab", 32) }},
+		"other number":        {kind: ports.EventTransfer, change: func(e *inbox.Event) { e.Detail["external_tx_id"] = "0xabd" }},
+		"impossible account":  {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ProviderAccount = "my vault" }},
+		"impossible asset":    {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.Asset = "US DT" }},
+		"impossible network":  {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.Network = "TRC 20" }},
+		"impossible number":   {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ExternalTxID = "0x\nabc" }},
+		"no account":          {kind: ports.EventTransfer, of: func(x *ports.Transfer) { x.ID.ProviderAccount = "" }},
+	} {
+		if c.of == nil {
+			c.of = same
+		}
+		e := inbox.Event{Key: inbox.Key{Provider: "sim", EventID: "e1"}, Digest: sha256.Sum256([]byte(name)), Kind: c.kind, Raw: []byte(name), Evidence: inbox.Transfer("sim", line(c.of))}
+		if c.kind == ports.EventScreening {
+			e.Evidence = inbox.Screening("sim", line(c.of))
+		}
+		if c.change != nil {
+			c.change(&e)
+		}
+		m := inboxmem.New()
+		l := listens(nothing)
+		l.Environment = "SIMULATED"
+		r, err := must(inbox.New(m, must(inbox.NewMerger(sealer(1), post, unheard)), l)).Accept(t.Context(), e)
+		asked, disposition := map[inbox.Lookup]int{}, inbox.UnknownReference
+		if c.want {
+			asked[ask], disposition = 1, inbox.Triggered
+		}
+		if got := m.Questions(); err != nil || r.Result.Disposition != disposition || !maps.Equal(got, asked) {
+			t.Error(name, r.Result, got, err)
+		}
+	}
+	real := id
+	real.Env, real.ExternalTxID = "PRODUCTION", "0xabc" // No transaction on that chain has this form.
+	l := listens(nothing)
+	l.Environment = "PRODUCTION"
+	e := inbox.Event{Key: inbox.Key{Provider: "sim", EventID: "e1"}, Kind: ports.EventTransfer, Raw: []byte("x"), Digest: sha256.Sum256([]byte("x")),
+		Evidence: inbox.Transfer("sim", line(func(x *ports.Transfer) { x.ID = real }))}
+	if r, err := must(inbox.New(inboxmem.New(), must(inbox.NewMerger(sealer(1), post, unheard)), l)).Accept(t.Context(), e); err != nil || r.Result.Disposition != inbox.UnknownReference {
+		t.Error("impossible transaction", r.Result, err)
+	}
+}
+
+// torn is a transaction in which one step fails.
+type torn struct {
+	broken
+	guard, trigger error
+}
+
+func (x torn) Guard(context.Context, string) error                      { return x.guard }
+func (x torn) Trigger(context.Context, inbox.Lookup, int) (bool, error) { return true, x.trigger }
+
+type tornStore struct {
+	inbox.Store[torn]
+	tx torn
+}
+
+func (s tornStore) Receive(_ context.Context, e inbox.Event) (inbox.Record, error) {
+	return inbox.Record{Event: e, State: inbox.Received}, nil
+}
+
+func (s tornStore) Consume(ctx context.Context, _ inbox.Key, apply func(context.Context, torn, inbox.Event) (inbox.Result, error)) (inbox.Record, error) {
+	out, err := apply(ctx, s.tx, event("e1", "1", inbox.Final, "SUCCEEDED", "1"))
+	return inbox.Record{Result: out}, err
+}
+
+func TestQuestionFailures(t *testing.T) {
+	down := errors.New("connection lost")
+	merger := must(inbox.NewMerger(sealer(1), func(context.Context, torn, inbox.Change) (string, error) { return "", nil }, unheard))
+	rule := inbox.Rule[torn]{Lock: func(inbox.Event) string { return "P1" }, Knows: func(context.Context, torn, inbox.Event) (inbox.Standing, error) { return inbox.Recorded, nil }}
+	for _, tx := range []torn{{guard: down}, {trigger: down}} {
+		s := must(inbox.New(tornStore{tx: tx}, merger, inbox.Listener[torn]{Environment: "sandbox", Rules: map[ports.EventKind]inbox.Rule[torn]{ports.EventPayout: rule}}))
+		if r, err := s.Accept(t.Context(), event("e1", "1", inbox.Final, "SUCCEEDED", "1")); !errors.Is(err, down) || r.Result != (inbox.Result{}) {
+			t.Error(r.Result, err)
+		}
+	}
 }
 
 // Every order of the same four events ends in the same state and one payment.
@@ -519,7 +750,7 @@ func TestAnyOrder(t *testing.T) {
 			m := inboxmem.New()
 			s := service(m, post)
 			for _, e := range done {
-				if _, err := s.Accept(t.Context(), e); err != nil {
+				if _, err := s.tell(t.Context(), e); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -532,7 +763,7 @@ func TestAnyOrder(t *testing.T) {
 					settled++
 				}
 			}
-			if f := known(t, m, "payout:P1"); f.Stage != inbox.Final || f.Outcome != "SUCCEEDED" || f.Progress != dec("1000") || settled != 1 {
+			if f := known(t, m, "payout:simva:P1"); f.Stage != inbox.Final || f.Outcome != "SUCCEEDED" || f.Progress != dec("1000") || settled != 1 {
 				t.Fatal("a late event moved the final state", f, m.Effects())
 			}
 			return
@@ -552,11 +783,11 @@ func TestDivergenceKeepsTheKnownFact(t *testing.T) {
 	m := inboxmem.New()
 	s := service(m, post)
 	for _, e := range []inbox.Event{event("e1", "1", inbox.Final, "SUCCEEDED", "1000"), event("e2", "2", inbox.Final, "FAILED_UNPAID", "0")} {
-		if _, err := s.Accept(t.Context(), e); err != nil {
+		if _, err := s.tell(t.Context(), e); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if f := known(t, m, "payout:P1"); f.Outcome != "SUCCEEDED" {
+	if f := known(t, m, "payout:simva:P1"); f.Outcome != "SUCCEEDED" {
 		t.Fatal(f)
 	}
 	equal(t, m.Effects(), "APPLIED:SUCCEEDED", "DIVERGENT:FAILED_UNPAID")
@@ -566,22 +797,22 @@ func TestFailureIsRetriedOnce(t *testing.T) {
 	m := inboxmem.New()
 	broken := errors.New("ledger unavailable")
 	failing := true
-	s := service(m, func(ctx context.Context, tx memTx, c inbox.Change) (string, error) {
-		reference, _ := post(ctx, tx, c)
-		if failing && c.Source.Reference != "e2" {
-			return "", broken // After the write, so that the rollback matters.
+	s := must(inbox.New(m, must(inbox.NewMerger(sealer(1), post, unheard)), listens(func(_ context.Context, tx memTx, e inbox.Event) error {
+		tx.Post(e.Key.EventID)
+		if failing && e.Key.EventID != "e2" {
+			return broken // After the write, so that the rollback matters.
 		}
-		return reference, nil
-	})
+		return nil
+	})))
 	first := event("e1", "1", inbox.Open, "ACCEPTED", "0")
 	if r, err := s.Accept(t.Context(), first); !errors.Is(err, broken) || r.State != inbox.Received || r.Attempts != 1 {
 		t.Fatal(r.State, err)
 	}
-	if f := known(t, m, "payout:P1"); len(m.Effects()) != 0 || f.Stage != inbox.None {
+	if f := known(t, m, "payout:simva:P1"); len(m.Effects()) != 0 || f.Stage != inbox.None || len(m.Questions()) != 0 {
 		t.Fatal("a failed attempt left something behind", m.Effects(), f)
 	}
 	second := event("e2", "2", inbox.Final, "SUCCEEDED", "1000")
-	second.Fact.Subject = "payout:P2"
+	second.Fact.Subject = "payout:simva:P2"
 	ctx, cancel := context.WithCancel(t.Context())
 	if _, err := m.Receive(ctx, second); err != nil {
 		t.Fatal(err)
@@ -595,13 +826,16 @@ func TestFailureIsRetriedOnce(t *testing.T) {
 		t.Fatal(n, err)
 	}
 	failing = false
-	if r, err := s.Accept(t.Context(), first); err != nil || r.Replay || r.Attempts != 3 || r.Result.Reference != "J-e1" {
+	if r, err := s.Accept(t.Context(), first); err != nil || r.Replay || r.Attempts != 3 || r.Result.Reference != "P1" {
 		t.Fatal("a repeated delivery must finish the event", r.Result, err)
 	}
 	if n, err := s.Resume(t.Context(), 10); n != 0 || err != nil {
 		t.Fatal(n, err)
 	}
-	equal(t, m.Effects(), "APPLIED:SUCCEEDED", "APPLIED:ACCEPTED")
+	equal(t, m.Effects(), "e2", "e1")
+	if len(m.Questions()) != 2 {
+		t.Fatal(m.Questions())
+	}
 	if n, err := s.Resume(ctx, 10); n != 0 || !errors.Is(err, context.Canceled) {
 		t.Fatal(n, err)
 	}
@@ -613,10 +847,11 @@ func TestFailureIsRetriedOnce(t *testing.T) {
 func TestCanceledTransaction(t *testing.T) {
 	m := inboxmem.New()
 	ctx, cancel := context.WithCancel(t.Context())
-	s := service(m, func(ctx context.Context, tx memTx, c inbox.Change) (string, error) {
+	s := must(inbox.New(m, must(inbox.NewMerger(sealer(1), post, unheard)), listens(func(_ context.Context, tx memTx, e inbox.Event) error {
 		cancel()
-		return post(ctx, tx, c)
-	})
+		tx.Post(e.Key.EventID)
+		return nil
+	})))
 	e := event("e1", "1", inbox.Final, "SUCCEEDED", "1000")
 	if r, err := s.Accept(ctx, e); !errors.Is(err, context.Canceled) || r.State != inbox.Received || len(m.Effects()) != 0 {
 		t.Fatal(r.State, err)
@@ -634,6 +869,10 @@ type broken struct{ read, write error }
 
 func (b broken) Fact(context.Context, string) (inbox.Fact, error) { return inbox.Fact{}, b.read }
 func (b broken) SetFact(context.Context, inbox.Fact) error        { return b.write }
+func (broken) Guard(context.Context, string) error                { panic("a fact needs no name") }
+func (broken) Trigger(context.Context, inbox.Lookup, int) (bool, error) {
+	panic("a fact asks nothing")
+}
 
 func TestFactFailures(t *testing.T) {
 	down := errors.New("connection lost")
@@ -678,20 +917,20 @@ func TestConcurrentDeliveries(t *testing.T) {
 	wait.Wait()
 	firsts := 0
 	for _, r := range results {
-		if r.Result != (inbox.Result{Disposition: inbox.Applied, Reference: "J-e1"}) {
+		if r.Result != (inbox.Result{Disposition: inbox.Triggered, Reference: "P1"}) {
 			t.Fatal(r.Result)
 		}
 		if !r.Replay {
 			firsts++
 		}
 	}
-	if firsts != 1 || len(m.Effects()) != 1 {
-		t.Fatal(firsts, m.Effects())
+	if got := m.Questions(); firsts != 1 || len(got) != 1 || got[inbox.Lookup{Provider: "simva", Environment: "sandbox", Kind: ports.EventPayout, Reference: "P1", Recorded: true}] != 1 {
+		t.Fatal(firsts, got)
 	}
 }
 
-// An observation needs a complete subject and a known origin. Only a webhook
-// has an event number, and nobody has to invent one.
+// An observation needs a complete subject and a known origin. A message is none,
+// whatever it is about and however well it is numbered.
 func TestApplyRefusesUnknownOrigin(t *testing.T) {
 	m := inboxmem.New()
 	merger := must(inbox.NewMerger(sealer(1), post, unheard))
@@ -704,15 +943,17 @@ func TestApplyRefusesUnknownOrigin(t *testing.T) {
 		})
 		return out, err
 	}
-	for _, from := range []inbox.Source{{}, {Channel: "GUESS", Reference: "1"}, {Channel: inbox.Webhook}} {
-		if r, err := apply(from, "payout:P1"); !errors.Is(err, inbox.ErrInvalid) || r != (inbox.Result{}) {
-			t.Error("accepted", from, err)
+	for _, from := range []inbox.Source{{}, {Channel: "GUESS", Reference: "1"}, {Channel: inbox.Webhook}, {Channel: inbox.Webhook, Reference: "e1"}} {
+		for _, subject := range []string{"payout:sim:P1", "kyc:sim:A1:1", "account:sim:V1", "transfer:sim:T1", "screening:sim:T1", "reversal:sim:T1"} {
+			if r, err := apply(from, subject); !errors.Is(err, inbox.ErrInvalid) || r != (inbox.Result{}) || known(t, m, subject).Stage != inbox.None {
+				t.Error("accepted", from, subject, err)
+			}
 		}
 	}
 	if _, err := apply(inbox.Source{Channel: inbox.Query}, ""); !errors.Is(err, inbox.ErrInvalid) || len(m.Effects()) != 0 {
 		t.Fatal(err)
 	}
-	for i, from := range []inbox.Source{{Channel: inbox.Request}, {Channel: inbox.Response}, {Channel: inbox.Query}, {Channel: inbox.Statement}, {Channel: inbox.Webhook, Reference: "e1"}} {
+	for i, from := range []inbox.Source{{Channel: inbox.Request}, {Channel: inbox.Response}, {Channel: inbox.Query}, {Channel: inbox.Statement}, {Channel: inbox.Query, Reference: "q1"}} {
 		subject := fmt.Sprint("payout:P", i)
 		if r, err := apply(from, subject); err != nil || r.Disposition != inbox.Applied || known(t, m, subject).Source != from {
 			t.Error("refused", from, err)

@@ -71,7 +71,7 @@ func (a Trading) visit(task desk.Task) app.HandlerFunc {
 			return
 		}
 		out, err := a.Run(ctx, r, a.Rules, ticket, in)
-		if err != nil {
+		if err = timely(ctx, err); err != nil {
 			tradeFailure(c, r, err)
 			return
 		}

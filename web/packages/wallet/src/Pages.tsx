@@ -1,12 +1,13 @@
 import type { KycStatus, MessageKey } from "@lpmm/contracts/wallet";
 import { type FunctionComponent, useLayoutEffect } from "react";
 import type { Session } from "./api";
+import { Convert } from "./Convert";
 import { focused, Problem, type Visit } from "./Form";
 import { Assets, Deposit } from "./Funds";
 import { formatTime } from "./format";
 import { ForgotPassword, Register, ResetPassword, SignIn } from "./Guest";
 import { Onboarding } from "./Onboarding";
-import { Recipients } from "./Recipients";
+import { Cooldown, Recipients } from "./Recipients";
 import { Recovery } from "./Recovery";
 import { hrefOf, type Page } from "./route";
 import {
@@ -17,7 +18,9 @@ import {
   type Own,
   VerifyEmail,
 } from "./Settings";
+import { Transactions } from "./Transactions";
 import { useText } from "./text";
+import { Withdraw } from "./Withdraw";
 
 type Row = Readonly<{
   label: MessageKey;
@@ -64,14 +67,9 @@ function rowsOf(session: Session): readonly Row[] {
 
 function Account({ visit, session }: Own) {
   const { locale, t } = useText();
-  const { cooldownUntil } = session;
   return (
     <>
-      {cooldownUntil && Date.parse(cooldownUntil) > visit.desk.now() && (
-        <p className="notice">
-          {t("account.cooldown", { time: formatTime(cooldownUntil, locale) })}
-        </p>
-      )}
+      <Cooldown visit={visit} session={session} />
       <dl className="facts">
         <div>
           <dt>{t("account.email")}</dt>
@@ -113,16 +111,6 @@ function Account({ visit, session }: Own) {
   );
 }
 
-function NotOpen() {
-  const { t } = useText();
-  return (
-    <div className="empty">
-      <h2>{t("shell.notOpen")}</h2>
-      <p>{t("shell.notOpenHint")}</p>
-    </div>
-  );
-}
-
 /** What somebody types in or chooses from. */
 export const fields = "input, select, textarea";
 
@@ -157,6 +145,9 @@ const customers: Partial<Record<Page, FunctionComponent<Own>>> = {
   assets: Assets,
   deposit: Deposit,
   recipients: Recipients,
+  withdraw: Withdraw,
+  convert: Convert,
+  transactions: Transactions,
 };
 
 /** Why the visitor landed here instead of the page they asked for. */
@@ -171,8 +162,8 @@ function Content({ page, visit }: { page: Page; visit: Visit }) {
   const Guest = guests[page];
   if (Guest) return <Guest visit={visit} />;
   const Customer = customers[page];
-  if (Customer && session) return <Customer visit={visit} session={session} />;
-  return page === "suspended" ? null : <NotOpen />;
+  // A page for customers is only opened with a session. A suspended one has no body.
+  return Customer && session ? <Customer visit={visit} session={session} /> : null;
 }
 
 export function PageBody({

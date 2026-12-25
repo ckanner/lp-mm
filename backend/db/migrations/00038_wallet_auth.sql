@@ -14,13 +14,15 @@
 
 -- A change of the key: every changed digest and sealed value comes with a higher
 -- version of its key, and nothing else changes. Where a row has digests, at least
--- one of them changes as well. A sealed value alone may only change in a row that
--- has none at all, like the seed of an authenticator or the draft of a customer.
+-- one of them changes as well. A sealed value alone may only change where no digest
+-- has an older key than the new one: in a row without any, like the seed of an
+-- authenticator, or if a process that knew only the older key has written it since.
 -- The new value cannot be compared with the old one here. What was empty before
 -- stays empty: a value that appears is no change of a key.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_rotates(was jsonb, now jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-    SELECT coalesce((bool_or(k LIKE '%\_hmac') OR NOT EXISTS (SELECT FROM jsonb_object_keys(now) d WHERE d LIKE '%\_hmac')) AND bool_and(coalesce(was ->> k IS NOT NULL AND now ->> k IS NOT NULL AND CASE
+    SELECT coalesce((bool_or(k LIKE '%\_hmac') OR NOT EXISTS (SELECT FROM jsonb_each_text(now) d WHERE d.key LIKE '%\_hmac\_key\_version'
+            AND d.value::int < (SELECT max(n.value::int) FROM jsonb_each_text(now) n WHERE n.key LIKE '%\_key\_version' AND now -> n.key IS DISTINCT FROM was -> n.key))) AND bool_and(coalesce(was ->> k IS NOT NULL AND now ->> k IS NOT NULL AND CASE
         WHEN k LIKE '%\_hmac' THEN (now ->> (k || '_key_version'))::int > (was ->> (k || '_key_version'))::int
         WHEN k LIKE '%\_cipher' THEN (now ->> (left(k, -7) || '_key_version'))::int > (was ->> (left(k, -7) || '_key_version'))::int
         WHEN k LIKE '%\_hmac\_key\_version' THEN now -> left(k, -12) <> was -> left(k, -12)
@@ -48,7 +50,7 @@ CREATE TABLE wallet_key_versions (
     table_name text NOT NULL CHECK (table_name ~ '^[a-z][a-z_]{0,62}$'),
     key_column text NOT NULL CHECK (key_column ~ '^[a-z][a-z_]{0,50}_key_version$'),
     key_version integer NOT NULL CHECK (key_version > 1),
-    registered_by text NOT NULL CHECK (registered_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    registered_by text NOT NULL CHECK (registered_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reference text NOT NULL CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     registered_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     closed_at timestamptz,
@@ -259,6 +261,9 @@ CREATE TABLE wallet_users (
     -- Digest of the normalized address, so letter case cannot register twice.
     email_hmac bytea NOT NULL CHECK (octet_length(email_hmac) = 32),
     email_hmac_key_version integer NOT NULL CHECK (email_hmac_key_version > 0),
+    -- What the staff may see of it: one character at most, three stars and the
+    -- domain. The operator console has no key for the address itself.
+    email_masked text NOT NULL CHECK (email_masked ~ '^[!-?A-~]?[*]{3}@[a-z0-9.-]{1,253}$'),
     email_verified_at timestamptz,
     locale text NOT NULL CHECK (locale IN ('zh-CN', 'en-US')),
     status text NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'DISABLED')),
@@ -410,6 +415,8 @@ CREATE TABLE wallet_email_changes (
     new_email_key_version integer NOT NULL CHECK (new_email_key_version > 0),
     new_email_hmac bytea NOT NULL CHECK (octet_length(new_email_hmac) = 32),
     new_email_hmac_key_version integer NOT NULL CHECK (new_email_hmac_key_version > 0),
+    -- Written while the address is still at hand. The user gets it with the address.
+    new_email_masked text NOT NULL CHECK (new_email_masked ~ '^[!-?A-~]?[*]{3}@[a-z0-9.-]{1,253}$'),
     -- False when the old address was never verified.
     old_required boolean NOT NULL,
     -- Each one needs the used link that went to that address.
@@ -529,14 +536,15 @@ BEGIN
         OR NEW.fund_revision <> OLD.fund_revision OR NEW.status <> OLD.status) AND NEW.identity_revision = OLD.identity_revision THEN
         RAISE EXCEPTION 'a credential change must end older sessions' USING ERRCODE = 'LP013';
     END IF;
-    -- The sealed address counts as well: the mails go there.
-    IF (NEW.email_hmac, NEW.email_hmac_key_version, NEW.email_cipher, NEW.email_key_version)
-        <> (OLD.email_hmac, OLD.email_hmac_key_version, OLD.email_cipher, OLD.email_key_version) AND NOT EXISTS (
+    -- The sealed address counts as well: the mails go there. So does what the staff see.
+    IF (NEW.email_hmac, NEW.email_hmac_key_version, NEW.email_cipher, NEW.email_key_version, NEW.email_masked)
+        <> (OLD.email_hmac, OLD.email_hmac_key_version, OLD.email_cipher, OLD.email_key_version, OLD.email_masked) AND NOT EXISTS (
         SELECT FROM wallet_email_changes c WHERE c.entity_id = NEW.entity_id AND c.uid = NEW.uid
           AND c.status = 'COMPLETED' AND c.identity_revision = OLD.identity_revision
           AND c.old_email_hmac = OLD.email_hmac AND c.new_email_hmac = NEW.email_hmac
           AND c.new_email_hmac_key_version = NEW.email_hmac_key_version
           AND c.new_email_cipher = NEW.email_cipher AND c.new_email_key_version = NEW.email_key_version
+          AND c.new_email_masked = NEW.email_masked
     ) THEN
         RAISE EXCEPTION 'the new address is not confirmed' USING ERRCODE = 'LP013';
     END IF;
@@ -555,7 +563,7 @@ $$;
 CREATE TRIGGER wallet_users_clock BEFORE INSERT OR UPDATE ON wallet_users
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('registered_at', 'email_verified_at');
 CREATE TRIGGER wallet_users_columns BEFORE UPDATE OR DELETE ON wallet_users
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('email_cipher', 'email_key_version', 'email_hmac', 'email_hmac_key_version', 'email_verified_at', 'locale', 'status', 'identity_revision', 'login_revision', 'fund_revision');
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('email_cipher', 'email_key_version', 'email_hmac', 'email_hmac_key_version', 'email_masked', 'email_verified_at', 'locale', 'status', 'identity_revision', 'login_revision', 'fund_revision');
 CREATE TRIGGER wallet_users_once_email_verified_at BEFORE UPDATE OF email_verified_at ON wallet_users
     FOR EACH ROW WHEN (OLD.email_verified_at IS NOT NULL AND NEW.email_hmac = OLD.email_hmac) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_users_security BEFORE INSERT OR UPDATE ON wallet_users

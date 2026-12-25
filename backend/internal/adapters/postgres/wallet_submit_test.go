@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"reflect"
@@ -10,12 +11,23 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 )
 
 var submission = kyc.Request{Key: "S1", ID: "P1", Revision: 4}
+
+// beginsOnce has lost its database after the first transaction.
+type beginsOnce struct{ *scriptTx }
+
+func (b beginsOnce) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+	if b.begin > 0 {
+		b.beginErr = io.EOF
+	}
+	return b.scriptTx.BeginTx(ctx, opts)
+}
 
 func TestWalletSubmit(t *testing.T) {
 	var got kyc.Standing
@@ -42,7 +54,7 @@ func TestWalletSubmit(t *testing.T) {
 		t.Error("the first version", got, err)
 	}
 	next := steps(rowOf("KycStanding", "P1", int64(2), "BUSINESS", "REJECTED_INTERNAL", stamp(walletAt)))
-	walletPath(t, "next", next, nil, submit)
+	numberedPath(t, "next", 2, next, nil, submit)
 	if err := walletRun(t, next, nil, submit); err != nil || got.Version != 3 {
 		t.Error("the next version", got.Version, err)
 	}
@@ -55,6 +67,10 @@ func TestWalletSubmit(t *testing.T) {
 	judged = 0
 	old := rowOf("KycSubmission", "P1", int64(2), "BUSINESS", int64(4), stamp(walletAt))
 	want.Version = 2
+	numberedPath(t, "again", 2, []sqlStep{live, old}, nil, submit)
+	if err := submit(authFor(t, &scriptTx{fakeTx: &fakeTx{t: t, beginErr: io.EOF}})); err != walletauth.ErrUnknown {
+		t.Error("nobody has looked for the number", err)
+	}
 	for _, user := range []sqlStep{live, userRow("ACTIVE", 3, 1, false)} {
 		if err := walletRun(t, []sqlStep{user, old}, nil, submit); err != nil || !reflect.DeepEqual(got, want) {
 			t.Error("another answer", got, err)
@@ -69,8 +85,8 @@ func TestWalletSubmit(t *testing.T) {
 	in = submission
 
 	stale := walletauth.Refusal{Code: kyc.Stale}
-	walletPath(t, "disabled", []sqlStep{userRow("DISABLED", 3, 1, true)}, walletauth.ErrUnauthenticated, submit)
-	walletPath(t, "another identity", []sqlStep{userRow("ACTIVE", 4, 1, true)}, walletauth.ErrUnauthenticated, submit)
+	numberedPath(t, "disabled", 1, []sqlStep{userRow("DISABLED", 3, 1, true)}, walletauth.ErrUnauthenticated, submit)
+	numberedPath(t, "another identity", 1, []sqlStep{userRow("ACTIVE", 4, 1, true)}, walletauth.ErrUnauthenticated, submit)
 	if err := walletRun(t, []sqlStep{userRow("ACTIVE", 3, 1, false), fresh}, nil, submit); err != walletauth.ErrUnverified {
 		t.Error("unverified", err)
 	}
@@ -93,6 +109,20 @@ func TestWalletSubmit(t *testing.T) {
 	in = submission
 	if err := walletRun(t, []sqlStep{live, fresh, idle, draftRow(t, "U2")}, nil, submit); err != walletauth.ErrUnavailable || judged != 0 {
 		t.Error("judged what does not open", judged, err)
+	}
+	again := []sqlStep{live, fresh, sqlError("KycUnderWay", &pgconn.PgError{Code: "40P01"}), sqlError("LockWalletUser", io.EOF)}
+	if err := walletRun(t, again, nil, submit); err != walletauth.ErrUnknown {
+		t.Error("the second try has not looked for the number", err)
+	}
+	// Nor has one that does not even begin. The lock of the first one is gone.
+	tx := &scriptTx{fakeTx: &fakeTx{t: t}, script: again[:3]}
+	for _, k := range tx.script {
+		tx.steps = append(tx.steps, k.step)
+	}
+	s := authFor(t, tx)
+	s.store = New(beginsOnce{tx})
+	if err := submit(s); err != walletauth.ErrUnknown || tx.begin != 2 {
+		t.Error("the second try has not begun", tx.begin, err)
 	}
 	refusal = kyc.Refusal{Code: kyc.Incomplete, Fields: []string{"ssn"}}
 	if err := walletRun(t, ask, nil, submit); !reflect.DeepEqual(err, refusal) || got.ID != "" {

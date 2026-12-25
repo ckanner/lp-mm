@@ -207,6 +207,35 @@ test("停发响应丢失后立刻阻止新增，连续点击只产生一条指�
   expect(button("已停发")).toBeDisabled();
   expect(halt).toHaveBeenCalledTimes(1);
 });
+test("停发结果未知时可以原编号重发，也可以新编号重新急停，两者都以本次回执为准", async () => {
+  const { halt, inspect } = renderDesk();
+  halt.mockRejectedValue(Error("timeout"));
+  await act(async () => button("一键停止新对冲").click());
+  const first = halt.mock.calls[0]?.[0];
+  if (!first) throw Error("缺停发命令编号");
+  present(`停发指令 ${first} 结果未知，发出后 60 秒内仍可能生效`);
+  const resend = button("以原编号重发");
+  act(() => {
+    resend.click();
+    resend.click();
+    button("重新急停").click();
+  });
+  expect(screen.queryByRole("button", { name: "以原编号重发" })).toBeNull();
+  await act(async () => {});
+  expect(halt.mock.calls).toEqual([[first], [first]]);
+  await act(async () => button("重新急停").click());
+  const next = halt.mock.calls[2]?.[0];
+  expect(next).toMatch(/^[a-z0-9-]{36}$/);
+  expect(next).not.toBe(first);
+  present(`停发指令 ${next} 结果未知`);
+  halt.mockImplementation(async (commandId) => ({ ...stopped, commandId, phase: "RECEIVED" }));
+  await act(async () => button("以原编号重发").click());
+  expect(halt.mock.calls[3]).toEqual([next]);
+  present("控制端已收到停发请求");
+  expect(screen.queryByRole("button", { name: "重新急停" })).toBeNull();
+  expect(button("查询停发进度")).toBeEnabled();
+  expect(inspect).not.toHaveBeenCalled();
+});
 test("离开工作台后查询终止，迟到响应无效", async () => {
   const { unmount, inspect } = renderDesk();
   await act(async () => button("一键停止新对冲").click());

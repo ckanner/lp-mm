@@ -35,12 +35,9 @@ const (
 // walletFile is the private file named by --wallet-file. Nothing in it has a
 // default, and nothing of it is ever printed.
 type walletFile struct {
-	CurrentKey int32 `json:"currentKey"`
-	Keys       []struct {
-		Version int32  `json:"version"`
-		Secret  []byte `json:"secret"`
-	} `json:"keys"`
-	SupportEmail string `json:"supportEmail"`
+	CurrentKey   int32           `json:"currentKey"`
+	Keys         []walletFileKey `json:"keys"`
+	SupportEmail string          `json:"supportEmail"`
 	SMTP         *struct {
 		Host          string `json:"host"`
 		Port          int    `json:"port"`
@@ -64,6 +61,26 @@ type walletFile struct {
 		Address       string `json:"address"`
 		AuthorityFile string `json:"authorityFile"`
 	} `json:"scanner"`
+	// Facts are the keys that compare what the providers have reported. They are
+	// never those of the customers.
+	Facts *struct {
+		CurrentKey int32           `json:"currentKey"`
+		Keys       []walletFileKey `json:"keys"`
+	} `json:"facts"`
+	// KYC is the account at the provider of identity reviews. The environment is
+	// named, and a token of another one is refused.
+	KYC *struct {
+		Environment string   `json:"environment"`
+		Token       string   `json:"token"`
+		Secret      string   `json:"secret"`
+		Level       string   `json:"level"`
+		Webhooks    []string `json:"webhooks"`
+	} `json:"kyc"`
+}
+
+type walletFileKey struct {
+	Version int32  `json:"version"`
+	Secret  []byte `json:"secret"`
 }
 
 // walletSetup is what the file provides. Letters and sender are missing together.
@@ -75,6 +92,34 @@ type walletSetup struct {
 	sender  mail.Sender
 	files   docstore.Keeper
 	scanner scan.Scanner
+	channel *walletChannel // Only for the process that speaks to the providers.
+}
+
+// readSettings takes one value from a private file, and nothing it does not know.
+func readSettings(path string, out any) error {
+	body, err := readPrivate(path)
+	if err != nil {
+		return err
+	}
+	strict := json.NewDecoder(bytes.NewReader(body))
+	strict.DisallowUnknownFields()
+	if strict.Decode(out) != nil || strict.Decode(&struct{}{}) != io.EOF {
+		return errConfig
+	}
+	return nil
+}
+
+// vaultKeys puts the current key first. The vaults refuse a missing or a second one.
+func vaultKeys(version int32, all []walletFileKey) (current postgres.VaultKey, others []postgres.VaultKey) {
+	for _, k := range all {
+		key := postgres.VaultKey{Version: k.Version, Secret: ports.NewSecret(string(k.Secret))}
+		if k.Version == version && current.Version == 0 {
+			current = key
+		} else {
+			others = append(others, key)
+		}
+	}
+	return current, others
 }
 
 // readWallet refuses a file that is incomplete. Without any file the wallet
@@ -83,31 +128,17 @@ func readWallet(path, origin string) (*walletSetup, error) {
 	if path == "" {
 		return nil, nil
 	}
-	body, err := readPrivate(path)
+	var in walletFile
+	err := readSettings(path, &in)
 	if err != nil {
 		return nil, err
 	}
-	var in walletFile
-	strict := json.NewDecoder(bytes.NewReader(body))
-	strict.DisallowUnknownFields()
-	if strict.Decode(&in) != nil || strict.Decode(&struct{}{}) != io.EOF {
-		return nil, errConfig
-	}
-	var current postgres.VaultKey
-	var others []postgres.VaultKey
-	for _, k := range in.Keys {
-		key := postgres.VaultKey{Version: k.Version, Secret: ports.NewSecret(string(k.Secret))}
-		if k.Version == in.CurrentKey && current.Version == 0 {
-			current = key
-		} else {
-			others = append(others, key)
-		}
-	}
+	current, others := vaultKeys(in.CurrentKey, in.Keys)
 	out := &walletSetup{}
 	if out.vault, err = postgres.NewWalletVault(current, others...); err != nil {
 		return nil, errConfig
 	}
-	if err = out.documents(in); err != nil {
+	if err = errors.Join(out.documents(in), out.channels(in)); err != nil {
 		return nil, errConfig
 	}
 	if in.SMTP == nil {

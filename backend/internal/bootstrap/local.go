@@ -24,6 +24,8 @@ type localDB interface {
 
 type localCluster struct {
 	trading, control, ops localDB
+	// halts serves the sites that can stop trading, and nothing else.
+	halts localDB
 }
 type poolMaker func(context.Context, *pgxpool.Config) (localDB, error)
 

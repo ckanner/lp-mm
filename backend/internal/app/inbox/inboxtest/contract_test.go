@@ -42,6 +42,8 @@ type table struct {
 	effects []string
 	// placeholder inserts the subject before it is locked.
 	placeholder bool
+	unguarded   bool // Nobody waits for a name.
+	asked       map[inbox.Lookup]int
 }
 
 type row struct {
@@ -54,6 +56,7 @@ type tx struct {
 	held    map[string]*row
 	staged  map[string]inbox.Fact
 	effects []string
+	asked   map[inbox.Lookup]int
 }
 
 func (x *tx) Fact(_ context.Context, subject string) (inbox.Fact, error) {
@@ -61,22 +64,62 @@ func (x *tx) Fact(_ context.Context, subject string) (inbox.Fact, error) {
 		return f, nil
 	}
 	x.table.mu.Lock()
-	r := x.table.rows[subject]
-	if r == nil && x.table.placeholder {
-		r = &row{}
-		x.table.rows[subject] = r
-	}
+	missing := x.table.rows[subject] == nil && !x.table.placeholder
 	x.table.mu.Unlock()
-	if r == nil {
+	if missing {
 		return inbox.Fact{Subject: subject}, nil // SELECT … FOR UPDATE found no row and locked nothing.
 	}
-	if x.held[subject] == nil {
-		r.lock.Lock()
-		x.held[subject] = r
-	}
-	f := r.fact
+	f := x.lock(subject).fact
 	f.Subject = subject
 	return f, nil
+}
+
+func (x *tx) lock(name string) *row {
+	x.table.mu.Lock()
+	r := x.table.rows[name]
+	if r == nil {
+		r = &row{}
+		x.table.rows[name] = r
+	}
+	x.table.mu.Unlock()
+	if x.held[name] == nil {
+		r.lock.Lock()
+		x.held[name] = r
+	}
+	return r
+}
+
+func (x *tx) Guard(_ context.Context, name string) error {
+	if !x.table.unguarded {
+		x.lock("name " + name)
+	}
+	return nil
+}
+
+// Trigger has one lock for all questions.
+func (x *tx) Trigger(_ context.Context, q inbox.Lookup, room int) (bool, error) {
+	x.lock("questions")
+	if x.asked == nil {
+		x.asked = maps.Clone(x.table.asked)
+	}
+	plain, recorded := q, q
+	plain.Recorded, recorded.Recorded = false, true
+	n, open := x.asked[plain]+x.asked[recorded], 0
+	for other := range x.asked {
+		if plain.Reference, plain.Transfer = other.Reference, other.Transfer; other == plain {
+			open++
+		}
+	}
+	if n == 0 && !q.Recorded && open >= room {
+		return false, nil
+	}
+	plain.Reference, plain.Transfer = q.Reference, q.Transfer
+	if q.Recorded || x.asked[recorded] > 0 {
+		delete(x.asked, plain)
+		plain.Recorded = true
+	}
+	x.asked[plain] = n + 1
+	return true, nil
 }
 
 func (x *tx) SetFact(_ context.Context, f inbox.Fact) error {
@@ -103,6 +146,9 @@ func (t *table) within(ctx context.Context, do func(context.Context, *tx) error)
 		t.rows[subject].fact = f
 	}
 	t.effects = append(t.effects, x.effects...)
+	if x.asked != nil {
+		t.asked = x.asked
+	}
 	return nil
 }
 
@@ -138,11 +184,11 @@ func (c *clock) later(_ context.Context, d time.Duration) error {
 }
 
 // A lock on a row that does not exist holds nobody back, so the same first
-// payment is booked twice.
+// payment is booked twice. A name that nobody waits for helps as little.
 func TestPlaceholderBeforeLock(t *testing.T) {
-	for placeholder, rule := range map[bool]string{true: "", false: "the second reader of a new subject waits for the first"} {
+	for how, rule := range map[[2]bool]string{{true, false}: "", {false, false}: "the second reader of a new subject waits for the first", {true, true}: "one name lets one transaction in at a time"} {
 		c := &clock{}
-		s := &events{&table{rows: map[string]*row{}, placeholder: placeholder}, c.store(policy)}
+		s := &events{&table{rows: map[string]*row{}, placeholder: how[0], unguarded: how[1], asked: map[inbox.Lookup]int{}}, c.store(policy)}
 		expect(t, inboxtest.Store[*tx]{
 			Store: s, Within: s.within, Grace: 50 * time.Millisecond, Retry: policy, Later: c.later,
 			Post: func(_ context.Context, x *tx, effect string) error { x.effects = append(x.effects, effect); return nil },
@@ -152,6 +198,71 @@ func TestPlaceholderBeforeLock(t *testing.T) {
 				return slices.Clone(s.effects), nil
 			},
 			Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return s.Conflicts(key), nil },
+			Questions: func(_ context.Context, q inbox.Lookup) (int, error) {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return reasons(s.asked, q), nil
+			},
+		}, rule)
+	}
+}
+
+// reasons finds the question whether it is recorded or not.
+func reasons(all map[inbox.Lookup]int, q inbox.Lookup) (n int) {
+	for _, q.Recorded = range []bool{false, true} {
+		n += all[q]
+	}
+	return n
+}
+
+// loose is a transaction that treats questions in its own way.
+type loose struct {
+	*inboxmem.Tx
+	trigger func(*inboxmem.Tx, inbox.Lookup, int) (bool, error)
+}
+
+func (x loose) Trigger(_ context.Context, q inbox.Lookup, room int) (bool, error) {
+	return x.trigger(x.Tx, q, room)
+}
+
+type shop struct {
+	*inboxmem.Store
+	trigger func(*inboxmem.Tx, inbox.Lookup, int) (bool, error)
+}
+
+func (s shop) Consume(ctx context.Context, key inbox.Key, do func(context.Context, loose, inbox.Event) (inbox.Result, error)) (inbox.Record, error) {
+	return s.Store.Consume(ctx, key, func(ctx context.Context, x *inboxmem.Tx, e inbox.Event) (inbox.Result, error) {
+		return do(ctx, loose{x, s.trigger}, e)
+	})
+}
+
+func (s shop) within(ctx context.Context, do func(context.Context, loose) error) error {
+	return s.Within(ctx, func(ctx context.Context, x *inboxmem.Tx) error { return do(ctx, loose{x, s.trigger}) })
+}
+
+func TestQuestionDefects(t *testing.T) {
+	ask := func(x *inboxmem.Tx, q inbox.Lookup, room int) (bool, error) { return x.Trigger(t.Context(), q, room) }
+	for rule, trigger := range map[string]func(*inboxmem.Tx, inbox.Lookup, int) (bool, error){
+		"":                         ask,
+		"every reason counts":      func(*inboxmem.Tx, inbox.Lookup, int) (bool, error) { return true, nil },
+		"without room no question": func(x *inboxmem.Tx, q inbox.Lookup, _ int) (bool, error) { return ask(x, q, 100) },
+		"there is always room for a record": func(x *inboxmem.Tx, q inbox.Lookup, room int) (bool, error) {
+			q.Recorded = false
+			return ask(x, q, room)
+		},
+		"each provider, environment and kind has its own room": func(x *inboxmem.Tx, q inbox.Lookup, room int) (bool, error) {
+			q.Kind = ports.EventTransfer
+			return ask(x, q, room)
+		},
+	} {
+		now := &clock{}
+		s := shop{now.store(policy), trigger}
+		expect(t, inboxtest.Store[loose]{
+			Store: s, Within: s.within, Grace: time.Millisecond, Retry: policy, Later: now.later,
+			Post:      func(_ context.Context, x loose, effect string) error { x.Post(effect); return nil },
+			Effects:   func(context.Context) ([]string, error) { return s.Effects(), nil },
+			Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return s.Conflicts(key), nil },
+			Questions: func(_ context.Context, q inbox.Lookup) (int, error) { return reasons(s.Questions(), q), nil },
 		}, rule)
 	}
 }
@@ -336,6 +447,7 @@ func TestStoreDefects(t *testing.T) {
 				Post:      func(_ context.Context, tx *inboxmem.Tx, effect string) error { tx.Post(effect); return nil },
 				Effects:   func(context.Context) ([]string, error) { return m.Effects(), nil },
 				Conflicts: func(_ context.Context, key inbox.Key) (int, error) { return m.Conflicts(key), nil },
+				Questions: func(_ context.Context, q inbox.Lookup) (int, error) { return reasons(m.Questions(), q), nil },
 			}, c.rule)
 		})
 	}

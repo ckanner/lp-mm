@@ -49,6 +49,16 @@ groups:
         for: 10s
         labels: {severity: warning}
         annotations: {summary: 已停发，保持当前状态并核对原因}
+      # Both count one hour of the audit. A halt that found no database at all is only told
+      # once there is one, until then LPDatabaseDown fires and the site logs 「急停未生效」.
+      - alert: LPHaltLost
+        expr: lpmm_lost_halts > 0
+        labels: {severity: critical}
+        annotations: {summary: "急停未生效：一小时内有 {{ $value }} 次在 60 秒内没有写入。立即重新急停，核对控制状态与各发送端"}
+      - alert: LPHaltLate
+        expr: lpmm_late_halts > 0
+        labels: {severity: critical}
+        annotations: {summary: "急停迟到生效：一小时内有 {{ $value }} 次在到达 10 秒之后才写入。核对这段时间的外部委托与成交"}
       - alert: LPProbeBacklog
         expr: lpmm_open_probes > 0
         for: 60s

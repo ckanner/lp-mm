@@ -105,7 +105,7 @@ func TestWalletLateHoldPayments(t *testing.T) {
 		{"decided unpaid against its report", "LP013 no final report", h.decide("r1-h1", "FAILED_UNPAID", "NULL")},
 		{"decided unpaid by an older report", "LP013 no final report", h.decide("r1-h1", "FAILED_UNPAID", "1")},
 		{"decided unpaid by its own report", "LP013 no final report", h.decide("r1-h1", "FAILED_UNPAID", "2")},
-		{"decided unpaid by a message", "LP013 no final report", strings.Replace(h.report("r1-h1", "3", "FAILED_UNPAID"), "'QUERY'", "'WEBHOOK'", 1) + ";" + h.decide("r1-h1", "FAILED_UNPAID", "3")},
+		{"decided unpaid by the answer to the payment", "LP013 no final report", strings.Replace(h.report("r1-h1", "3", "FAILED_UNPAID"), "'QUERY'", "'RESPONSE'", 1) + ";" + h.decide("r1-h1", "FAILED_UNPAID", "3")},
 		{"decided unpaid by an unknown report", "LP013 no final report", h.decide("r1-h1", "FAILED_UNPAID", "3")},
 		{"decided paid with a proof against it", "LP013 names its proof", h.report("r1-h1", "3", "FAILED_UNPAID") + ";" + h.decide("r1-h1", "SUCCEEDED", "3")},
 	})

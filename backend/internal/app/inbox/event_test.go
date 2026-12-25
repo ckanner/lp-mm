@@ -40,12 +40,15 @@ func dec(text string) amount.Decimal { return must(amount.Parse(text, amount.Max
 
 type desk struct {
 	*inboxmem.Store
-	service *inbox.Service[memTx]
+	service asker
 }
 
 func newDesk() desk {
 	m := inboxmem.New()
-	return desk{m, service(m, book)}
+	s, l := service(m, book), listens(nothing)
+	l.Environment = ports.Simulated
+	s.Service = must(inbox.New(m, s.merger, l))
+	return desk{m, s}
 }
 
 func book(_ context.Context, tx memTx, c inbox.Change) (string, error) {
@@ -55,14 +58,14 @@ func book(_ context.Context, tx memTx, c inbox.Change) (string, error) {
 }
 
 // intake is what the webhook handler will do: verify the raw bytes, then hand
-// the event to the inbox.
+// the event to the inbox. The provider confirms everything when it is asked.
 func intake[E any](t *testing.T, d desk, list []ports.SignedPayload, verify func(ports.SignedPayload) (E, error), convert func(ports.SignedPayload, E, error) (inbox.Event, error)) (failures []error) {
 	t.Helper()
 	for _, p := range list {
 		seen, err := verify(p)
 		e, err := convert(p, seen, err)
 		if err == nil {
-			_, err = d.service.Accept(t.Context(), e)
+			_, err = d.service.tell(t.Context(), e)
 		}
 		if err != nil {
 			failures = append(failures, err)
@@ -187,7 +190,7 @@ func TestHostileDeliveries(t *testing.T) {
 func TestDecisionsPerVersion(t *testing.T) {
 	s := must(simkyc.New(simkyc.Config{Now: clock, Next: simkit.Sequence(3), Keys: []ports.WebhookKey{key}}))
 	d := newDesk()
-	in := kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("canary")}}
+	in := kyc.Submission{RequestID: "R1", ApplicationID: "A1", Version: 1, ApplicantType: "INDIVIDUAL", Level: "L1", Fields: map[string]ports.Secret{"lastName": ports.NewSecret("canary")}, Hold: func(context.Context, string) error { return nil }}
 	first := must(s.SubmitApplication(t.Context(), in))
 	in.RequestID, in.Version = "R2", 2
 	second := must(s.SubmitApplication(t.Context(), in))
@@ -199,6 +202,9 @@ func TestDecisionsPerVersion(t *testing.T) {
 	for _, p := range list {
 		e := must(inbox.FromKYC(p, must(s.VerifyWebhook(p)), nil))
 		subjects[e.Fact.Subject] = e.Fact.Outcome
+		if e.Detail["level"] != "L1" {
+			t.Fatal("nobody can tell for which level it was", e.Detail)
+		}
 		if strings.Contains(fmt.Sprint(e.Detail), "canary") || strings.Contains(string(e.Raw), "canary") {
 			t.Fatal("applicant data left the submission")
 		}
@@ -348,6 +354,11 @@ func TestMissingIsNotDifferent(t *testing.T) {
 	chain := func(from string) inbox.Evidence {
 		return moved(func(x *ports.Transfer) { x.ID.Network, x.Counterparty = "ERC20", ports.NewSecret(from) })
 	}
+	tron := func(text string) inbox.Evidence {
+		return moved(func(x *ports.Transfer) {
+			x.ID.Network, x.Counterparty, x.Destination, x.Contract = "TRC20", ports.NewSecret(text), text, text
+		})
+	}
 	for name, c := range map[string]struct {
 		poor, rich inbox.Evidence
 		want       inbox.Disposition
@@ -358,6 +369,8 @@ func TestMissingIsNotDifferent(t *testing.T) {
 		"transaction number": {paid(full, func(o *ports.PayoutObservation) { o.ExternalRef = "" }), paid(full, func(*ports.PayoutObservation) {}), inbox.Completed},
 		"bank details":       {inbox.Account("sim", pending), inbox.Account("sim", account), inbox.Applied},
 		"payer spelling":     {wire("Ada Lovelace"), wire("ADA  LOVELACE "), inbox.Unchanged},
+		"TRON payer":         {tron("TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"), tron("41a614f803b6fd780986a42c78ec9c7f77e6ded13c"), inbox.Unchanged},
+		"confirmations":      {moved(func(*ports.Transfer) {}), moved(func(x *ports.Transfer) { x.Confirmations = 9 }), inbox.Unchanged},
 		"account spelling":   {inbox.Account("sim", account), inbox.Account("sim", renamed), inbox.Unchanged},
 		"address checksum":   {chain("0xAbC"), chain("0xabc"), inbox.Unchanged},
 	} {
@@ -539,12 +552,7 @@ func TestPartsInOneMoment(t *testing.T) {
 			moved, booked = must(moved.Add(must(c.After.Progress.Sub(c.Before.Progress)))), must(booked.Add(must(c.After.Cost.Value.Sub(c.Before.Cost.Value))))
 			return "", nil
 		})
-		if err := m.Within(t.Context(), func(ctx context.Context, tx memTx) error {
-			_, err := sv.Apply(ctx, tx, inbox.Source{Channel: inbox.Request}, must(inbox.Intent(simcobo.Provider, "P1", in.Network, in.Amount, in.Target(), clock())))
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
+		must(sv.learn(t.Context(), inbox.Source{Channel: inbox.Request}, must(inbox.Intent(simcobo.Provider, "P1", in.Network, in.Amount, in.Target(), clock()))))
 		list := s.Drain()
 		if len(list) != 3 {
 			t.Fatal(len(list))
@@ -554,7 +562,7 @@ func TestPartsInOneMoment(t *testing.T) {
 			if !e.Fact.At.Equal(clock()) {
 				t.Fatal("the clock moved")
 			}
-			must(sv.Accept(t.Context(), e))
+			must(sv.tell(t.Context(), e))
 		}
 		f := known(t, m, "payout:simcobo:P1")
 		if f.Stage != inbox.Final || f.Outcome != "SUCCEEDED" || f.Progress != dec("1000") || f.Cost != (ports.Money{Asset: "TRX", Value: dec("13")}) || f.Unverified || moved != dec("1000") || booked != dec("13") {
@@ -568,15 +576,8 @@ func TestPartsInOneMoment(t *testing.T) {
 func TestThreeWaysToOneFact(t *testing.T) {
 	s := newVault()
 	d := newDesk()
-	merge := func(channel inbox.Channel, e inbox.Evidence) (out inbox.Result) {
-		t.Helper()
-		if err := d.Within(t.Context(), func(ctx context.Context, tx memTx) (err error) {
-			out, err = d.service.Apply(ctx, tx, inbox.Source{Channel: channel}, e)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return out
+	merge := func(channel inbox.Channel, e inbox.Evidence) inbox.Result {
+		return must(d.service.learn(t.Context(), inbox.Source{Channel: channel}, e))
 	}
 	in := custody.CryptoPayoutRequest{PayoutID: "P1", Network: "TRC20", Address: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", Amount: ports.Money{Asset: "USDT", Value: dec("1000")}}
 	if r := merge(inbox.Request, must(inbox.Intent(simcobo.Provider, in.PayoutID, in.Network, in.Amount, in.Target(), clock()))); r.Disposition != inbox.Applied {
@@ -622,6 +623,9 @@ func TestSubjects(t *testing.T) {
 			t.Error("the provider is missing from", want)
 		}
 	}
+	if transfer, screening := inbox.Subjects("sim", "T1"); transfer != "transfer:sim:T1" || screening != "screening:sim:T1" {
+		t.Error("other names", transfer, screening)
+	}
 }
 
 // A signed event with a damaged body is filed once for a person, bytes
@@ -655,8 +659,12 @@ func TestUnreadableEvent(t *testing.T) {
 	if original.Key.EventID != e.Detail["event_id"] || original.Key == e.Key {
 		t.Fatal(original.Key, e.Detail["event_id"])
 	}
-	for _, want := range []bool{false, true} {
-		if r, err := d.service.Accept(t.Context(), original); err != nil || r.Replay != want || r.Result.Disposition != inbox.Applied || !bytes.Equal(r.Event.Raw, resent[0].RawBody) {
+	for _, replay := range []bool{false, true} {
+		want := inbox.Applied
+		if replay {
+			want = inbox.Triggered // Nobody asks once more.
+		}
+		if r, err := d.service.tell(t.Context(), original); err != nil || r.Replay != replay || r.Result.Disposition != want || !bytes.Equal(r.Event.Raw, resent[0].RawBody) {
 			t.Fatal(r.Result, err)
 		}
 	}
@@ -702,7 +710,8 @@ func TestReasonsAreCodes(t *testing.T) {
 	}
 	for name, evidence := range read {
 		for text, want := range map[string]string{"": "", "BANK_REJECTED": "BANK_REJECTED", "NETWORK_REJECTED": "NETWORK_REJECTED", "INSUFFICIENT_FUNDS": "INSUFFICIENT_FUNDS",
-			"DOCUMENT_UNREADABLE": "DOCUMENT_UNREADABLE", "holder Ada Example does not match": "OTHER", "EXAMPLE": "OTHER", "000123456789": "OTHER", "BANK_REJECTED 000123456789": "OTHER"} {
+			"DOCUMENT_UNREADABLE": "DOCUMENT_UNREADABLE", "COMPLIANCE": "COMPLIANCE", "DATA_MISMATCH": "DATA_MISMATCH", "DOCUMENT_EXPIRED": "DOCUMENT_EXPIRED",
+			"DOCUMENT_INCOMPLETE": "DOCUMENT_INCOMPLETE", "SELFIE_MISMATCH": "SELFIE_MISMATCH", "ADDRESS_PROOF_INVALID": "ADDRESS_PROOF_INVALID", "holder Ada Example does not match": "OTHER", "EXAMPLE": "OTHER", "000123456789": "OTHER", "BANK_REJECTED 000123456789": "OTHER"} {
 			if got := evidence(text).Detail["reason"]; got != want {
 				t.Errorf("%s: %q became %q", name, text, got)
 			}

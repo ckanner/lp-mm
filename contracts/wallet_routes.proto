@@ -65,6 +65,7 @@ service Wallet {
   rpc ReadWithdrawal(WithdrawalLookup) returns (Withdrawal) { option (api.get) = "/wallet/v1/withdrawals/:withdrawalId"; }
   rpc LookupWithdrawal(ClientWithdrawalLookup) returns (Withdrawal) { option (api.get) = "/wallet/v1/withdrawals/by-client-id/:clientWithdrawalId"; }
 
+  rpc ReadConvertTerms(Nothing) returns (ConvertTerms) { option (api.get) = "/wallet/v1/convert/terms"; }
   rpc QuoteConversion(ConvertQuoteRequest) returns (ConvertQuote) { option (api.post) = "/wallet/v1/convert/quotes"; }
   rpc SubmitConversion(ConvertRequest) returns (ConvertOrder) { option (api.post) = "/wallet/v1/convert/orders"; }
   rpc LookupConversion(ClientOrderLookup) returns (ConvertOrder) { option (api.get) = "/wallet/v1/convert/orders/by-client-id/:clientOrderId"; }
@@ -72,7 +73,7 @@ service Wallet {
   rpc ListTransactions(TransactionFilter) returns (TransactionPage) { option (api.get) = "/wallet/v1/transactions"; }
   // CSV projection of the same authorized rows.
   // @csv
-  rpc ExportTransactions(TransactionFilter) returns (TransactionPage) { option (api.get) = "/wallet/v1/transactions/export"; }
+  rpc ExportTransactions(TransactionExportRequest) returns (TransactionPage) { option (api.get) = "/wallet/v1/transactions/export"; }
   rpc ReadTransaction(TransactionLookup) returns (Transaction) { option (api.get) = "/wallet/v1/transactions/:transactionId"; }
 }
 

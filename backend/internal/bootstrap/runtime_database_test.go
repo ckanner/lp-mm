@@ -103,6 +103,10 @@ func (d *runtimeTrial) Exec(_ context.Context, sql string, args ...any) (pgconn.
 	}
 	return pgconn.CommandTag{}, nil
 }
+
+func seedFiles(root string) error {
+	return errors.Join(os.WriteFile(filepath.Join(root, "users.json"), []byte("temporary"), 0600), os.WriteFile(filepath.Join(root, walletStaff), []byte("staff"), 0600))
+}
 func (d *runtimeTrial) dependencies() runtimeDeps {
 	return runtimeDeps{
 		pool: func(context.Context, *pgxpool.Config) (localDB, error) { return d, nil },
@@ -111,7 +115,7 @@ func (d *runtimeTrial) dependencies() runtimeDeps {
 				return err
 			}
 			d.seeded++
-			return os.WriteFile(filepath.Join(c.Root, "users.json"), []byte("temporary"), 0600)
+			return seedFiles(c.Root)
 		},
 		serve: func(_ context.Context, c persistentConfig, _ localCluster) error {
 			if len(c.AuthKey) != 32 || len(c.BankKey) != 32 || c.Writer == "" || c.SeedTime.IsZero() {
@@ -198,6 +202,9 @@ func TestRuntimeSeedAndRestart(t *testing.T) {
 		t.Fatal("serve before seed")
 	}
 	checkLocal(t, start("seed"))
+	if body, err := os.ReadFile(filepath.Join(r.Root, walletStaff)); err != nil || string(body) != "staff" {
+		t.Fatal("the logins of the staff are lost", err)
+	}
 	writes := d.writes
 	checkLocal(t, start("seed"))
 	checkLocal(t, start("worker"))
@@ -246,15 +253,20 @@ func TestRuntimeStagedSeed(t *testing.T) {
 	d.failExec = "INSERT INTO public.lpmm_runtime_seed"
 	reject(r.prepareIdentity(ctx, d, &cfg, seed))
 	d.failExec = ""
-	keys, users := filepath.Join(r.Root, "keys.json"), filepath.Join(r.Root, "users.json")
-	reject(publishSeed(filepath.Join(r.Root, "missing"), []byte("x"), keys, "", users))
-	for _, path := range []string{users, keys} {
+	keys, users, staff := filepath.Join(r.Root, "keys.json"), filepath.Join(r.Root, "users.json"), filepath.Join(r.Root, walletStaff)
+	reject(publishSeed(filepath.Join(r.Root, "missing"), []byte("x"), r.Root))
+	for _, path := range []string{staff, users, keys} {
 		checkLocal(t, os.WriteFile(path, []byte("present"), 0600))
 		d.keyHash = ""
 		reject(r.prepareIdentity(ctx, d, &cfg, seed))
 		data, err := os.ReadFile(path)
 		if err != nil || string(data) != "present" {
 			t.Fatal("existing credential overwritten")
+		}
+		for _, other := range []string{keys, users, staff} {
+			if _, err = os.Stat(other); other != path && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("part of a seed stays", other)
+			}
 		}
 		checkLocal(t, os.Remove(path))
 	}
@@ -275,7 +287,7 @@ func TestRuntimeTestnetTerms(t *testing.T) {
 	checkLocal(t, r.prepareIdentity(ctx, d, &cfg, func(_ context.Context, c persistentConfig, _ postgres.Beginner) error {
 		terms, err := readTestnet(ctx, c.Sandbox)
 		*c.Testnet = terms
-		return errors.Join(err, os.WriteFile(filepath.Join(c.Root, "users.json"), []byte("temporary"), 0600))
+		return errors.Join(err, seedFiles(c.Root))
 	}))
 	sealed, err := os.ReadFile(filepath.Join(r.Root, "keys.json"))
 	checkLocal(t, err)

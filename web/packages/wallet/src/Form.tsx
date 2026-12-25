@@ -15,7 +15,7 @@ import {
 import type { Session } from "./api";
 import type { Desk, Task, Work } from "./desk";
 import { clean, type Field, flaw } from "./fields";
-import { formatLeft, formatTime } from "./format";
+import { formatLeft, formatMoney, formatTime } from "./format";
 import type { Issue } from "./issue";
 import type { Link } from "./links";
 import { useText } from "./text";
@@ -47,6 +47,18 @@ export function useReturn(desk: Desk, view: string, form: RefObject<HTMLFormElem
   }, [desk, view, form]);
 }
 
+/** The heading of the current step. It takes the focus that went away with the step before. */
+export function useHeading(step: string) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const before = useRef(step);
+  useEffect(() => {
+    if (before.current !== step && document.activeElement === document.body)
+      heading.current?.focus();
+    before.current = step;
+  }, [step]);
+  return heading;
+}
+
 /** Whole seconds until an instant of the server. This device's clock is not asked. */
 export function useLeft(desk: Desk, until: number | undefined): number {
   const clock = useMemo(
@@ -75,11 +87,15 @@ export function Wait({ left }: { left: number }) {
 const stale: readonly string[] = ["FORBIDDEN", "CONFLICT", "UNAUTHENTICATED"];
 
 function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKey): MessageKey {
+  if (issue.kind === "unsent") return issue.text;
   if (issue.kind !== "refused") return issue.kind === "offline" ? "form.offline" : unknown;
   if (issue.code === "INVALID_CREDENTIALS" && session) return "security.passwordWrong";
   // It may last a day. Then "later" is not an answer, so name the time.
   if (issue.until && issue.code === "ACCOUNT_LOCKED") return "form.locked";
   if (issue.until && issue.code === "RATE_LIMITED") return "form.limited";
+  if (issue.until && issue.code === "SECURITY_COOLDOWN") return "account.cooldown";
+  if (issue.limit)
+    return issue.code === "AMOUNT_BELOW_MINIMUM" ? "form.belowMinimum" : "form.aboveMaximum";
   return `problem.${issue.code}`;
 }
 
@@ -97,11 +113,14 @@ export function Problem({ visit, unknown }: { visit: Visit; unknown?: MessageKey
   if (!issue) return null;
   const until = issue.kind === "refused" && issue.until;
   const time = until ? formatTime(minuteOf(until), locale) : "";
+  const broken = issue.kind === "refused" && issue.limit;
+  const limit = broken ? formatMoney(broken.amount, broken.currency) : "";
   const doubt = issue.kind === "unknown" && !unknown;
   return (
     <div className="wallet-problem">
-      <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"), { time })}</p>
+      <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"), { time, limit })}</p>
       {issue.kind === "refused" && issue.offline && <p role="alert">{t("form.offline")}</p>}
+      {issue.kind === "unsent" && <p role="alert">{t("form.unsent")}</p>}
       {(doubt || (issue.kind === "refused" && stale.includes(issue.code))) && (
         <button type="button" className="wallet-plain" onClick={desk.check}>
           {t(doubt ? "form.check" : "shell.checkSession")}
@@ -148,7 +167,9 @@ export function Act({ visit, action, run, until, plain = false }: ActProps) {
         type="button"
         className={plain ? "wallet-plain" : "wallet-action"}
         blocked={blocked}
-        onClick={() => {
+        onClick={({ detail }) => {
+          // The second half of a double click was meant for what stood here before.
+          if (detail > 1) return;
           if (!blocked) desk.submit(run);
         }}
       >
@@ -255,7 +276,7 @@ function Entry({
         <input
           {...shared}
           type={secret && !shown ? "password" : kind === "email" ? "email" : "text"}
-          inputMode={kind === "code" ? "numeric" : undefined}
+          inputMode={kind === "code" ? "numeric" : field.mode}
           autoCapitalize="none"
           spellCheck={false}
         />

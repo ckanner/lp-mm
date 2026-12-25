@@ -155,8 +155,26 @@ func TestExposureTotal(t *testing.T) {
 	total("unknown")
 	publish(btc, "testnet", "100", "110", 0, true)
 	total("510") // 500 short at 1.02. The coin needs the range and no book of its own.
+	const late = "UPDATE market_books SET levels=jsonb_set(levels,'{Peg,Until}','1') WHERE pair='BTC/USDT'"
+	unpriced := func(changes ...string) {
+		t.Helper()
+		tx, err := d.a.Begin(ctx)
+		requireOK(t, err)
+		for _, change := range append([]string{"SET LOCAL session_replication_role=replica"}, changes...) {
+			_, err = tx.Exec(ctx, change)
+			requireOK(t, err)
+		}
+		var unknown bool
+		requireOK(t, tx.QueryRow(ctx, "SELECT wallet_total_exposure('issuer') IS NULL").Scan(&unknown))
+		requireOK(t, tx.Rollback(ctx))
+		if !unknown {
+			t.Fatal("a price that is not live was counted", changes)
+		}
+	}
+	unpriced(late) // A short position is valued at the upper end of the range,
 	hold(2, "BTC/USDT", "2")
-	total("708") // 2 long at 100 and 0.99 is 198.
+	total("708")                                                             // 2 long at 100 and 0.99 is 198.
+	unpriced(late, "DELETE FROM position_heads WHERE instrument='USDT/USD'") // and a long one at the lower end.
 	hold(3, "ETH/USD", "-3")
 	total("unknown") // One position without a price takes the sum away.
 	publish(eth, "kraken", "10", "12", 0, false)
@@ -171,24 +189,8 @@ func TestExposureTotal(t *testing.T) {
 	if got != "744" {
 		t.Fatal("a book of six seconds ago still counts", got)
 	}
-	for _, spoil := range []string{
-		"UPDATE market_heads SET active=false WHERE venue='alpha' AND pair='ETH/USD'",
-		"UPDATE market_books SET levels=jsonb_set(levels,'{Origin}','\"local\"') WHERE venue='alpha' AND pair='ETH/USD'",
-		"UPDATE market_books SET levels=jsonb_set(levels,'{Peg,Until}','1') WHERE pair='BTC/USDT'",
-		"INSERT INTO position_heads(entity_id,instrument,net,average,open_cost,revision,lot_count,lot_total) VALUES('issuer','ETH/EUR',1,1,1,1,1,1)",
-	} {
-		tx, err := d.a.Begin(ctx)
-		requireOK(t, err)
-		_, err = tx.Exec(ctx, "SET LOCAL session_replication_role=replica")
-		requireOK(t, err)
-		_, err = tx.Exec(ctx, spoil)
-		requireOK(t, err)
-		var unknown bool
-		requireOK(t, tx.QueryRow(ctx, "SELECT wallet_total_exposure('issuer') IS NULL").Scan(&unknown))
-		requireOK(t, tx.Rollback(ctx))
-		if !unknown {
-			t.Fatal("a price that is not live was counted", spoil)
-		}
-	}
+	unpriced("UPDATE market_heads SET active=false WHERE venue='alpha' AND pair='ETH/USD'")
+	unpriced("UPDATE market_books SET levels=jsonb_set(levels,'{Origin}','\"local\"') WHERE venue='alpha' AND pair='ETH/USD'")
+	unpriced("INSERT INTO position_heads(entity_id,instrument,net,average,open_cost,revision,lot_count,lot_total) VALUES('issuer','ETH/EUR',1,1,1,1,1,1)")
 	expect(t, d.b, "wallet_total_exposure('other')=0")
 }

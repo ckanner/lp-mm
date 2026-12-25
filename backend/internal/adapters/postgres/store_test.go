@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -37,6 +39,7 @@ type fakeTx struct {
 	begin, commit, rollback          int
 	steps                            []step
 	lastWrite                        []any
+	ends                             []time.Time // Deadlines of what it began and rolled back.
 }
 type step struct {
 	name string
@@ -50,12 +53,18 @@ func (s step) Scan(dst ...any) error {
 	}
 	return s.err
 }
-func (tx *fakeTx) BeginTx(_ context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+func (tx *fakeTx) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
 	tx.begin++
+	tx.until(ctx)
 	if opts.IsoLevel != pgx.ReadCommitted {
 		tx.t.Fatal(opts)
 	}
 	return tx, tx.beginErr
+}
+func (tx *fakeTx) until(ctx context.Context) {
+	if end, ok := ctx.Deadline(); ok {
+		tx.ends = append(tx.ends, end)
+	}
 }
 func (tx *fakeTx) Commit(context.Context) error { tx.commit++; return tx.commitErr }
 func (tx *fakeTx) Rollback(ctx context.Context) error {
@@ -63,6 +72,7 @@ func (tx *fakeTx) Rollback(ctx context.Context) error {
 		tx.t.Fatal("rollback needs a live deadline")
 	}
 	tx.rollback++
+	tx.until(ctx)
 	return tx.rollbackErr
 }
 func (tx *fakeTx) take(sql string, args []any) step {
@@ -137,6 +147,31 @@ func TestWithinFacts(t *testing.T) {
 		})
 	}
 }
+
+// What follows a transaction ends a second after the caller had to answer.
+func TestSettle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		for name, c := range map[string]struct{ due, limit, want time.Duration }{
+			"nobody waits":    {0, 5 * time.Second, 5 * time.Second},
+			"time enough":     {8 * time.Second, 2 * time.Second, 2 * time.Second},
+			"near the end":    {time.Second, 5 * time.Second, 2 * time.Second},
+			"out of time now": {time.Nanosecond, 5 * time.Second, time.Second + time.Nanosecond},
+		} {
+			ctx, cancel := context.WithCancel(t.Context())
+			if c.due > 0 {
+				ctx, cancel = context.WithDeadline(t.Context(), start.Add(c.due))
+			}
+			cancel()
+			rest, done := settle(ctx, c.limit)
+			if end, ok := rest.Deadline(); !ok || end.Sub(start) != c.want || rest.Err() != nil {
+				t.Error(name, end.Sub(start), rest.Err())
+			}
+			done()
+		}
+	})
+}
+
 func TestPanicRollsBack(t *testing.T) {
 	tx := &fakeTx{t: t}
 	defer func() {
@@ -209,9 +244,10 @@ func TestFinancialFacts(t *testing.T) {
 		{"journals of nobody", all(nil, unnamed), nil, Result{}, ErrInvalid},
 		{"journals with a missing leg", all(nil, validJournal, short), nil, Result{}, ErrInvalid},
 		{"journals not locked", all(nil, validJournal), []step{fail("LockLedgerAccounts")}, Result{}, io.EOF},
-		{"journals", all([]Result{{ID: 42}, {42, true}}, validJournal, validJournal), []step{ok("LockLedgerAccounts"), ok("ClaimJournal"), {"WriteEntries", 2, nil}, ok("AuditJournal"),
+		{"journals", all([]Result{{ID: 42}, {42, true}}, validJournal, validJournal), []step{{"LockLedgerAccounts", 2, nil}, ok("ClaimJournal"), {"WriteEntries", 2, nil}, ok("AuditJournal"),
 			miss("ClaimJournal"), ok("MatchJournal")}, Result{}, nil},
-		{"second journal refused", all(nil, validJournal, validJournal), []step{ok("LockLedgerAccounts"), ok("ClaimJournal"), {"WriteEntries", 2, nil}, ok("AuditJournal"),
+		{"journals with an account that is not open", all(nil, validJournal, validJournal), []step{{"LockLedgerAccounts", 1, nil}}, Result{}, ErrNoAccount},
+		{"second journal refused", all(nil, validJournal, validJournal), []step{{"LockLedgerAccounts", 2, nil}, ok("ClaimJournal"), {"WriteEntries", 2, nil}, ok("AuditJournal"),
 			miss("ClaimJournal"), miss("MatchJournal")}, Result{}, ErrConflict},
 		{"reverse", reverse(validReverse), []step{ok("ClaimReversal"), ok("ReverseEntries"), ok("AuditJournal")}, Result{ID: 42}, nil},
 		{"reverse replay", reverse(validReverse), []step{miss("ClaimReversal"), ok("MatchJournal")}, Result{42, true}, nil},

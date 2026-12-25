@@ -96,8 +96,8 @@ WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid = sqlc.arg(uid);
 SELECT coalesce((SELECT u.uid FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.email_hmac = ANY(sqlc.arg(digests)::bytea[]) LIMIT 1), '')::text AS uid;
 
 -- name: AddWalletUser :exec
-INSERT INTO wallet_users (entity_id, uid, email_cipher, email_key_version, email_hmac, email_hmac_key_version, locale, login_revision)
-VALUES (sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(email_cipher), sqlc.arg(key_version), sqlc.arg(email_hmac), sqlc.arg(key_version), sqlc.arg(locale), 1);
+INSERT INTO wallet_users (entity_id, uid, email_cipher, email_key_version, email_hmac, email_hmac_key_version, email_masked, locale, login_revision)
+VALUES (sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(email_cipher), sqlc.arg(key_version), sqlc.arg(email_hmac), sqlc.arg(key_version), sqlc.arg(email_masked), sqlc.arg(locale), 1);
 
 -- name: AddWalletCredential :exec
 INSERT INTO wallet_login_credentials (entity_id, uid, revision, algorithm, memory_kib, iterations, parallelism, salt, password_hash)
@@ -241,10 +241,10 @@ WHERE c.entity_id = sqlc.arg(entity_id) AND c.uid = sqlc.arg(uid) AND c.status =
 -- Both digests use the key of the address that the user has now, because the
 -- table compares them.
 INSERT INTO wallet_email_changes (entity_id, change_id, uid, old_email_hmac, old_email_hmac_key_version, new_email_cipher, new_email_key_version, new_email_hmac, new_email_hmac_key_version,
-    old_required, identity_revision, expires_at)
+    new_email_masked, old_required, identity_revision, expires_at)
 SELECT u.entity_id, sqlc.arg(change_id)::text, u.uid, u.email_hmac, u.email_hmac_key_version, sqlc.arg(new_email_cipher)::bytea, sqlc.arg(key_version)::integer,
     (sqlc.arg(digests)::bytea[])[array_position(sqlc.arg(versions)::integer[], u.email_hmac_key_version)], u.email_hmac_key_version,
-    u.email_verified_at IS NOT NULL, u.identity_revision, clock_timestamp() + sqlc.arg(life_us)::bigint * interval '1 microsecond'
+    sqlc.arg(new_email_masked)::text, u.email_verified_at IS NOT NULL, u.identity_revision, clock_timestamp() + sqlc.arg(life_us)::bigint * interval '1 microsecond'
 FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid = sqlc.arg(uid);
 
 -- name: AddWalletChangeToken :exec
@@ -279,7 +279,7 @@ UPDATE wallet_email_changes SET status = 'COMPLETED' WHERE entity_id = sqlc.arg(
 -- name: MoveWalletAddress :exec
 -- Its own link has verified the new address.
 UPDATE wallet_users u SET email_cipher = c.new_email_cipher, email_key_version = c.new_email_key_version, email_hmac = c.new_email_hmac, email_hmac_key_version = c.new_email_hmac_key_version,
-    email_verified_at = clock_timestamp(), identity_revision = u.identity_revision + 1
+    email_masked = c.new_email_masked, email_verified_at = clock_timestamp(), identity_revision = u.identity_revision + 1
 FROM wallet_email_changes c WHERE c.entity_id = sqlc.arg(entity_id) AND c.change_id = sqlc.arg(change_id) AND u.entity_id = c.entity_id AND u.uid = c.uid;
 
 -- name: LockWalletDocument :one
@@ -305,13 +305,6 @@ WHERE entity_id = sqlc.arg(entity_id) AND uid = sqlc.arg(uid) AND status = 'PEND
 
 -- name: WalletRecoveryOwner :one
 SELECT coalesce((SELECT r.uid FROM wallet_recoveries r WHERE r.entity_id = sqlc.arg(entity_id) AND r.recovery_id = sqlc.arg(recovery_id)), '')::text AS uid;
-
--- name: ReadWalletRecovery :one
--- Read under the lock of its user, which every change of it takes first. A
--- document counts once it has passed the scanner.
-SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by, (attachment_id IS NULL OR EXISTS (
-    SELECT FROM kyc_attachments a WHERE a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id AND a.scan_status = 'CLEAN'))::boolean AS checked
-FROM wallet_recoveries r WHERE r.entity_id = sqlc.arg(entity_id) AND r.recovery_id = sqlc.arg(recovery_id);
 
 -- name: ReviewWalletRecovery :exec
 UPDATE wallet_recoveries SET reviewed_by = sqlc.arg(reviewer), reviewed_at = clock_timestamp(), review_reason = sqlc.arg(reason) WHERE entity_id = sqlc.arg(entity_id) AND recovery_id = sqlc.arg(recovery_id);

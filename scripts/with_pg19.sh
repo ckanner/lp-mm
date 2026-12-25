@@ -29,6 +29,7 @@ unix_socket_permissions = 0700
 port = $PGPORT
 shared_buffers = '16MB'
 max_connections = 32
+log_error_verbosity = terse
 EOF
 "$PG_BIN/pg_ctl" -w -t 15 -D "$PGDATA" -l "$dir/server.log" start || { cat "$dir/server.log";exit 1; }
 export LPMM_TEST_DSN="host='$PGHOST' port=$PGPORT user=$PGUSER dbname=$PGDATABASE sslmode=disable connect_timeout=5"

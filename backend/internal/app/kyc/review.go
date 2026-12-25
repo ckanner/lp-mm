@@ -40,10 +40,21 @@ const (
 // Codes for the staff, beside the shared ones.
 const (
 	Conflict    = "CONFLICT"
-	RequestOpen = "KYC_REQUEST_OPEN" // Nobody knows yet what became of a request.
-	BankOpen    = "KYC_BANK_OPEN"    // The bank still has an account.
-	Lost        = "REFERENCE_LOST"   // The provider does not know its own number any more.
+	RequestOpen = "KYC_REQUEST_OPEN"      // Nobody knows yet what became of a request.
+	BankOpen    = "KYC_BANK_OPEN"         // The bank still has an account.
+	Disputed    = "KYC_DISPUTED"          // The provider contradicts itself about this customer.
+	Lost        = "REFERENCE_LOST"        // The provider does not know its own number any more.
+	Awaited     = "SECOND_REVIEW_PENDING" // Another review waits for its second person.
+	SamePerson  = "FORBIDDEN"             // Nobody agrees with himself.
+	Unopened    = "KYC_UNREADABLE"        // This process cannot open what has to be read or kept.
+	NotOpen     = "APPROVAL_NOT_OPEN"     // Nobody can look at the documents here yet.
+	Lapsed      = "FIRST_REVIEW_LAPSED"   // Whoever agreed first does not review any more.
 )
+
+// Unviewed is the word of every approval until the staff can look at the
+// documents. Whoever makes that possible finds them by it, and sends those back
+// that the provider does not have yet.
+const Unviewed = "ATTACHMENTS_NOT_VIEWED"
 
 var moves = map[Action]map[string]string{
 	Approve: {Submitted: ApprovedInternal},
@@ -55,6 +66,10 @@ var moves = map[Action]map[string]string{
 	Retry:   {PendingVendor: PendingVendor},
 	Release: {RejectedVendor: RejectedVendor},
 }
+
+// Paired actions need two people. The first one opens a review, and a second one
+// agrees within a week. Any one of them ends it by refusing.
+func (a Action) Paired() bool { return a == Resume || a == Release }
 
 // From gives the status after the action, or nothing where it does not apply.
 func (a Action) From(status string) string { return moves[a][status] }
@@ -72,17 +87,29 @@ type Order struct {
 	Code          string // Why, in one word.
 	Reason        string // What the customer reads after a refusal.
 	Note          string // Stays inside, and is sealed.
+	Pair          string // The review by two people that this decides. Without one it is opened.
+	Refuse        bool   // The second person, or the first one again, does not agree.
 }
+
+// What has become of a review by two people. Without an outcome the action was carried out.
+const (
+	SecondWaits   = "SECOND_REVIEW_AWAITED"
+	SecondRefused = "SECOND_REVIEW_REFUSED"
+	SecondExpired = "SECOND_REVIEW_EXPIRED"
+)
 
 // Verdict is what an order has done.
 type Verdict struct {
 	Status   string
 	Revision int64
 	At       time.Time
+	// Of a review by two people.
+	Pair, Outcome string
 }
 
 var (
 	number = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$")
+	staff  = regexp.MustCompile("^[a-z0-9][a-z0-9_.-]{0,119}$")
 	word   = regexp.MustCompile("^[A-Z][A-Z0-9_]{0,63}$")
 )
 
@@ -91,18 +118,20 @@ func plain(text string, most int) bool {
 }
 
 // Check names what is missing or wrong. Only an approval needs no word, and only
-// a refusal has something to tell the customer.
+// a refusal has something to tell the customer. Two people both say why, in the note.
+// The staff have one spelling, so that nobody is two people.
 func (o Order) Check() error {
 	var wrong []string
 	for _, field := range []struct {
 		name string
 		good bool
 	}{
-		{"request_id", number.MatchString(o.RequestID)}, {"by", number.MatchString(o.By)}, {"reference", number.MatchString(o.Reference)},
+		{"request_id", number.MatchString(o.RequestID)}, {"by", staff.MatchString(o.By)}, {"reference", number.MatchString(o.Reference)},
 		{"application_id", number.MatchString(o.ID)}, {"version", o.Version > 0}, {"revision", o.Revision > 0}, {"action", moves[o.Action] != nil},
 		{"reason_code", word.MatchString(o.Code) || o.Code == "" && o.Action == Approve},
 		{"customer_reason", plain(o.Reason, 500) && (o.Action == Reject) == (strings.TrimSpace(o.Reason) != "") && (o.Action == Reject || o.Reason == "")},
-		{"note", plain(o.Note, 2000)},
+		{"note", plain(o.Note, 2000) && (!o.Action.Paired() || strings.TrimSpace(o.Note) != "")},
+		{"pair", o.Pair == "" && !o.Refuse || o.Action.Paired() && number.MatchString(o.Pair) && o.Pair != o.RequestID},
 	} {
 		if !field.good {
 			wrong = append(wrong, field.name)

@@ -17,7 +17,6 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	auth "github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/wallet"
@@ -87,10 +86,10 @@ func (k *clerk) StartRecovery(_ context.Context, from auth.Origin, who auth.Sess
 func (k *clerk) ReadRecovery(_ context.Context, who auth.Session) (auth.Recovery, error) {
 	return k.recovery(), k.ask("read recovery", auth.Origin{}, who, nil)
 }
-func (k *clerk) SetLocale(_ context.Context, t authn.Ticket, who auth.Session, locale string) (auth.Session, error) {
+func (k *clerk) SetLocale(_ context.Context, who auth.Session, locale string) (auth.Session, error) {
 	s := k.session()
 	s.Locale = locale
-	return s, k.ask("locale "+t.CSRF(), auth.Origin{}, who, locale)
+	return s, k.ask("locale", auth.Origin{}, who, locale)
 }
 
 var securityBodies = map[string]proto.Message{
@@ -148,7 +147,7 @@ func TestWalletSecurityRoutes(t *testing.T) {
 		recoveryMailRoute:  {"recovery mail", nil, mailed, nil},
 		recoverRoute:       {"recover", auth.RecoveryRequest{Kind: "LOST_TOTP", Attachment: "A1", Password: s("login"), Token: s("the link"), Fund: s("next")}, recovery, nil},
 		readRecoveryRoute:  {"read recovery", nil, recovery, nil},
-		localeRoute:        {"locale " + k.live.CSRF(), "zh-CN", moved, nil},
+		localeRoute:        {"locale", "zh-CN", moved, nil},
 	} {
 		k.calls = nil
 		got := c.call(route, securityBodies[route], "Cookie", c.cookie()+"="+k.live.Cookie()+"; "+c.cookie()+"-device=mine")

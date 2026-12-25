@@ -959,11 +959,16 @@ func TestHedgeResumeLongHistory(t *testing.T) {
 	execute(t, d.a, "CREATE TEMP TABLE hedge_dispatches (LIKE hedge_dispatches INCLUDING INDEXES)")
 	execute(t, d.a, "INSERT INTO pg_temp.hedge_dispatches SELECT 'issuer',n,n,1,1,1,1,2,2 FROM generate_series(1,20000) n")
 	execute(t, d.a, "ANALYZE pg_temp.hedge_dispatches")
+	execute(t, d.a, "CREATE TEMP TABLE hedge_plans (LIKE hedge_plans INCLUDING INDEXES)")
+	execute(t, d.a, `INSERT INTO pg_temp.hedge_plans SELECT n,'issuer','BTC/USDT',n::text,1,1,1,1,'alpha','demo','h'||n,'BUY',1,1,0,1,
+  'trading','inventory','expense','NORMAL',1,1,1,1,'QUOTE' FROM generate_series(1,20000) n`)
+	execute(t, d.a, "ANALYZE pg_temp.hedge_plans")
 	rows, err := d.a.Query(ctx, "EXPLAIN SELECT "+tradeAllowed("'demo'")+" FROM (SELECT 'alpha'::text AS venue,'binance'::text AS origin,0::bigint AS sandbox_until OFFSET 0) h")
 	requireOK(t, err)
 	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	requireOK(t, err)
-	if plan := strings.Join(lines, "\n"); !strings.Contains(plan, "hedge_endings_entity_id_order_id_idx") || strings.Contains(plan, "venue_orders") || strings.Contains(plan, "Seq Scan on hedge_dispatches") {
+	if plan := strings.Join(lines, "\n"); !strings.Contains(plan, "hedge_endings_entity_id_order_id_idx") || strings.Contains(plan, "venue_orders") ||
+		strings.Count(plan, "hedge_dispatches_entity_id_order_id_key") != 2 || strings.Count(plan, " on hedge_dispatches") != 2 || strings.Contains(plan, "Seq Scan on hedge_plans") {
 		t.Fatal("admission reads the whole history\n" + plan)
 	}
 }

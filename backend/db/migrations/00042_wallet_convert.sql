@@ -43,7 +43,7 @@ CREATE TABLE wallet_convert_policies (
         CHECK (valid_wallet_amount(split_part(pair, '/', 1), inventory_limit) AND inventory_limit > 0),
     warn_rate numeric NOT NULL CHECK (valid_magnitude(warn_rate) AND scale(warn_rate) <= 4 AND warn_rate > 0 AND warn_rate <= 1),
     enabled boolean NOT NULL,
-    changed_by text NOT NULL CHECK (changed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    changed_by text NOT NULL CHECK (changed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reason text NOT NULL CHECK (btrim(reason) <> '' AND length(reason) <= 500),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, pair, side, version),

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/ports"
@@ -185,6 +187,17 @@ func (s Service) version(r Record) (Version, error) {
 		out.Owners = append(out.Owners, share)
 	}
 	return out, nil
+}
+
+// LegalName is the name of the applicant in the content of a version, as the documents
+// have it. It is empty if the content has none.
+func LegalName(applicant string, content []byte) ports.Secret {
+	var in answers
+	_ = json.Unmarshal(content, &in) // Without fields there is no name.
+	if applicant == "BUSINESS" {
+		return ports.NewSecret(in.Fields["companyName"])
+	}
+	return ports.NewSecret(strings.Join(strings.Fields(in.Fields["firstName"]+" "+in.Fields["middleName"]+" "+in.Fields["lastName"]), " "))
 }
 
 // field is the name that the matrix gives to a missing document of this kind.

@@ -54,7 +54,7 @@ CREATE TABLE kyc_applications (
     -- The provider takes no other attempt of this person. Until somebody releases
     -- it, the version counts as under way.
     refusal_final boolean NOT NULL DEFAULT false,
-    released_by text CHECK (released_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    released_by text CHECK (released_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     release_reference text CHECK (release_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     released_at timestamptz,
     submitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -148,6 +148,28 @@ $$;
 -- +goose StatementEnd
 CREATE TRIGGER kyc_applications_nothing_sent BEFORE UPDATE OF status ON kyc_applications
     FOR EACH ROW WHEN (NEW.status = 'CLOSED') EXECUTE FUNCTION kyc_nothing_sent();
+-- Two answers of the provider contradict each other. Until a person has looked,
+-- the application neither ends with one of them nor goes on, and a suspended
+-- customer stays suspended, whichever of his versions it is about.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_undisputed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    known text;
+BEGIN
+    -- Whoever marks it right now is waited for, so the mark is read after that.
+    SELECT s.error_code INTO known FROM wallet_provisioning_steps s WHERE s.entity_id = NEW.entity_id AND s.application_id = NEW.application_id
+        AND s.version = NEW.version AND s.step = 'KYC_SUBMIT' FOR SHARE;
+    IF known = 'DIVERGENT' OR NEW.status = 'ACTIVE' AND EXISTS (SELECT FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
+        WHERE a.entity_id = NEW.entity_id AND a.uid = NEW.uid AND a.status <> 'CLOSED' AND s.step = 'KYC_SUBMIT' AND s.error_code = 'DIVERGENT') THEN
+        RAISE EXCEPTION 'the answers of the provider contradict each other' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER kyc_applications_undisputed BEFORE UPDATE OF status ON kyc_applications
+    FOR EACH ROW WHEN (NEW.status <> OLD.status AND (NEW.status IN ('APPROVED_KYC_VENDOR', 'REJECTED_KYC_VENDOR', 'RENEWED', 'PENDING_VA_PROVIDER', 'ALLOCATING_ADDRESSES')
+        OR NEW.status = 'ACTIVE')) EXECUTE FUNCTION kyc_undisputed();
 
 CREATE TABLE kyc_beneficial_owners (
     entity_id text NOT NULL,
@@ -347,6 +369,75 @@ END;
 $$;
 -- +goose StatementEnd
 
+-- Lifting a suspension and releasing a final refusal loosen what protects others,
+-- so two people agree. The first one opens this review and changes nothing else.
+-- Each keeps a number and a sealed reason. Whether these are the right actions for
+-- two still has to be confirmed by the compliance officer.
+CREATE TABLE kyc_paired_reviews (
+    entity_id text NOT NULL,
+    -- The number of the request that has opened it.
+    review_id text NOT NULL CHECK (review_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    application_id text NOT NULL,
+    version bigint NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('RESUME', 'RELEASE')),
+    -- Of the application, as both of them have seen it.
+    revision bigint NOT NULL CHECK (revision > 0),
+    status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+    -- Permanent numbers of the staff, in one spelling only.
+    proposed_by text NOT NULL CHECK (proposed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    reason_code text NOT NULL CHECK (reason_code ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+    reference text NOT NULL CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- Never empty: nothing at all seals to 28 bytes.
+    reason_cipher bytea NOT NULL CHECK (octet_length(reason_cipher) BETWEEN 29 AND 8192),
+    reason_key_version integer NOT NULL CHECK (reason_key_version > 0),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    -- A review that ends by itself was decided by the system.
+    decided_by text CHECK (decided_by ~ '^(system:)?[a-z0-9][a-z0-9_.-]{0,119}$'),
+    decision_request text CHECK (decision_request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    decision_code text CHECK (decision_code ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+    decision_reference text CHECK (decision_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    decision_cipher bytea CHECK (octet_length(decision_cipher) BETWEEN 29 AND 8192),
+    decision_key_version integer CHECK (decision_key_version > 0),
+    decided_at timestamptz,
+    PRIMARY KEY (entity_id, review_id),
+    FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
+    CONSTRAINT kyc_pair_request UNIQUE (entity_id, decision_request),
+    -- Two people agree. One is enough to refuse, also the first one.
+    CONSTRAINT kyc_pair_two_people CHECK (status <> 'APPROVED' OR coalesce(decided_by <> proposed_by, false)),
+    CONSTRAINT kyc_pair_decision CHECK (CASE
+        WHEN status = 'PENDING' THEN num_nonnulls(decided_by, decision_request, decision_code, decision_reference, decision_cipher, decision_key_version, decided_at) = 0
+        WHEN left(decided_by, 7) = 'system:' THEN status = 'REJECTED' AND decided_at IS NOT NULL AND num_nonnulls(decision_code, decision_reference, decision_cipher, decision_key_version) = 0
+        ELSE num_nonnulls(decided_by, decision_request, decision_code, decision_reference, decision_cipher, decision_key_version, decided_at) = 7 END),
+    -- What was agreed a week ago may not hold any more. The system ends nothing earlier.
+    CONSTRAINT kyc_pair_in_time CHECK (CASE WHEN status = 'APPROVED' THEN decided_at < created_at + interval '168 hours'
+        WHEN left(decided_by, 7) = 'system:' THEN decided_at >= created_at + interval '168 hours' ELSE true END)
+);
+CREATE UNIQUE INDEX kyc_pair_pending ON kyc_paired_reviews (entity_id, application_id, version, kind) WHERE status = 'PENDING';
+
+-- Whoever opens it holds the version, which has to be where the action applies.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_pair_opened() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM kyc_applications a WHERE a.entity_id = NEW.entity_id AND a.application_id = NEW.application_id AND a.version = NEW.version AND a.revision = NEW.revision
+        AND CASE NEW.kind WHEN 'RESUME' THEN a.status = 'SUSPENDED' ELSE a.refusal_final AND a.released_at IS NULL END FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'there is nothing to agree on' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER kyc_paired_reviews_clock BEFORE INSERT OR UPDATE ON kyc_paired_reviews
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'decided_at');
+CREATE TRIGGER kyc_paired_reviews_columns BEFORE UPDATE OR DELETE ON kyc_paired_reviews
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'decided_by', 'decision_request', 'decision_code', 'decision_reference', 'decision_cipher', 'decision_key_version', 'decided_at');
+CREATE TRIGGER kyc_paired_reviews_once BEFORE UPDATE ON kyc_paired_reviews
+    FOR EACH ROW WHEN (OLD.status <> 'PENDING' AND NOT wallet_rotates(to_jsonb(OLD), to_jsonb(NEW))) EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER kyc_paired_reviews_state BEFORE INSERT OR UPDATE ON kyc_paired_reviews
+    FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PENDING', 'PENDING>APPROVED', 'PENDING>REJECTED');
+CREATE TRIGGER kyc_paired_reviews_opened BEFORE INSERT ON kyc_paired_reviews
+    FOR EACH ROW EXECUTE FUNCTION kyc_pair_opened();
+
 CREATE TABLE kyc_review_events (
     event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     entity_id text NOT NULL,
@@ -366,10 +457,16 @@ CREATE TABLE kyc_review_events (
     reference text CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     note_cipher bytea CHECK (octet_length(note_cipher) BETWEEN 29 AND 8192),
     note_key_version integer CHECK (note_key_version > 0),
+    -- The agreement of two people, for what one alone may not do.
+    paired_review text,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
+    FOREIGN KEY (entity_id, paired_review) REFERENCES kyc_paired_reviews (entity_id, review_id),
+    CONSTRAINT kyc_review_paired CHECK ((paired_review IS NOT NULL) = (source = 'OPERATOR'
+        AND from_status || '>' || to_status IN ('SUSPENDED>ACTIVE', 'REJECTED_KYC_VENDOR>REJECTED_KYC_VENDOR'))),
     CONSTRAINT kyc_review_once UNIQUE (entity_id, application_id, version, revision),
     CONSTRAINT kyc_review_request UNIQUE (entity_id, request_id),
+    CONSTRAINT kyc_review_person CHECK (source <> 'OPERATOR' OR actor ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     CONSTRAINT kyc_rejection_reason CHECK (left(to_status, 8) <> 'REJECTED' OR from_status = to_status OR btrim(customer_reason) <> ''),
     -- Who may do what. An event is one move, or it would hide the states between.
     -- An operator also releases a final refusal and lets a failed request go
@@ -398,6 +495,39 @@ CREATE TRIGGER kyc_review_events_chain BEFORE INSERT ON kyc_review_events
 CREATE TRIGGER kyc_review_events_columns BEFORE UPDATE OR DELETE ON kyc_review_events
     FOR EACH ROW EXECUTE FUNCTION wallet_columns();
 
+-- The event is what the second person has agreed to, by the same request.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_review_agreed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM kyc_paired_reviews p WHERE p.entity_id = NEW.entity_id AND p.review_id = NEW.paired_review AND p.status = 'APPROVED'
+        AND (p.application_id, p.version, p.revision + 1) = (NEW.application_id, NEW.version, NEW.revision)
+        AND p.kind = CASE NEW.from_status WHEN 'SUSPENDED' THEN 'RESUME' ELSE 'RELEASE' END
+        AND (p.decided_by, p.decision_request, p.decision_code, p.decision_reference) = (NEW.actor, NEW.request_id, NEW.reason_code, NEW.reference);
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'two people have not agreed on this' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER kyc_review_events_agreed BEFORE INSERT ON kyc_review_events
+    FOR EACH ROW WHEN (NEW.paired_review IS NOT NULL) EXECUTE FUNCTION kyc_review_agreed();
+
+-- Nor does an agreement stand alone. Runs at commit.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_pair_carried() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = NEW.entity_id AND e.application_id = NEW.application_id AND e.version = NEW.version
+        AND e.revision = NEW.revision + 1 AND e.paired_review = NEW.review_id) THEN
+        RAISE EXCEPTION 'an agreement needs its event' USING ERRCODE = 'LP016';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE CONSTRAINT TRIGGER kyc_paired_reviews_carried AFTER UPDATE ON kyc_paired_reviews
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status = 'APPROVED' AND OLD.status = 'PENDING') EXECUTE FUNCTION kyc_pair_carried();
+
 -- Runs at commit for the version and its events. The provider has judged nothing
 -- that it was never sent.
 -- +goose StatementBegin
@@ -408,8 +538,10 @@ BEGIN
     SELECT * INTO STRICT head FROM kyc_applications
     WHERE entity_id = NEW.entity_id AND application_id = NEW.application_id AND version = NEW.version;
     IF TG_TABLE_NAME = 'kyc_applications' THEN
+        -- A final refusal is released by the person and for the case of the event.
         PERFORM FROM kyc_review_events e WHERE e.entity_id = NEW.entity_id AND e.application_id = NEW.application_id AND e.version = NEW.version
-            AND e.revision = NEW.revision AND e.to_status = NEW.status;
+            AND e.revision = NEW.revision AND e.to_status = NEW.status AND CASE e.from_status WHEN 'REJECTED_KYC_VENDOR'
+                THEN (e.actor, e.reference) IS NOT DISTINCT FROM (NEW.released_by, NEW.release_reference) ELSE NEW.released_by IS NULL END;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'every change of an application needs its event' USING ERRCODE = 'LP016';
         END IF;
@@ -489,13 +621,24 @@ CREATE TABLE wallet_provisioning_steps (
     -- Where the first request went. A process for another one leaves it alone.
     provider text CHECK (provider ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     environment text CHECK (environment IN ('sandbox', 'production')),
+    -- What a review has to verify, as the first request named it. Only an answer at
+    -- this level counts, whatever the settings say by then.
+    level text CHECK (length(level) BETWEEN 1 AND 512 AND level !~ '[[:cntrl:]]'),
     attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     -- The attempts that no longer count, because a person asked for more.
     forgiven integer NOT NULL DEFAULT 0 CHECK (forgiven >= 0),
+    -- Who is sending it, or looking it up. The attempt or the search tells two
+    -- claims of one process apart. A time never does, because others may move it.
     lease_owner text CHECK (lease_owner ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     lease_until timestamptz,
-    -- When a process has to look at it next. Nothing means a person, or nobody.
+    searches integer NOT NULL DEFAULT 0 CHECK (searches >= 0),
+    searched_at timestamptz,
+    -- When a process has to send it or look it up. Once it is done, channel_lookups
+    -- says when the provider is asked for its decision. Nothing means a person, or nobody.
     due_at timestamptz DEFAULT clock_timestamp(),
+    -- The provider has sent a message about it that nobody has looked into. Then it
+    -- does not go out again before a search.
+    heard_at timestamptz,
     -- The last moment at which something may have been sent.
     sent_at timestamptz,
     external_reference text CHECK (external_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
@@ -505,11 +648,15 @@ CREATE TABLE wallet_provisioning_steps (
     PRIMARY KEY (entity_id, application_id, version, step),
     CONSTRAINT wallet_step_request UNIQUE (entity_id, request_id),
     FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
-    CONSTRAINT wallet_step_lease CHECK (num_nonnulls(lease_owner, lease_until) = CASE status WHEN 'SENDING' THEN 2 ELSE 0 END),
+    CONSTRAINT wallet_step_lease CHECK (num_nonnulls(lease_owner, lease_until) = CASE WHEN status = 'SENDING' OR status = 'UNKNOWN' AND lease_owner IS NOT NULL THEN 2 ELSE 0 END),
+    CONSTRAINT wallet_step_searched CHECK ((searches = 0) = (searched_at IS NULL)),
     CONSTRAINT wallet_step_result CHECK (status <> 'DONE' OR external_reference IS NOT NULL),
     CONSTRAINT wallet_step_failure CHECK (status <> 'FAILED' OR error_code <> ''),
     CONSTRAINT wallet_step_sent CHECK (num_nonnulls(provider, environment, sent_at) = CASE attempts WHEN 0 THEN 0 ELSE 3 END AND forgiven <= attempts),
-    CONSTRAINT wallet_step_due CHECK (status IN ('DONE', 'FAILED') OR due_at IS NOT NULL)
+    CONSTRAINT wallet_step_level CHECK ((level IS NOT NULL) = (step = 'KYC_SUBMIT' AND attempts > 0)),
+    -- What has not gone out and is contradicted already waits for a person.
+    CONSTRAINT wallet_step_due CHECK (CASE WHEN status = 'DONE' OR status = 'PENDING' AND error_code = 'DIVERGENT' THEN due_at IS NULL
+        ELSE due_at IS NOT NULL OR status = 'FAILED' END)
 );
 CREATE INDEX wallet_steps_due ON wallet_provisioning_steps (entity_id, step, due_at) WHERE due_at IS NOT NULL;
 
@@ -529,22 +676,35 @@ BEGIN
             RAISE EXCEPTION 'the application does not wait for this step' USING ERRCODE = 'LP013';
         END IF;
     END IF;
+    -- The provider may have it after all.
+    IF OLD.status = 'PENDING' AND NEW.status <> 'PENDING' AND (NEW.status = 'UNKNOWN') <> (OLD.heard_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'a request goes out, unless the provider speaks of it: then it is looked up' USING ERRCODE = 'LP013';
+    END IF;
     -- The provider refuses a signature that is older than a minute.
     IF NEW.status = 'FAILED' AND OLD.status <> 'FAILED' AND NEW.error_code IN ('NOT_FOUND', 'REFERENCE_LOST')
        AND (OLD.sent_at > clock_timestamp() - interval '3 minutes' OR (NEW.error_code = 'NOT_FOUND') <> (NEW.external_reference IS NULL)) THEN
         RAISE EXCEPTION 'the request may still arrive, or has arrived' USING ERRCODE = 'LP013';
     END IF;
-    IF OLD.status = 'FAILED' AND (NEW.status = 'FAILED' AND NEW.error_code <> OLD.error_code OR NEW.status = 'PENDING'
+    IF OLD.status = 'FAILED' AND (NEW.status = 'FAILED' AND NEW.error_code NOT IN (OLD.error_code, 'DIVERGENT') OR NEW.status = 'PENDING'
         AND (OLD.error_code = 'REFERENCE_LOST' OR OLD.step <> 'KYC_SUBMIT' AND OLD.error_code IN ('NOT_FOUND', 'NOT_SUBMITTED'))) THEN
         RAISE EXCEPTION 'this request may not go again' USING ERRCODE = 'LP013';
     END IF;
-    IF OLD.error_code = 'DIVERGENT' AND NEW.error_code <> 'DIVERGENT' THEN
+    IF OLD.error_code = 'DIVERGENT' AND (NEW.error_code <> 'DIVERGENT' OR NEW.status = 'SENDING' AND OLD.status <> 'SENDING') THEN
         RAISE EXCEPTION 'the contradiction is not settled' USING ERRCODE = 'LP013';
+    END IF;
+    IF NEW.searches <> OLD.searches THEN
+        IF NEW.status <> 'UNKNOWN' OR NEW.lease_owner IS NULL OR NEW.searches <> OLD.searches + 1 OR OLD.lease_until > clock_timestamp() THEN
+            RAISE EXCEPTION 'somebody else is looking for it' USING ERRCODE = 'LP013';
+        END IF;
+        NEW.searched_at := clock_timestamp();
+    ELSIF NEW.status = 'UNKNOWN' AND NEW.lease_owner IS NOT NULL AND (NEW.status, NEW.lease_owner) IS DISTINCT FROM (OLD.status, OLD.lease_owner) THEN
+        RAISE EXCEPTION 'every search is counted' USING ERRCODE = 'LP013';
     END IF;
     IF 'SENDING' IN (OLD.status, NEW.status) THEN
         NEW.sent_at := clock_timestamp();
     END IF;
-    IF NEW.status = 'SENDING' THEN
+    -- Nobody else gets it before that, whatever happens in the meantime.
+    IF NEW.lease_until IS NOT NULL THEN
         NEW.due_at := NEW.lease_until;
     END IF;
     RETURN NEW;
@@ -553,18 +713,18 @@ $$;
 -- +goose StatementEnd
 CREATE TRIGGER wallet_provisioning_steps_guard BEFORE UPDATE ON wallet_provisioning_steps
     FOR EACH ROW EXECUTE FUNCTION wallet_step_guard();
-CREATE TRIGGER wallet_provisioning_steps_once_provider BEFORE UPDATE OF provider, environment ON wallet_provisioning_steps
-    FOR EACH ROW WHEN (OLD.provider IS NOT NULL AND (NEW.provider, NEW.environment) IS DISTINCT FROM (OLD.provider, OLD.environment)) EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER wallet_provisioning_steps_once_provider BEFORE UPDATE OF provider, environment, level ON wallet_provisioning_steps
+    FOR EACH ROW WHEN (OLD.provider IS NOT NULL AND (NEW.provider, NEW.environment, NEW.level) IS DISTINCT FROM (OLD.provider, OLD.environment, OLD.level)) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_provisioning_steps_clock BEFORE INSERT OR UPDATE ON wallet_provisioning_steps
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', '+status_at');
 CREATE TRIGGER wallet_provisioning_steps_columns BEFORE UPDATE OR DELETE ON wallet_provisioning_steps
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'provider', 'environment', 'attempts', 'forgiven', 'lease_owner', 'lease_until', 'due_at',
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'provider', 'environment', 'level', 'attempts', 'forgiven', 'lease_owner', 'lease_until', 'searches', 'due_at', 'heard_at',
         'external_reference', 'error_code', 'status_at');
 CREATE TRIGGER wallet_provisioning_steps_once_external_reference BEFORE UPDATE OF external_reference ON wallet_provisioning_steps
     FOR EACH ROW WHEN (OLD.external_reference IS NOT NULL AND NEW.external_reference IS DISTINCT FROM OLD.external_reference) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_provisioning_steps_state BEFORE INSERT OR UPDATE ON wallet_provisioning_steps
     FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PENDING',
-        'PENDING>SENDING', 'SENDING>UNKNOWN', 'SENDING>DONE', 'SENDING>FAILED', 'UNKNOWN>DONE', 'UNKNOWN>FAILED', 'FAILED>PENDING');
+        'PENDING>SENDING', 'PENDING>UNKNOWN', 'SENDING>UNKNOWN', 'SENDING>DONE', 'SENDING>FAILED', 'UNKNOWN>DONE', 'UNKNOWN>FAILED', 'FAILED>PENDING');
 CREATE TRIGGER wallet_provisioning_steps_lease BEFORE UPDATE ON wallet_provisioning_steps
     FOR EACH ROW EXECUTE FUNCTION wallet_lease('once');
 
@@ -588,14 +748,14 @@ $$;
 
 -- +goose Down
 -- The older schema has no place for these facts.
-LOCK TABLE kyc_drafts, kyc_applications, kyc_beneficial_owners, kyc_attachments, kyc_application_attachments, kyc_review_events, kyc_attachment_views, wallet_accounts, wallet_provisioning_steps IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE kyc_drafts, kyc_applications, kyc_beneficial_owners, kyc_attachments, kyc_application_attachments, kyc_paired_reviews, kyc_review_events, kyc_attachment_views, wallet_accounts, wallet_provisioning_steps IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
     kept text;
     live boolean;
 BEGIN
-    FOREACH kept IN ARRAY ARRAY['kyc_drafts', 'kyc_applications', 'kyc_beneficial_owners', 'kyc_attachments', 'kyc_application_attachments', 'kyc_review_events', 'kyc_attachment_views', 'wallet_accounts', 'wallet_provisioning_steps'] LOOP
+    FOREACH kept IN ARRAY ARRAY['kyc_drafts', 'kyc_applications', 'kyc_beneficial_owners', 'kyc_attachments', 'kyc_application_attachments', 'kyc_paired_reviews', 'kyc_review_events', 'kyc_attachment_views', 'wallet_accounts', 'wallet_provisioning_steps'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
             RAISE EXCEPTION 'refusing to drop live KYC facts in %', kept USING ERRCODE = 'LP007';
@@ -606,7 +766,7 @@ $$;
 -- +goose StatementEnd
 DROP TRIGGER wallet_recoveries_checked ON wallet_recoveries;
 ALTER TABLE wallet_recoveries DROP CONSTRAINT wallet_recovery_document;
-DROP TABLE wallet_provisioning_steps, wallet_accounts, kyc_attachment_views, kyc_review_events, kyc_application_attachments,
+DROP TABLE wallet_provisioning_steps, wallet_accounts, kyc_attachment_views, kyc_review_events, kyc_paired_reviews, kyc_application_attachments,
     kyc_attachments, kyc_beneficial_owners, kyc_applications, kyc_drafts;
-DROP FUNCTION wallet_recovery_checked(), kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed(), kyc_history(), kyc_nothing_sent(),
+DROP FUNCTION wallet_recovery_checked(), kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed(), kyc_pair_opened(), kyc_review_agreed(), kyc_pair_carried(), kyc_history(), kyc_nothing_sent(), kyc_undisputed(),
     wallet_event_chain(), wallet_step_guard();

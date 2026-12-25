@@ -40,7 +40,7 @@ func (q *Queries) FindLedgerAccount(ctx context.Context, arg FindLedgerAccountPa
 	return id, err
 }
 
-const lockLedgerAccounts = `-- name: LockLedgerAccounts :exec
+const lockLedgerAccounts = `-- name: LockLedgerAccounts :execrows
 SELECT id FROM ledger_accounts a WHERE a.entity_id=$1::text AND (a.account_key,a.currency) IN (
  SELECT line->>'Account',line->>'Currency' FROM jsonb_array_elements($2::jsonb) AS line)
 ORDER BY a.account_key,a.currency FOR NO KEY UPDATE OF a
@@ -53,9 +53,12 @@ type LockLedgerAccountsParams struct {
 
 // The sort runs below the locking step, so the rows are locked in the order in
 // which the posting trigger later updates them, and with the same strength.
-func (q *Queries) LockLedgerAccounts(ctx context.Context, arg LockLedgerAccountsParams) error {
-	_, err := q.db.Exec(ctx, lockLedgerAccounts, arg.EntityID, arg.Lines)
-	return err
+func (q *Queries) LockLedgerAccounts(ctx context.Context, arg LockLedgerAccountsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, lockLedgerAccounts, arg.EntityID, arg.Lines)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const openLedgerAccount = `-- name: OpenLedgerAccount :one

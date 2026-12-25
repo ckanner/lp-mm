@@ -9,7 +9,8 @@ import services as svc
 VENUES = ("binance", "bitstamp", "kraken")
 TOTALS = ("open_probes", "manual_probes", "sending_halted", "reconciliation_differences",
           "unallocated_accounts", "customer_trades", "venue_fills", "hedge_withdrawals", "total_exposure_usd",
-          "convert_limit_state", "testnet_paused_until", "reconciliation_unconfirmed")
+          "convert_limit_state", "testnet_paused_until", "reconciliation_unconfirmed",
+          "lost_halts", "late_halts")
 # -1 stands for a fact that nobody knows right now. It never looks like zero.
 UNKNOWN = ("reconciliation_differences", "total_exposure_usd", "convert_limit_state")
 # A single MVCC snapshot. Missing facts are unknown, never zero risk.
@@ -35,7 +36,12 @@ SELECT (SELECT count(*) FROM q),(SELECT count(*) FROM q WHERE manual),
  (SELECT state FROM wallet_convert_usage('issuer')),
  coalesce((SELECT ceil(extract(epoch FROM observed))::bigint FROM lpmm_runtime_signals
  WHERE name='testnet-pause' AND observed>statement_timestamp()),0),
- coalesce((SELECT state::bigint FROM lpmm_runtime_signals WHERE name='testnet-recon-unconfirmed'),0)
+ coalesce((SELECT state::bigint FROM lpmm_runtime_signals WHERE name='testnet-recon-unconfirmed'),0),
+ h.lost,h.late
+FROM (SELECT count(*) FILTER (WHERE outcome='LOST' AND principal<>'') AS lost,
+ count(*) FILTER (WHERE outcome='OK' AND occurred_at-arrived_at>interval '10 seconds') AS late
+ FROM access_events WHERE entity_id='issuer' AND arrived_at IS NOT NULL
+ AND occurred_at>statement_timestamp()-interval '1 hour') h
 WHERE public.lpmm_check_schema() AND inet_server_addr() IS NULL AND EXISTS (SELECT FROM lpmm_runtime_seed);
 SELECT coalesce((s.state='ONLINE' AND NOT s.pending AND s.observed<=statement_timestamp()
  AND s.observed>statement_timestamp()-interval '4 seconds')::int,0),

@@ -10,6 +10,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -17,10 +18,13 @@ import (
 const hedgeResume = "HEDGE_RESUME"
 
 // Letting hedges out again is one authority, whether everything was halted
-// or a single order ended short.
+// or a single order ended short. So is everything about a wallet customer.
 func actionGrant(action string) string {
 	if action == hedgeResume {
 		return "RESUME_SENDING"
+	}
+	if ops.Compliance(action) {
+		return id.WalletCompliance
 	}
 	return action
 }

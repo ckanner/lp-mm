@@ -1,7 +1,7 @@
 import { brand, type Locale, translate, walletValues } from "@lpmm/contracts/wallet";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { hrefOf, pages } from "../../src/route";
 import { type Gateway, type Session, WalletFailure } from "../../src/session";
 import { useText } from "../../src/text";
@@ -16,6 +16,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/app");
   vi.spyOn(navigator, "language", "get").mockImplementation(() => language);
 });
+afterEach(() => vi.unstubAllGlobals());
 function open(session: Session | null, overrides: Partial<Gateway> = {}, sample = false) {
   const gateway: Gateway = { ...gatewayOf(session), ...overrides };
   return render(<WalletApp gateway={gateway} links={linksOf()} sample={sample} />);
@@ -74,16 +75,17 @@ test("受限会话各自落点说明原因，页面均已开放", async () => {
   }
 });
 
-test("占位页写明尚未开放，不出现金额或地址", async () => {
+test("读不到数据时各页不出现数字、限额或地址", async () => {
   open(chinese);
   await title(zh("page.assets"));
-  for (const page of ["withdraw", "convert", "transactions"] as const) {
+  for (const page of ["assets", "deposit", "withdraw", "convert"] as const) {
     go(hrefOf(page));
     await title(zh(`page.${page}`));
-    expect(screen.getByRole("heading", { name: zh("shell.notOpen") })).toBeVisible();
     expect(screen.getByRole("link", { current: "page" })).toHaveTextContent(zh(`page.${page}`));
-    expect(screen.getByRole("main").textContent).not.toMatch(/\d|USD|0x|T[A-Za-z0-9]{33}/);
+    expect(screen.getByRole("main").textContent).not.toMatch(/\d|0x|T[A-Za-z0-9]{33}/);
   }
+  go(hrefOf("convert"));
+  expect(await screen.findByText(zh("convert.termsFailed"))).toBeVisible();
 });
 
 test("个人中心只显示会话返回的资料，冷静期结束后不再提示", async () => {
@@ -198,6 +200,104 @@ test("重新核对期间遮住正文", async () => {
   await act(async () => reply(chinese));
   await title(zh("page.assets"));
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+/** A guest on a page, and another tab that has done something. Each check waits for its answer. */
+async function guestOn(path: string, name: string) {
+  const heard: (() => void)[] = [];
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      readonly name: string;
+      constructor(name: string) {
+        this.name = name;
+      }
+      set onmessage(hear: () => void) {
+        if (this.name === "lpmm:session:wallet") heard.push(hear);
+      }
+      close() {}
+    },
+  );
+  const waiting: { resolve: (session: Session | null) => void; reject: (error: Error) => void }[] =
+    [];
+  const read = vi
+    .fn<Gateway["read"]>()
+    .mockResolvedValueOnce(null)
+    .mockImplementation(() => new Promise((resolve, reject) => waiting.push({ resolve, reject })));
+  window.history.replaceState(null, "", `/app${path}`);
+  open(null, { read });
+  await title(name);
+  return {
+    read,
+    hear: () =>
+      act(() => {
+        for (const hear of heard) hear();
+      }),
+    reply: (session: Session | null) => act(async () => waiting.at(-1)?.resolve(session)),
+    fail: (error: Error) => act(async () => waiting.at(-1)?.reject(error)),
+  };
+}
+
+test("未登录时重新核对，正在填写的内容、焦点和输入都不中断", async () => {
+  const { read, hear, reply } = await guestOn("#/forgot-password", zh("page.forgotPassword"));
+  const field = screen.getByLabelText(zh("form.email"));
+  await userEvent.type(field, "ann@");
+  hear();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole("status")).toHaveTextContent(zh("shell.checking"));
+  // It takes no room, so the field does not move.
+  expect(screen.getByRole("status")).toHaveClass("wallet-checking");
+  await userEvent.keyboard("example.");
+  await reply(null);
+  await userEvent.keyboard("test");
+  expect(field).toBeVisible();
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("ann@example.test");
+});
+
+test("未登录时核对失败，表单和内容都在，提示在上方，重试后焦点不丢失", async () => {
+  const { read, hear, reply, fail } = await guestOn("#/forgot-password", zh("page.forgotPassword"));
+  const field = screen.getByLabelText(zh("form.email"));
+  await userEvent.type(field, "ann@");
+  hear();
+  await userEvent.keyboard("example.");
+  await fail(new TypeError("offline"));
+  await userEvent.keyboard("test");
+  expect(field).toBeVisible();
+  expect(field).toHaveValue("ann@example.test");
+  const heading = await title(zh("page.forgotPassword"));
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent(zh("problem.UNAVAILABLE"));
+  expect(alert.compareDocumentPosition(field)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  // The button goes with the message, and the focus must not go with the button.
+  for (const answer of [() => fail(new WalletFailure("RATE_LIMITED")), () => reply(null)]) {
+    await userEvent.click(screen.getByRole("button", { name: zh("shell.retry") }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.body).toHaveFocus();
+    await answer();
+    expect(heading).toHaveFocus();
+    expect(field).toHaveValue("ann@example.test");
+  }
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
+test("核对有结论之前不改写地址，登录的打开原来要去的页，未登录的才回到登录", async () => {
+  const { hear, reply, fail } = await guestOn("#/register", zh("page.register"));
+  hear();
+  go("#/account");
+  await title(zh("page.signIn"));
+  expect(window.location.hash).toBe("#/account");
+  await fail(new TypeError("offline"));
+  expect(window.location.hash).toBe("#/account");
+  hear();
+  await reply(null);
+  expect(window.location.hash).toBe("#/sign-in");
+  hear();
+  go("#/account");
+  await reply(chinese);
+  await title(zh("page.account"));
+  expect(window.location.hash).toBe("#/account");
 });
 
 test("后台页面的整个文档没有邮箱、编号和状态，语言保持账户设置", async () => {

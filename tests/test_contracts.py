@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -177,6 +178,21 @@ class SharedSpec(unittest.TestCase):
                 (root / file).write_text('{"a":1,"a":2}')
             with self.assertRaisesRegex(SystemExit, "重复键"):
                 contracts.spec_sources(root)
+
+    def test_every_field_table_is_kept_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "idl"
+            shutil.copytree(contracts.IDL, root)
+            current = json.loads((root / "kyc-fields.json").read_text(encoding="utf-8"))["version"]
+            old = root / "kyc-archive" / f"kyc-fields.v{current - 1}.json"
+            text = old.read_text(encoding="utf-8")
+            go, _ = contracts.spec_sources(root)
+            self.assertIn(json.dumps(text, ensure_ascii=False), go.split("var KycArchive", 1)[1])
+            for version in (current, current - 2, current + 1):
+                with self.subTest(version=version):
+                    old.write_text(json.dumps({**json.loads(text), "version": version}), encoding="utf-8")
+                    with self.assertRaisesRegex(SystemExit, "字段表版本缺失或重复"):
+                        contracts.spec_sources(root)
 
 
 if __name__ == "__main__":

@@ -38,6 +38,14 @@ PLATFORM_HOST = f"platform.localhost:{PLATFORM_PORT}"
 SIGNED_IN = set()
 
 
+def wallet_tables():
+    """The number that the program itself insists on before it starts. There is no second copy to forget."""
+    text = (local.BACKEND / "internal/bootstrap/runtime_database.go").read_text(encoding="utf-8")
+    found = re.findall(r"SELECT count\(\*\)=(\d+) FROM pg_class c", text)
+    require(len(found) == 1, "程序中的钱包表数不是恰好一处")
+    return int(found[0])
+
+
 # The synthetic market needs the test program for the worker, the seed and the
 # platform that quotes from it. The other processes run the released program.
 RELEASED = "lpmm-release"
@@ -136,16 +144,18 @@ def check_wallet_roles(root):
 SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r'
  AND relname ~ '^(wallet|kyc|channel|withdraw)_' ORDER BY 1;
 """).decode().split()
-    require(len(tables) == 51, "钱包业务表数量不符")
+    require(len(tables) == wallet_tables(), "钱包业务表数量不符")
     attempts = [("lpmm_app", f"DELETE FROM {name} WHERE false") for name in tables]
     attempts += [("lpmm_receipt", f"SELECT count(*) FROM {name}") for name in tables]
     attempts += [("lpmm_app", sql) for sql in (
         "UPDATE wallet_users SET uid=uid WHERE false", "UPDATE wallet_withdrawals SET requested=requested WHERE false",
-        "UPDATE wallet_payouts SET amount=amount WHERE false", "UPDATE channel_transfers SET amount=amount WHERE false",
+        "UPDATE wallet_payouts SET amount=amount WHERE false", "UPDATE channel_transfers SET line_index=line_index WHERE false",
+        "UPDATE channel_cases SET rounds=rounds WHERE false", "UPDATE channel_own_receivers SET vault=vault WHERE false",
         "UPDATE channel_facts SET subject=subject WHERE false", "UPDATE channel_fact_seals SET name=name WHERE false",
         "UPDATE withdraw_auto_policies SET single_limit=single_limit WHERE false",
         "UPDATE wallet_key_versions SET closed_at=NULL WHERE false",
-        "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_beneficiaries','target_key_version',2,'x','x')")]
+        "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_beneficiaries','target_key_version',2,'x','x')",
+        "INSERT INTO channel_requests(entity_id,request,used_for) VALUES('issuer','x','channel_cases.propose_request')")]
     # A temporary table could stand in for a real one, or carry a trigger that writes history.
     attempts += [(role, "CREATE TEMP TABLE wallet_controls(entity_id text)") for role in ("lpmm_app", "lpmm_receipt")]
     attempts += [("lpmm_app", "PERFORM public.wallet_control_log()")]
@@ -215,7 +225,7 @@ def check_local(root):
         svc.tls(root)
         for action in ("migrate", "seed"):
             svc.maintenance(root, action)
-        frozen = [(root / name).read_bytes() for name in ("keys.json", "users.json")]
+        frozen = [(root / name).read_bytes() for name in ("keys.json", "users.json", "wallet-staff.json")]
         svc.maintenance(root, "onboard", "test-alpha")
         other = (root / "users-test-alpha.json").read_bytes()
         svc.maintenance(root, "onboard", "test-alpha")
@@ -260,7 +270,7 @@ def check_local(root):
         svc.maintenance(root, "seed")
         check_registry(root)
         check_wallet_roles(root)
-        require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json")],
+        require(frozen == [(root / name).read_bytes() for name in ("keys.json", "users.json", "wallet-staff.json")],
                 "重启或初始化重放改变了凭证")
         # Neither API depends on its sibling or the worker to read the primary.
         with check_service(root, "web-platform"), check_service(root, "platform"):
@@ -548,26 +558,41 @@ def check_application(root, target, host, auth, settings, output, sql, secrets):
     require(ask["applicationId"] in kept and not any(value in kept for value in typed), "库中有明文开户资料")
 
 
+def check_channels(root, settings, output, sql):
+    """Without an account at the provider of identity reviews the released process
+    says so and leaves the applications alone. Nothing answers in its place."""
+    alone = {k: v for k, v in settings.items() if k in ("currentKey", "keys", "documents")}
+    before = sql("SELECT string_agg(k::text, '|' ORDER BY version) FROM kyc_applications k;")
+    with documents_process(root, alone, output, "wallet-channels"):
+        until = time.monotonic() + 15
+        while (got := sql("SELECT string_agg(concat_ws(' ', provider, channel, status, error_code), ',') FROM channel_health;")) != b"sumsub KYC UNKNOWN NOT_CONFIGURED":
+            require(time.monotonic() < until, f"没有凭据时未记下原因 {got}")
+            time.sleep(0.1)
+    require("未配置身份核验渠道的凭据" in output.read_text(), "没有凭据时日志未提示")
+    require(sql("SELECT string_agg(k::text, '|' ORDER BY version) FROM kyc_applications k;") == before and sql("SELECT count(*) FROM wallet_provisioning_steps;") == b"0",
+            "没有凭据时仍动了申请")
+
+
 @contextlib.contextmanager
-def documents_process(root, settings, output):
-    path = root / "documents.json"
+def documents_process(root, settings, output, action="wallet-documents"):
+    path = root / f"{action}.json"
     path.write_text(json.dumps(settings))
     path.chmod(0o600)
     with output.open("ab") as log, subprocess.Popen(
-            [*released(svc.go_command(root, "wallet-documents")), "--wallet-file", path], cwd=root, env=environment(root),
+            [*released(svc.go_command(root, action)), "--wallet-file", path], cwd=root, env=environment(root),
             start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
         try:
             yield
-            require(proc.poll() is None, "附件检测进程提前退出")
+            require(proc.poll() is None, f"{action} 提前退出")
         finally:
             proc.terminate()
             try:
                 code = proc.wait(timeout=18)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                raise LocalError("附件检测进程未在时限内关闭") from None
+                raise LocalError(f"{action} 未在时限内关闭") from None
             path.unlink()
-        require(code == 0, "附件检测进程未正常退出")
+        require(code == 0, f"{action} 未正常退出")
 
 
 def raw_request(root, port, host, method, path, body, headers):
@@ -849,6 +874,7 @@ def check_wallet_accounts(root, target):
             require(session["totpEnabled"], "动态码未绑定")
             check_documents(root, target, host, auth, bucket, scanner, checker, output, sql)
             check_application(root, target, host, auth, checker, output, sql, secrets)
+            check_channels(root, checker, output, sql)
             for place in WALLET_PORTS:
                 check_wallet_slots(root, place, host, auth)
             change = {"loginPassword": password, "currentFundPassword": fund, "newFundPassword": stranger}

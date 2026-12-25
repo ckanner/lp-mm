@@ -21,6 +21,9 @@ type protectedIntent interface {
 type preparedCommand struct {
 	protectedIntent `json:"-"`
 	apply           func(context.Context) (opResult, error)
+	// verify compares, before an earlier receipt is given again, what the
+	// fingerprint must not cover.
+	verify func(context.Context, ops.Receipt) error
 }
 
 func NewProtected(source Beginner, key *registry.Protector) *Store {

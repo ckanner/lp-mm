@@ -35,10 +35,14 @@ type Runtime struct {
 	PlatformProxy, OpsProxy               string
 	WalletAddr, WalletOrigin, WalletProxy string
 	WalletFile, Operator, Reference       string
+	ReviewFile                            string
+	ApproveUnviewed                       bool
 }
 
 type persistentConfig struct {
 	customers                                        *walletSetup
+	reviewer                                         *postgres.ReviewKeys
+	unviewed                                         bool
 	notices                                          riskListener
 	Market                                           string
 	Sandbox                                          testnetVenue
@@ -78,6 +82,9 @@ func (r Runtime) Start(ctx context.Context) error {
 	if strings.HasPrefix(r.Action, "receipt-") {
 		return r.receipt(ctx, os.Environ(), os.Stdin, os.Stdout, localPool)
 	}
+	if r.Action == walletReviewKeys {
+		return r.deriveReview(os.Environ())
+	}
 	if r.Action == walletRekey {
 		return r.rekey(ctx, os.Environ(), os.Stdout, localPool)
 	}
@@ -96,8 +103,14 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return errConfig
 	}
 	customers, err := readWallet(r.WalletFile, r.WalletOrigin)
-	if err != nil || r.Action == walletDocuments && customers.files == nil {
+	if err != nil || !customers.fits(r.Action) {
 		return errConfig
+	}
+	var reviewer *postgres.ReviewKeys
+	if r.console() {
+		if reviewer, err = readReview(r.ReviewFile); err != nil {
+			return errConfig
+		}
 	}
 	var fingerprint string
 	if !r.admin() {
@@ -111,12 +124,23 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		}
 	}
 	var cluster localCluster
-	for _, slot := range []*localDB{&cluster.trading, &cluster.control, &cluster.ops} {
-		p, err := deps.pool(ctx, cfg.Copy())
+	slots := []*localDB{&cluster.trading, &cluster.control, &cluster.ops}
+	if r.halting() {
+		cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = orphan
+		slots = append(slots, &cluster.halts)
+	}
+	var opened []localDB
+	defer func() { parted(opened) }()
+	for _, slot := range slots {
+		own := cfg.Copy()
+		if slot == &cluster.halts {
+			own = postgres.HaltPool(cfg)
+		}
+		p, err := deps.pool(ctx, own)
 		if err != nil {
 			return errRuntime
 		}
-		defer p.Close()
+		opened = append(opened, p)
 		*slot = p
 	}
 	run, err := r.prepare(ctx, cluster.trading, deps)
@@ -127,7 +151,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return nil
 	}
 	run.notices = riskListener{config: cfg.ConnConfig, runtime: r, fingerprint: fingerprint}
-	run.customers = customers
+	run.customers, run.reviewer, run.unviewed = customers, reviewer, r.ApproveUnviewed
 	run.ready = workerSignal(os.Stdout)
 	start := func(ctx context.Context, pin pinGeneration) error {
 		run.Pin = pin
@@ -139,8 +163,21 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 	return start(ctx, nil)
 }
 
+// halting are the processes whose sites can stop trading.
+func (r Runtime) halting() bool {
+	return r.Action == "platform" || r.Action == "ops" || r.Action == "serve"
+}
+
 func (r Runtime) admin() bool {
 	return r.Action == "migrate" || r.Action == "seed" || r.Action == "onboard"
+}
+
+// console says whether the action serves the operator site.
+func (r Runtime) console() bool { return r.Action == "ops" || r.Action == "serve" }
+
+// background processes of the wallet listen nowhere.
+func (r Runtime) background() bool {
+	return r.Action == walletDocuments || r.Action == walletChannels
 }
 
 // The process that writes prices names its source. There is no default.
@@ -172,10 +209,13 @@ func (r Runtime) valid(env []string) bool {
 			return false
 		}
 	}
-	// Only the wallet process holds the keys of the customers, the one that checks
-	// their documents, and the command that replaces the keys.
-	rekey := r.Action == walletRekey
-	if r.WalletFile != "" && r.Action != "wallet" && r.Action != walletDocuments && !rekey || r.Operator+r.Reference != "" && !rekey {
+	// Only these hold the keys of the customers: the wallet process, those that check
+	// and hand on the documents, and the command that replaces the keys.
+	rekey, derive := r.Action == walletRekey, r.Action == walletReviewKeys
+	if r.ReviewFile != "" && !r.console() && !derive || r.WalletFile != "" && r.Action != "wallet" && !r.background() && !rekey && !derive || r.Operator+r.Reference != "" && !rekey {
+		return false
+	}
+	if r.ApproveUnviewed && (!r.console() || r.ReviewFile == "") {
 		return false
 	}
 	dir, err := os.Lstat(r.Root)
@@ -194,7 +234,10 @@ func (r Runtime) valid(env []string) bool {
 	if rekey {
 		return r.DatabaseFile == "" && r.WalletFile != ""
 	}
-	if r.Action == walletDocuments {
+	if derive {
+		return r.DatabaseFile == "" && r.WalletFile != "" && filepath.IsAbs(r.ReviewFile)
+	}
+	if r.background() {
 		return r.WalletFile != ""
 	}
 	if r.Action == "worker" {

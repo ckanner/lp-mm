@@ -246,7 +246,7 @@ test("被拒后的新尝试换新编号，答复丢失时才沿用；没有核�
   const answers: Error[] = [
     new WalletFailure("ATTACHMENT_PENDING"),
     new WalletFailure("RATE_LIMITED"),
-    lost,
+    new WalletFailure("RESULT_UNKNOWN"),
     new WalletFailure("RATE_LIMITED"),
     new WalletFailure("KYC_INCOMPLETE", undefined, ["city"]),
   ];

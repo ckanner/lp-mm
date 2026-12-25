@@ -116,7 +116,8 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 	if errors.Is(err, ErrCommitUnknown) {
 		return desk.Output{}, ErrCommitUnknown
 	}
-	if code := rejectionCode(in.Task, err); code != "" && scope.Valid() && (in.Task == desk.Place || in.Task == desk.Override || in.Task == desk.Quote) {
+	// Nor does the caller learn of a refusal once the time of the request is up.
+	if code := rejectionCode(in.Task, err); ctx.Err() == nil && code != "" && scope.Valid() && (in.Task == desk.Place || in.Task == desk.Override || in.Task == desk.Quote) {
 		// The order transaction has rolled back. Append a separate refusal;
 		// never record a refusal if PostgreSQL did not confirm the outcome.
 		ref := req.RequestID
@@ -126,7 +127,7 @@ func (d Desk) Run(ctx context.Context, req id.Request, rules id.Rules, ticket au
 		if in.Task == desk.Override {
 			ref = in.Manual.QuoteID
 		}
-		audit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		audit, cancel := settle(ctx, 2*time.Second)
 		defer cancel()
 		e := store.WithinFacts(audit, func(f *Facts) error { return f.RecordTradeRejection(audit, scope, ref, code) })
 		if e != nil {

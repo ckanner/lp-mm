@@ -20,10 +20,26 @@ const (
 	solAddress        = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
 )
 
+const lookup = "INSERT INTO channel_lookups(entity_id,provider,environment,kind,reference,recorded,triggers,due_at) VALUES('issuer','cobo','sandbox',"
+
+// lookupOf asks about a movement. The rest is the count of messages and the line.
+func lookupOf(kind, reference, line string) string {
+	return "INSERT INTO channel_lookups(entity_id,provider,environment,kind,reference,recorded,triggers,due_at,provider_account,asset,network,external_tx_id,line_index) VALUES('issuer','cobo','sandbox','" +
+		kind + "','" + reference + "',false,1,now(),'pool','USDT','TRC20','tx1'," + line + ")"
+}
+
+func lookupClaim(reference, until string) string {
+	return "UPDATE channel_lookups SET claimed_by='w1',claimed_until=" + until + ",claimed_triggers=triggers,attempts=attempts+1 WHERE ended_at IS NULL AND reference='" + reference + "'"
+}
+
+func lookupEnd(reference, result string) string {
+	return "UPDATE channel_lookups SET claimed_by=NULL,claimed_until=NULL,result='" + result + "',ended_at='2001-01-01' WHERE ended_at IS NULL AND reference='" + reference + "'"
+}
+
 func TestWalletChannelTables(t *testing.T) {
 	d := openTables(t, "00039_wallet_kyc")
 	d.reversible(t, "00040_wallet_channels")
-	tables := []string{"wallet_virtual_accounts", "wallet_crypto_addresses", "wallet_beneficiaries", "channel_webhook_events", "channel_webhook_conflicts", "channel_facts", "channel_fact_seals"}
+	tables := []string{"wallet_virtual_accounts", "wallet_crypto_addresses", "wallet_beneficiaries", "channel_webhook_events", "channel_webhook_conflicts", "channel_lookups", "channel_facts", "channel_fact_seals"}
 	d.names = append(d.names, tables...)
 	d.users(t)
 	unreadable := "unreadable:" + strings.Repeat("e", 128) + ":" + strings.Repeat("0a", 32)
@@ -41,7 +57,7 @@ func TestWalletChannelTables(t *testing.T) {
 		webhookEvent+"'e1','issuer','TRANSFER',#e1#,~e1~,1,'"+transferDetail+"'),('cobo',1,'payout:cobo:p2',~seen~,1,'e2','issuer','PAYOUT',#e2#,~e2~,1,'{}'),('cobo',1,'account:cobo:a1',~seen~,1,'e3','issuer','ACCOUNT',#e3#,~e3~,1,'{}')",
 		strings.Replace(webhookEvent, ",detail)", ",detail,counterparty_cipher,counterparty_key_version)", 1)+"'e4','issuer','TRANSFER',#e4#,~e4~,1,'"+transferDetail+"',~name~,1)",
 		"UPDATE channel_webhook_events SET attempts=1,last_error='HANDLER_FAILED' WHERE delivery_event_id='e1'",
-		"UPDATE channel_webhook_events SET state='PROCESSED',disposition='APPLIED',reference='payout1',unverified=true,cost_conflict='payout:cobo:p2#cost:TRX:1',processed_at='2001-01-01' WHERE delivery_event_id='e2'",
+		"UPDATE channel_webhook_events SET state='PROCESSED',disposition='TRIGGERED',reference='payout1',unverified=true,cost_conflict='payout:cobo:p2#cost:TRX:1',processed_at='2001-01-01' WHERE delivery_event_id='e2'",
 		webhookConflict+"'e1',#e1-other#,~other~,1)",
 		// It is compared with its own event only.
 		webhookConflict+"'e2',#e1#,~e1~,1)",
@@ -56,17 +72,27 @@ func TestWalletChannelTables(t *testing.T) {
 		"INSERT INTO channel_facts(entity_id,subject,created_at,changed_at) VALUES('issuer','payout:cobo:p0','2001-01-01','2001-01-01'),('issuer','payout:cobo:p1',now(),now()),('issuer','payout:cobo:p2',now(),now())",
 		"UPDATE channel_facts SET stage='PLANNED',outcome='REQUESTED',registered=true,observed_at=now(),source_channel='REQUEST' WHERE subject='payout:cobo:p1'",
 		"UPDATE channel_facts SET stage='OPEN',outcome='PARTIAL',progress=600,unverified=true,source_channel='QUERY',cost_asset='ETH',cost_amount=0,cost_at=now(),cost_stage='OPEN',cost_progress=600,cost_conflicts='{a,b}' WHERE subject='payout:cobo:p1'",
-		"UPDATE channel_facts SET stage='FINAL',outcome='SUCCEEDED',progress=1000,observed_at=now(),source_channel='WEBHOOK',source_reference='e2' WHERE subject='payout:cobo:p2'",
+		"UPDATE channel_facts SET stage='FINAL',outcome='SUCCEEDED',progress=1000,observed_at=now(),source_channel='QUERY',source_reference='e2' WHERE subject='payout:cobo:p2'",
 		"INSERT INTO channel_fact_seals(entity_id,subject,name,seal_hmac,seal_hmac_key_version,recorded_at) VALUES('issuer','payout:cobo:p1','target',#target#,1,'2001-01-01'),('issuer','payout:cobo:p2','target',#target2#,1,'2001-01-01')")
+	d.run(t, lookup+"'PAYOUT','p1',true,0,'2001-01-01')", lookup+"'PAYOUT','p2',true,1,now())", lookup+"'PAYOUT','p3',false,1,now())", lookup+"'DECISION','app1:1',true,1,now())", lookupOf("TRANSFER", "t1", "0"),
+		lookupClaim("p2", "{600}"), lookupClaim("app1:1", "clock_timestamp()+interval '10 milliseconds'"), "SELECT pg_sleep(0.02)", lookupClaim("app1:1", "{600}"),
+		// A question that has ended leaves room for the next one about the same.
+		lookupClaim("t1", "{600}"), lookupEnd("t1", "FINAL"), lookupOf("TRANSFER", "t1", "0"))
+	expect(t, d.b, "(SELECT bool_and(created_at>now()-interval '1 hour' AND (ended_at IS NULL OR ended_at>created_at)) FROM channel_lookups)")
 	expect(t, d.b, "(SELECT bool_and(created_at>now()-interval '1 hour' AND (changed_at>created_at OR stage='NONE')) FROM channel_facts) AND (SELECT bool_and(recorded_at>now()-interval '1 hour') FROM channel_fact_seals)")
 	expect(t, d.b, "(SELECT bool_and(coalesce(suspended_at,released_at)>=received_at) FROM channel_webhook_events WHERE delivery_event_id IN ('e6','e7'))")
-	for _, disposition := range []string{"UNCHANGED", "STALE", "COST_ADJUSTED", "COST_DIVERGENT", "COMPLETED", "DIVERGENT"} {
+	for _, disposition := range []string{"TRIGGERED", "UNKNOWN_REFERENCE", "OVERLOADED", "ENDED"} {
 		d.run(t, webhookEvent+"'e-"+disposition+"','issuer','PAYOUT',#e#,~e~,1,'{}')", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='"+disposition+"',unverified=false,processed_at=now() WHERE delivery_event_id='e-"+disposition+"'")
 	}
 	expect(t, d.b, "(SELECT bool_and(verified_at>=created_at) AND NOT bool_or(deleted_at<verified_at) FROM wallet_beneficiaries WHERE verified_at IS NOT NULL) AND (SELECT verified_at IS NULL FROM wallet_beneficiaries WHERE beneficiary_id='b3')")
 	expect(t, d.b, "(SELECT processed_at>=received_at FROM channel_webhook_events WHERE delivery_event_id='e2') AND (SELECT status_at>created_at FROM wallet_virtual_accounts WHERE virtual_account_id='va0')")
 
+	// What a message would write if it could.
+	told := func(subject string) string {
+		return "INSERT INTO channel_facts(entity_id,subject) VALUES('issuer','" + subject + "');UPDATE channel_facts SET stage='OPEN',outcome='REPORTED',source_channel='WEBHOOK',source_reference='e2' WHERE subject='" + subject + "'"
+	}
 	d.refuse(t, []refusal{
+		{"event that decides something", "23514 channel_webhook_events_disposition_check", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='APPLIED',unverified=false,processed_at=now() WHERE delivery_event_id='e1'"},
 		{"second bank account", "23505 wallet_va_one_active", virtualAccount + "'va9','w1','USD','bank','acct9',~va9~,1,#va9#,'0009')"},
 		{"bank account shared", "23505 wallet_va_number", "UPDATE wallet_virtual_accounts SET status='CLOSED' WHERE virtual_account_id='va1';" + virtualAccount + "'va9','w1','USD','bank','acct9',~va9~,1,#va2#,'0009')"},
 		{"provider number shared", "23505 wallet_va_reference", "UPDATE wallet_virtual_accounts SET status='CLOSED' WHERE virtual_account_id='va1';" + virtualAccount + "'va9','w1','USD','bank','acct2',~va9~,1,#va9#,'0009')"},
@@ -109,21 +135,21 @@ func TestWalletChannelTables(t *testing.T) {
 		{"event reopened", "LP013", "UPDATE channel_webhook_events SET state='RECEIVED',disposition=NULL,reference=NULL,unverified=NULL,cost_conflict=NULL,processed_at=NULL WHERE delivery_event_id='e2'"},
 		{"event attempts forgotten", "LP013", "UPDATE channel_webhook_events SET attempts=0 WHERE delivery_event_id='e1'"},
 		{"event processed without a result", "23514 channel_event_result", "UPDATE channel_webhook_events SET state='PROCESSED',processed_at=now() WHERE delivery_event_id='e1'"},
-		{"event arrives processed", "LP013 cannot start", strings.Replace(webhookEvent, ",detail)", ",detail,state,disposition,unverified,processed_at)", 1) + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'{}','PROCESSED','APPLIED',false,now())"},
+		{"event arrives processed", "LP013 cannot start", strings.Replace(webhookEvent, ",detail)", ",detail,state,disposition,unverified,processed_at)", 1) + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'{}','PROCESSED','TRIGGERED',false,now())"},
 		{"event amount as a number", "23514 channel_event_text", webhookEvent + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'{\"amount\":0.1}')"},
 		{"event without its identity", "23514 channel_event_transfer", webhookEvent + "'e9','issuer','TRANSFER',#e9#,~e9~,1,'" + strings.Replace(transferDetail, "external_tx_id", "other", 1) + "')"},
 		{"event amount malformed", "23514 channel_event_transfer", webhookEvent + "'e9','issuer','TRANSFER',#e9#,~e9~,1,'" + strings.Replace(transferDetail, "100.000001", "1e2", 1) + "')"},
 		{"event line malformed", "23514 channel_event_transfer", webhookEvent + "'e9','issuer','TRANSFER',#e9#,~e9~,1,'" + strings.Replace(transferDetail, `"line_index":"0"`, `"line_index":"-1"`, 1) + "')"},
 		{"event detail not an object", "23514 channel_webhook_events_detail_check", webhookEvent + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'[]')"},
 		{"event name without its key", "23514 channel_event_counterparty", strings.Replace(webhookEvent, ",detail)", ",detail,counterparty_cipher)", 1) + "'e9','issuer','PAYOUT',#e9#,~e9~,1,'{}',~name~)"},
-		{"event result without its mark", "23514 channel_event_result", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='APPLIED',processed_at=now() WHERE delivery_event_id='e1'"},
+		{"event result without its mark", "23514 channel_event_result", "UPDATE channel_webhook_events SET state='PROCESSED',disposition='TRIGGERED',processed_at=now() WHERE delivery_event_id='e1'"},
 		{"event result before its time", "23514 channel_event_result", "UPDATE channel_webhook_events SET reference='payout1' WHERE delivery_event_id='e1'"},
 		{"event contradiction before its time", "23514 channel_event_result", "UPDATE channel_webhook_events SET cost_conflict='c' WHERE delivery_event_id='e1'"},
 		{"event suspended at no time", "23514 channel_event_suspended", "UPDATE channel_webhook_events SET state='SUSPENDED' WHERE delivery_event_id='e1'"},
 		{"event suspended but received", "23514 channel_event_suspended", "UPDATE channel_webhook_events SET suspended_at=now() WHERE delivery_event_id='e1'"},
 		{"event due while under way", "23514 channel_event_lease", "UPDATE channel_webhook_events SET lease_until=due_at+interval '1 second' WHERE delivery_event_id='e1'"},
 		{"suspended event under way", "23514 channel_event_suspended", "UPDATE channel_webhook_events SET lease_until=now() WHERE delivery_event_id='e6'"},
-		{"suspended event processed", "LP013 cannot move", "UPDATE channel_webhook_events SET state='PROCESSED',suspended_at=NULL,disposition='APPLIED',unverified=false,processed_at=now() WHERE delivery_event_id='e6'"},
+		{"suspended event processed", "LP013 cannot move", "UPDATE channel_webhook_events SET state='PROCESSED',suspended_at=NULL,disposition='TRIGGERED',unverified=false,processed_at=now() WHERE delivery_event_id='e6'"},
 		{"event released by nobody", "23514 channel_event_released", "UPDATE channel_webhook_events SET state='RECEIVED',suspended_at=NULL,release_reference='case-1',released_at=now() WHERE delivery_event_id='e6'"},
 		{"event about something else", "LP003", "UPDATE channel_webhook_events SET subject='payout:cobo:p9' WHERE delivery_event_id='e1'"},
 		{"event reading replaced", "LP003", "UPDATE channel_webhook_events SET evidence_cipher=~other~ WHERE delivery_event_id='e1'"},
@@ -138,7 +164,14 @@ func TestWalletChannelTables(t *testing.T) {
 		{"empty fact unverified", "23514 channel_fact_empty", "UPDATE channel_facts SET unverified=true WHERE subject='payout:cobo:p0'"},
 		{"empty fact with a time", "23514 channel_fact_empty", "UPDATE channel_facts SET observed_at=now() WHERE subject='payout:cobo:p0'"},
 		{"empty fact with a cost", "23514 channel_fact_empty", "UPDATE channel_facts SET cost_asset='TRX',cost_amount=1,cost_stage='OPEN',cost_progress=0 WHERE subject='payout:cobo:p0'"},
-		{"message fact without its number", "23514 channel_fact_source", "UPDATE channel_facts SET source_channel='WEBHOOK' WHERE subject='payout:cobo:p1'"},
+		{"fact changed by a message", "23514 channel_facts_source_channel_check", "UPDATE channel_facts SET source_channel='WEBHOOK',source_reference='e2' WHERE subject='payout:cobo:p1'"},
+		{"payment told by a message", "23514 channel_facts_source_channel_check", told("payout:cobo:p9")},
+		{"review told by a message", "23514 channel_facts_source_channel_check", told("kyc:sim:app1:1")},
+		{"account told by a message", "23514 channel_facts_source_channel_check", told("account:bank:a1")},
+		{"transfer told by a message", "23514 channel_facts_source_channel_check", told("transfer:cobo:t1")},
+		{"screening told by a message", "23514 channel_facts_source_channel_check", told("screening:kyt:s1")},
+		{"reversal told by a message", "23514 channel_facts_source_channel_check", told("reversal:bank:r1")},
+		{"anything else told by a message", "23514 channel_facts_source_channel_check", told("notice:cobo:n1")},
 		{"number without a channel", "23514 channel_fact_source", "UPDATE channel_facts SET source_reference='e9' WHERE subject='payout:cobo:p0'"},
 		{"cost without an amount", "23514 channel_fact_cost", "UPDATE channel_facts SET cost_amount=NULL WHERE subject='payout:cobo:p1'"},
 		{"cost without an asset", "23514 channel_fact_cost", "UPDATE channel_facts SET cost_asset=NULL WHERE subject='payout:cobo:p1'"},
@@ -152,6 +185,39 @@ func TestWalletChannelTables(t *testing.T) {
 		{"cost conflict rewritten", "LP013 taken back", "UPDATE channel_facts SET cost_conflicts='{b,a,c}' WHERE subject='payout:cobo:p1'"},
 		{"fact about something else", "LP003", "UPDATE channel_facts SET subject='payout:cobo:p9' WHERE subject='payout:cobo:p0'"},
 		{"fact erased", "LP003", "DELETE FROM channel_facts WHERE subject='payout:cobo:p0'"},
+		{"question asked twice", "23505 channel_lookup_open", lookup + "'PAYOUT','p1',true,1,now())"},
+		{"question about nothing", "23514 channel_lookups_reference_check", lookup + "'PAYOUT','',true,1,now())"},
+		{"question of an unknown kind", "23514 channel_lookups_kind_check", lookup + "'UNREADABLE','p9',true,1,now())"},
+		{"question that somebody else is asking", "LP013 somebody else", lookupClaim("p2", "{600}")},
+		{"question asked without counting it", "LP013 every question is an attempt", "UPDATE channel_lookups SET claimed_by='w2',claimed_until={600},claimed_triggers=triggers WHERE reference='p1'"},
+		{"question taken over without counting it", "LP013 every question is an attempt", "UPDATE channel_lookups SET claimed_by='w2' WHERE reference='app1:1'"},
+		{"question that skips an attempt", "LP013 somebody else", "UPDATE channel_lookups SET claimed_by='w1',claimed_until={600},claimed_triggers=triggers,attempts=attempts+2 WHERE reference='p1'"},
+		{"question that misses a message", "LP013 somebody else", "UPDATE channel_lookups SET claimed_by='w1',claimed_until={600},claimed_triggers=0,attempts=attempts+1 WHERE reference='p3'"},
+		{"message forgotten during a question", "LP013 every question is an attempt", "UPDATE channel_lookups SET triggers=triggers+1 WHERE reference='p2';UPDATE channel_lookups SET claimed_triggers=triggers WHERE reference='p2'"},
+		{"question ended over a message", "23514 channel_lookup_end", "UPDATE channel_lookups SET triggers=triggers+1 WHERE reference='p2';" + lookupEnd("p2", "FINAL")},
+		{"question answered by nobody", "LP013 nobody has asked", "UPDATE channel_lookups SET claimed_triggers=triggers,result='FINAL',ended_at=now() WHERE reference='p1'"},
+		{"message counted that never came", "23514 channel_lookup_heard", "UPDATE channel_lookups SET claimed_triggers=triggers+1 WHERE reference='p1'"},
+		{"question asked at no time", "23514 channel_lookup_asked", strings.Replace(lookup, "due_at)", "due_at,attempts)", 1) + "'PAYOUT','p9',true,1,now(),1)"},
+		{"question ended while it is asked", "23514 channel_lookup_end", "UPDATE channel_lookups SET result='FINAL',ended_at=now() WHERE reference='p2'"},
+		{"question ended without a result", "23514 channel_lookup_end", "UPDATE channel_lookups SET claimed_by=NULL,claimed_until=NULL,ended_at=now() WHERE reference='p2'"},
+		{"question with a text as its result", "23514 channel_lookups_result_check", lookupEnd("p2", "account 1 is closed")},
+		{"question kept without an end", "23514 channel_lookup_claim", "UPDATE channel_lookups SET claimed_until=NULL WHERE reference='p2'"},
+		{"messages forgotten", "LP013 taken back", "UPDATE channel_lookups SET triggers=0 WHERE reference='p3'"},
+		{"record forgotten", "LP013 taken back", "UPDATE channel_lookups SET recorded=false WHERE reference='p1'"},
+		{"answers counted twice", "LP013 taken back", "UPDATE channel_lookups SET misses=misses+2 WHERE reference='p3'"},
+		{"question opened again", "LP013 taken back", "UPDATE channel_lookups SET result=NULL,ended_at=NULL WHERE result='FINAL'"},
+		{"question about something else", "LP003", "UPDATE channel_lookups SET reference='p9' WHERE reference='p1'"},
+		{"question erased", "LP003", "DELETE FROM channel_lookups"},
+		{"question about an unnamed transfer", "23514 channel_lookup_movement", lookup + "'TRANSFER','t9',false,1,now())"},
+		{"question about an unnamed reversal", "23514 channel_lookup_movement", lookup + "'REVERSAL','t9',false,1,now())"},
+		{"question about half a transfer", "23514 channel_lookup_movement", lookupOf("TRANSFER", "t9", "NULL")},
+		{"question about a review with a transfer", "23514 channel_lookup_movement", lookupOf("DECISION", "app1:9", "0")},
+		{"question about a line before the first", "23514 channel_lookups_line_index_check", lookupOf("REVERSAL", "t9", "-1")},
+		{"question about another line", "LP003", "UPDATE channel_lookups SET line_index=1 WHERE reference='t1' AND ended_at IS NULL"},
+		{"question about a screening alone", "23514 channel_lookups_kind_check", lookup + "'SCREENING','t9',false,1,now())"},
+		{"record never found", "23514 channel_lookup_patience", lookupEnd("p2", "NOT_FOUND")},
+		{"record given up", "23514 channel_lookup_patience", lookupEnd("p2", "EXHAUSTED")},
+		{"record answered for another", "23514 channel_lookup_patience", lookupEnd("p2", "MISMATCH")},
 		{"seal replaced", "LP003", "UPDATE channel_fact_seals SET seal_hmac=#evil#"},
 		{"seal erased", "LP003", "DELETE FROM channel_fact_seals"},
 		{"seal of another subject", "LP003", "UPDATE channel_fact_seals SET subject='payout:cobo:p0' WHERE subject='payout:cobo:p1'"},
@@ -166,7 +232,7 @@ func TestWalletChannelTables(t *testing.T) {
 	d.rekey(t, "wallet_virtual_accounts", "wallet_beneficiaries", "channel_webhook_events", "channel_fact_seals")
 	t.Run("malformed", func(t *testing.T) { d.malformed(t, "", tables...) })
 	t.Run("downgrade", func(t *testing.T) { d.keeps(t, "00040_wallet_channels", tables...) })
-	d.run(t, "UPDATE channel_webhook_events SET state='PROCESSED',attempts=2,disposition='APPLIED',unverified=false,processed_at=now() WHERE delivery_event_id='e1'",
+	d.run(t, "UPDATE channel_webhook_events SET state='PROCESSED',attempts=2,disposition='TRIGGERED',unverified=false,processed_at=now() WHERE delivery_event_id='e1'",
 		"UPDATE wallet_beneficiaries SET verified_at=now(),verified_by='reviewer' WHERE beneficiary_id='b3'")
 }
 
@@ -178,7 +244,7 @@ func TestWalletChannelRaces(t *testing.T) {
 	first := webhookEvent + "'e1','issuer','PAYOUT',#e1#,~e1~,1,'{}')"
 	d.onlyOne(t, first, first+" ON CONFLICT DO NOTHING", "")
 	d.onlyOne(t, cryptoAddress+"'w1','ERC20','"+ethAddress+"','cobo','x1')", cryptoAddress+"'w2','ERC20','"+strings.ToLower(ethAddress)+"','cobo','x2')", "23505 wallet_address_once")
-	done := "UPDATE channel_webhook_events SET state='PROCESSED',disposition='APPLIED',unverified=false,processed_at=now() WHERE delivery_event_id='e1'"
+	done := "UPDATE channel_webhook_events SET state='PROCESSED',disposition='TRIGGERED',unverified=false,processed_at=now() WHERE delivery_event_id='e1'"
 	d.onlyOne(t, done, done, "LP013")
 	// Two reviewers verify one target.
 	d.run(t, beneficiary+"'b1','w1','c1',#i1#,'USD','USD_ABA',~t1~,1,#t1#,'****6789')")

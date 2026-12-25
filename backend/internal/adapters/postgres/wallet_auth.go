@@ -21,10 +21,10 @@ import (
 // counters (source, pair, address), the address, the user, then sessions and
 // links of the user.
 type WalletAuth struct {
-	store  *Store
-	entity string
-	vault  *Vault
-	rules  walletauth.Rules
+	kycDesk
+	store *Store
+	vault *Vault
+	rules walletauth.Rules
 }
 
 const (
@@ -42,13 +42,13 @@ const (
 )
 
 func NewWalletAuth(store *Store, entity string, vault *Vault, rules walletauth.Rules) (*WalletAuth, error) {
-	if !vault.usable() || !vault.kyc.usable() {
+	if !vault.usable() || !vault.kyc.usable() || !vault.review.usable() {
 		return nil, ErrVaultKeys
 	}
 	if store == nil || !identifier.MatchString(entity) || !rules.Valid() {
 		return nil, ErrInvalid
 	}
-	return &WalletAuth{store, entity, vault, rules}, nil
+	return &WalletAuth{kycDesk{entity, vault.kyc}, store, vault, rules}, nil
 }
 
 // digests are one value under every key in use. New rows take the current one.
@@ -171,10 +171,23 @@ func micros(d time.Duration) int64 { return d.Microseconds() }
 // the security log have to stay. Nothing leaves the transaction before that. An
 // error is logged by its code only: its text may quote the customer.
 func (s *WalletAuth) decide(ctx context.Context, what string, do func(*Facts) (walletauth.Refusal, error)) error {
+	first := true
+	return s.conclude(ctx, what, &first, do)
+}
+
+// conclude is decide for a request with a number of its own. Until first says that
+// nothing has been accepted under that number, a failure tells nobody that. The
+// caller keeps the number and asks again.
+func (s *WalletAuth) conclude(ctx context.Context, what string, first *bool, do func(*Facts) (walletauth.Refusal, error)) error {
 	var out walletauth.Refusal
-	err := s.store.repeat(ctx, false, func(f *Facts) (err error) {
-		out, err = do(f)
-		return err
+	before := *first
+	err := retry(ctx, false, func() error {
+		// What an earlier try has found ended with its lock.
+		*first = before
+		return s.store.WithinFacts(ctx, func(f *Facts) (err error) {
+			out, err = do(f)
+			return err
+		})
 	})
 	if err == nil {
 		if out.Code != "" {
@@ -182,8 +195,11 @@ func (s *WalletAuth) decide(ctx context.Context, what string, do func(*Facts) (w
 		}
 		return nil
 	}
+	if back, ok := errors.AsType[withdrawn](err); ok {
+		return back.Refusal
+	}
 	answer := walletauth.ErrUnavailable
-	if errors.Is(err, ErrCommitUnknown) {
+	if errors.Is(err, ErrCommitUnknown) || !*first {
 		answer = walletauth.ErrUnknown
 	}
 	slog.ErrorContext(ctx, "钱包认证的数据库操作失败", "operation", what, "code", sqlState(err), "answer", answer.Code)
@@ -201,9 +217,15 @@ func sqlState(err error) string {
 var granted = walletauth.Refusal{}
 
 func (s *WalletAuth) log(ctx context.Context, f *Facts, who subject, uid, kind, reason string) error {
-	return f.q.AddWalletEvent(ctx, db.AddWalletEventParams{EntityID: s.entity, Uid: uid, Kind: kind, ReasonCode: reason, RequestID: who.from.RequestID,
+	return remember(ctx, f, s.entity, who, uid, kind, reason)
+}
+
+// remember writes the log of the customer. What the staff do comes from no
+// address of his, so there is none.
+func remember(ctx context.Context, f *Facts, entity string, who subject, uid, kind, reason string) error {
+	return f.q.AddWalletEvent(ctx, db.AddWalletEventParams{EntityID: entity, Uid: uid, Kind: kind, ReasonCode: reason, RequestID: who.from.RequestID,
 		EmailHmac: who.email.current, EmailHmacKeyVersion: pgtype.Int4{Int32: who.email.version, Valid: who.email.current != nil},
-		IpHmac: who.sources[0].current, IpHmacKeyVersion: pgtype.Int4{Int32: who.sources[0].version, Valid: true}})
+		IpHmac: who.sources[0].current, IpHmacKeyVersion: pgtype.Int4{Int32: who.sources[0].version, Valid: who.sources[0].current != nil}})
 }
 
 // count adds one attempt and reports a lock that is running or that it starts.
@@ -385,7 +407,7 @@ func (s *WalletAuth) Register(ctx context.Context, from walletauth.Origin, in wa
 			return granted, s.log(ctx, f, who, taken, "REGISTER", "EMAIL_TAKEN")
 		}
 		if err = f.q.AddWalletUser(ctx, db.AddWalletUserParams{EntityID: s.entity, Uid: in.UID, Locale: in.Locale, KeyVersion: s.vault.current,
-			EmailCipher: s.vault.seal(s.address(in.UID), []byte(in.Email.Reveal())), EmailHmac: who.email.current}); err != nil {
+			EmailCipher: s.vault.seal(s.address(in.UID), []byte(in.Email.Reveal())), EmailHmac: who.email.current, EmailMasked: authn.MaskEmail(in.Email.Reveal())}); err != nil {
 			return granted, err
 		}
 		if err = s.password(ctx, f, in.UID, 1, in.Credential); err != nil {

@@ -1,5 +1,5 @@
 import { pending } from "@lpmm/session/pending";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import catalogue from "../../../../test/fixtures/operations.json";
@@ -222,8 +222,8 @@ test("在用币对保留受阻前的有效报价，交易所和经纪商缺证�
   expect(await screen.findByText("暂无接单场所账户。")).toBeVisible();
 });
 
-function reviewHalt() {
-  click("紧急停发");
+function reviewHalt(name = "紧急停发") {
+  click(name);
   expect(button("复核紧急停发")).toBeDisabled();
   const area = within(screen.getByRole("complementary", { name: "停发控制" }));
   fireEvent.change(area.getByLabelText("操作原因"), { target: { value: reason } });
@@ -291,7 +291,88 @@ test("紧急停发独立于未决普通操作，重复确认只发一次，控�
   expect(await screen.findByText("已下达停发")).toBeVisible();
 });
 
-test("明确拒绝允许复核，取消草稿无写入，损坏记录与重复占用不丢原号", async () => {
+test("停发未受理时明确提示，没有先前的编号就可立即重试，已有的编号与原因保留", async () => {
+  const access = supervisor(grants);
+  render(<Emergency access={access}>控制页</Emergency>);
+  const sent = () => access.request.mock.calls.map(([, input]) => JSON.parse(input?.body ?? "{}"));
+  const pointer = () => pending(access.profile, "controls").read()?.operationId;
+  const limited = reply({ code: "RATE_LIMITED", requestId: "R-1" }, 429);
+  const press = async (name?: string) => {
+    const confirm = reviewHalt(name);
+    await act(async () => confirm.click());
+  };
+  access.request.mockResolvedValueOnce(limited);
+  await press();
+  expect(screen.getByRole("alert")).toHaveTextContent("本次未受理，请立即重试或联系他人急停。");
+  expect(screen.queryByText(/结果未知/)).toBeNull();
+  expect(pointer()).toBeUndefined();
+  access.request.mockResolvedValueOnce(reply({}, 503));
+  await press();
+  const first = pointer();
+  expect(screen.queryByText(/本次未受理/)).toBeNull();
+  access.request.mockResolvedValue(limited);
+  await press("重新急停");
+  await act(async () => click("以原编号重发"));
+  expect(screen.getByText(/停发结果未知/)).toHaveTextContent(
+    `原申请 ${first} 本次未受理，先前的指令仍待核实。请立即以原编号重发或联系他人急停。`,
+  );
+  expect(pointer()).toBe(first);
+  expect(sent()[2].operationId).not.toBe(first);
+  expect(sent()[3]).toEqual(sent()[1]);
+  // After a reload the original cannot be sent again, so nobody is told to do that.
+  cleanup();
+  render(<Emergency access={access}>控制页</Emergency>);
+  expect(screen.getByText(/停发结果未知/)).not.toHaveTextContent("请立即");
+  await press("重新急停");
+  expect(screen.getByText(/停发结果未知/)).toHaveTextContent(
+    `原申请 ${first} 本次未受理，先前的指令仍待核实。请立即查原停发指令或联系他人急停。`,
+  );
+});
+
+test("停发结果未知时可以原编号原原因重发，也可以新编号重新急停，被拒绝的重发不当作原指令失败", async () => {
+  const access = supervisor(grants);
+  const view = render(<Emergency access={access}>控制页</Emergency>);
+  const sent = () => access.request.mock.calls.map(([, input]) => JSON.parse(input?.body ?? "{}"));
+  const pointer = () => pending(access.profile, "controls").read()?.operationId;
+  access.request.mockResolvedValueOnce(reply({}, 503));
+  fireEvent.click(reviewHalt());
+  await screen.findByText(/停发结果未知，发出后 60 秒内仍可能生效/);
+  const first = pointer();
+  const refused = reply({ code: "INVALID_CONFIG", requestId: "R-1" }, 422);
+  access.request.mockResolvedValueOnce(refused);
+  click("以原编号重发");
+  expect(await screen.findByText(/本次未执行，先前的指令仍待核实/)).toHaveTextContent(first ?? "?");
+  expect(sent()).toEqual(Array(2).fill({ operationId: first, reason }));
+  // A new one that is refused leaves the original open.
+  access.request.mockResolvedValueOnce(refused);
+  fireEvent.click(reviewHalt("重新急停"));
+  expect(await screen.findByText(/本次未执行/)).toHaveTextContent(first ?? "?");
+  expect(pointer()).toBe(first);
+  expect(button("以原编号重发")).toBeEnabled();
+  access.request.mockResolvedValueOnce(reply({}, 503));
+  fireEvent.click(reviewHalt("重新急停"));
+  await waitFor(() => expect(pointer()).not.toBe(first));
+  await screen.findByRole("button", { name: "以原编号重发" });
+  const next = pointer();
+  expect(next).not.toBe(first);
+  expect(sent()[3]).toEqual({ operationId: next, reason });
+  expect(screen.queryByText(/本次未执行/)).toBeNull();
+  expect(JSON.stringify(sessionStorage)).not.toContain(reason);
+  access.request.mockResolvedValueOnce(reply(applied("halt", next ?? "")));
+  click("以原编号重发");
+  expect(await screen.findByText(/停发指令已记入控制版本 5/)).toBeVisible();
+  expect(sent()[4]).toEqual(sent()[3]);
+  expect(pointer()).toBeUndefined();
+  view.unmount();
+  // After a reload the reason is gone, so only a new one can be sent.
+  pending(access.profile, "controls").reserve("before", "halt");
+  render(<Emergency access={access}>控制页</Emergency>);
+  expect(button("查原停发指令")).toBeEnabled();
+  expect(button("重新急停")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "以原编号重发" })).toBeNull();
+});
+
+test("明确拒绝允许复核，取消草稿无写入，损坏记录不发送也不丢原号", async () => {
   const access = supervisor(grants);
   access.request.mockResolvedValueOnce(reply({ code: "INVALID_CONFIG", requestId: "R-1" }, 422));
   const view = render(<Emergency access={access}>控制页</Emergency>);
@@ -302,14 +383,14 @@ test("明确拒绝允许复核，取消草稿无写入，损坏记录与重复�
   expect(await screen.findByText(/配置内容无效/)).toBeVisible();
   const confirm = reviewHalt();
   pending(access.profile, "controls").reserve("existing", "halt");
-  fireEvent.click(confirm);
-  expect(await screen.findByText(/无法核实停发原指令/)).toBeVisible();
-  expect(access.request).toHaveBeenCalledTimes(1);
-  expect(pending(access.profile, "controls").read()?.operationId).toBe("existing");
-  view.unmount();
   const key = sessionStorage.key(0);
   if (!key) throw Error();
   sessionStorage.setItem(key, "bad");
+  fireEvent.click(confirm);
+  expect(await screen.findByText(/无法核实停发原指令/)).toBeVisible();
+  expect(access.request).toHaveBeenCalledTimes(1);
+  expect(sessionStorage.getItem(key)).toBe("bad");
+  view.unmount();
   render(<Emergency access={access}>控制页</Emergency>);
   expect(screen.getByText(/无法核实停发原指令/)).toBeVisible();
   expect(screen.queryByRole("button")).toBeNull();

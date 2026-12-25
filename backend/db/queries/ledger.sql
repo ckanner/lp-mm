@@ -15,7 +15,7 @@ SELECT id FROM ledger_accounts a WHERE entity_id=$1 AND account_key=$2 AND categ
  AND owner_key=$4 AND subaccount=$5 AND currency=$6
  AND coalesce(to_jsonb(a)->>'business_scope','OTC')=sqlc.arg(scope)::text;
 
--- name: LockLedgerAccounts :exec
+-- name: LockLedgerAccounts :execrows
 -- The sort runs below the locking step, so the rows are locked in the order in
 -- which the posting trigger later updates them, and with the same strength.
 SELECT id FROM ledger_accounts a WHERE a.entity_id=sqlc.arg(entity_id)::text AND (a.account_key,a.currency) IN (

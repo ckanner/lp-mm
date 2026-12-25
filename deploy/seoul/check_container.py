@@ -13,10 +13,12 @@ run register and sign in first. Mail and documents go to a container of the chec
 
 With --accounts others sign in while those customers upload, on the API alone.
 Nobody of them has an account, which costs the same hash as a wrong password.
-Without --api-memory it looks for the smallest limit that holds.
+Without --api-memory it looks for the smallest limit that holds. "--api-memory job" takes
+the one that the job gives the API by default.
 """
 import argparse
 import base64
+from collections import Counter
 from contextlib import contextmanager
 import copy
 import ipaddress
@@ -51,6 +53,12 @@ SHARE = (3, 4)
 # more in line are what the program admits, so ten of each already fill every place.
 MIXED = ((40, 40), (20, 20), (10, 10), (0, 40))
 LIMITS = range(112, 257, 16)
+# A report waits this long for each thing it wants to show. The daemon may be what hangs.
+GLANCE = 10
+# Names and numbers only. The text of a query may quote a customer.
+ACTIVITY = ("SELECT coalesce(string_agg(concat_ws('/', state, wait_type, wait) || '=' || n, ' ' ORDER BY state, wait_type, wait), '没有连接') FROM ("
+            "SELECT coalesce(state, '-') AS state, coalesce(wait_event_type, '-') AS wait_type, coalesce(wait_event, '-') AS wait, count(*) AS n "
+            "FROM pg_stat_activity WHERE usename = 'lpmm_app' GROUP BY 1, 2, 3) t")
 DETAILS = False
 
 # Takes every document without keeping it, and hands out what the mails say.
@@ -99,12 +107,21 @@ import {setTimeout as sleep} from "node:timers/promises";
 const [address, origin, store, schemaVersion] = process.argv.slice(1);
 const {host, hostname: servername} = new URL(origin);
 const ca = readFileSync("/srv/lpmm/ca");
+const customers = [];
+// A mail may wait for the next round of the courier. Whatever takes longer is a fault, not a reason to ask again.
 const call = (base, options, body) => new Promise((resolve, reject) => {
+  const what = (options.method ?? "GET") + " " + (options.path ?? new URL(base).pathname);
+  // Whoever stops this script learns from the last line how far it came.
+  console.error("第 " + (customers.length + 1) + " 位 " + what);
+  const late = setTimeout(() => {
+    reject(Object.assign(new Error("超时 " + what), {late: true}));
+    req.destroy();
+  }, 15000);
   const req = request(base, {ca, agent: false, ...options}, res => {
     let text = "";
     res.on("data", part => text += part).on("end", () => resolve([res, text]));
   });
-  req.on("error", reject).end(body);
+  req.on("error", reject).on("close", () => { clearTimeout(late); reject(new Error("closed")); }).end(body);
 });
 async function ask(path, status, from, payload, who, method = payload ? "POST" : "GET") {
   const body = payload && JSON.stringify(payload);
@@ -114,8 +131,7 @@ async function ask(path, status, from, payload, who, method = payload ? "POST" :
   return [res, text];
 }
 for (let left = 60;; left--)
-  try { await ask("/session", 401, "198.51.100.9"); break; } catch (error) { if (!left) throw error; await sleep(500); }
-const customers = [];
+  try { await ask("/session", 401, "198.51.100.9"); break; } catch (error) { if (!left || error.late) throw error; await sleep(500); }
 for (const place of ["192.0.2.1", "192.0.2.1", "2001:db8:1:2::1", "2001:db8:1:2::2"]) {
   const from = "198.51.100." + (customers.length + 1), form = {email: randomUUID() + "@example.test", password: randomUUID()};
   await ask("/registration", 200, from, {...form, locale: "en-US"});
@@ -153,23 +169,39 @@ const {host, hostname: servername} = new URL(origin);
 const until = Date.now() + seconds * 1000;
 const body = Buffer.alloc(5 << 20, "a");
 body.write("%PDF-");
-const seen = {read: 0, refused: 0, closed: 0, slowest: 0, judged: 0, busy: 0, wrong: []};
-const call = (method, path, headers, send) => new Promise(resolve => {
+const seen = {read: 0, refused: 0, closed: 0, slowest: 0, judged: 0, busy: 0, wrong: [], late: []};
+// The API ends an attachment after 28 seconds. Anything else has 8, and 1 more to take back an attempt.
+const PATIENCE = {"附件": 35000, "普通请求": 15000, "登录": 15000};
+// Resolves to null after the time of its kind. That counts on its own, and its client asks nothing more.
+const call = (kind, method, path, headers, send) => new Promise(resolve => {
+  let at = "等待连接", answered = false;
+  const late = setTimeout(() => {
+    seen.late.push(kind + " " + at);
+    resolve(null);
+    req.destroy();
+  }, PATIENCE[kind]);
+  const done = answer => { clearTimeout(late); resolve(answer); };
   const req = request({hostname, port, servername, ca: readFileSync("/srv/lpmm/ca"), agent: false, method, path,
     headers: {host, origin, ...headers}}, res => {
     let text = "";
-    res.on("data", part => text += part).on("error", () => {}).on("close", () => resolve([res, text]));
+    answered = true;
+    at = "等待应答读完";
+    res.on("data", part => text += part).on("error", () => {}).on("close", () => done([res, text]));
   });
-  req.on("error", () => resolve([null, ""]));
+  req.on("socket", socket => socket.on("connect", () => at = "等待握手").on("secureConnect", () => at = "等待发完"));
+  // Not every end of a connection is an error.
+  req.on("finish", () => { if (!answered) at = "已发完，等待应答"; }).on("error", () => done([null, ""])).on("close", () => answered || done([null, ""]));
   send(req);
 });
 let documents = 0;
 async function visitor(_, i) {
   while (Date.now() < until) {
     const id = (++documents).toString(16).padStart(8, "0") + "-0000-4000-8000-000000000000";
-    const [res] = await call("PUT", "/wallet/v1/kyc/attachments/" + id + "?slot=passport",
+    const got = await call("附件", "PUT", "/wallet/v1/kyc/attachments/" + id + "?slot=passport",
       {...customers[i % customers.length], "content-type": "application/pdf", "content-length": body.length}, req =>
         req.write(body.subarray(0, -1), () => setTimeout(() => req.end("a"), 300)));
+    if (!got) return;
+    const [res] = got;
     if (res === null) seen.closed++;
     else if (res.statusCode === 200) seen.read++;
     else if (res.statusCode === 503 && res.headers["retry-after"] === "10") seen.refused++;
@@ -180,7 +212,9 @@ async function visitor(_, i) {
 async function ordinary() {
   while (Date.now() < until) {
     const begun = Date.now();
-    const [res, text] = await call("GET", "/wallet/v1/session", {"x-lpmm-client-ip": "192.0.2.9"}, req => req.end());
+    const got = await call("普通请求", "GET", "/wallet/v1/session", {"x-lpmm-client-ip": "192.0.2.9"}, req => req.end());
+    if (!got) return;
+    const [res, text] = got;
     seen.slowest = Math.max(seen.slowest, Date.now() - begun);
     if (res?.statusCode !== 401 || res.headers["retry-after"] || JSON.parse(text).code !== "UNAUTHENTICATED")
       seen.wrong.push("session " + res?.statusCode);
@@ -192,8 +226,10 @@ async function stranger() {
   while (Date.now() < until) {
     const [email, from] = who(+round, ++attempts);
     const text = JSON.stringify({email, password: "nobody has this one"});
-    const [res, answer] = await call("POST", "/wallet/v1/session/login",
+    const got = await call("登录", "POST", "/wallet/v1/session/login",
       {"content-type": "application/json", "content-length": Buffer.byteLength(text), "x-lpmm-client-ip": from}, req => req.end(text));
+    if (!got) return;
+    const [res, answer] = got;
     const code = res && JSON.parse(answer).code;
     if (res?.statusCode === 401 && code === "INVALID_CREDENTIALS") seen.judged++;
     else if (res?.statusCode === 503 && code === "UNAVAILABLE" && !res.headers["retry-after"]) seen.busy++;
@@ -238,10 +274,27 @@ def detail(text):
     return " " + (text.decode(errors="replace") if isinstance(text, bytes) else text)[-900:] if DETAILS else ""
 
 
-def docker(*args, **options):
-    done = subprocess.run(["docker", *map(str, args)], capture_output=True, **options)
+def docker(*args, timeout=300, **options):
+    try:
+        done = subprocess.run(["docker", *map(str, args)], capture_output=True, timeout=timeout, **options)
+    except subprocess.TimeoutExpired:
+        raise LocalError(f"docker {args[0]} 超过 {timeout} 秒没有结束") from None
     require(done.returncode == 0, f"docker {args[0]} 失败" + detail(done.stderr))
     return done.stdout.decode().strip()
+
+
+def remove(*args):
+    """Clean up. A daemon that does not answer must not hold back the report either."""
+    try:
+        subprocess.run(["docker", *args], capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        print(f"docker {args[0]} 超过 60 秒没有结束，须核对残留的容器、卷与网络", flush=True)
+
+
+def megabytes(text):
+    if text != "job" and (not text.isdecimal() or int(text) not in LIMITS):
+        raise argparse.ArgumentTypeError(f"须为 job，或 {LIMITS[0]} 至 {LIMITS[-1]} 之间 {LIMITS.step} 的倍数")
+    return text if text == "job" else int(text)
 
 
 def subnet(text):
@@ -302,6 +355,20 @@ def certificates(root, tasks):
             "-keyout", "client.key", "-out", "client.crt")
 
 
+def enrol(tasks, volumes):
+    """The customers of the load, each with a session and a draft. A failure names the step."""
+    try:
+        done = subprocess.run(["docker", *node("load", tasks["site"]["Config"]["ipv4_address"], volumes), CUSTOMERS, listening(tasks),
+                               tasks["site"]["Env"]["LPMM_SITE_ORIGIN"], f"{STORE}:9443", SCHEMA], capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired as error:
+        steps = re.findall(r"^第 \d+ 位 [A-Z]+ [/\w-]+$", (error.stderr or b"").decode(errors="replace"), re.M)
+        raise LocalError(f"准备测试客户 120 秒没有结束，停在 {steps[-1] if steps else '脚本启动之前'}。{scene(['api'])}") from None
+    said = done.stderr.decode(errors="replace")
+    late = re.search(r"超时 [A-Z]+ [/\w-]+", said)
+    require(done.returncode == 0, "准备测试客户失败" + (f"，请求{late[0]}。{scene(['api'])}" if late else "") + detail(said))
+    return done.stdout
+
+
 @contextmanager
 def cluster(root, tasks, platform):
     """A fresh database, one volume for each service, and a reader of the kernel counters."""
@@ -348,6 +415,7 @@ port = 59871
 unix_socket_directories = '/srv/lpmm'
 unix_socket_permissions = 0700
 lpmm.runtime = '/srv/lpmm'
+log_error_verbosity = terse
 ssl = on
 ssl_cert_file = '/srv/lpmm/crt'
 ssl_key_file = '/srv/lpmm/key'
@@ -382,34 +450,39 @@ exec postgres -D data
         docker(*node("store", STORE, volumes, detached=True), STUB)
         # Room to spare: what the limit has to hold is measured afterwards.
         start("api", {**tasks["api"], "Resources": {**tasks["api"]["Resources"], "MemoryMB": LIMITS[-1]}}, volumes["api"], platform)
-        done = subprocess.run(["docker", *node("load", tasks["site"]["Config"]["ipv4_address"], volumes), CUSTOMERS, listening(tasks),
-                               tasks["site"]["Env"]["LPMM_SITE_ORIGIN"], f"{STORE}:9443", SCHEMA], capture_output=True, timeout=120)
-        require(done.returncode == 0, "测试客户没有注册成功" + detail(done.stderr))
-        (root / "customers").write_bytes(done.stdout)
+        (root / "customers").write_bytes(enrol(tasks, volumes))
         docker("rm", "--force", names[2])
         fill(volumes["site"], ["customers"])
         yield volumes
     finally:
         # Only what was named above. A missing one is not an error here.
         for name in names:
-            subprocess.run(["docker", "rm", "--force", "--volumes", name], capture_output=True)
+            remove("rm", "--force", "--volumes", name)
         for volume in volumes.values():
-            subprocess.run(["docker", "volume", "rm", volume], capture_output=True)
-        subprocess.run(["docker", "network", "rm", network], capture_output=True)
+            remove("volume", "rm", volume)
+        remove("network", "rm", network)
 
 
-def folder(container):
+def folder(container, timeout=300):
     # The first is the cgroupfs driver of Docker Desktop, the second systemd.
-    name = docker("inspect", "--format", "{{.Id}}", container)
+    name = docker("inspect", "--format", "{{.Id}}", container, timeout=timeout)
     return docker("exec", f"{NAME}-postgres", "sh", "-c",
-                  f"for f in /host/docker/{name} /host/system.slice/docker-{name}.scope; do [ ! -d $f ] || echo $f; done")
+                  f"for f in /host/docker/{name} /host/system.slice/docker-{name}.scope; do [ ! -d $f ] || echo $f; done", timeout=timeout)
 
 
-def counters(path):
+def counters(path, timeout=300):
     text = docker("exec", f"{NAME}-postgres", "sh", "-ec",
                   f"cd {path}; echo peak $(cat memory.peak); echo limit $(cat memory.max); echo swap $(cat memory.swap.max); "
-                  "cat memory.events")
+                  "cat memory.events", timeout=timeout)
     return {k: int(v) for k, v in (line.split() for line in text.splitlines())}
+
+
+def strain(path, timeout=300):
+    """How long its processes have waited for memory, and what they had to read again. Not every kernel tells."""
+    text = docker("exec", f"{NAME}-postgres", "sh", "-c",
+                  f"cd {path} || exit 1; sed 's/^/pressure /' memory.pressure 2>/dev/null; "
+                  "grep -E '^(pgfault|pgmajfault|workingset_refault_anon|workingset_refault_file|workingset_restore_file) ' memory.stat", timeout=timeout)
+    return "，".join(text.splitlines())
 
 
 def evict(image, path):
@@ -436,11 +509,40 @@ def start(name, task, volume, platform):
            "--mount", f"type=volume,src={volume},dst=/srv/lpmm,readonly", *env, task["local"], *(config["args"] or []))
 
 
-def status(name):
-    container = f"{NAME}-{name}"
-    logs = subprocess.run(["docker", "logs", "--tail", "25", container], capture_output=True)
-    return (docker("inspect", "--format", "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}", container)
-            + detail(logs.stdout + logs.stderr))
+def status(name, timeout=300):
+    container, logs = f"{NAME}-{name}", b""
+    if DETAILS:
+        try:
+            done = subprocess.run(["docker", "logs", "--tail", "25", container], capture_output=True, timeout=timeout)
+            logs = done.stdout + done.stderr
+        except subprocess.TimeoutExpired:
+            logs = "日志读不到".encode()
+    return docker("inspect", "--format", "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}", container, timeout=timeout) + detail(logs)
+
+
+def scene(names):
+    """What is left to see of the containers, for a report of something that did not end."""
+    def attempt(read):
+        try:
+            return read()
+        except (LocalError, ValueError, KeyError):
+            return "读不到"
+
+    def events(path):
+        now = counters(path, GLANCE)
+        return (" ".join(f"{key}={value}" for key, value in now.items() if key not in ("peak", "limit", "swap"))
+                + f"，峰值 {now['peak'] / MIB:.0f}/{now['limit'] / MIB:.0f} MiB")
+
+    told = []
+    for name in names:
+        told.append(f"{name} 状态、退出码、OOMKilled 为 {attempt(lambda: status(name, GLANCE))}")
+        # An ended container has no counters left.
+        path = attempt(lambda: folder(f"{NAME}-{name}", GLANCE))
+        told[-1] += f"，memory.events {attempt(lambda: events(path))}，memory.pressure 与 memory.stat {attempt(lambda: strain(path, GLANCE))}"
+    told += [f"{name} 为 {attempt(lambda: status(name, GLANCE))}" for name in ("store", "postgres")]
+    told.append("数据库连接按状态与等待计数 " + attempt(lambda: docker(
+        "exec", f"{NAME}-postgres", "psql", "-h", "/srv/lpmm", "-p", "59871", "-U", "lpmm_test", "-d", "postgres", "-XAtc", ACTIVITY, timeout=GLANCE)))
+    return "；".join(told)
 
 
 def reduced(tasks):
@@ -473,9 +575,29 @@ def measure(tasks, volumes, platform, target, count, seconds, logins=0):
                                  str(clients), str(duration), str(strangers), str(next(ROUNDS))], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def result(work):
-        out, err = work.communicate(timeout=120)
+        # Every request ends by itself before this. Only docker or the script can take longer.
+        try:
+            out, err = work.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            work.kill()
+            stuck("负载程序 120 秒没有结束")
         require(work.returncode == 0, "负载程序失败" + detail(err))
-        return json.loads(out)
+        seen = json.loads(out)
+        if seen["late"]:
+            stuck("请求超时 " + "，".join(f"{what} {n} 个" for what, n in Counter(seen["late"]).most_common()))
+        return seen
+
+    def stuck(what):
+        """Never a result, whatever else went well. A kill for memory explains it, and only that is a lack of memory."""
+        limits = "、".join(f"{name} {tasks[name]['Resources']['MemoryMB']}" for name in names)
+        text = f"直连 {target}，限额 {limits} MiB，附件并发 {count}、登录并发 {logins}：{what}。{scene(names)}"
+        for name in names:
+            try:
+                killed = docker("inspect", "--format", "{{.State.OOMKilled}}", f"{NAME}-{name}", timeout=GLANCE)
+            except LocalError:
+                continue  # Nobody knows. The report says so, and remains a fault.
+            enough(killed != "true", text)
+        require(False, text)
 
     cold = True
     try:
@@ -494,8 +616,12 @@ def measure(tasks, volumes, platform, target, count, seconds, logins=0):
         with subprocess.Popen(["docker", "exec", "-i", f"{NAME}-postgres", "perl", "-e", SAMPLER,
                                *(part for pair in paths.items() for part in pair)],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as sampler:
-            seen = result(load(count, seconds, logins))
-            text = sampler.communicate(timeout=30)[0].decode()
+            try:
+                seen = result(load(count, seconds, logins))
+                text = sampler.communicate(timeout=30)[0].decode()
+            except BaseException:
+                sampler.kill()  # Leaving the block waits for it.
+                raise
         fixed = {name: int(value) for name, value in (line.split() for line in text.splitlines())}
         require(sampler.returncode == 0 and set(fixed) == set(names), "内存采样失败")
         for name in names:
@@ -507,7 +633,7 @@ def measure(tasks, volumes, platform, target, count, seconds, logins=0):
         return seen, {name: {**counters(paths[name]), "fixed": fixed[name]} for name in names}, cold
     finally:
         for name in ("load", "site", "api"):
-            subprocess.run(["docker", "rm", "--force", f"{NAME}-{name}"], capture_output=True)
+            remove("rm", "--force", f"{NAME}-{name}")
 
 
 def told(name, c):
@@ -553,7 +679,7 @@ def main():
     parser.add_argument("--node-options", help="对照用，覆盖站点的 NODE_OPTIONS")
     parser.add_argument("--native", action="store_true", help="拒绝模拟执行其他架构")
     parser.add_argument("--accounts", action="store_true", help="让陌生人登录与已登录客户的附件同时进行，只测 API")
-    parser.add_argument("--api-memory", type=int, choices=LIMITS, help="与 --accounts 同用，只核对这一个限额，不足即失败。不填则从小到大找出够用的值")
+    parser.add_argument("--api-memory", type=megabytes, help="与 --accounts 同用，只核对这一个限额，不足即失败。job 表示作业的缺省值。不填则从小到大找出够用的值")
     parser.add_argument("--subnet", type=subnet, help="临时网段，节点已有 octoport-wallet 网络时使用，如 172.28.25.0/24")
     parser.add_argument("--details", action="store_true", help="失败时附上 docker 与容器日志，只用于本机")
     args = parser.parse_args()
@@ -582,7 +708,8 @@ def main():
         root = Path(directory).resolve()
         with cluster(root, tasks, platform) as volumes:
             if args.accounts:
-                limit = advise(tasks, volumes, platform, args.seconds, [args.api_memory] if args.api_memory else LIMITS)
+                given = {None: LIMITS, "job": [tasks["api"]["Resources"]["MemoryMB"]]}.get(args.api_memory, [args.api_memory])
+                limit = advise(tasks, volumes, platform, args.seconds, given)
                 print(f"通过　启用钱包配置时 API 限额 {limit} MiB 够用，wallet_api_memory 须不小于它", flush=True)
                 return
             for whole, limits in ((True, tasks), (False, reduced(tasks))):

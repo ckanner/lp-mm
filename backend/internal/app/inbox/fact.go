@@ -29,9 +29,10 @@ type Channel string
 const (
 	Request   Channel = "REQUEST"  // The platform's own intent, before it is sent.
 	Response  Channel = "RESPONSE" // The synchronous answer to a request.
-	Webhook   Channel = "WEBHOOK"
+	Webhook   Channel = "WEBHOOK"  // Only in an Incident and for an unreadable event. No fact comes from it.
 	Query     Channel = "QUERY"
 	Statement Channel = "STATEMENT"
+	Operator  Channel = "OPERATOR" // Something that people have decided here.
 )
 
 // Source says where an observation comes from. Reference is the event number of
@@ -45,10 +46,8 @@ func (s Source) valid() bool {
 	switch s.Channel {
 	case Request, Response, Query, Statement:
 		return true
-	case Webhook:
-		return s.Reference != ""
 	}
-	return false
+	return false // A message is no source. See Listener.
 }
 
 // Fact is the latest accepted knowledge about one subject, such as a payout.
@@ -114,6 +113,17 @@ const (
 	// Unreadable is a genuine event that cannot be interpreted. A person has to
 	// look, and trying again would not help.
 	Unreadable Disposition = "UNREADABLE"
+
+	// The other events end in one of these, because a message is no observation.
+	// Triggered means that the provider is asked about it.
+	Triggered Disposition = "TRIGGERED"
+	// UnknownReference names nothing that belongs to the platform.
+	UnknownReference Disposition = "UNKNOWN_REFERENCE"
+	// Overloaded means that too many questions are open already.
+	Overloaded Disposition = "OVERLOADED"
+	// Unasked names something of ours that has ended without an answer. Nobody asks
+	// about it, and a person is told.
+	Unasked Disposition = "ENDED"
 )
 
 // CostConflict is a cost in another currency, or two values for the same state at

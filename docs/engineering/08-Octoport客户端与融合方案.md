@@ -246,7 +246,7 @@ stateDiagram-v2
 
 严格分离三类身份，消除多明细、乱序、回调与对账并发冲突：
 1. **Webhook 投递身份**：`(provider, delivery_event_id)` 存入持久化收件箱 `channel_webhook_events`（防重放并校同号异内容冲突）；
-2. **外部资金明细身份**：`(env, provider_account, asset, network, external_tx_id, line_index)` 唯一确定一笔真实资金转移（兼容同链交易哈希含多笔转账，以及 Webhook 与账单补拉并发发现同一笔钱）；
+2. **外部资金明细身份**：`(environment, provider_account, asset, network, external_tx_id, line_index)` 唯一确定一笔真实资金转移（兼容同链交易哈希含多笔转账，以及 Webhook 与账单补拉并发发现同一笔钱）。通知只触发查询，明细只由我方查询或对账单写入；美元电汇另按 `(environment, provider_account, external_tx_id, line_index)` 唯一，防止同一笔以两种网络各记一次；
 3. **内部入账身份**：`deposit_id` 及对应复式凭证 `journal_id`。
 
 ```mermaid
@@ -409,6 +409,7 @@ type Provider interface {
   - `scripts/contracts.py` 扩展钱包契约生成，支持 `GET / POST / PUT / DELETE` 路由校验；KYC 附件上传走独立受控流式/分块端点（限制单文件 5MB、魔数与 MIME 双检），**不放大全站 Hertz 普通 JSON 请求体上限**。
 - **交易记录完整投影契约（对齐原 Octo PRD）**：
   - `/wallet/v1/transactions` 每条记录明确映射：`transaction_id`、`transaction_type`（`DEPOSIT` / `WITHDRAWAL` / `CONVERT`）、`requested_amount` / `requested_currency`、`actual_amount` / `actual_currency`、`fee_amount` / `fee_currency`、`created_at`、`completed_at`、`display_status`（`PROCESSING` / `COMPLETED` / `FAILED`）、`detail_status`（含 `UNKNOWN_RECONCILING`、`PARTIAL_SETTLED`、`COMPLIANCE_HOLD`）、`failure_reason_code`；
+  - 另带提现的实收手续费、退回余额，提现与充值的已退回金额，兑换的汇率。规则、排序与导出口径见[后端模块与接口](02-后端模块与接口.md)，页面见 [OC19 交付记录](../delivery/OC19.md)；
   - **关键前端铁律**：`UNKNOWN_RECONCILING` 对客户展示「处理中 / 核查中」，**严禁展示为失败或引导重新提交**。
 - **运营后台独立权限矩阵（与既有人工记账权限严格分离）**：
 
@@ -425,14 +426,14 @@ type Provider interface {
   - `00037_wallet_ledger.sql`：`CUSTODY` 分类、`business_scope` 业务域列与索引、托管子账 `CHECK (balance <= 0)`、`currency_exposures` 视图升级；
   - `00038_wallet_auth.sql`：`wallet_users`、`wallet_email_tokens`、`wallet_login_credentials`、`wallet_fund_passwords`、`wallet_totp_factors`、`wallet_sessions`、`wallet_security_cooldowns`、`wallet_security_events`；
   - `00039_wallet_kyc.sql`：`kyc_applications`（不可变版本）、`kyc_beneficial_owners`、`kyc_attachments`（含隔离检测状态）、`kyc_review_events`、`wallet_provisioning_steps`；
-  - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）、`channel_facts` 与 `channel_fact_seals`（按主题的最新事实与内容封印）；
-  - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_withdrawals`（四级身份与双轨状态机）、`withdraw_auto_policies`、`withdraw_quota_reservations`；
+  - `00040_wallet_channels.sql`：`wallet_virtual_accounts`、`wallet_crypto_addresses`、`wallet_beneficiaries`（逻辑删除保留历史引用）、`channel_webhook_events`（持久化收件箱）、`channel_facts` 与 `channel_fact_seals`（按主题的最新事实与内容封印）、`channel_accounts`（供应商账号）、`channel_own_receivers`（公司自有位置）、`channel_cases`（两人决定的矛盾与异常案件）；
+  - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_deposit_policies`（各网络的到账认定与最低金额）、`wallet_withdrawals`（四级身份与双轨状态机）、`withdraw_auto_policies`、`withdraw_quota_reservations`；
   - `00038`～`00041` 的完整表清单、错误码 `LP013`～`LP016` 以及与第 4 节状态图的差异见 [OC02 交付记录](../delivery/OC02.md#第二批钱包业务表)，状态名以契约为准；
   - `00042_wallet_convert.sql`：`wallet_convert_policies`、`wallet_convert_quotes`、`wallet_convert_orders`、`risk_events` 扩展 `kind='WALLET'` 与风险腿/任务触发兼容；
   - `00043_wallet_recon.sql`：`wallet_recon_runs`（独立于 `00016` 12 项数组）、通道健康快照与异常挂账追踪视图；同步更新 `infra_restart_test.go` 的 `managedMigrationCount = 43` 与恢复指纹。
 - **双端共享品牌与 i18n 配置源**：放在 `contracts/brand.json`（暂定 `Octoport`）与 `contracts/i18n/{zh-CN,en-US}.json`，同时供 Go 邮件模板/错误码与 `web/apps/wallet` 前端消费。
 - **前端异常恢复矩阵（解决 P2-04）**：
-  - **提现提交断线/超时**：客户端提交前先生成并持久化 `client_withdrawal_id` 至当前会话存储，超时锁定按钮并展示「查询原提现单」，禁止静默换号重提；
+  - **提现提交断线/超时**：客户端提交前先生成并持久化 `client_withdrawal_id` 至浏览器本地存储（键名用客户号的摘要，值只有编号；关掉标签页或重新登录后仍须查回原单，会话存储做不到），超时锁定按钮并展示「查询原提现单」，禁止静默换号重提；
   - **兑换 15 秒锁价过期/切模式**：前端倒计时归零自动禁用确认按钮并引导重新询价，服务端双重校验过期/版本冲突返回明确可恢复提示；
   - **多标签页与刷新恢复**：个人中心、KYC 草稿、提现待查单与会话变更通过 `storage` 事件或轮询同步状态，改密/登出即时清空全部标签页敏感视图。
 

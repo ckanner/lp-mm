@@ -244,6 +244,10 @@ class TestExporter(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0], ["/usr/bin/systemctl", "is-active", "--quiet", "octo-firewall.service"])
         unit = (SEOUL / "monitor/octo-metrics.service").read_text(encoding="utf-8")
         self.assertNotIn("Capabilit", unit)
+        # Whatever the seed leaves beside the database holds keys or passwords.
+        hidden = re.search(r"^InaccessiblePaths=(.*)$", unit, re.M)[1].split()
+        for name in ("keys.json", "users.json", "wallet-staff.json"):
+            self.assertIn("/srv/lpmm/" + name, [path.removeprefix("-") for path in hidden])
 
     def test_wallet(self):
         """A verified answer with status 200 and nothing else. Without an authority the wallet is closed."""
