@@ -132,7 +132,7 @@ locals {
       # The binary keeps both institution switches off unless set by name. A password hash takes
       # 19 MiB beside four attachments, so the wallet collects garbage before it reaches its limit.
       env = merge({ for name in ["LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"] : name => "true" if k == "platform" },
-      { for name in ["GOMEMLIMIT"] : name => "64MiB" if k == "wallet" && var.wallet_file })
+      { for name in ["GOMEMLIMIT"] : name => "56MiB" if k == "wallet" && var.wallet_file })
       memory = k == "wallet" && var.wallet_file ? var.wallet_api_memory : try(s.memory.api, 768)
       hosts  = k == "wallet" && var.wallet_file && var.wallet_smtp_host != "" ? ["${var.wallet_smtp_host}:172.28.24.1"] : null
     } },
