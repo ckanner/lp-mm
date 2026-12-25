@@ -41,6 +41,20 @@ func TestProcess(t *testing.T) {
 		}
 	})
 
+	// What is built without the tag has no simulated venue and says so.
+	t.Run("simulated venue", func(t *testing.T) {
+		for _, args := range [][]string{{"-local-demo"}, {"-runtime", t.TempDir(), "-action", "worker", "-market", "synthetic"},
+			{"-runtime", t.TempDir(), "-action", "serve", "-market", "synthetic"}} {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+			cancel()
+			var status *exec.ExitError
+			if !errors.As(err, &status) || status.ExitCode() != 1 || !strings.HasSuffix(string(out), "lpmm: 本程序不含模拟场所，拒绝启动。本地演示和编排请用 scripts/local_demo.py 或 scripts/services.py 构建的测试程序\n") {
+				t.Fatalf("simulated venue %v: %v\n%s", args, err, out)
+			}
+		}
+	})
+
 	t.Run("occupied operations port", func(t *testing.T) {
 		p, o := reserve(t), reserve(t)
 		platform, ops := p.Addr().String(), o.Addr().String()

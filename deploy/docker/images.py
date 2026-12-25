@@ -35,6 +35,7 @@ def unpack(archive, context, role, arch):
                 release.require(data.startswith(b"\x7fELF\x02\x01")
                                 and int.from_bytes(data[18:20], "little") == machine,
                                 "Go 程序与目标 Linux 架构不匹配")
+                release.program(data)
             path = context / name
             path.parent.mkdir(exist_ok=True)
             with path.open("xb") as target:
