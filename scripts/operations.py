@@ -71,6 +71,9 @@ MODELS = {
     "wallet.decided": "Receipt", "wallet.proposed": "Receipt",
     "wallet.recoveries": "WalletRecoveryPage", "wallet.recovery": "WalletRecovery", "wallet.released": "WalletRecovery",
     "wallet.agreement": "RecoveryDecision", "wallet.refusal": "RecoveryDecision", "wallet.agreed": "Receipt", "wallet.expired": "Receipt",
+    "policy.policies": "WalletPolicyPage", "policy.proposals": "WalletProposalPage",
+    "policy.policyProposal": "PolicyProposal", "policy.policyDecision": "PolicyDecision", "policy.policyStop": "PolicyStop",
+    "policy.proposed": "Receipt", "policy.published": "Receipt", "policy.stopped": "Receipt",
 }
 REGISTRY = "OPS_CONTEXT + REGISTRY_READ"
 BENEFICIARY = "OPS_CONTEXT + BENEFICIARY_READ"
@@ -78,6 +81,7 @@ BOARD = "OPS_CONTEXT + CONFIG_READ + 法人全范围"
 LEAD = BOARD + " + 交易台负责人"
 FINANCE = "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + "
 PAYMENT = "OPS_CONTEXT + CASH_READ + REGISTRY_READ"
+WALLET_POLICY = "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_REVIEW、WALLET_POLICY_ADMIN、WALLET_STOP"
 READ = {
     "MovementPendingPage": ("核对已独立导入、未经登记的收付组。按导入时间筛选，币种命中某一腿后返回整组。仅显示已授权组的代号，不含证明和流水原文", PAYMENT),
     "MovementPage": ("已登记资金动作，按操作、客户、日期和币种过滤", PAYMENT),
@@ -115,6 +119,8 @@ READ = {
     "WalletApplication": ("开户申请某一版本的脱敏资料、附件状态、事件链与送审进度，省略 version 为最新版。待第二人决定的复核单不含原因", "WALLET_COMPLIANCE"),
     "WalletRecoveryPage": ("恢复申请列表，只说明是否已有一人同意，不含人员编号与理由。满 7 天即显示 EXPIRED", "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE"),
     "WalletRecovery": ("一份恢复申请、随附证件与可比对的开户证件的状态。第一人的理由在作出决定后才显示。不含活体核验", "WALLET_COMPLIANCE"),
+    "WalletPolicyPage": ("钱包提现阈值、费率与停发开关当前生效的版本，每个序列都列出。没有版本时 version 为 0、content 为 null，不给默认值，能停用的序列按停用处理", WALLET_POLICY),
+    "WalletProposalPage": ("钱包策略的提议，新的在前。已发布的提议即版本历史。STALE 表示提出之后版本已变，EXPIRED 表示满 7 天无人决定", WALLET_POLICY),
 }
 WRITE = {
     "PreviewMovement": ("核对已发生的收付与凭据，预览全部分录、净额与警告，不占用申请号", PAYMENT + " + CASH_REGISTER。付款须有 BENEFICIARY_READ，银行付款另需 BANK_REVEAL"),
@@ -141,6 +147,9 @@ WRITE = {
     "HedgeResume": ("确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单", "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"),
     "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。尚不能查看附件，默认不开放通过，答 APPROVAL_NOT_OPEN", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回。FIRST_REVIEW_LAPSED 表示第一人已离职或失去授权，其同意失效", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "PolicyProposal": ("提议钱包策略的新版本，不改变当前生效的版本。内容须写全该类的每一列。与当前版本相同答 POLICY_SAME，expectedVersion 已变答 VERSION_CONFLICT。7 天内无人批准即过期", "WALLET_POLICY_ADMIN，操作人编号须为小写"),
+    "PolicyDecision": ("决定一份提议。另一人同意即发布并立即生效，任一人可驳回，提议人驳回自己的提议即撤回。提议人不能批准自己的提议，答 SAME_PERSON。FIRST_REVIEW_LAPSED 表示提议人已离职或失去授权", "WALLET_POLICY_ADMIN，操作人编号须为小写"),
+    "PolicyStop": ("由一人立即停用，不等第二人，也不核对页面所见的版本。阈值归零后全部提现转人工，其余字段保持不变。已停用或没有版本时以成功结果答 UNCHANGED。恢复须重新提议并由另一人批准", "WALLET_STOP，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
@@ -162,6 +171,12 @@ WALLET = {
     "status": ["UNSUBMITTED", "PENDING_INTERNAL", "APPROVED_INTERNAL", "REJECTED_INTERNAL", "PENDING_KYC_VENDOR", "APPROVED_KYC_VENDOR", "REJECTED_KYC_VENDOR",
                "PENDING_VA_PROVIDER", "REJECTED_VA_PROVIDER", "VA_OPENED", "ALLOCATING_ADDRESSES", "PROVISIONING_REVIEW", "ACTIVE", "SUSPENDED", "CLOSED", "RENEWED"],
 }
+POLICY = {
+    "WITHDRAW_LIMITS": ["USD", "USDT"],
+    "WITHDRAW_FEES": ["USD_ABA", "USD_SWIFT/SHA", "USD_SWIFT/OUR", "ERC20", "TRC20", "SOL"],
+    "WALLET_CONTROL": ["WITHDRAWAL", "PAYOUT"],
+}
+PROPOSAL = ["PROPOSED", "PUBLISHED", "REJECTED", "WITHDRAWN", "STALE", "EXPIRED"]
 ENUMS = {
     "ReviewPage.source": ["LIVE", "RECEIPT"],
     "ReviewFill.comparison": ["NEW", "SAME", "DIFFERENT"],
@@ -195,7 +210,7 @@ ENUMS = {
     "Obligation.reviewReason": ["OVERDUE", "EARLY_DELIVERY", "REVERSED", "DISPUTED"],
     "Obligation.state": ["RECEIVABLE", "PARTIAL", "DELIVERY", "DELIVERING", "CLOSED", "REVIEW"],
     "Leg.type": ["SPOT", "FX", "ANCHOR"],
-    "Receipt.status": ["APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH", "SECOND_REVIEW_AWAITED", "SECOND_REVIEW_REFUSED", "SECOND_REVIEW_EXPIRED"],
+    "Receipt.status": ["APPLIED", "ACK", "DUPLICATE", "VERIFY", "EXECUTION_MISMATCH", "SECOND_REVIEW_AWAITED", "SECOND_REVIEW_REFUSED", "SECOND_REVIEW_EXPIRED", "PROPOSED", "PUBLISHED", "REJECTED", "UNCHANGED"],
     **{f"{model}.{name}": values for name, values in WALLET.items() for model in ("WalletCustomer", "WalletApplication")},
     "WalletApplication.purpose": ["OPENING", "RENEWAL"],
     "WalletApplication.userStatus": ["ACTIVE", "DISABLED"],
@@ -215,6 +230,9 @@ ENUMS = {
     "WalletRecovery.actions": ["AGREE", "REFUSE"], "RecoveryDecision.consent": ["AGREE", "REFUSE"],
     "WalletRecovery.blocked": ["", "CONFLICT", "FORBIDDEN", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "APPROVAL_NOT_OPEN", "FIRST_REVIEW_LAPSED"],
     "Receipt.notice": ["BAND_TIGHTENED"],
+    **{f"{model}.{name}": values for name, values in (("kind", list(POLICY)), ("key", sum(POLICY.values(), []))) for model in ("WalletPolicy", "WalletProposal", "PolicyProposal")},
+    "WalletProposal.status": PROPOSAL, "WalletProposal.actions": ["AGREE", "REFUSE"], "PolicyDecision.consent": ["AGREE", "REFUSE"],
+    "PolicyStop.kind": ["WITHDRAW_LIMITS", "WALLET_CONTROL"], "PolicyStop.key": POLICY["WITHDRAW_LIMITS"] + POLICY["WALLET_CONTROL"],
 }
 ID = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
 TRADE_SUBJECT = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
@@ -367,6 +385,35 @@ def approved_models():
     }
 
 
+def policy_models():
+    """The columns of every kind of wallet policy, compared with the Go rules that check them."""
+    source = (DTO.parent / "walletpolicy/policy.go").read_text()
+    names = dict(re.findall(r'^\t(\w+)\s+= "([A-Z_]+)"$', source, re.M))
+    series = {names[name]: json.loads("[" + keys + "]") for name, keys in re.findall(r"^\t\{(\w+), \[\]string\{([^}]*)\}", source, re.M)}
+    require(series == POLICY, "changed series of the wallet policies")
+    number = {"type": "string", "pattern": NUM, "maxLength": 39}
+
+    def fields(description, **columns):
+        return {"type": "object", "additionalProperties": False, "description": description, "properties": columns, "required": list(columns)}
+
+    out = {
+        "WalletLimitContent": fields(
+            "一个币种的提现阈值。四项额度须满足单笔不高于单客户日累计与全局小时累计，后两者不高于全局日累计。四项全为 0 即全部转人工",
+            single_limit={**number, "description": "免人工的单笔上限，含费"}, client_day_limit={**number, "description": "单客户 24 小时内免人工的累计上限，含费"},
+            global_hour_limit={**number, "description": "全局 1 小时内免人工的累计上限，含费"}, global_day_limit={**number, "description": "全局 24 小时内免人工的累计上限，含费"},
+            target_cooldown_hours={"type": "string", "pattern": "^(0|[1-9][0-9]{0,2})$", "description": "目标首次使用后转人工的小时数，0 到 720"},
+            review_single_limit={"anyOf": [number, {"type": "null"}], "description": "人工审核时一人可批的单笔上限，含费。null 表示尚无定值，每笔都须两人"}),
+        "WalletFeeContent": fields(
+            "一条轨道的提现费率。费用按 fixed_fee + 请求金额 × fee_rate 计算，向上取到最小单位。最低金额须高于其费用",
+            fixed_fee={**number, "description": "每笔固定费用"}, fee_rate={"type": "string", "pattern": r"^0(\.[0-9]{1,8})?$", "description": "比例，小于 1，最多 8 位小数"},
+            min_amount={**number, "description": "请求金额下限，不含费"}, max_amount={**number, "description": "请求金额上限，不含费"}),
+        "WalletControlContent": fields("停发开关", halted={"type": "string", "enum": ["true", "false"]}),
+    }
+    columns = {name for model in out.values() for name in model["properties"]}
+    require(columns == set(re.findall(r'r\.(?:number|maybe)\("(\w+)"', source)) | {"halted"}, "changed columns of the wallet policies")
+    return out
+
+
 def review_cursor(prefix, optional=False):
     marker = prefix + r"\.F1\.[1-9][0-9]{0,9}\.[0-9a-f]{64}"
     return {"type": "string", "maxLength": 80, "pattern": "^(" + marker + (")?$" if optional else ")$")}
@@ -394,6 +441,11 @@ def field_type(model, name, go):
             return FINGERPRINT
         if name == "nextCursor":
             return review_cursor("[LR]", True)
+    if go == "walletpolicy.Columns":
+        content = [ref(x) for x in ("WalletLimitContent", "WalletFeeContent", "WalletControlContent")]
+        if model == "WalletPolicy":
+            return {"oneOf": [*content, {"type": "null"}], "description": "没有版本时为 null，不是 0"}
+        return {"oneOf": content}
     if model == "RuleHistory" and name == "detail":
         require(go == "policyboard.AppliedRule", "invalid historical rule selection")
         return ref("AppliedRule")
@@ -448,6 +500,8 @@ def field_type(model, name, go):
         spec.update(pattern="^[1-9][0-9]*$" if model == "WalletApplication" else "^([1-9][0-9]*)?$")
     if model == "WalletRecovery" and name == "version":
         spec.update(pattern="^([1-9][0-9]*)?$", description="enrolled 所属的开户申请版本。没有可比对的证件时为空")
+    if model in ("WalletPolicy", "WalletProposal") and name in ("version", "expectedVersion", "currentVersion", "publishedVersion"):
+        spec.update(pattern="^(0|[1-9][0-9]*)$", description="0 表示尚未发布" if name in ("version", "publishedVersion") else "0 表示当时没有版本")
     if model == "WalletRecovery" and name == "blocked":
         spec.update(description="当前人员不能同意的原因。留空即可以同意，或申请已经结束。提交时服务端重新核对。")
     if model == "WalletCustomer" and name == "balance":
@@ -506,7 +560,7 @@ def field_type(model, name, go):
             if name == "party" and model in ("PreviewMovement", "RegisterMovement"):
                 spec["pattern"] = "^(" + ID[1:-1] + ")?$"
         if name in ("expectedVersion", "policyVersion", "cashVersion"):
-            create = model in ("BankEntry", "DictionaryChange", "AccountChange", "ExternalChange", "RecipientChange")
+            create = model in ("BankEntry", "DictionaryChange", "AccountChange", "ExternalChange", "RecipientChange", "PolicyProposal")
             spec["pattern"] = "^(0|[1-9][0-9]*)$" if create else "^[1-9][0-9]*$"
         if name == "reason":
             spec.update(minLength=1, maxLength=120)
@@ -607,7 +661,7 @@ def schemas():
     shared.update(payments)
     require(not blocks.keys() & shared.keys(), "ambiguous model name")
     blocks.update(shared)
-    result = approved_models()
+    result = {**approved_models(), **policy_models()}
     require(not result.keys() & blocks.keys(), "duplicate policy model")
 
     def build(model):
@@ -829,6 +883,11 @@ def schemas():
                 "then": {"properties": {"feeAsset": {"const": ""}}},
                 "else": {"properties": {"feeAsset": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"}}},
             })
+        if model in ("WalletPolicy", "WalletProposal", "PolicyProposal"):
+            written = {"WITHDRAW_LIMITS": "WalletLimitContent", "WITHDRAW_FEES": "WalletFeeContent", "WALLET_CONTROL": "WalletControlContent"}
+            nothing = [{"type": "null"}] if model == "WalletPolicy" else []
+            result[model]["dependentSchemas"] = {"kind": {"oneOf": [{"required": ["kind", "key", "content"], "properties": {
+                "kind": {"const": kind}, "key": {"type": "string", "enum": keys}, "content": {"anyOf": [ref(written[kind]), *nothing]}}} for kind, keys in POLICY.items()]}}
         if model == "BookJournal":
             result[model]["dependentRequired"] = {"nextLinkCursor": ["linkCount"]}
         return result[model]
@@ -918,6 +977,10 @@ def routes():
                 prop = {"type": "string", "pattern": ID, "description": "UID 或申请编号，精确匹配。"}
             elif kind == "wallet-customers" and name == "search":
                 prop = {"type": "string", "pattern": ID, "description": "UID 或申请号，精确匹配。姓名与邮箱加密保存，不能搜索。"}
+            elif kind == "wallet-proposals" and name in ("status", "kind", "key"):
+                prop = {"type": "string", "enum": {"status": PROPOSAL, "kind": list(POLICY), "key": sum(POLICY.values(), [])}[name]}
+                if name != "status":
+                    prop["description"] = "kind 与 key 须同时给出，或都不给。"
             elif name == "version":
                 prop = {"type": "string", "pattern": "^[1-9][0-9]*$"}
             elif name == "status":
@@ -942,6 +1005,8 @@ def routes():
             elif name == "resourceId":
                 prop = {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}
                 if kind == "audit-log":
+                    # A wallet policy is KIND:KEY, and the key of a fee has a part of its own.
+                    prop["pattern"] = "^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Z][A-Z_]{0,39}:[A-Z][A-Z0-9_]{0,31}/[A-Z][A-Z0-9_]{0,31})$"
                     prop["description"] = "trading 仅接受普通订单编号，最长 64 位。可按原报价号、派生报价号或拒绝关联号查询。"
             elif name == "currency" and kind == "checkup":
                 prop = {"type": "string", "enum": FIAT_CODES,
@@ -1070,7 +1135,7 @@ def main():
     examples.update({"history." + name: body for name, body in history.items()})
     for prefix, fixture in (("literal", "recon-literal"), ("movement", "movements"), ("outbound", "payment-registry"),
                             ("batch", "reconciliation-pages"), ("approved", "rule-details"),
-                            ("record", "rule-history"), ("setup", "pair-setup"), ("wallet", "wallet-review")):
+                            ("record", "rule-history"), ("setup", "pair-setup"), ("wallet", "wallet-review"), ("policy", "wallet-policy")):
         data = json.loads(FIXTURES.with_name(fixture + ".json").read_text(), object_pairs_hook=unique)
         examples.update({prefix + "." + k: v for k, v in data.items()})
     examples["movement.confirm"] = dict(examples["movement.receipt"], snapshot=examples["movement.receiptPreview"]["snapshot"])

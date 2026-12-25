@@ -1,0 +1,346 @@
+{
+  "policies": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "items": [
+      {
+        "kind": "WITHDRAW_LIMITS",
+        "key": "USD",
+        "version": "3",
+        "content": {
+          "single_limit": "100",
+          "client_day_limit": "200.5",
+          "global_hour_limit": "300",
+          "global_day_limit": "400",
+          "target_cooldown_hours": "24",
+          "review_single_limit": null
+        },
+        "stoppable": true,
+        "stopped": false,
+        "proposalId": "wallet-policy-1",
+        "reason": "工单 1201 首次启用",
+        "requestedBy": "policy-a",
+        "approvedBy": "policy-b",
+        "publishedAt": "2026-12-20T07:00:00.000Z"
+      },
+      {
+        "kind": "WITHDRAW_LIMITS",
+        "key": "USDT",
+        "version": "2",
+        "content": {
+          "single_limit": "0",
+          "client_day_limit": "0",
+          "global_hour_limit": "0",
+          "global_day_limit": "0",
+          "target_cooldown_hours": "24",
+          "review_single_limit": "5000"
+        },
+        "stoppable": true,
+        "stopped": true,
+        "proposalId": "wallet-stop-0",
+        "reason": "链上异常",
+        "requestedBy": "duty",
+        "approvedBy": "",
+        "publishedAt": "2026-12-20T07:30:00.000Z"
+      },
+      {
+        "kind": "WITHDRAW_FEES",
+        "key": "USD_ABA",
+        "version": "0",
+        "content": null,
+        "stoppable": false,
+        "stopped": false,
+        "proposalId": "",
+        "reason": "",
+        "requestedBy": "",
+        "approvedBy": "",
+        "publishedAt": null
+      },
+      {
+        "kind": "WITHDRAW_FEES",
+        "key": "USD_SWIFT/SHA",
+        "version": "1",
+        "content": {
+          "fixed_fee": "20",
+          "fee_rate": "0.0015",
+          "min_amount": "100",
+          "max_amount": "50000"
+        },
+        "stoppable": false,
+        "stopped": false,
+        "proposalId": "wallet-policy-2",
+        "reason": "工单 1202",
+        "requestedBy": "policy-a",
+        "approvedBy": "policy-b",
+        "publishedAt": "2026-12-20T07:10:00.000Z"
+      },
+      {
+        "kind": "WITHDRAW_FEES",
+        "key": "USD_SWIFT/OUR",
+        "version": "0",
+        "content": null,
+        "stoppable": false,
+        "stopped": false,
+        "proposalId": "",
+        "reason": "",
+        "requestedBy": "",
+        "approvedBy": "",
+        "publishedAt": null
+      },
+      {
+        "kind": "WITHDRAW_FEES",
+        "key": "ERC20",
+        "version": "0",
+        "content": null,
+        "stoppable": false,
+        "stopped": false,
+        "proposalId": "",
+        "reason": "",
+        "requestedBy": "",
+        "approvedBy": "",
+        "publishedAt": null
+      },
+      {
+        "kind": "WITHDRAW_FEES",
+        "key": "TRC20",
+        "version": "0",
+        "content": null,
+        "stoppable": false,
+        "stopped": false,
+        "proposalId": "",
+        "reason": "",
+        "requestedBy": "",
+        "approvedBy": "",
+        "publishedAt": null
+      },
+      {
+        "kind": "WITHDRAW_FEES",
+        "key": "SOL",
+        "version": "0",
+        "content": null,
+        "stoppable": false,
+        "stopped": false,
+        "proposalId": "",
+        "reason": "",
+        "requestedBy": "",
+        "approvedBy": "",
+        "publishedAt": null
+      },
+      {
+        "kind": "WALLET_CONTROL",
+        "key": "WITHDRAWAL",
+        "version": "1",
+        "content": {
+          "halted": "false"
+        },
+        "stoppable": true,
+        "stopped": false,
+        "proposalId": "wallet-policy-3",
+        "reason": "工单 1203",
+        "requestedBy": "policy-b",
+        "approvedBy": "policy-a",
+        "publishedAt": "2026-12-20T07:20:00.000Z"
+      },
+      {
+        "kind": "WALLET_CONTROL",
+        "key": "PAYOUT",
+        "version": "0",
+        "content": null,
+        "stoppable": true,
+        "stopped": true,
+        "proposalId": "",
+        "reason": "",
+        "requestedBy": "",
+        "approvedBy": "",
+        "publishedAt": null
+      }
+    ]
+  },
+  "proposals": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "items": [
+      {
+        "proposalId": "wallet-policy-4",
+        "kind": "WITHDRAW_FEES",
+        "key": "USD_SWIFT/SHA",
+        "expectedVersion": "1",
+        "currentVersion": "1",
+        "publishedVersion": "0",
+        "content": {
+          "fixed_fee": "25",
+          "fee_rate": "0.0015",
+          "min_amount": "100",
+          "max_amount": "50000"
+        },
+        "stop": false,
+        "reason": "工单 1204 调整电汇费",
+        "status": "PROPOSED",
+        "requestedBy": "policy-a",
+        "requestedAt": "2026-12-20T07:50:00.000Z",
+        "expiresAt": "2026-12-27T07:50:00.000Z",
+        "decidedBy": "",
+        "decidedAt": null,
+        "decisionReason": "",
+        "actions": [
+          "AGREE",
+          "REFUSE"
+        ]
+      },
+      {
+        "proposalId": "wallet-policy-5",
+        "kind": "WITHDRAW_LIMITS",
+        "key": "USD",
+        "expectedVersion": "2",
+        "currentVersion": "3",
+        "publishedVersion": "0",
+        "content": {
+          "single_limit": "150",
+          "client_day_limit": "200.5",
+          "global_hour_limit": "300",
+          "global_day_limit": "400",
+          "target_cooldown_hours": "24",
+          "review_single_limit": null
+        },
+        "stop": false,
+        "reason": "工单 1205",
+        "status": "STALE",
+        "requestedBy": "policy-b",
+        "requestedAt": "2026-12-20T06:50:00.000Z",
+        "expiresAt": "2026-12-27T06:50:00.000Z",
+        "decidedBy": "",
+        "decidedAt": null,
+        "decisionReason": "",
+        "actions": [
+          "REFUSE"
+        ]
+      },
+      {
+        "proposalId": "wallet-policy-6",
+        "kind": "WALLET_CONTROL",
+        "key": "PAYOUT",
+        "expectedVersion": "0",
+        "currentVersion": "0",
+        "publishedVersion": "0",
+        "content": {
+          "halted": "false"
+        },
+        "stop": false,
+        "reason": "工单 1206",
+        "status": "WITHDRAWN",
+        "requestedBy": "policy-a",
+        "requestedAt": "2026-12-20T06:40:00.000Z",
+        "expiresAt": "2026-12-27T06:40:00.000Z",
+        "decidedBy": "policy-a",
+        "decidedAt": "2026-12-20T06:45:00.000Z",
+        "decisionReason": "渠道尚未核验",
+        "actions": []
+      },
+      {
+        "proposalId": "wallet-stop-0",
+        "kind": "WITHDRAW_LIMITS",
+        "key": "USDT",
+        "expectedVersion": "1",
+        "currentVersion": "2",
+        "publishedVersion": "2",
+        "content": {
+          "single_limit": "0",
+          "client_day_limit": "0",
+          "global_hour_limit": "0",
+          "global_day_limit": "0",
+          "target_cooldown_hours": "24",
+          "review_single_limit": "5000"
+        },
+        "stop": true,
+        "reason": "链上异常",
+        "status": "PUBLISHED",
+        "requestedBy": "duty",
+        "requestedAt": "2026-12-20T07:30:00.000Z",
+        "expiresAt": "2026-12-27T07:30:00.000Z",
+        "decidedBy": "duty",
+        "decidedAt": "2026-12-20T07:30:00.000Z",
+        "decisionReason": "链上异常",
+        "actions": []
+      }
+    ],
+    "nextCursor": ""
+  },
+  "policyProposal": {
+    "operationId": "wallet-policy-7",
+    "kind": "WITHDRAW_LIMITS",
+    "key": "USD",
+    "expectedVersion": "3",
+    "content": {
+      "single_limit": "150",
+      "client_day_limit": "200.5",
+      "global_hour_limit": "300",
+      "global_day_limit": "400",
+      "target_cooldown_hours": "24",
+      "review_single_limit": null
+    },
+    "reason": "工单 1207 上调单笔阈值"
+  },
+  "policyDecision": {
+    "operationId": "wallet-policy-8",
+    "consent": "AGREE",
+    "reason": "已与工单逐项核对"
+  },
+  "policyStop": {
+    "operationId": "wallet-stop-1",
+    "kind": "WALLET_CONTROL",
+    "key": "WITHDRAWAL",
+    "reason": "渠道回报异常"
+  },
+  "proposed": {
+    "operationId": "wallet-policy-7",
+    "revision": "61",
+    "status": "PROPOSED",
+    "audit": {
+      "section": "wallet-policy",
+      "operationId": "wallet-policy-7",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "WITHDRAW_LIMITS:USD",
+      "kind": "WALLET_POLICY_PROPOSE",
+      "oldValue": "{\"client_day_limit\":\"200.5\",\"global_day_limit\":\"400\",\"global_hour_limit\":\"300\",\"review_single_limit\":null,\"single_limit\":\"100\",\"target_cooldown_hours\":\"24\"}",
+      "newValue": "{\"client_day_limit\":\"200.5\",\"global_day_limit\":\"400\",\"global_hour_limit\":\"300\",\"review_single_limit\":null,\"single_limit\":\"150\",\"target_cooldown_hours\":\"24\"}",
+      "version": "3",
+      "actor": "policy-a",
+      "reason": "工单 1207 上调单笔阈值"
+    }
+  },
+  "published": {
+    "operationId": "wallet-policy-8",
+    "revision": "62",
+    "status": "PUBLISHED",
+    "audit": {
+      "section": "wallet-policy",
+      "operationId": "wallet-policy-8",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "WITHDRAW_LIMITS:USD",
+      "kind": "WALLET_POLICY_APPROVE",
+      "oldValue": "{\"client_day_limit\":\"200.5\",\"global_day_limit\":\"400\",\"global_hour_limit\":\"300\",\"review_single_limit\":null,\"single_limit\":\"100\",\"target_cooldown_hours\":\"24\"}",
+      "newValue": "{\"client_day_limit\":\"200.5\",\"global_day_limit\":\"400\",\"global_hour_limit\":\"300\",\"review_single_limit\":null,\"single_limit\":\"150\",\"target_cooldown_hours\":\"24\"}",
+      "version": "4",
+      "actor": "policy-b",
+      "reason": "已与工单逐项核对"
+    }
+  },
+  "stopped": {
+    "operationId": "wallet-stop-1",
+    "revision": "63",
+    "status": "PUBLISHED",
+    "audit": {
+      "section": "wallet-policy",
+      "operationId": "wallet-stop-1",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "WALLET_CONTROL:WITHDRAWAL",
+      "kind": "WALLET_POLICY_STOP",
+      "oldValue": "{\"halted\":\"false\"}",
+      "newValue": "{\"halted\":\"true\"}",
+      "version": "2",
+      "actor": "duty",
+      "reason": "渠道回报异常"
+    }
+  }
+}

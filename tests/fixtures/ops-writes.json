@@ -109,6 +109,36 @@
     "sample": "operations.json",
     "target": ""
   },
+  "submitPolicyDecision": {
+    "action": "CONFIGURE",
+    "key": "policyDecision",
+    "method": "POST",
+    "path": "/ops/v1/wallet/policy-proposals/B-301/decisions",
+    "resource": "WALLET_POLICY_ADMIN",
+    "route": "/ops/v1/wallet/policy-proposals/{id}/decisions",
+    "sample": "wallet-policy.json",
+    "target": ""
+  },
+  "submitPolicyProposal": {
+    "action": "CONFIGURE",
+    "key": "policyProposal",
+    "method": "POST",
+    "path": "/ops/v1/wallet/policy-proposals",
+    "resource": "WALLET_POLICY_ADMIN",
+    "route": "/ops/v1/wallet/policy-proposals",
+    "sample": "wallet-policy.json",
+    "target": ""
+  },
+  "submitPolicyStop": {
+    "action": "CONFIGURE",
+    "key": "policyStop",
+    "method": "POST",
+    "path": "/ops/v1/wallet/policy-stops",
+    "resource": "WALLET_STOP",
+    "route": "/ops/v1/wallet/policy-stops",
+    "sample": "wallet-policy.json",
+    "target": ""
+  },
   "submitPreviewMovement": {
     "action": "CONFIGURE",
     "key": "exchange",
