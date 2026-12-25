@@ -130,8 +130,11 @@ func purpose(query string, names []string) (d kyc.Document, _ error) {
 			return d, auth.ErrInvalid
 		case name == "slot":
 			d.Slot = values[0]
-		default:
+		case name == "ownerId":
 			d.Owner = values[0]
+		default:
+			// In the contract, but nothing here reads it.
+			return d, auth.ErrInvalid
 		}
 	}
 	if err != nil {
