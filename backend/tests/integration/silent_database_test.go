@@ -309,17 +309,17 @@ func TestSilentDatabaseSites(t *testing.T) {
 
 	line.set(true, 0)
 	stops := make(chan damAnswer, 2)
-	go func() {
-		stops <- damCall{"halt", "POST", "/v1/trader/halt", `{"commandId":"desk-stop"}`, "", his}.send(p, platform)
-	}()
 	var all sync.WaitGroup
+	all.Go(func() {
+		stops <- damCall{"halt", "POST", "/v1/trader/halt", `{"commandId":"desk-stop"}`, "", his}.send(p, platform)
+	})
 	answers := make([]damAnswer, len(asked))
 	for i, c := range asked {
 		all.Go(func() { answers[i] = c.send(c.h, c.b) })
 	}
-	go func() {
+	all.Go(func() {
 		stops <- damCall{"ops halt", "POST", "/ops/v1/halt", `{"operationId":"ops-stop","reason":"核对数据库停顿"}`, "", hers}.send(o, operations)
-	}()
+	})
 	back := make(chan struct{})
 	go func() { all.Wait(); close(back) }()
 	select {
