@@ -4,7 +4,6 @@ package integration
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -24,16 +23,21 @@ import (
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
 
-// allSeen says that everybody has seen everything.
-func allSeen(context.Context, *postgres.Facts, string, postgres.Comparison) (bool, error) {
-	return true, nil
+// seen says that these two have looked at every document of each request that waits.
+// The documents of these tests are made up and do not open.
+func (d *walletTables) seen(t *testing.T) {
+	t.Helper()
+	d.past(t, `INSERT INTO kyc_attachment_views(entity_id,uid,attachment_id,application_id,version,recovery_id,viewer,purpose,request_id,reference,page,pages,shown_at)
+ SELECT r.entity_id,r.uid,a.attachment_id,b.application_id,b.version,r.recovery_id,who,'RECOVERY_REVIEW','seen-'||gen_random_uuid(),'CASE-1',1,1,now()
+ FROM wallet_recoveries r JOIN kyc_attachments a USING(entity_id,uid) LEFT JOIN LATERAL (SELECT * FROM kyc_application_attachments b WHERE b.uid=a.uid AND b.attachment_id=a.attachment_id LIMIT 1) b ON true
+ CROSS JOIN unnest(ARRAY['compliance-a','compliance-b']) who WHERE r.status='PENDING_REVIEW' AND r.kind='LOST_TOTP' AND (b.version IS NOT NULL OR a.attachment_id=r.attachment_id)
+ AND NOT EXISTS (SELECT FROM kyc_attachment_views v WHERE v.viewer=who AND v.recovery_id=r.recovery_id AND v.attachment_id=a.attachment_id)`)
 }
 
-// reviewers are two of the compliance staff on a console that can show documents.
-func (d *walletTables) reviewers(t *testing.T, seen postgres.Viewing) (one, two *staff) {
+// reviewers are two of the compliance staff.
+func (d *walletTables) reviewers(t *testing.T) (one, two *staff) {
 	t.Helper()
 	store := d.console(t)
-	store.ReleaseAccounts(seen)
 	return d.staff(t, store, "compliance-a", id.Operator, id.WalletCompliance), d.staff(t, store, "compliance-b", id.Operator, id.WalletCompliance)
 }
 
@@ -107,6 +111,7 @@ func (d *walletTables) loses(t *testing.T, number, uid string, clean bool) {
 		d.run(t, kycClean+"@"+number+"@")
 	}
 	d.run(t, "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) SELECT entity_id,'"+number+"',uid,'LOST_TOTP',@"+number+"@,identity_revision FROM wallet_users WHERE uid='"+uid+"'")
+	d.seen(t)
 }
 
 // forgets makes the request of one who has only forgotten the fund password.
@@ -126,7 +131,7 @@ func TestWalletRecoveryConsole(t *testing.T) {
 	d.run(t, kycApplies("app1", "u1")...)
 	d.run(t, kycPath("app1", 1, "ACTIVE")...)
 	d.loses(t, "r1", "u1", true)
-	one, two := d.reviewers(t, allSeen)
+	one, two := d.reviewers(t)
 	viewer, payouts := d.staff(t, one.store, "viewer", id.OpsReader, id.WalletCustomers), d.staff(t, one.store, "payouts", id.Operator, id.WalletPayouts, "BALANCE_READ")
 	books, facts := money(t, d), d.facts(t)
 	list, detail := ops.Request{Query: ops.Query{Resource: "wallet-recoveries"}}, ops.Request{Query: ops.Query{Resource: "wallet-recovery", ID: "r1"}}
@@ -236,26 +241,10 @@ func TestWalletRecoveryConsole(t *testing.T) {
 // person and none of it.
 func TestWalletRecoveryGuards(t *testing.T) {
 	d := openTables(t, "00044_hedge_endings")
-	open, second := d.reviewers(t, allSeen)
-	console := func(seen postgres.Viewing) *staff {
-		s := *open
-		s.store = d.console(t)
-		if seen != nil {
-			s.store.ReleaseAccounts(seen)
-		}
-		return &s
-	}
-	var asked []postgres.Comparison
-	unseen := console(func(_ context.Context, _ *postgres.Facts, by string, what postgres.Comparison) (bool, error) {
-		if by != "compliance-a" {
-			t.Error("somebody else", by)
-		}
-		asked = append(asked, what)
-		return false, nil
-	})
-	broken := console(func(context.Context, *postgres.Facts, string, postgres.Comparison) (bool, error) {
-		return true, errors.New("nobody can tell")
-	})
+	open, second := d.reviewers(t)
+	closed := *open
+	closed.store = d.consoleWith(t, func(r *postgres.Reviewing) { r.Preview = false })
+	const views = "UPDATE kyc_attachment_views SET "
 	const passport = "UPDATE kyc_attachments SET detached_at=now(),deleted_at=now(),purged_at=now() WHERE uid='UID' AND slot='passport'"
 	for i, x := range []struct {
 		name, status string
@@ -263,9 +252,14 @@ func TestWalletRecoveryGuards(t *testing.T) {
 		who          *staff
 		change, want string
 	}{
-		{"nobody can show documents yet", "APPROVED_INTERNAL", true, console(nil), "", kyc.NotOpen},
-		{"not seen", "APPROVED_INTERNAL", true, unseen, "", ops.RecoveryUnseen},
-		{"nobody can tell", "APPROVED_INTERNAL", true, broken, "", "nobody can tell"},
+		{"nobody can show documents yet", "APPROVED_INTERNAL", true, &closed, "", kyc.NoPreview},
+		{"not seen", "APPROVED_INTERNAL", true, open, "DELETE FROM kyc_attachment_views WHERE uid='UID'", ops.RecoveryUnseen},
+		{"seen without the old one", "APPROVED_INTERNAL", true, open, "DELETE FROM kyc_attachment_views WHERE uid='UID' AND application_id IS NOT NULL", ops.RecoveryUnseen},
+		{"seen without the new one", "APPROVED_INTERNAL", true, open, "DELETE FROM kyc_attachment_views WHERE uid='UID' AND application_id IS NULL", ops.RecoveryUnseen},
+		{"asked for and not drawn", "APPROVED_INTERNAL", true, open, views + "pages=NULL,shown_at=NULL WHERE uid='UID'", ops.RecoveryUnseen},
+		{"half of it seen", "APPROVED_INTERNAL", true, open, views + "pages=2 WHERE uid='UID'", ops.RecoveryUnseen},
+		{"seen by somebody else", "APPROVED_INTERNAL", true, open, "DELETE FROM kyc_attachment_views WHERE uid='UID' AND viewer='compliance-a'", ops.RecoveryUnseen},
+		{"seen for another request", "APPROVED_INTERNAL", true, open, views + "recovery_id='r0' WHERE uid='UID'", ops.RecoveryUnseen},
 		{"still with the scanner", "APPROVED_INTERNAL", false, open, "", ops.RecoveryUnchecked},
 		{"harmful", "APPROVED_INTERNAL", false, open, "UPDATE kyc_attachments SET scan_status='REJECTED',scan_report='x',scanned_at=now() WHERE uid='UID' AND slot='recoveryIdentity'", ops.RecoveryUnchecked},
 		{"nothing submitted", "", true, open, "", ops.RecoveryUnmatched},
@@ -294,14 +288,12 @@ func TestWalletRecoveryGuards(t *testing.T) {
 			d.past(t, strings.ReplaceAll(x.change, "UID", uid))
 		}
 		before := d.facts(t)
-		if x.want != "nobody can tell" {
-			at, actions := x.who.recovery(t, number), []string{"AGREE", "REFUSE"}
-			if x.want != "" {
-				actions = actions[1:]
-			}
-			if at.Blocked != x.want || !slices.Equal(at.Actions, actions) || (at.ApplicationID == "") != (x.want == ops.RecoveryUnmatched) {
-				t.Errorf("%s: %+v", x.name, at)
-			}
+		at, actions := x.who.recovery(t, number), []string{"AGREE", "REFUSE"}
+		if x.want != "" {
+			actions = actions[1:]
+		}
+		if at.Blocked != x.want || !slices.Equal(at.Actions, actions) || (at.ApplicationID == "") != (x.want == ops.RecoveryUnmatched) || (len(at.Unseen) > 0) != (x.want == ops.RecoveryUnseen) {
+			t.Errorf("%s: %+v", x.name, at)
 		}
 		x.who.says(t, verdict(number, "AGREE", "seen"), x.want)
 		if x.want == "" {
@@ -314,11 +306,8 @@ func TestWalletRecoveryGuards(t *testing.T) {
 			t.Errorf("%s: %s %+v", x.name, got.Status, got.Audit)
 		}
 	}
-	if want := (postgres.Comparison{Entity: "issuer", RecoveryID: "r1", UID: "u1", Kind: "LOST_TOTP", Attachment: numbered("r1"), ApplicationID: "app1", Version: 1, Papers: []string{numbered("u1doc")}}); !reflect.DeepEqual(asked, []postgres.Comparison{want, want}) {
-		t.Errorf("%+v", asked)
-	}
-	expect(t, d.b, "(SELECT count(*)=12 AND bool_and(decided_by='compliance-a' AND reason='blurred' AND reviewed_by IS NULL) FROM wallet_recoveries WHERE status='REJECTED') AND (SELECT count(*)=13 FROM ops_commands)")
-	expect(t, d.b, "(SELECT count(*)=12 FROM wallet_security_events WHERE kind='RECOVERY_REVIEW' AND reason_code='REJECTED')")
+	expect(t, d.b, "(SELECT count(*)=17 AND bool_and(decided_by='compliance-a' AND reason='blurred' AND reviewed_by IS NULL) FROM wallet_recoveries WHERE status='REJECTED') AND (SELECT count(*)=18 FROM ops_commands)")
+	expect(t, d.b, "(SELECT count(*)=17 FROM wallet_security_events WHERE kind='RECOVERY_REVIEW' AND reason_code='REJECTED')")
 
 	// The newest version that somebody has accepted, not the one that waits.
 	renews := func(uid string, version int, document string) {
@@ -334,6 +323,7 @@ func TestWalletRecoveryGuards(t *testing.T) {
 	}
 	compares := func(uid, version, status, document string) {
 		t.Helper()
+		d.seen(t)
 		at := open.recovery(t, "r"+uid[1:])
 		if at.Version != version || at.ApplicationStatus != status || version != "" && (len(at.Enrolled) != 1 || at.Enrolled[0].AttachmentID != numbered(document) || at.Blocked != "") || version == "" && at.Blocked != ops.RecoveryUnmatched {
 			t.Errorf("%+v", at)
@@ -415,9 +405,6 @@ func changed(who, set string) string {
 // come back with a new grant.
 func TestWalletReviewerLeaves(t *testing.T) {
 	d := openDesk(t, "elsewhere")
-	for _, s := range []*staff{d.one, d.two} {
-		s.store.ReleaseAccounts(allSeen)
-	}
 	three := d.staff(t, d.one.store, "compliance-c", id.Operator, id.WalletCompliance)
 	d.one.decides(t, d.one.decision(t, kyc.Approve, d.app), "")
 	d.opened(t)
@@ -502,7 +489,7 @@ func TestWalletRecoveryFund(t *testing.T) {
 		d.run(t, strings.ReplaceAll(walletAuthUser, "UID", uid))
 		d.forgets(t, "f"+uid, uid)
 	}
-	one, two := d.reviewers(t, allSeen)
+	one, two := d.reviewers(t)
 	at := one.recovery(t, "fu1")
 	if at.Kind != "LOST_FUND_PASSWORD" || at.Blocked != "" || at.Papers == nil || len(at.Papers) != 0 || at.Enrolled == nil || len(at.Enrolled) != 0 || at.ApplicationID+at.Version != "" {
 		t.Fatalf("%+v", at)
@@ -525,7 +512,7 @@ func TestWalletRecoveryFund(t *testing.T) {
 // After a week a request is over. That stays, although nobody could decide.
 func TestWalletRecoveryDeadline(t *testing.T) {
 	d := openTables(t, "00044_hedge_endings")
-	one, two := d.reviewers(t, allSeen)
+	one, two := d.reviewers(t)
 	for i, x := range []struct {
 		age, state string
 		consent    string
@@ -576,7 +563,7 @@ func TestWalletRecoveryDeadline(t *testing.T) {
 // The lock of the customer puts everybody in a row.
 func TestWalletRecoveryRaces(t *testing.T) {
 	d := openTables(t, "00044_hedge_endings")
-	one, two := d.reviewers(t, allSeen)
+	one, two := d.reviewers(t)
 	send := func(s *staff, c ops.RecoveryDecision, got *ops.Receipt) func() error {
 		return func() error {
 			out, err := s.send(t, ops.Request{Command: c})
@@ -613,7 +600,7 @@ func TestWalletRecoveryRaces(t *testing.T) {
 
 func TestWalletRecoveryList(t *testing.T) {
 	d := openTables(t, "00044_hedge_endings")
-	one, _ := d.reviewers(t, allSeen)
+	one, _ := d.reviewers(t)
 	for i := 1; i <= 6; i++ {
 		uid := fmt.Sprintf("u%d", i)
 		d.run(t, strings.ReplaceAll(walletAuthUser, "UID", uid))

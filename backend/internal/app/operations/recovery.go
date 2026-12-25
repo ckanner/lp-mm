@@ -45,7 +45,7 @@ func (c RecoveryDecision) Intent(entity string) WalletIntent {
 
 // Compliance says whether this action of the records belongs to the compliance staff.
 func Compliance(action string) bool {
-	return strings.HasPrefix(action, ReviewPrefix) || strings.HasPrefix(action, recoveryPrefix)
+	return strings.HasPrefix(action, ReviewPrefix) || strings.HasPrefix(action, recoveryPrefix) || strings.HasPrefix(action, viewPrefix)
 }
 
 // RecoveryStatus is where a request stands. Two of them end without the staff.
@@ -76,6 +76,8 @@ type WalletRecoveryItem struct {
 // the first one appears with the decision. Enrolled are the documents that the one
 // of the request is compared with, from the version that is named here. An agreement
 // lapses with another version, and when whoever gave it may not review any more.
+// Unseen are the documents that whoever reads this has to see in full before he
+// agrees.
 type WalletRecovery struct {
 	AsOf              string        `json:"asOf"`
 	RecoveryID        string        `json:"recoveryId"`
@@ -100,4 +102,6 @@ type WalletRecovery struct {
 	Reason            string        `json:"reason"`
 	Actions           []string      `json:"actions"`
 	Blocked           string        `json:"blocked"`
+	Preview           string        `json:"preview"`
+	Unseen            []string      `json:"unseen"`
 }

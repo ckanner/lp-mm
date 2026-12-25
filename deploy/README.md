@@ -382,7 +382,7 @@ lpmm --runtime /srv/lpmm --action wallet-review-keys --wallet-file /srv/lpmm/wal
   1. 钱包配置加入新版本、`currentKey` 不变之后，派生并重启运营端，使它先能读新版本。
   2. 全部钱包进程切换 `currentKey` 后，再派生并重启一次，使运营端也用新版本加密备注与理由。
   3. 执行 `wallet-rekey`。旧密钥移除后，再派生一次，去掉旧版本，删除旧文件。
-- 查看附件的功能上线前，初审的「通过」默认关闭。`--approve-unviewed` 可在合成资料的测试环境打开，真实客户的环境不得带此参数，见[说明](../docs/delivery/OC07.md#a-批)。
+- 通过初审与放行丢失动态码的申请，都要求复核人本人看过全部附件。进程不能转换附件时这两项不可用，其余功能照常，见[说明](../docs/delivery/OC07.md#通过与同意的条件)。`--approve-unviewed` 已删除，启动参数里还有它时须去掉，否则不能启动。
 - 离职的复核人只停用，不删除，编号不得再分配给别人。
 
 ### 网页

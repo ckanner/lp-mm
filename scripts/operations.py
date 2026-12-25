@@ -139,8 +139,8 @@ WRITE = {
     "Followup": ("追加差异跟进记录", "RECON_READ + RECON_FOLLOWUP"),
     "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
     "HedgeResume": ("确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单", "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"),
-    "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。尚不能查看附件，默认不开放通过，答 APPROVAL_NOT_OPEN", "WALLET_COMPLIANCE，操作人编号须为小写"),
-    "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回。FIRST_REVIEW_LAPSED 表示第一人已离职或失去授权，其同意失效", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。通过前本人须按当前版本看完全部附件并逐项确认清单，否则答 KYC_REVIEW_INCOMPLETE。本机不能预览附件时答 PREVIEW_UNAVAILABLE", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。找回两步验证的申请，两人都须看完申请证件与比对证件，否则答 DOCUMENTS_NOT_VIEWED。本机不能预览附件时答 PREVIEW_UNAVAILABLE，只能驳回", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
@@ -213,7 +213,8 @@ ENUMS = {
     "WalletRecovery.userStatus": ["ACTIVE", "DISABLED"],
     "WalletRecovery.applicationStatus": ["", *WALLET["status"][1:]],
     "WalletRecovery.actions": ["AGREE", "REFUSE"], "RecoveryDecision.consent": ["AGREE", "REFUSE"],
-    "WalletRecovery.blocked": ["", "CONFLICT", "FORBIDDEN", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "APPROVAL_NOT_OPEN", "FIRST_REVIEW_LAPSED"],
+    "WalletRecovery.blocked": ["", "CONFLICT", "FORBIDDEN", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "PREVIEW_UNAVAILABLE"],
+    "WalletApplication.preview": ["READY", "UNAVAILABLE"], "WalletRecovery.preview": ["READY", "UNAVAILABLE"],
     "Receipt.notice": ["BAND_TIGHTENED"],
 }
 ID = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
@@ -524,7 +525,7 @@ def field_type(model, name, go):
             spec.update({
                 "version": {"pattern": "^[1-9][0-9]*$"},
                 "pairId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "答复哪一张两人复核单。留空即发起新单"},
-                "reasonCode": {"pattern": "^([A-Z][A-Z0-9_]{0,47})?$", "description": "通过必须留空，由服务端记为 ATTACHMENTS_NOT_VIEWED。其余动作必填"},
+                "reasonCode": {"pattern": "^([A-Z][A-Z0-9_]{0,47})?$", "description": "通过必须留空，其余动作必填"},
                 "checklistVersion": {"pattern": "^([1-9][0-9]*)?$", "description": "只用于通过，填详情给出的清单版本。其余动作留空"},
                 "reference": {"pattern": ID, "description": "依据编号，不填自由文本"},
                 "customerReason": {"maxLength": 500, "description": "只用于拒绝，客户可见"},

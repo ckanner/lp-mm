@@ -11,6 +11,112 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addFieldView = `-- name: AddFieldView :exec
+INSERT INTO kyc_field_views (entity_id, application_id, version, owner_id, section, viewer, purpose, request_id, reference)
+VALUES ($1, $2, $3, nullif($4::text, ''), $5, $6, $7, $8, $9)
+`
+
+type AddFieldViewParams struct {
+	Entity        string
+	ApplicationID string
+	Version       int64
+	OwnerID       string
+	Section       string
+	Viewer        string
+	Purpose       string
+	RequestID     string
+	Reference     string
+}
+
+func (q *Queries) AddFieldView(ctx context.Context, arg AddFieldViewParams) error {
+	_, err := q.db.Exec(ctx, addFieldView,
+		arg.Entity,
+		arg.ApplicationID,
+		arg.Version,
+		arg.OwnerID,
+		arg.Section,
+		arg.Viewer,
+		arg.Purpose,
+		arg.RequestID,
+		arg.Reference,
+	)
+	return err
+}
+
+const addPaperView = `-- name: AddPaperView :one
+INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, application_id, version, recovery_id, viewer, purpose, request_id, reference, page)
+VALUES ($1, $2, $3, nullif($4::text, ''), nullif($5::bigint, 0), nullif($6::text, ''),
+    $7, $8, $9, $10::text, $11::integer)
+RETURNING view_id
+`
+
+type AddPaperViewParams struct {
+	Entity        string
+	Uid           string
+	AttachmentID  string
+	ApplicationID string
+	Version       int64
+	RecoveryID    string
+	Viewer        string
+	Purpose       string
+	RequestID     string
+	Reference     string
+	Page          int32
+}
+
+func (q *Queries) AddPaperView(ctx context.Context, arg AddPaperViewParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addPaperView,
+		arg.Entity,
+		arg.Uid,
+		arg.AttachmentID,
+		arg.ApplicationID,
+		arg.Version,
+		arg.RecoveryID,
+		arg.Viewer,
+		arg.Purpose,
+		arg.RequestID,
+		arg.Reference,
+		arg.Page,
+	)
+	var view_id int64
+	err := row.Scan(&view_id)
+	return view_id, err
+}
+
+const holdViewer = `-- name: HoldViewer :exec
+SELECT pg_advisory_xact_lock(hashtextextended('kyc-views:' || $1::text || ':' || $2::text, 0))
+`
+
+type HoldViewerParams struct {
+	Entity string
+	Viewer string
+}
+
+// One look of a person after the other, or two would count the same.
+func (q *Queries) HoldViewer(ctx context.Context, arg HoldViewerParams) error {
+	_, err := q.db.Exec(ctx, holdViewer, arg.Entity, arg.Viewer)
+	return err
+}
+
+const paperShown = `-- name: PaperShown :execrows
+UPDATE kyc_attachment_views SET pages = $1::integer, shown_at = clock_timestamp() WHERE entity_id = $2 AND view_id = $3 AND shown_at IS NULL
+`
+
+type PaperShownParams struct {
+	Pages  int32
+	Entity string
+	ViewID int64
+}
+
+// The page was drawn. Whoever asked for it can see it now.
+func (q *Queries) PaperShown(ctx context.Context, arg PaperShownParams) (int64, error) {
+	result, err := q.db.Exec(ctx, paperShown, arg.Pages, arg.Entity, arg.ViewID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sameRecoveryReason = `-- name: SameRecoveryReason :one
 SELECT (coalesce(l.review_reason, CASE WHEN r.review_request = $1::text THEN r.review_reason ELSE r.reason END) = $2::text)::boolean AS same
 FROM wallet_recoveries r LEFT JOIN wallet_recovery_lapses l ON l.entity_id = r.entity_id AND l.review_request = $1::text
@@ -36,6 +142,55 @@ func (q *Queries) SameRecoveryReason(ctx context.Context, arg SameRecoveryReason
 	var same bool
 	err := row.Scan(&same)
 	return same, err
+}
+
+const unseenPapers = `-- name: UnseenPapers :many
+SELECT p.id::text AS attachment_id FROM unnest($1::text[]) AS p(id)
+WHERE NOT coalesce((SELECT count(DISTINCT v.page) >= max(v.pages) FROM kyc_attachment_views v
+    WHERE v.entity_id = $2 AND v.uid = $3 AND v.attachment_id = p.id AND v.viewer = $4 AND v.shown_at IS NOT NULL
+        AND CASE WHEN $5::text = '' THEN v.purpose = 'INITIAL_REVIEW' AND v.application_id = $6::text AND v.version = $7::bigint
+            ELSE v.recovery_id = $5::text END), false)
+ORDER BY p.id COLLATE "C"
+`
+
+type UnseenPapersParams struct {
+	Papers        []string
+	Entity        string
+	Uid           string
+	Viewer        string
+	RecoveryID    string
+	ApplicationID string
+	Version       int64
+}
+
+// Which of these documents somebody has not seen in full, for this version or for
+// this recovery.
+func (q *Queries) UnseenPapers(ctx context.Context, arg UnseenPapersParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, unseenPapers,
+		arg.Papers,
+		arg.Entity,
+		arg.Uid,
+		arg.Viewer,
+		arg.RecoveryID,
+		arg.ApplicationID,
+		arg.Version,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var attachment_id string
+		if err := rows.Scan(&attachment_id); err != nil {
+			return nil, err
+		}
+		items = append(items, attachment_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const walletApplication = `-- name: WalletApplication :one
@@ -265,6 +420,50 @@ func (q *Queries) WalletOwners(ctx context.Context, arg WalletOwnersParams) ([]W
 		return nil, err
 	}
 	return items, nil
+}
+
+const walletPaper = `-- name: WalletPaper :one
+SELECT a.uid, a.attachment_id, a.slot, coalesce(a.owner_id, '')::text AS owner_id, a.media_type, a.size_bytes, a.content_sha256, a.object_key, a.dek_cipher, a.dek_key_version
+FROM kyc_attachments a WHERE a.entity_id = $1 AND a.uid = $2 AND a.attachment_id = $3 AND a.scan_status = 'CLEAN' AND a.purged_at IS NULL FOR SHARE
+`
+
+type WalletPaperParams struct {
+	Entity       string
+	Uid          string
+	AttachmentID string
+}
+
+type WalletPaperRow struct {
+	Uid           string
+	AttachmentID  string
+	Slot          string
+	OwnerID       string
+	MediaType     string
+	SizeBytes     int32
+	ContentSha256 []byte
+	ObjectKey     string
+	DekCipher     []byte
+	DekKeyVersion int32
+}
+
+// A document with its place in the store and its sealed key. It is not cleared before
+// the record of whoever opens it is there.
+func (q *Queries) WalletPaper(ctx context.Context, arg WalletPaperParams) (WalletPaperRow, error) {
+	row := q.db.QueryRow(ctx, walletPaper, arg.Entity, arg.Uid, arg.AttachmentID)
+	var i WalletPaperRow
+	err := row.Scan(
+		&i.Uid,
+		&i.AttachmentID,
+		&i.Slot,
+		&i.OwnerID,
+		&i.MediaType,
+		&i.SizeBytes,
+		&i.ContentSha256,
+		&i.ObjectKey,
+		&i.DekCipher,
+		&i.DekKeyVersion,
+	)
+	return i, err
 }
 
 const walletPapers = `-- name: WalletPapers :many
@@ -524,5 +723,71 @@ func (q *Queries) WalletRecoveryCase(ctx context.Context, arg WalletRecoveryCase
 		&i.ApplicationStatus,
 		&i.Papers,
 	)
+	return i, err
+}
+
+const walletVersion = `-- name: WalletVersion :one
+SELECT a.uid, a.status, EXISTS (SELECT FROM kyc_application_attachments b WHERE b.entity_id = a.entity_id AND b.application_id = a.application_id AND b.version = a.version
+    AND b.attachment_id = $1::text)::boolean AS bound
+FROM kyc_applications a WHERE a.entity_id = $2 AND a.application_id = $3 AND a.version = $4
+`
+
+type WalletVersionParams struct {
+	AttachmentID  string
+	Entity        string
+	ApplicationID string
+	Version       int64
+}
+
+type WalletVersionRow struct {
+	Uid    string
+	Status string
+	Bound  bool
+}
+
+// Whose version this is and where it stands, and whether it came with the document.
+func (q *Queries) WalletVersion(ctx context.Context, arg WalletVersionParams) (WalletVersionRow, error) {
+	row := q.db.QueryRow(ctx, walletVersion,
+		arg.AttachmentID,
+		arg.Entity,
+		arg.ApplicationID,
+		arg.Version,
+	)
+	var i WalletVersionRow
+	err := row.Scan(&i.Uid, &i.Status, &i.Bound)
+	return i, err
+}
+
+const walletViews = `-- name: WalletViews :one
+WITH pages AS (
+    SELECT v.attachment_id, v.page, count(*) FILTER (WHERE v.created_at > clock_timestamp() - interval '1 hour') AS hour, count(*) AS day
+    FROM kyc_attachment_views v WHERE v.entity_id = $1 AND v.viewer = $2 AND v.operation_id IS NOT NULL AND v.created_at > clock_timestamp() - interval '24 hours'
+        AND (v.shown_at IS NOT NULL OR v.created_at > clock_timestamp() - interval '1 minute')
+    GROUP BY v.attachment_id, v.page
+), looks AS (
+    SELECT max(p.hour) AS hour, max(p.day) AS day FROM pages p GROUP BY p.attachment_id
+    UNION ALL SELECT count(*) FILTER (WHERE v.created_at > clock_timestamp() - interval '1 hour'), count(*)
+    FROM kyc_field_views v WHERE v.entity_id = $1 AND v.viewer = $2 AND v.created_at > clock_timestamp() - interval '24 hours'
+)
+SELECT coalesce(sum(l.hour), 0)::bigint AS hour, coalesce(sum(l.day), 0)::bigint AS day FROM looks l
+`
+
+type WalletViewsParams struct {
+	Entity string
+	Viewer string
+}
+
+type WalletViewsRow struct {
+	Hour int64
+	Day  int64
+}
+
+// How often somebody has looked within an hour and a day. The pages of a document
+// are one look, however many they are. Another look at the same page is another one.
+// What was not drawn within a minute never will be, and nobody has seen it.
+func (q *Queries) WalletViews(ctx context.Context, arg WalletViewsParams) (WalletViewsRow, error) {
+	row := q.db.QueryRow(ctx, walletViews, arg.Entity, arg.Viewer)
+	var i WalletViewsRow
+	err := row.Scan(&i.Hour, &i.Day)
 	return i, err
 }

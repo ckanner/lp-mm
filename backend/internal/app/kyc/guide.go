@@ -25,6 +25,16 @@ type walk struct {
 // Check is one thing to confirm, in words that keep their meaning under a version.
 type Check struct{ ID, Text string }
 
+// ViewRules is how often one person looks at the customers. All pages of a document
+// are one look, and so is a section of the form.
+type ViewRules struct{ Hour, Day int64 }
+
+// StandardViews waits for what compliance says.
+var StandardViews = ViewRules{Hour: 60, Day: 200}
+
+// Exceeded says whether these are too many, the last one included.
+func (r ViewRules) Exceeded(hour, day int64) bool { return hour > r.Hour || day > r.Day }
+
 // Section names the answers that are shown together, because one look at a
 // document compares all of them.
 type Section struct {

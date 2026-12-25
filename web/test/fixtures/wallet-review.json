@@ -161,7 +161,9 @@
           "text": "已核对政治公众人物与受限地区关联的申报"
         }
       ]
-    }
+    },
+    "preview": "READY",
+    "unseen": []
   },
   "suspended": {
     "asOf": "2026-12-20T08:00:00.000Z",
@@ -345,7 +347,9 @@
           "text": "已核对受限地区关联与监管处罚的申报"
         }
       ]
-    }
+    },
+    "preview": "READY",
+    "unseen": []
   },
   "decision": {
     "operationId": "wallet-reject-1",
@@ -502,7 +506,11 @@
     "actions": [
       "REFUSE"
     ],
-    "blocked": "APPROVAL_NOT_OPEN"
+    "blocked": "DOCUMENTS_NOT_VIEWED",
+    "preview": "READY",
+    "unseen": [
+      "00000000-0000-4000-8000-000000000002"
+    ]
   },
   "released": {
     "asOf": "2026-12-20T08:00:00.000Z",
@@ -527,7 +535,9 @@
     "decidedAt": "2026-12-19T05:00:00.000Z",
     "reason": "复核一致",
     "actions": [],
-    "blocked": ""
+    "blocked": "",
+    "preview": "READY",
+    "unseen": []
   },
   "agreement": {
     "operationId": "wallet-recovery-1",

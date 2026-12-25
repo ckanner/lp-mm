@@ -113,3 +113,59 @@ WHERE r.entity_id = sqlc.arg(entity) AND r.recovery_id = sqlc.arg(recovery_id);
 SELECT (coalesce(l.review_reason, CASE WHEN r.review_request = sqlc.arg(request)::text THEN r.review_reason ELSE r.reason END) = sqlc.arg(reason)::text)::boolean AS same
 FROM wallet_recoveries r LEFT JOIN wallet_recovery_lapses l ON l.entity_id = r.entity_id AND l.review_request = sqlc.arg(request)::text
 WHERE r.entity_id = sqlc.arg(entity) AND r.recovery_id = sqlc.arg(recovery_id);
+
+-- name: WalletVersion :one
+-- Whose version this is and where it stands, and whether it came with the document.
+SELECT a.uid, a.status, EXISTS (SELECT FROM kyc_application_attachments b WHERE b.entity_id = a.entity_id AND b.application_id = a.application_id AND b.version = a.version
+    AND b.attachment_id = sqlc.arg(attachment_id)::text)::boolean AS bound
+FROM kyc_applications a WHERE a.entity_id = sqlc.arg(entity) AND a.application_id = sqlc.arg(application_id) AND a.version = sqlc.arg(version);
+
+-- name: WalletPaper :one
+-- A document with its place in the store and its sealed key. It is not cleared before
+-- the record of whoever opens it is there.
+SELECT a.uid, a.attachment_id, a.slot, coalesce(a.owner_id, '')::text AS owner_id, a.media_type, a.size_bytes, a.content_sha256, a.object_key, a.dek_cipher, a.dek_key_version
+FROM kyc_attachments a WHERE a.entity_id = sqlc.arg(entity) AND a.uid = sqlc.arg(uid) AND a.attachment_id = sqlc.arg(attachment_id) AND a.scan_status = 'CLEAN' AND a.purged_at IS NULL FOR SHARE;
+
+-- name: HoldViewer :exec
+-- One look of a person after the other, or two would count the same.
+SELECT pg_advisory_xact_lock(hashtextextended('kyc-views:' || sqlc.arg(entity)::text || ':' || sqlc.arg(viewer)::text, 0));
+
+-- name: AddPaperView :one
+INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, application_id, version, recovery_id, viewer, purpose, request_id, reference, page)
+VALUES (sqlc.arg(entity), sqlc.arg(uid), sqlc.arg(attachment_id), nullif(sqlc.arg(application_id)::text, ''), nullif(sqlc.arg(version)::bigint, 0), nullif(sqlc.arg(recovery_id)::text, ''),
+    sqlc.arg(viewer), sqlc.arg(purpose), sqlc.arg(request_id), sqlc.arg(reference)::text, sqlc.arg(page)::integer)
+RETURNING view_id;
+
+-- name: AddFieldView :exec
+INSERT INTO kyc_field_views (entity_id, application_id, version, owner_id, section, viewer, purpose, request_id, reference)
+VALUES (sqlc.arg(entity), sqlc.arg(application_id), sqlc.arg(version), nullif(sqlc.arg(owner_id)::text, ''), sqlc.arg(section), sqlc.arg(viewer), sqlc.arg(purpose), sqlc.arg(request_id), sqlc.arg(reference));
+
+-- name: WalletViews :one
+-- How often somebody has looked within an hour and a day. The pages of a document
+-- are one look, however many they are. Another look at the same page is another one.
+-- What was not drawn within a minute never will be, and nobody has seen it.
+WITH pages AS (
+    SELECT v.attachment_id, v.page, count(*) FILTER (WHERE v.created_at > clock_timestamp() - interval '1 hour') AS hour, count(*) AS day
+    FROM kyc_attachment_views v WHERE v.entity_id = sqlc.arg(entity) AND v.viewer = sqlc.arg(viewer) AND v.operation_id IS NOT NULL AND v.created_at > clock_timestamp() - interval '24 hours'
+        AND (v.shown_at IS NOT NULL OR v.created_at > clock_timestamp() - interval '1 minute')
+    GROUP BY v.attachment_id, v.page
+), looks AS (
+    SELECT max(p.hour) AS hour, max(p.day) AS day FROM pages p GROUP BY p.attachment_id
+    UNION ALL SELECT count(*) FILTER (WHERE v.created_at > clock_timestamp() - interval '1 hour'), count(*)
+    FROM kyc_field_views v WHERE v.entity_id = sqlc.arg(entity) AND v.viewer = sqlc.arg(viewer) AND v.created_at > clock_timestamp() - interval '24 hours'
+)
+SELECT coalesce(sum(l.hour), 0)::bigint AS hour, coalesce(sum(l.day), 0)::bigint AS day FROM looks l;
+
+-- name: PaperShown :execrows
+-- The page was drawn. Whoever asked for it can see it now.
+UPDATE kyc_attachment_views SET pages = sqlc.arg(pages)::integer, shown_at = clock_timestamp() WHERE entity_id = sqlc.arg(entity) AND view_id = sqlc.arg(view_id) AND shown_at IS NULL;
+
+-- name: UnseenPapers :many
+-- Which of these documents somebody has not seen in full, for this version or for
+-- this recovery.
+SELECT p.id::text AS attachment_id FROM unnest(sqlc.arg(papers)::text[]) AS p(id)
+WHERE NOT coalesce((SELECT count(DISTINCT v.page) >= max(v.pages) FROM kyc_attachment_views v
+    WHERE v.entity_id = sqlc.arg(entity) AND v.uid = sqlc.arg(uid) AND v.attachment_id = p.id AND v.viewer = sqlc.arg(viewer) AND v.shown_at IS NOT NULL
+        AND CASE WHEN sqlc.arg(recovery_id)::text = '' THEN v.purpose = 'INITIAL_REVIEW' AND v.application_id = sqlc.arg(application_id)::text AND v.version = sqlc.arg(version)::bigint
+            ELSE v.recovery_id = sqlc.arg(recovery_id)::text END), false)
+ORDER BY p.id COLLATE "C";

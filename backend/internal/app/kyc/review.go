@@ -47,15 +47,15 @@ const (
 	Awaited      = "SECOND_REVIEW_PENDING" // Another review waits for its second person.
 	SamePerson   = "FORBIDDEN"             // Nobody agrees with himself.
 	Unopened     = "KYC_UNREADABLE"        // This process cannot open what has to be read or kept.
-	NotOpen      = "APPROVAL_NOT_OPEN"     // Nobody can look at the documents here yet.
+	NoPreview    = "PREVIEW_UNAVAILABLE"   // Nobody can look at the documents here.
+	ManyViews    = "VIEW_LIMITED"          // This person has looked too often within an hour or a day.
 	Lapsed       = "FIRST_REVIEW_LAPSED"   // Whoever agreed first does not review any more.
 	HalfReviewed = "KYC_REVIEW_INCOMPLETE" // Somebody approves before he has gone through everything.
 )
 
-// Unviewed is the word of every approval until the staff can look at the
-// documents. Whoever makes that possible finds them by it, and sends those back
-// that the provider does not have yet.
-const Unviewed = "ATTACHMENTS_NOT_VIEWED"
+// unviewed was the word of an approval while the staff could not look at the
+// documents. Nobody writes it any more, and the database refuses it as well.
+const unviewed = "ATTACHMENTS_NOT_VIEWED"
 
 var moves = map[Action]map[string]string{
 	Approve: {Submitted: ApprovedInternal},
@@ -131,7 +131,7 @@ func (o Order) Check() error {
 	}{
 		{"request_id", number.MatchString(o.RequestID)}, {"by", staff.MatchString(o.By)}, {"reference", number.MatchString(o.Reference)},
 		{"application_id", number.MatchString(o.ID)}, {"version", o.Version > 0}, {"revision", o.Revision > 0}, {"action", moves[o.Action] != nil},
-		{"reason_code", word.MatchString(o.Code) || o.Code == "" && o.Action == Approve},
+		{"reason_code", o.Code != unviewed && word.MatchString(o.Code) || o.Code == "" && o.Action == Approve},
 		{"customer_reason", plain(o.Reason, 500) && (o.Action == Reject) == (strings.TrimSpace(o.Reason) != "") && (o.Action == Reject || o.Reason == "")},
 		{"note", plain(o.Note, 2000) && (!o.Action.Paired() || strings.TrimSpace(o.Note) != "")},
 		{"checklist", o.Action == Approve && o.Checklist > 0 && listed(o.Checked) || o.Action != Approve && o.Checklist == 0 && o.Checked == ""},

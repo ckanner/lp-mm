@@ -25,10 +25,10 @@ func TestWalletDecision(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	approve := WalletDecision{OperationID: "approve-1", ApplicationID: "APP1", Version: "2", ExpectedVersion: "3", Action: "APPROVE", Reference: "CASE-1", ChecklistVersion: "1", Checklist: []string{"b", "a"}}
-	if got, err = approve.Order("ops-1"); err != nil || got.Code != "ATTACHMENTS_NOT_VIEWED" || got.Checklist != 1 || got.Checked != "a,b" {
-		t.Fatal("an approval that does not say what is missing", got, err)
+	if got, err = approve.Order("ops-1"); err != nil || got.Code != "" || got.Checklist != 1 || got.Checked != "a,b" {
+		t.Fatal(got, err)
 	}
-	if why := approve.Intent("issuer").Reason(); why != "ATTACHMENTS_NOT_VIEWED CASE-1" {
+	if why := approve.Intent("issuer").Reason(); why != "CASE-1" {
 		t.Fatal(why)
 	}
 	pair.Consent = "REFUSE"
@@ -43,7 +43,7 @@ func TestWalletDecision(t *testing.T) {
 		"nothing for the customer": func(c *WalletDecision) { c.CustomerReason = "" }, "nobody": func(c *WalletDecision) { c.ApplicationID = "" },
 		"an approval without a list": func(c *WalletDecision) { *c = approve; c.ChecklistVersion = "" }, "an approval of nothing": func(c *WalletDecision) { *c = approve; c.Checklist = nil },
 		"a list for something else": func(c *WalletDecision) { c.ChecklistVersion = "x" }, "items for something else": func(c *WalletDecision) { c.Checklist = []string{"a"} },
-		"an approval with a word": func(c *WalletDecision) { *c = approve; c.ReasonCode = "SEEN" },
+		"an approval with a word": func(c *WalletDecision) { *c = approve; c.ReasonCode = "SEEN" }, "the word of before": func(c *WalletDecision) { c.ReasonCode = "ATTACHMENTS_NOT_VIEWED" },
 	} {
 		bad := good
 		change(&bad)

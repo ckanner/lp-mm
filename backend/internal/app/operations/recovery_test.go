@@ -47,7 +47,7 @@ func TestRecoveryDecision(t *testing.T) {
 	if good.Intent("other").Fingerprint() == want.Fingerprint() {
 		t.Error("the same for another entity")
 	}
-	for action, want := range map[string]bool{"WALLET_RECOVERY_AGREE": true, "WALLET_KYC_REJECT": true, "RULE_MANAGE": false, "": false} {
+	for action, want := range map[string]bool{"WALLET_RECOVERY_AGREE": true, "WALLET_VIEW_PAPER": true, "WALLET_VIEW_FIELDS": true, "WALLET_KYC_REJECT": true, "RULE_MANAGE": false, "": false} {
 		if Compliance(action) != want {
 			t.Error(action)
 		}

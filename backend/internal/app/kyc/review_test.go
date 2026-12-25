@@ -39,6 +39,7 @@ func TestOrders(t *testing.T) {
 		"as it is":                 {func(*Order) {}, nil},
 		"approval without a word":  {func(o *Order) { o.Action, o.Code, o.Checklist, o.Checked = Approve, "", 1, "a,b" }, nil},
 		"approval with a word":     {func(o *Order) { o.Action, o.Checklist, o.Checked = Approve, 1, "a" }, nil},
+		"the word of before":       {func(o *Order) { o.Code = "ATTACHMENTS_NOT_VIEWED" }, []string{"reason_code"}},
 		"approval without a list":  {func(o *Order) { o.Action, o.Checked = Approve, "a" }, []string{"checklist"}},
 		"approval of nothing":      {func(o *Order) { o.Action, o.Checklist = Approve, 1 }, []string{"checklist"}},
 		"approval out of order":    {func(o *Order) { o.Action, o.Checklist, o.Checked = Approve, 1, "b,a" }, []string{"checklist"}},

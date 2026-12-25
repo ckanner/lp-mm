@@ -16,26 +16,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
-// Comparison is what somebody has to have seen before agreeing to a request: the
-// document that came with it, and those of the version that it is compared with.
-// Nobody has to look at anything for a new fund password.
-type Comparison struct {
-	Entity, RecoveryID, UID, Kind string
-	Attachment                    string
-	ApplicationID                 string
-	Version                       int64
-	Papers                        []string // Of that version, as far as they are left.
-}
-
-// Viewing says, within the transaction of the decision, whether this person has
-// seen all of it.
-type Viewing func(ctx context.Context, f *Facts, by string, what Comparison) (bool, error)
-
-// ReleaseAccounts lets two people release an account that its customer cannot use
-// any more. Until somebody can say what they have seen, nobody can agree to that.
-// Call it before the store serves requests.
-func (s *Store) ReleaseAccounts(seen Viewing) { s.reviews.seen = seen }
-
 // The rules of the wallet also hold for the staff. They are the same everywhere.
 var recoveryRules = walletauth.Standard()
 
@@ -86,7 +66,7 @@ func (f *Facts) walletRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 	}
 	out := ops.WalletRecovery{AsOf: opStamp(at.NowUs), RecoveryID: id, UID: at.Uid, Email: at.EmailMasked, UserStatus: at.UserStatus, Kind: at.Kind, Status: at.Progress, SubmittedAt: opStamp(at.SubmittedUs), DueAt: opStamp(at.DueUs),
 		Papers: []ops.WalletPaper{}, Enrolled: []ops.WalletPaper{}, AgreedBy: at.ReviewedBy, AgreedAt: opOptionalTime(at.ReviewedUs), AgreedReason: at.ReviewReason,
-		DecidedBy: at.DecidedBy, DecidedAt: opOptionalTime(at.DecidedUs), Reason: at.Reason, Actions: []string{}}
+		DecidedBy: at.DecidedBy, DecidedAt: opOptionalTime(at.DecidedUs), Reason: at.Reason, Actions: []string{}, Preview: d.preview(), Unseen: []string{}}
 	if at.AttachmentID != "" {
 		out.Papers = append(out.Papers, opPaper(db.WalletPapersRow{AttachmentID: at.AttachmentID, Slot: at.Slot, MediaType: at.MediaType, SizeBytes: at.SizeBytes, State: at.State, UploadedUs: at.UploadedUs, ScannedUs: at.ScannedUs, PurgedUs: at.PurgedUs}))
 		if at.ApplicationID != "" {
@@ -110,9 +90,11 @@ func (f *Facts) walletRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 	}
 	out.AgreedBy, out.AgreedAt = at.ReviewedBy, opOptionalTime(at.ReviewedUs)
 	out.Actions = []string{ops.Agree, ops.Refuse}
-	if out.Blocked, err = d.blocked(ctx, f, s, id, at); out.Blocked != "" {
+	var left []string
+	if out.Blocked, left, err = d.blocked(ctx, f, s, id, at); out.Blocked != "" {
 		out.Actions = out.Actions[1:]
 	}
+	out.Unseen = append(out.Unseen, left...)
 	return out, err
 }
 
@@ -131,31 +113,30 @@ func (f *Facts) lapse(ctx context.Context, entity string, at *db.WalletRecoveryC
 	return true, nil
 }
 
-// blocked says why this person cannot agree. It is asked for the page, and again
-// under the lock of the user.
-func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id string, at db.WalletRecoveryCaseRow) (string, error) {
+// blocked says why this person cannot agree, and which documents he has not seen in
+// full if that is it. It is asked for the page, and again under the lock of the user.
+// Nobody has to look at anything for a new fund password.
+func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id string, at db.WalletRecoveryCaseRow) (string, []string, error) {
 	lost := at.Kind == walletauth.LostTotp
 	switch {
 	case at.UserStatus != "ACTIVE" || !at.Current:
-		return kyc.Conflict, nil
+		return kyc.Conflict, nil, nil
 	case at.ReviewedBy == s.Actor:
-		return kyc.SamePerson, nil
-	}
-	switch {
-	case lost && at.State != kyc.Passed:
-		return ops.RecoveryUnchecked, nil
-	case lost && at.ApplicationID == "":
-		return ops.RecoveryUnmatched, nil
-	case d.seen == nil:
-		return kyc.NotOpen, nil
+		return kyc.SamePerson, nil, nil
 	case !lost:
-		return "", nil
+		return "", nil, nil
+	case at.State != kyc.Passed:
+		return ops.RecoveryUnchecked, nil, nil
+	case at.ApplicationID == "":
+		return ops.RecoveryUnmatched, nil, nil
+	case !d.Preview:
+		return kyc.NoPreview, nil, nil
 	}
-	what := Comparison{Entity: s.Entity, RecoveryID: id, UID: at.Uid, Kind: at.Kind, Attachment: at.AttachmentID, ApplicationID: at.ApplicationID, Version: at.Version, Papers: at.Papers}
-	if seen, err := d.seen(ctx, f, s.Actor, what); err != nil || seen {
-		return "", err
+	left, err := f.unseen(ctx, s, db.UnseenPapersParams{Uid: at.Uid, RecoveryID: id, Papers: append([]string{at.AttachmentID}, at.Papers...)})
+	if err != nil || len(left) == 0 {
+		return "", nil, err
 	}
-	return ops.RecoveryUnseen, nil
+	return ops.RecoveryUnseen, left, nil
 }
 
 // reviews says whether somebody still works here and decides about customers, as
@@ -231,7 +212,7 @@ func (f *Facts) settleRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 	if _, err = f.lapse(ctx, s.Entity, &at); err != nil {
 		return "", "", err
 	}
-	if code, err := d.blocked(ctx, f, s, c.RecoveryID, at); err != nil || code != "" {
+	if code, _, err := d.blocked(ctx, f, s, c.RecoveryID, at); err != nil || code != "" {
 		if err == nil {
 			err = opError(code)
 		}

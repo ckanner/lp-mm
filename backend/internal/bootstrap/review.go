@@ -67,16 +67,11 @@ func (r Runtime) deriveReview(env []string) error {
 }
 
 // openReview gives the console what it needs for the applications of the wallet.
-// Whoever lets the staff approve without the documents finds that in the log.
-func openReview(console *postgres.Store, keys *postgres.ReviewKeys, unviewed bool) {
+func openReview(console *postgres.Store, keys *postgres.ReviewKeys) {
 	if keys == nil {
 		slog.Warn("运营端未配置开户复核密钥，名单照常显示，申请内容与两人放行不可用")
 	}
 	forms, _ := kyc.ReadArchive(slices.Concat(walletspec.KycArchive, []string{walletspec.KycFields})...) // Generated from checked files.
 	guide, _ := kyc.ReadGuide(walletspec.KycReview, forms)
-	console.ReviewWallet(keys, forms, guide)
-	if unviewed {
-		slog.Warn("运营端已打开「未核对附件即可通过」，只限合成资料的测试")
-		console.ApproveUnviewed()
-	}
+	console.ReviewWallet(keys, postgres.Reviewing{Forms: forms, Guide: guide, Views: kyc.StandardViews})
 }

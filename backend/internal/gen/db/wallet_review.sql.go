@@ -1090,16 +1090,18 @@ func (q *Queries) SettleKycStep(ctx context.Context, arg SettleKycStepParams) er
 }
 
 const viewKycPaper = `-- name: ViewKycPaper :exec
-INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, viewer, purpose, request_id)
-VALUES ($1, $2, $3, $4, 'KYC_SUBMIT', $5)
+INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, application_id, version, viewer, purpose, request_id)
+VALUES ($1, $2, $3, $4::text, $5::bigint, $6, 'KYC_SUBMIT', $7)
 `
 
 type ViewKycPaperParams struct {
-	EntityID     string
-	Uid          string
-	AttachmentID string
-	Viewer       string
-	RequestID    string
+	EntityID      string
+	Uid           string
+	AttachmentID  string
+	ApplicationID string
+	Version       int64
+	Viewer        string
+	RequestID     string
 }
 
 func (q *Queries) ViewKycPaper(ctx context.Context, arg ViewKycPaperParams) error {
@@ -1107,6 +1109,8 @@ func (q *Queries) ViewKycPaper(ctx context.Context, arg ViewKycPaperParams) erro
 		arg.EntityID,
 		arg.Uid,
 		arg.AttachmentID,
+		arg.ApplicationID,
+		arg.Version,
 		arg.Viewer,
 		arg.RequestID,
 	)

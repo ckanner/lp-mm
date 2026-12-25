@@ -204,8 +204,8 @@ FROM kyc_application_attachments b JOIN kyc_attachments a USING (entity_id, uid,
 WHERE b.entity_id = sqlc.arg(entity_id) AND b.application_id = sqlc.arg(application_id) AND b.version = sqlc.arg(version) AND a.scan_status = 'CLEAN' ORDER BY a.attachment_id;
 
 -- name: ViewKycPaper :exec
-INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, viewer, purpose, request_id)
-VALUES (sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(attachment_id), sqlc.arg(viewer), 'KYC_SUBMIT', sqlc.arg(request_id));
+INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, application_id, version, viewer, purpose, request_id)
+VALUES (sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(attachment_id), sqlc.arg(application_id)::text, sqlc.arg(version)::bigint, sqlc.arg(viewer), 'KYC_SUBMIT', sqlc.arg(request_id));
 
 -- name: MarkChannel :exec
 -- The last look at a channel. The database adds the time.

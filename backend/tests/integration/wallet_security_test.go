@@ -681,7 +681,7 @@ func TestWalletRecovery(t *testing.T) {
 	if answered(t, err, ""); seen.Status != "PENDING_REVIEW" || !seen.DecidedAt.IsZero() {
 		t.Fatal("wrong request")
 	}
-	one, two := d.reviewers(t, allSeen)
+	one, two := d.reviewers(t)
 	review := func(id string, by *staff, consent, want string) {
 		t.Helper()
 		by.says(t, verdict(id, consent, "checked by "+by.user.Principal), want)
@@ -696,6 +696,8 @@ func TestWalletRecovery(t *testing.T) {
 	d.run(t, passed+"='"+other+"'")
 	review(seen.ID, one, "AGREE", "ATTACHMENT_NOT_READY")
 	d.run(t, passed+"='"+uid+"'")
+	review(seen.ID, one, "AGREE", "DOCUMENTS_NOT_VIEWED")
+	d.seen(t)
 	review(seen.ID, one, "AGREE", "")
 	review(seen.ID, one, "AGREE", "FORBIDDEN")
 	p.read(t)

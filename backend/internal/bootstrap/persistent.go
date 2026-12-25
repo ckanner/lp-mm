@@ -203,7 +203,7 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 		console.LabelTestnet()
 	}
 	if cfg.Action == "ops" || cfg.Action == "serve" {
-		openReview(console, cfg.reviewer, cfg.unviewed)
+		openReview(console, cfg.reviewer)
 	}
 	var accounts httpapi.Accounts
 	var papers httpapi.Applications

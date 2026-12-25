@@ -50,6 +50,17 @@ func TestReviewGuide(t *testing.T) {
 	}
 }
 
+func TestViewRules(t *testing.T) {
+	for used, want := range map[[2]int64]bool{{60, 200}: false, {61, 61}: true, {1, 201}: true, {0, 0}: false} {
+		if kyc.StandardViews.Exceeded(used[0], used[1]) != want {
+			t.Error(used)
+		}
+	}
+	if !(kyc.ViewRules{}).Exceeded(1, 1) {
+		t.Error("no rules let everybody look")
+	}
+}
+
 func TestBrokenReviewGuides(t *testing.T) {
 	const table = `{"version":1,"individual":{"fields":[{"id":"a","tier":"PII"},{"id":"b","tier":"BASIC"}]},"business":{"fields":[{"id":"c","tier":"SENSITIVE"}],"owners":{"fields":[{"id":"d","tier":"PII"}]}}}`
 	const later = `{"version":2,"individual":{"fields":[{"id":"a","tier":"BASIC"},{"id":"e","tier":"PII"}]},"business":{"fields":[{"id":"c","tier":"SENSITIVE"}],"owners":{"fields":[{"id":"d","tier":"PII"}]}}}`

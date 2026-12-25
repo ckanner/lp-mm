@@ -895,7 +895,7 @@ def wallet_kyc(probe):
     probe(sql, "wallet_rekey.sql.go", "'kyc_attachments', count(*), 0", "'kyc_attachments', 0, count(*)", "TestWalletNewKeyPapers")
     probe(sql, "wallet_rekey.sql.go", "'kyc_review_events', count(*), 0", "'kyc_review_events', 0, count(*)", "TestWalletNewKeyPapers")
     probe(sql, "wallet_auth.sql.go", "AND detached_at IS NULL AND scan_status", "AND scan_status", "TestWalletRecovery")
-    probe('internal/adapters/postgres', 'ops_recovery.go', 'lost && at.State != kyc.Passed', 'false', 'TestWalletRecoveryGuards')
+    probe('internal/adapters/postgres', 'ops_recovery.go', 'case at.State != kyc.Passed:', 'case false:', 'TestWalletRecoveryGuards')
     probe('internal/gen/db', 'ops_wallet.sql.go', ' AND a.uid = r.uid AND a.attachment_id', ' AND a.uid <> r.uid AND a.attachment_id', 'TestWalletRecoveryGuards')
     probe(store, "wallet_kyc.go", "if err == nil && in.Revision == old.Revision {", "if err == nil && in.Revision == -old.Revision {", "TestWalletDraft")
     probe(sql, "wallet_kyc.sql.go", "FROM kyc_applications WHERE entity_id = $1 AND uid = $2", "FROM kyc_applications WHERE entity_id = $1 AND $2::text <> ''", "TestWalletDraft")
@@ -1044,8 +1044,29 @@ def wallet_console(probe):
         (store, 'ops_wallet.go', 'was == nil || *was != in {', 'was == nil {', 'TestWalletConsoleReview'),
         (store, 'ops.go', 'if ops.Compliance(row.Action) {', 'if false {', 'TestWalletConsoleReview'),
         (ops, 'access.go', 'a.Resource = id.WalletCompliance', '_ = id.WalletCompliance', 'TestWalletConsoleRoles'),
-        (store, 'ops_wallet.go', 'if in.Action == kyc.Approve && !d.unviewed {', 'if false {', 'TestWalletConsoleApproval'),
-        (ops, 'wallet.go', 'Code: c.word(), Reason:', 'Code: c.ReasonCode, Reason:', 'TestWalletConsoleApproval'),
+        (store, 'ops_wallet.go', 'if in.Action == kyc.Approve && !d.Preview {', 'if false {', 'TestWalletConsoleApproval'),
+        (store, 'ops_wallet.go', 'return len(left) == 0, err', 'return len(left) >= 0, err', 'TestWalletConsoleApproval'),
+        # Who looks at what, how often, and what counts as seen.
+        (store, 'ops_views.go', 'view.ApplicationID, view.Version = at.ApplicationID, at.Version', '_ = view', 'TestWalletRecoveryViews'),
+        (store, 'ops_views.go', 'if !at.Bound {', 'if false {', 'TestWalletPaperViews'),
+        (store, 'ops_views.go', 'if at.content != ops.ContentShown {', 'if false {', 'TestWalletFieldViews'),
+        (sql, 'ops_wallet.sql.go', "pg_advisory_xact_lock(hashtextextended('kyc-views:'", "abs(hashtextextended('kyc-views:'", 'TestWalletViewLimits'),
+        (sql, 'ops_wallet.sql.go', 'count(DISTINCT v.page) >= max', 'count(v.page) >= max', 'TestWalletPaperViews'),
+        (sql, 'ops_wallet.sql.go', "v.viewer = $4 AND v.shown_at IS NOT NULL", "$4::text <> '' AND v.shown_at IS NOT NULL", 'TestWalletConsoleApproval'),
+        (sql, 'ops_wallet.sql.go', "v.viewer = $4 AND v.shown_at IS NOT NULL", "v.viewer = $4", 'TestWalletPaperViews'),
+        (sql, 'ops_wallet.sql.go', "AND v.version = $7::bigint\n", "AND $7::bigint > 0\n", 'TestWalletPaperViews'),
+        (sql, 'ops_wallet.sql.go', "THEN v.purpose = 'INITIAL_REVIEW' AND v.application_id", "THEN v.application_id", 'TestWalletPaperViews'),
+        (sql, 'ops_wallet.sql.go', "ELSE v.recovery_id = $5::text END", "ELSE v.recovery_id IS NOT NULL END", 'TestWalletRecoveryGuards'),
+        (sql, 'ops_wallet.sql.go', "AND (v.shown_at IS NOT NULL OR v.created_at > clock_timestamp() - interval '1 minute')", "", 'TestWalletViewLimits'),
+        (sql, 'ops_wallet.sql.go', "(v.shown_at IS NOT NULL OR v.created_at > clock_timestamp() - interval '1 minute')", "v.shown_at IS NOT NULL", 'TestWalletViewLimits'),
+        (sql, 'ops_wallet.sql.go', 'SELECT max(p.hour) AS hour, max(p.day) AS day', 'SELECT sum(p.hour) AS hour, sum(p.day) AS day', 'TestWalletViewLimits'),
+        (sql, 'ops_wallet.sql.go', 'FROM pages p GROUP BY p.attachment_id\n', 'FROM pages p\n', 'TestWalletViewLimits'),
+        (sql, 'ops_wallet.sql.go', "UNION ALL SELECT count(*) FILTER (WHERE v.created_at > clock_timestamp() - interval '1 hour')", 'UNION ALL SELECT count(*)', 'TestWalletViewLimits'),
+        (sql, 'ops_wallet.sql.go', "v.viewer = $2 AND v.created_at > clock_timestamp() - interval '24 hours'\n)", 'v.viewer = $2\n)', 'TestWalletViewLimits'),
+        (sql, 'ops_wallet.sql.go', "WHERE entity_id = $2 AND view_id = $3 AND shown_at IS NULL", "WHERE $2::text <> '' AND view_id = $3 AND shown_at IS NULL", 'TestWalletPaperViews'),
+        (sql, 'ops_wallet.sql.go', "view_id = $3 AND shown_at IS NULL", "view_id = $3", 'TestWalletPaperViews'),
+        (sql, 'ops_wallet.sql.go', "b.version = a.version\n    AND b.attachment_id = $1::text", "b.version = a.version\n    AND $1::text <> ''", 'TestWalletPaperViews'),
+        (sql, 'ops_wallet.sql.go', "a.attachment_id = $3 AND a.scan_status = 'CLEAN' AND a.purged_at IS NULL FOR SHARE", "a.attachment_id = $3 AND a.scan_status = 'CLEAN' FOR SHARE", 'TestWalletPaperViews'),
         (ops, 'access.go', 'q.Resource + ":" + q.ID}', 'q.Resource}', 'TestWalletConsoleApproval'),
         (sql, 'ops_wallet.sql.go', "v.purpose = 'OPENING'", "v.purpose <> ''", 'TestWalletConsoleList'),
         (sql, 'ops_wallet.sql.go', 'ORDER BY v.version DESC LIMIT 1) a', 'ORDER BY v.version LIMIT 1) a', 'TestWalletConsoleReview'),
@@ -1068,8 +1089,9 @@ def wallet_console(probe):
         (sql, 'wallet_review.sql.go', '(p.review_id = $2::text OR p.decision_request = $2::text)', 'p.review_id = $2::text', 'TestWalletConsolePairs'),
         # The review of a request for recovery.
         (store, 'ops_recovery.go', 'if at.ReviewedBy == "" {\n\t\tfirst :=', 'if false {\n\t\tfirst :=', 'TestWalletRecoveryFund'),
-        (store, 'ops_recovery.go', 'case d.seen == nil:\n\t\treturn kyc.NotOpen, nil', 'case d.seen == nil:\n\t\treturn "", nil', 'TestWalletRecoveryGuards'),
-        (store, 'ops_recovery.go', 'case lost && at.ApplicationID == "":', 'case false:', 'TestWalletRecoveryGuards'),
+        (store, 'ops_recovery.go', 'case !d.Preview:', 'case false:', 'TestWalletRecoveryGuards'),
+        (store, 'ops_recovery.go', 'case at.ApplicationID == "":', 'case false:', 'TestWalletRecoveryGuards'),
+        (store, 'ops_recovery.go', 'err != nil || len(left) == 0 {', 'err != nil || len(left) >= 0 {', 'TestWalletRecoveryGuards'),
         (store, 'ops_recovery.go', ' || !at.Current:', ':', 'TestWalletRecoveryRaces'),
         (store, 'ops_recovery.go', 'if _, err = f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.Entity, Uid: uid}); err != nil {', 'if err != nil {', 'TestWalletRecoveryRaces'),
         (sql, 'ops_wallet.sql.go', 'CASE WHEN r.review_request = $1::text THEN', 'CASE WHEN true THEN', 'TestWalletRecoveryConsole'),

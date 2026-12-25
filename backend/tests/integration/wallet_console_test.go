@@ -40,7 +40,13 @@ func consoleForms(t *testing.T) kyc.Archive {
 	return forms
 }
 
+// console can show documents. That the staff look at them is up to each test.
 func (d *walletTables) console(t *testing.T, versions ...int32) *postgres.Store {
+	t.Helper()
+	return d.consoleWith(t, func(*postgres.Reviewing) {}, versions...)
+}
+
+func (d *walletTables) consoleWith(t *testing.T, change func(*postgres.Reviewing), versions ...int32) *postgres.Store {
 	t.Helper()
 	store := postgres.New(inboxPool(t, d.cfg.RuntimeParams["search_path"]))
 	var all []postgres.VaultKey
@@ -58,7 +64,9 @@ func (d *walletTables) console(t *testing.T, versions ...int32) *postgres.Store 
 	forms := consoleForms(t)
 	guide, err := kyc.ReadGuide(walletspec.KycReview, forms)
 	requireOK(t, err)
-	store.ReviewWallet(keys, forms, guide)
+	with := postgres.Reviewing{Forms: forms, Guide: guide, Views: kyc.StandardViews, Preview: true}
+	change(&with)
+	store.ReviewWallet(keys, with)
 	return store
 }
 
@@ -111,7 +119,16 @@ func (s *staff) opens(t *testing.T, app string) ops.WalletApplication {
 	return s.asks(t, ops.Request{Query: ops.Query{Resource: "wallet-application", ID: app}}, "").(ops.WalletApplication)
 }
 
-// decision is about the version as this person sees it.
+// looks opens a page of a document as the console does it, and gets it drawn.
+func (s *staff) looks(t *testing.T, c ops.PaperView, pages int) {
+	t.Helper()
+	c.OperationID, c.Reference = "op-"+strings.ToLower(rand.Text()), "CASE-7"
+	got := s.asks(t, ops.Request{Command: c}, "").(ops.PaperLook)
+	requireOK(t, s.store.PaperShown(t.Context(), "issuer", got.View, pages))
+}
+
+// decision is about the version as this person sees it. Before an approval he looks
+// at every document.
 func (s *staff) decision(t *testing.T, action kyc.Action, app string) ops.WalletDecision {
 	t.Helper()
 	at := s.opens(t, app)
@@ -121,6 +138,11 @@ func (s *staff) decision(t *testing.T, action kyc.Action, app string) ops.Wallet
 		out.CustomerReason = "Please send it again."
 	case kyc.Approve:
 		out.ReasonCode, out.ChecklistVersion = "", at.Checklist.Version
+		for _, paper := range at.Unseen {
+			if at.Preview == ops.PreviewReady {
+				s.looks(t, ops.PaperView{ApplicationID: app, Version: at.Version, AttachmentID: paper, Page: "1"}, 1)
+			}
+		}
 		for _, c := range at.Checklist.Items {
 			out.Checklist = append(out.Checklist, c.CheckID)
 		}
@@ -162,7 +184,6 @@ func openDesk(t *testing.T, form string) *deskCase {
 	out.app = draft.ID
 	out.submit(t, "S1")
 	store := d.console(t, 1)
-	store.ApproveUnviewed()
 	out.one, out.two = d.staff(t, store, "compliance-a", id.Operator, id.WalletCompliance), d.staff(t, store, "compliance-b", id.Operator, id.WalletCompliance)
 	out.viewer = d.staff(t, store, "viewer", id.OpsReader, id.WalletCustomers)
 	return out
@@ -286,7 +307,7 @@ func TestWalletConsoleReview(t *testing.T) {
 	}
 	at := d.one.opens(t, d.app)
 	keep(at)
-	if at.Content != "SHOWN" || at.Version != "1" || at.Revision != "1" || len(at.Fields) == 0 || len(at.Owners) == 0 || len(at.Papers) == 0 || len(at.Events) != 1 || at.Events[0].Source != "CUSTOMER" || len(at.Steps) != 0 || !slices.Equal(at.Actions, []string{"APPROVE", "REJECT"}) ||
+	if at.Content != "SHOWN" || at.Version != "1" || at.Revision != "1" || len(at.Fields) == 0 || len(at.Owners) == 0 || len(at.Papers) == 0 || len(at.Events) != 1 || at.Events[0].Source != "CUSTOMER" || len(at.Steps) != 0 || !slices.Equal(at.Actions, []string{"REJECT"}) || len(at.Unseen) != len(at.Papers) ||
 		at.Channel != (ops.WalletChannel{Status: "UNKNOWN"}) || at.Papers[0].State != "CLEAN" {
 		t.Fatalf("%+v", at)
 	}
@@ -313,7 +334,9 @@ func TestWalletConsoleReview(t *testing.T) {
 	}
 	for name, change := range map[string]func(*ops.WalletDecision){
 		"note": func(c *ops.WalletDecision) { c.Note = "Another remark." }, "text": func(c *ops.WalletDecision) { c.CustomerReason = "Call us." }, "word": func(c *ops.WalletDecision) { c.ReasonCode = "OTHER" },
-		"revision": func(c *ops.WalletDecision) { c.ExpectedVersion = "2" }, "action": func(c *ops.WalletDecision) { c.Action, c.ReasonCode, c.CustomerReason, c.ChecklistVersion, c.Checklist = "APPROVE", "", "", "1", []string{"nameMatches"} }, "no note": func(c *ops.WalletDecision) { c.Note = "" },
+		"revision": func(c *ops.WalletDecision) { c.ExpectedVersion = "2" }, "action": func(c *ops.WalletDecision) {
+			c.Action, c.ReasonCode, c.CustomerReason, c.ChecklistVersion, c.Checklist = "APPROVE", "", "", "1", []string{"nameMatches"}
+		}, "no note": func(c *ops.WalletDecision) { c.Note = "" },
 	} {
 		t.Log("another", name)
 		other := c
@@ -380,21 +403,32 @@ func TestWalletConsoleReview(t *testing.T) {
 	}
 }
 
-// Nobody can look at the documents yet, so nobody approves. Where that is allowed
-// for a test, the application says so for good.
+// Nobody approves where documents cannot be shown, nor before he has seen all of them.
 func TestWalletConsoleApproval(t *testing.T) {
 	d := openDesk(t, "elsewhere")
 	closed := *d.two
-	closed.store = d.console(t, 1)
-	if at := closed.opens(t, d.app); !slices.Equal(at.Actions, []string{"REJECT"}) {
+	closed.store = d.consoleWith(t, func(r *postgres.Reviewing) { r.Preview = false }, 1)
+	if at := closed.opens(t, d.app); !slices.Equal(at.Actions, []string{"REJECT"}) || at.Preview != ops.PreviewUnavailable {
 		t.Fatal("offers it", at.Actions)
 	}
 	c := closed.decision(t, kyc.Approve, d.app)
 	facts := d.facts(t)
-	closed.decides(t, c, kyc.NotOpen)
+	closed.decides(t, c, kyc.NoPreview)
+	d.two.decides(t, c, kyc.HalfReviewed)
 	if d.facts(t) != facts {
 		t.Fatal("a refusal left something behind")
 	}
+	if at := d.two.opens(t, d.app); !slices.Equal(at.Actions, []string{"REJECT"}) || at.Preview != ops.PreviewReady || len(at.Unseen) != len(at.Papers) || len(at.Unseen) == 0 {
+		t.Fatalf("%+v", at)
+	}
+	// What somebody else has seen does not count.
+	d.one.decision(t, kyc.Approve, d.app)
+	d.two.decides(t, c, kyc.HalfReviewed)
+	d.two.decision(t, kyc.Approve, d.app)
+	if at := d.two.opens(t, d.app); !slices.Equal(at.Actions, []string{"APPROVE", "REJECT"}) || len(at.Unseen) != 0 {
+		t.Fatalf("%+v", at)
+	}
+	facts = d.facts(t)
 	short := c
 	short.Checklist = c.Checklist[1:]
 	d.two.decides(t, short, kyc.HalfReviewed)
@@ -402,7 +436,7 @@ func TestWalletConsoleApproval(t *testing.T) {
 		t.Fatal("half of a review left something behind")
 	}
 	got := d.two.decides(t, c, "")
-	if got.Audit.NewValue != "APPROVED_INTERNAL" || got.Audit.Reason != "ATTACHMENTS_NOT_VIEWED CASE-7" {
+	if got.Audit.NewValue != "APPROVED_INTERNAL" || got.Audit.Reason != "CASE-7" {
 		t.Fatalf("%+v", got.Audit)
 	}
 	if again := closed.decides(t, c, ""); !reflect.DeepEqual(again, got) {
@@ -410,15 +444,15 @@ func TestWalletConsoleApproval(t *testing.T) {
 	}
 	short.OperationID = c.OperationID
 	closed.decides(t, short, "OPERATION_MISMATCH")
-	if at := closed.opens(t, d.app); at.Events[1].ReasonCode != "ATTACHMENTS_NOT_VIEWED" || at.Events[1].ChecklistVersion != "1" || len(at.Events[1].Checklist) != len(c.Checklist) {
+	if at := closed.opens(t, d.app); at.Events[1].ReasonCode != "" || len(at.Unseen) != 0 || at.Events[1].ChecklistVersion != "1" || len(at.Events[1].Checklist) != len(c.Checklist) {
 		t.Errorf("%+v", at.Events)
 	}
-	expect(t, d.b, "(SELECT reason_code='ATTACHMENTS_NOT_VIEWED' AND actor='compliance-b' FROM kyc_review_events WHERE to_status='APPROVED_INTERNAL')")
+	expect(t, d.b, "(SELECT reason_code='' AND actor='compliance-b' FROM kyc_review_events WHERE to_status='APPROVED_INTERNAL')")
 
 	// Whose papers were opened, and who was not allowed to. The list has no such name.
 	d.viewer.asks(t, ops.Request{Query: ops.Query{Resource: "wallet-application", ID: d.app}}, "FORBIDDEN")
 	d.viewer.list(t, ops.Query{})
-	expect(t, d.b, `(SELECT array_agg(DISTINCT principal||':'||outcome ORDER BY principal||':'||outcome)=ARRAY['compliance-b:ADMITTED','compliance-b:OK','viewer:ADMITTED','viewer:REJECTED'] FROM access_events WHERE resource='wallet-application:'||$1)
+	expect(t, d.b, `(SELECT array_agg(DISTINCT principal||':'||outcome ORDER BY principal||':'||outcome)=ARRAY['compliance-a:ADMITTED','compliance-a:OK','compliance-b:ADMITTED','compliance-b:OK','viewer:ADMITTED','viewer:REJECTED'] FROM access_events WHERE resource='wallet-application:'||$1)
  AND NOT EXISTS (SELECT FROM access_events WHERE resource='wallet-application') AND EXISTS (SELECT FROM access_events WHERE resource='wallet-customers' AND outcome='OK')`, d.app)
 }
 
@@ -548,7 +582,7 @@ func TestWalletConsoleRaces(t *testing.T) {
 	if won != nil || consoleCode(lost) != kyc.Stale || (a.Audit == nil) == (b.Audit == nil) {
 		t.Fatal(won, lost)
 	}
-	expect(t, d.b, "(SELECT count(*)=1 FROM kyc_review_events WHERE source='OPERATOR') AND (SELECT count(*)=1 FROM ops_commands) AND (SELECT count(*)=1 FROM ops_receipts)")
+	expect(t, d.b, "(SELECT count(*)=1 FROM kyc_review_events WHERE source='OPERATOR') AND (SELECT count(*)=1 FROM ops_commands JOIN ops_receipts r ON r.command_id=ops_commands.id WHERE action LIKE 'WALLET_KYC_%')")
 	if a.Audit != nil {
 		d.one.decides(t, d.one.decision(t, kyc.Close, d.app), "")
 	}

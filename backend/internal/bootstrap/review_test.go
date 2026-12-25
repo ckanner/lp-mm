@@ -185,21 +185,6 @@ func TestReviewKeyCommand(t *testing.T) {
 		if bad.ReviewFile = ""; !bad.valid(nil) {
 			t.Error("refused", action)
 		}
-		if bad.ApproveUnviewed = true; bad.valid(nil) {
-			t.Error("approvals with", action)
-		}
-	}
-	// Whoever cannot open an application has nothing to approve.
-	console := Runtime{Root: r.Root, Action: "ops", OpsAddr: r.OpsAddr, OpsOrigin: r.OpsOrigin, ApproveUnviewed: true}
-	if console.valid(nil) {
-		t.Error("approvals without keys")
-	}
-	if console.ReviewFile = r.ReviewFile; !console.valid(nil) {
-		t.Error("refused the switch")
-	}
-	r.ApproveUnviewed = true
-	if r.valid(nil) {
-		t.Error("approvals while making the keys")
 	}
 }
 
@@ -216,30 +201,24 @@ func TestReviewKeysReachTheConsole(t *testing.T) {
 	path := r.ReviewFile
 	r.WalletFile = ""
 	var got *postgres.ReviewKeys
-	var unviewed bool
 	served := 0
 	deps.serve = func(_ context.Context, cfg persistentConfig, _ localCluster) error {
 		served++
-		got, unviewed = cfg.reviewer, cfg.unviewed
+		got = cfg.reviewer
 		return nil
 	}
 	for i, action := range []string{"ops", "serve"} {
 		r.Action, r.Market = action, map[string]string{"serve": "multi"}[action]
-		r.ReviewFile, r.ApproveUnviewed = path, true
-		if r.start(t.Context(), deps, nil) != nil || got == nil || !unviewed || served != 4*i+1 {
-			t.Error("the switch is lost", action, served)
-		}
-		r.ApproveUnviewed = false
-		if r.start(t.Context(), deps, nil) != nil || got == nil || unviewed || served != 4*i+2 {
+		r.ReviewFile = path
+		if r.start(t.Context(), deps, nil) != nil || got == nil || served != 2*i+1 {
 			t.Error("the keys are lost", action, served)
 		}
-		if r.ReviewFile = ""; r.start(t.Context(), deps, nil) != nil || got != nil || served != 4*i+3 {
+		if r.ReviewFile = ""; r.start(t.Context(), deps, nil) != nil || got != nil || served != 2*i+2 {
 			t.Error("does not start without keys", action, served)
 		}
-		if r.ReviewFile = filepath.Join(r.Root, "users.json"); r.start(t.Context(), deps, nil) != errConfig || served != 4*i+3 {
+		if r.ReviewFile = filepath.Join(r.Root, "users.json"); r.start(t.Context(), deps, nil) != errConfig || served != 2*i+2 {
 			t.Error("started with a wrong file", action, served)
 		}
-		served++
 	}
 	out := logged(t)
 	cfg := persistentExample(t)
@@ -257,16 +236,12 @@ func TestReviewKeysReachTheConsole(t *testing.T) {
 	cfg.reviewer, err = readReview(path)
 	checkLocal(t, err)
 	out.Reset()
-	if _, err = newPersistentService(cfg, localCluster{}); err != nil || out.Len() != 0 {
+	x, err := newPersistentService(cfg, localCluster{})
+	if err != nil || out.Len() != 0 {
 		t.Error("speaks of keys that are there", err, out)
 	}
-	for _, open := range []bool{false, true} {
-		out.Reset()
-		cfg.unviewed = open
-		x, err := newPersistentService(cfg, localCluster{})
-		checkLocal(t, err)
-		if strings.Contains(out.String(), "未核对附件即可通过") != open || reflect.ValueOf(x.ops).Elem().FieldByName("reviews").FieldByName("unviewed").Bool() != open {
-			t.Error("approves without the documents", !open, out)
-		}
+	// Nobody looks without a limit.
+	if limits := reflect.ValueOf(x.ops).Elem().FieldByName("reviews").FieldByName("Views"); limits.FieldByName("Hour").Int() != 60 || limits.FieldByName("Day").Int() != 200 {
+		t.Error("other limits", limits)
 	}
 }

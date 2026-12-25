@@ -450,7 +450,8 @@ CREATE TABLE kyc_review_events (
     source text NOT NULL CHECK (source IN ('CUSTOMER', 'OPERATOR', 'KYC_VENDOR', 'VA_PROVIDER', 'SYSTEM')),
     from_status text NOT NULL CHECK (from_status ~ '^[A-Z][A-Z_]{0,63}$'),
     to_status text NOT NULL CHECK (to_status ~ '^[A-Z][A-Z_]{0,63}$'),
-    reason_code text NOT NULL DEFAULT '' CHECK (reason_code ~ '^([A-Z][A-Z0-9_]{0,63})?$'),
+    -- The retired word is what approvals had while nobody could look at the documents.
+    reason_code text NOT NULL DEFAULT '' CHECK (reason_code ~ '^([A-Z][A-Z0-9_]{0,63})?$') CONSTRAINT kyc_review_viewed CHECK (reason_code <> 'ATTACHMENTS_NOT_VIEWED'),
     -- What the customer reads. Personal remarks belong in the sealed note.
     customer_reason text NOT NULL DEFAULT '' CHECK (length(customer_reason) <= 500),
     -- What a person decided with: the number of the request, so that a repeated
@@ -570,21 +571,91 @@ CREATE CONSTRAINT TRIGGER kyc_applications_history AFTER INSERT OR UPDATE ON kyc
 CREATE CONSTRAINT TRIGGER kyc_review_events_history AFTER INSERT ON kyc_review_events
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION kyc_history();
 
+-- Everybody who has opened a document of a customer, and for what. A worker hands
+-- it to the provider under the number of its request. A person names the case, and
+-- the common records keep the command with this number.
 CREATE TABLE kyc_attachment_views (
     view_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     entity_id text NOT NULL,
     uid text NOT NULL,
     attachment_id text NOT NULL,
+    -- The version that it was opened with. The document of a recovery belongs to none.
+    application_id text CHECK (application_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    version bigint CHECK (version > 0),
+    recovery_id text CHECK (recovery_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     viewer text NOT NULL CHECK (viewer ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    purpose text NOT NULL CHECK (purpose ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+    purpose text NOT NULL CHECK (purpose IN ('KYC_SUBMIT', 'INITIAL_REVIEW', 'RECHECK', 'RECOVERY_REVIEW')),
     request_id text NOT NULL CHECK (request_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    reference text CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    page integer CHECK (page > 0),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    FOREIGN KEY (entity_id, uid, attachment_id) REFERENCES kyc_attachments (entity_id, uid, attachment_id)
+    -- How many pages there are, once this one was drawn. Until then nobody has seen it.
+    pages integer CHECK (pages > 0),
+    shown_at timestamptz,
+    operation_id text GENERATED ALWAYS AS (CASE WHEN purpose <> 'KYC_SUBMIT' THEN request_id END) STORED,
+    FOREIGN KEY (entity_id, uid, attachment_id) REFERENCES kyc_attachments (entity_id, uid, attachment_id),
+    CONSTRAINT kyc_view_version FOREIGN KEY (entity_id, application_id, version, attachment_id) REFERENCES kyc_application_attachments (entity_id, application_id, version, attachment_id),
+    CONSTRAINT kyc_view_recovery FOREIGN KEY (entity_id, recovery_id) REFERENCES wallet_recoveries (entity_id, recovery_id),
+    CONSTRAINT kyc_view_command FOREIGN KEY (entity_id, operation_id) REFERENCES ops_commands (entity_id, operation_id),
+    CONSTRAINT kyc_view_once UNIQUE (entity_id, operation_id),
+    CONSTRAINT kyc_view_of CHECK ((recovery_id IS NOT NULL) = (purpose = 'RECOVERY_REVIEW') AND (application_id IS NULL) = (version IS NULL) AND num_nonnulls(application_id, recovery_id) > 0),
+    CONSTRAINT kyc_view_person CHECK (num_nonnulls(reference, page) = CASE purpose WHEN 'KYC_SUBMIT' THEN 0 ELSE 2 END),
+    CONSTRAINT kyc_view_shown CHECK ((pages IS NULL) = (shown_at IS NULL) AND (pages IS NULL OR page IS NOT NULL AND page <= pages))
 );
 CREATE INDEX kyc_attachment_views_document ON kyc_attachment_views (entity_id, uid, attachment_id, view_id DESC);
-CREATE TRIGGER kyc_attachment_views_clock BEFORE INSERT ON kyc_attachment_views
+CREATE INDEX kyc_attachment_views_person ON kyc_attachment_views (entity_id, viewer, created_at) WHERE operation_id IS NOT NULL;
+CREATE TRIGGER kyc_attachment_views_clock BEFORE INSERT OR UPDATE ON kyc_attachment_views
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'shown_at');
+-- The last one is computed after the triggers, so here it always looks different.
+CREATE TRIGGER kyc_attachment_views_columns BEFORE UPDATE OR DELETE ON kyc_attachment_views
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('pages', 'shown_at', 'operation_id');
+CREATE TRIGGER kyc_attachment_views_once_shown_at BEFORE UPDATE ON kyc_attachment_views
+    FOR EACH ROW WHEN (OLD.shown_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
+
+-- Nobody opens what the scanner has not passed, or what is gone. The document of a
+-- recovery is its own one, or one of the application that it is compared with.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_view_allowed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM kyc_attachments a WHERE a.entity_id = NEW.entity_id AND a.uid = NEW.uid AND a.attachment_id = NEW.attachment_id
+        AND a.scan_status = 'CLEAN' AND a.purged_at IS NULL FOR SHARE;
+    IF NOT FOUND OR NEW.shown_at IS NOT NULL THEN
+        RAISE EXCEPTION 'this document cannot be opened' USING ERRCODE = 'LP013';
+    END IF;
+    IF NEW.recovery_id IS NOT NULL AND NOT EXISTS (SELECT FROM wallet_recoveries r WHERE r.entity_id = NEW.entity_id AND r.recovery_id = NEW.recovery_id
+        AND r.uid = NEW.uid AND r.status = 'PENDING_REVIEW' AND (NEW.application_id IS NOT NULL OR r.attachment_id = NEW.attachment_id)) THEN
+        RAISE EXCEPTION 'this document is not part of the recovery' USING ERRCODE = 'LP014';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER kyc_attachment_views_allowed BEFORE INSERT ON kyc_attachment_views
+    FOR EACH ROW EXECUTE FUNCTION kyc_view_allowed();
+
+-- Everybody who has seen a part of an application in full. Which part, not what it says.
+CREATE TABLE kyc_field_views (
+    view_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_id text NOT NULL,
+    application_id text NOT NULL,
+    version bigint NOT NULL,
+    -- One owner of a business, or nothing for the applicant.
+    owner_id text,
+    section text NOT NULL CHECK (section ~ '^[A-Z]{1,40}$'),
+    viewer text NOT NULL CHECK (viewer ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    purpose text NOT NULL CHECK (purpose IN ('INITIAL_REVIEW', 'RECHECK')),
+    request_id text NOT NULL CHECK (request_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    reference text NOT NULL CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
+    CONSTRAINT kyc_field_view_owner FOREIGN KEY (entity_id, application_id, version, owner_id) REFERENCES kyc_beneficial_owners (entity_id, application_id, version, owner_id),
+    CONSTRAINT kyc_field_view_command FOREIGN KEY (entity_id, request_id) REFERENCES ops_commands (entity_id, operation_id),
+    CONSTRAINT kyc_field_view_once UNIQUE (entity_id, request_id)
+);
+CREATE INDEX kyc_field_views_person ON kyc_field_views (entity_id, viewer, created_at);
+CREATE TRIGGER kyc_field_views_clock BEFORE INSERT ON kyc_field_views
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
-CREATE TRIGGER kyc_attachment_views_facts BEFORE UPDATE OR DELETE ON kyc_attachment_views
+CREATE TRIGGER kyc_field_views_facts BEFORE UPDATE OR DELETE ON kyc_field_views
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
 -- The wallet account is its own business account. The legal party may also have
@@ -753,14 +824,14 @@ $$;
 
 -- +goose Down
 -- The older schema has no place for these facts.
-LOCK TABLE kyc_drafts, kyc_applications, kyc_beneficial_owners, kyc_attachments, kyc_application_attachments, kyc_paired_reviews, kyc_review_events, kyc_attachment_views, wallet_accounts, wallet_provisioning_steps IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE kyc_drafts, kyc_applications, kyc_beneficial_owners, kyc_attachments, kyc_application_attachments, kyc_paired_reviews, kyc_review_events, kyc_attachment_views, kyc_field_views, wallet_accounts, wallet_provisioning_steps IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
     kept text;
     live boolean;
 BEGIN
-    FOREACH kept IN ARRAY ARRAY['kyc_drafts', 'kyc_applications', 'kyc_beneficial_owners', 'kyc_attachments', 'kyc_application_attachments', 'kyc_paired_reviews', 'kyc_review_events', 'kyc_attachment_views', 'wallet_accounts', 'wallet_provisioning_steps'] LOOP
+    FOREACH kept IN ARRAY ARRAY['kyc_drafts', 'kyc_applications', 'kyc_beneficial_owners', 'kyc_attachments', 'kyc_application_attachments', 'kyc_paired_reviews', 'kyc_review_events', 'kyc_attachment_views', 'kyc_field_views', 'wallet_accounts', 'wallet_provisioning_steps'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
             RAISE EXCEPTION 'refusing to drop live KYC facts in %', kept USING ERRCODE = 'LP007';
@@ -771,7 +842,7 @@ $$;
 -- +goose StatementEnd
 DROP TRIGGER wallet_recoveries_checked ON wallet_recoveries;
 ALTER TABLE wallet_recoveries DROP CONSTRAINT wallet_recovery_document, DROP CONSTRAINT wallet_recovery_version;
-DROP TABLE wallet_provisioning_steps, wallet_accounts, kyc_attachment_views, kyc_review_events, kyc_paired_reviews, kyc_application_attachments,
+DROP TABLE wallet_provisioning_steps, wallet_accounts, kyc_attachment_views, kyc_field_views, kyc_review_events, kyc_paired_reviews, kyc_application_attachments,
     kyc_attachments, kyc_beneficial_owners, kyc_applications, kyc_drafts;
-DROP FUNCTION wallet_recovery_checked(), kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed(), kyc_pair_opened(), kyc_review_agreed(), kyc_pair_carried(), kyc_history(), kyc_nothing_sent(), kyc_undisputed(),
+DROP FUNCTION wallet_recovery_checked(), kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed(), kyc_pair_opened(), kyc_review_agreed(), kyc_pair_carried(), kyc_history(), kyc_nothing_sent(), kyc_undisputed(), kyc_view_allowed(),
     wallet_event_chain(), wallet_step_guard();

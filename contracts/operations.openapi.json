@@ -3282,6 +3282,76 @@
         ],
         "type": "object"
       },
+      "FieldDisclosure": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/PlainField"
+            },
+            "type": "array"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "ownerId",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "FieldLook": {
+        "additionalProperties": false,
+        "properties": {
+          "disclosure": {
+            "$ref": "#/components/schemas/FieldDisclosure"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "type": "object"
+      },
+      "FieldView": {
+        "additionalProperties": false,
+        "properties": {
+          "applicationId": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "applicationId",
+          "version",
+          "ownerId",
+          "section",
+          "reference"
+        ],
+        "type": "object"
+      },
       "Fill": {
         "additionalProperties": false,
         "properties": {
@@ -4708,6 +4778,48 @@
         ],
         "type": "object"
       },
+      "PaperLook": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "PaperView": {
+        "additionalProperties": false,
+        "properties": {
+          "applicationId": {
+            "type": "string"
+          },
+          "attachmentId": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string"
+          },
+          "recoveryId": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "applicationId",
+          "version",
+          "recoveryId",
+          "attachmentId",
+          "page",
+          "reference"
+        ],
+        "type": "object"
+      },
       "PartyCapacity": {
         "additionalProperties": false,
         "properties": {
@@ -4743,6 +4855,22 @@
           "mode",
           "asset",
           "capacity"
+        ],
+        "type": "object"
+      },
+      "PlainField": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "value"
         ],
         "type": "object"
       },
@@ -8306,6 +8434,13 @@
             },
             "type": "array"
           },
+          "preview": {
+            "enum": [
+              "READY",
+              "UNAVAILABLE"
+            ],
+            "type": "string"
+          },
           "purpose": {
             "enum": [
               "OPENING",
@@ -8375,6 +8510,12 @@
           "uid": {
             "type": "string"
           },
+          "unseen": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "userStatus": {
             "enum": [
               "ACTIVE",
@@ -8416,7 +8557,9 @@
           "steps",
           "channel",
           "actions",
-          "checklist"
+          "checklist",
+          "preview",
+          "unseen"
         ],
         "type": "object"
       },
@@ -8689,7 +8832,7 @@
             "type": "string"
           },
           "reasonCode": {
-            "description": "通过必须留空，由服务端记为 ATTACHMENTS_NOT_VIEWED。其余动作必填",
+            "description": "通过必须留空，其余动作必填",
             "pattern": "^([A-Z][A-Z0-9_]{0,47})?$",
             "type": "string"
           },
@@ -8999,8 +9142,7 @@
               "ATTACHMENT_NOT_READY",
               "NO_ENROLLED_DOCUMENT",
               "DOCUMENTS_NOT_VIEWED",
-              "APPROVAL_NOT_OPEN",
-              "FIRST_REVIEW_LAPSED"
+              "PREVIEW_UNAVAILABLE"
             ],
             "type": "string"
           },
@@ -9046,6 +9188,13 @@
             },
             "type": "array"
           },
+          "preview": {
+            "enum": [
+              "READY",
+              "UNAVAILABLE"
+            ],
+            "type": "string"
+          },
           "reason": {
             "type": "string"
           },
@@ -9069,6 +9218,12 @@
           },
           "uid": {
             "type": "string"
+          },
+          "unseen": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "userStatus": {
             "enum": [
@@ -9106,7 +9261,9 @@
           "decidedAt",
           "reason",
           "actions",
-          "blocked"
+          "blocked",
+          "preview",
+          "unseen"
         ],
         "type": "object"
       },
@@ -13803,7 +13960,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。尚不能查看附件，默认不开放通过，答 APPROVAL_NOT_OPEN",
+        "summary": "开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。通过前本人须按当前版本看完全部附件并逐项确认清单，否则答 KYC_REVIEW_INCOMPLETE。本机不能预览附件时答 PREVIEW_UNAVAILABLE",
         "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     },
@@ -14176,7 +14333,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回。FIRST_REVIEW_LAPSED 表示第一人已离职或失去授权，其同意失效",
+        "summary": "恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。找回两步验证的申请，两人都须看完申请证件与比对证件，否则答 DOCUMENTS_NOT_VIEWED。本机不能预览附件时答 PREVIEW_UNAVAILABLE，只能驳回",
         "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     }
