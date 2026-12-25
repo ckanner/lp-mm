@@ -743,8 +743,8 @@ def wallet_security():
     detect(auth, "totp.go", "[]int64{at, at - 1, at + 1}", "[]int64{at, at - 1, at + 1, at - 2}", "TestTotp")
     detect(auth, "recovery.go", "	case fund && who.Scope != ScopeFull:", "	case false:", "TestRecovery")
     detect(auth, "recovery.go", ', fund == (in.Attachment != ""):', ":", "TestRecovery")
-    detect(auth, "recovery.go", '|| in.Reason == "" ||', '|| !in.Approve && in.Reason == "" ||', "TestRecovery")
-    detect(auth, "recovery.go", "strings.ToLower(strings.TrimSpace(in.By))", "strings.TrimSpace(in.By)", "TestRecovery")
+    detect('internal/app/operations', 'recovery.go', 'strings.TrimSpace(c.Reason) != ""', 'c.Reason != ""', 'TestRecoveryDecision')
+    detect('internal/app/operations', 'recovery.go', 'utf8.RuneCountInString(c.Reason) <= 500', 'len(c.Reason) <= 500', 'TestRecoveryDecision')
     detect(auth, "recovery.go", "if err != nil || owner.UID != who.UID ||", "if err != nil ||", "TestRecovery")
     detect(auth, "recovery.go", " || owner.Identity != who.Revision {", " {", "TestRecovery")
     detect(auth, "recovery.go", "		if err != nil && err != ErrToken {", "		if err != nil {", "TestRecovery")
@@ -803,7 +803,7 @@ def wallet_kyc():
     detect(store, "wallet_kyc.go", "last.Type == in.Type && ", "", "TestWalletSaveDraft")
     detect(store, "wallet_kyc.go", "last.Schema == in.Schema && ", "", "TestWalletSaveDraft")
     detect(store, "wallet_kyc.go", "bytes.Equal(last.Content, in.Content)", "(true || bytes.Equal(last.Content, in.Content))", "TestWalletSaveDraft")
-    detect(store, "wallet_recovery.go", "case !row.Checked:", "case false:", "TestWalletReview")
+    detect('internal/adapters/postgres', 'ops_recovery.go', 'lost && at.State != kyc.Passed', 'lost && at.State == ""', 'TestOpsRecoveryDecision')
     detect(engine, "matrix.go", "\td.DisallowUnknownFields()\n", "", "TestParseRefuses")
     detect(engine, "matrix.go", "return strict(raw, &n.when)", "return json.Unmarshal(raw, &n.when)", "TestParseRefuses")
     detect(engine, "matrix.go", "return n.always != nil", "return true", "TestParseRefuses")
@@ -1408,12 +1408,42 @@ def wallet_console():
         (ops, 'access.go', 'q.Resource + ":" + q.ID}', 'q.Resource}', 'TestConsoleAdmission'),
         (store, 'ops_wallet.go', 'action == kyc.Approve && !d.unviewed || ', '', 'TestOpsWalletActions'),
         (store, 'ops_wallet.go', 'if in.Action == kyc.Approve && !d.unviewed {', 'if false {', 'TestOpsWalletDecision'),
-        (http, 'ops_console.go', 'kyc.Conflict, kyc.NotOpen:', 'kyc.Conflict:', 'TestOpsListener'),
+        (http, 'ops_console.go', 'kyc.Conflict, kyc.NotOpen,', 'kyc.Conflict,', 'TestOpsListener'),
         (boot, 'runtime.go', 'r.ApproveUnviewed && (!r.console() || r.ReviewFile == "")', 'r.ApproveUnviewed && !r.console()', 'TestReviewKeyCommand'),
         (boot, 'runtime.go', 'r.ApproveUnviewed && (!r.console() || r.ReviewFile == "")', 'r.ApproveUnviewed && r.ReviewFile == ""', 'TestReviewKeyCommand'),
         (boot, 'runtime.go', 'customers, reviewer, r.ApproveUnviewed', 'customers, reviewer, false', 'TestReviewKeysReachTheConsole'),
         (boot, 'persistent.go', 'cfg.reviewer, cfg.unviewed)', 'cfg.reviewer, true)', 'TestReviewKeysReachTheConsole'),
         (boot, 'review.go', '\t\tconsole.ApproveUnviewed()\n', '', 'TestReviewKeysReachTheConsole'),
+        # The review of a request for recovery.
+        (ops, 'recovery.go', 'id.ValidID(c.RecoveryID) && ', '', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', '(c.Consent == Agree || c.Consent == Refuse)', 'c.Consent != ""', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', ' && !strings.ContainsRune(c.Reason, 0)', '', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.Consent}', '[]string{entity, c.RecoveryID}', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.Consent}', '[]string{entity, c.Consent}', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.Consent}', '[]string{c.RecoveryID, c.Consent}', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', 'recoveryPrefix + c.Consent, c.Consent,', 'recoveryPrefix + c.Consent, c.Reason,', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', ' || strings.HasPrefix(action, recoveryPrefix)', '', 'TestRecoveryDecision'),
+        (ops, 'access.go', ' || q.Resource == "wallet-recovery"', '', 'TestConsoleAdmission'),
+        (http, 'ops_console.go', 'x.RecoveryID = ref', '_ = ref', 'TestOpsListener'),
+        (http, 'ops_console.go', 'ops.RecoveryUnseen', '"none"', 'TestOpsListener'),
+        (store, 'ops_recovery.go', 'if !s.ReadsCustomers() {', 'if false {', 'TestOpsRecoveries'),
+        (store, 'ops_recovery.go', 'if !s.ReviewsCustomers() {', 'if false {', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'Section: q.Status, Scope: q.Kind,', 'Scope: q.Kind,', 'TestOpsRecoveries'),
+        (store, 'ops_recovery.go', '!slices.Contains(ops.RecoveryStatus, q.Status)', 'false', 'TestOpsRecoveries'),
+        (store, 'ops_recovery.go', 'if slices.Contains(kyc.IdentityPapers, p.Slot) {', 'if true {', 'TestOpsRecoveryCase'),
+        (store, 'ops_recovery.go', 'if at.Progress != underReview {', 'if at.Status != underReview {', 'TestOpsRecoveryCase'),
+        (store, 'ops_recovery.go', 'case d.seen == nil:\n\t\treturn kyc.NotOpen, nil', 'case d.seen == nil:\n\t\treturn "", nil', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'err != nil || seen {', 'err != nil || seen || true {', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'case at.ReviewedBy == s.Actor:', 'case false:', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'case lost && at.ApplicationID == "":', 'case false:', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', ' || !at.Current:', ':', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'at.UserStatus != "ACTIVE" || ', '', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'late.ConstraintName == "wallet_recovery_in_time"', 'late.ConstraintName != ""', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'late.ConstraintName == "wallet_recovery_in_time"', 'false && late != nil', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'err == nil && !same {', 'err == nil && !same && false {', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'if r.Status == kyc.SecondExpired {', 'if false {', 'TestOpsRecoveryDecision'),
+        (store, 'ops_wallet.go', 'if !s.ReviewsCustomers() {\n\t\treturn nil, opForbidden()\n\t}\n\tif q.Resource == "wallet-recovery" {\n', 'if !s.ReviewsCustomers() && q.Resource != "wallet-recovery" {\n\t\treturn nil, opForbidden()\n\t}\n\tif q.Resource == "wallet-recovery" {\n', 'TestOpsRecoveryCase'),
+        (store, 'wallet_auth.go', 'Valid: who.sources[0].current != nil', 'Valid: true', 'TestOpsRecoveryLog'),
     ]:
         detect(*case)
 
