@@ -61,7 +61,7 @@ func crashCluster(t *testing.T) (string, func(string, ...string) error) {
 		t.Fatal(err)
 	}
 	// Use an isolated directory, no listening TCP socket, and full durability.
-	config := fmt.Sprintf("listen_addresses = ''\nunix_socket_directories = '%s'\nunix_socket_permissions = 0700\nport = 59871\nshared_buffers = '16MB'\nmax_connections = 16\nfsync = on\nsynchronous_commit = on\n", base)
+	config := fmt.Sprintf("listen_addresses = ''\nunix_socket_directories = '%s'\nunix_socket_permissions = 0700\nport = 59871\nshared_buffers = '16MB'\nmax_connections = 16\nfsync = on\nsynchronous_commit = on\nlog_error_verbosity = terse\n", base)
 	if err := os.WriteFile(filepath.Join(data, "postgresql.conf"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}

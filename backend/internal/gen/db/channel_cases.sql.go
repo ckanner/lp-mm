@@ -60,47 +60,93 @@ func (q *Queries) AddChannelCase(ctx context.Context, arg AddChannelCaseParams) 
 	return case_id, err
 }
 
-const addOwnReceiver = `-- name: AddOwnReceiver :exec
-INSERT INTO channel_own_receivers (entity_id, receiver_id, provider, environment, provider_account, network, location, asset, vault, pool_key, ended_receiver_id, requested_by, approved_by, reference)
-VALUES ($1, $2, $3, $4, $5, nullif($6::text, ''), $7, $8, $9,
-    $10, nullif($11::text, ''), $12, $13, $14)
+const addChannelRegistration = `-- name: AddChannelRegistration :execrows
+INSERT INTO channel_registrations (entity_id, request, kind, content, requested_by)
+VALUES ($1, $2, $3, $4::text::jsonb, $5) ON CONFLICT (entity_id, request) DO NOTHING
 `
 
-type AddOwnReceiverParams struct {
-	EntityID        string
-	ReceiverID      string
-	Provider        string
-	Environment     string
-	ProviderAccount string
-	Network         string
-	Location        string
-	Asset           string
-	Vault           string
-	PoolKey         string
-	EndedReceiverID string
-	RequestedBy     string
-	ApprovedBy      string
-	Reference       string
+type AddChannelRegistrationParams struct {
+	EntityID    string
+	Request     string
+	Kind        string
+	Content     string
+	RequestedBy string
 }
 
-func (q *Queries) AddOwnReceiver(ctx context.Context, arg AddOwnReceiverParams) error {
-	_, err := q.db.Exec(ctx, addOwnReceiver,
+// Under a number that is used already nothing is written, and the caller compares.
+func (q *Queries) AddChannelRegistration(ctx context.Context, arg AddChannelRegistrationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addChannelRegistration,
 		arg.EntityID,
-		arg.ReceiverID,
-		arg.Provider,
-		arg.Environment,
-		arg.ProviderAccount,
-		arg.Network,
-		arg.Location,
-		arg.Asset,
-		arg.Vault,
-		arg.PoolKey,
-		arg.EndedReceiverID,
+		arg.Request,
+		arg.Kind,
+		arg.Content,
 		arg.RequestedBy,
-		arg.ApprovedBy,
-		arg.Reference,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const applyChannelAccount = `-- name: ApplyChannelAccount :execrows
+
+INSERT INTO channel_accounts (entity_id, provider, environment, provider_account, reference, registration, requested_by, approved_by)
+SELECT r.entity_id, r.content ->> 'provider', r.content ->> 'environment', r.content ->> 'provider_account', r.content ->> 'reference', r.request, r.requested_by, r.decided_by
+FROM channel_registrations r WHERE r.entity_id = $1 AND r.request = $2
+`
+
+type ApplyChannelAccountParams struct {
+	EntityID string
+	Request  string
+}
+
+// The rows come from the approved content, and the tables compare them with it.
+func (q *Queries) ApplyChannelAccount(ctx context.Context, arg ApplyChannelAccountParams) (int64, error) {
+	result, err := q.db.Exec(ctx, applyChannelAccount, arg.EntityID, arg.Request)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const applyDepositPolicy = `-- name: ApplyDepositPolicy :execrows
+INSERT INTO wallet_deposit_policies (entity_id, network, version, finality, confirmations, minimum, recheck_hours, registration, requested_by, approved_by)
+SELECT r.entity_id, r.content ->> 'network', (r.content ->> 'version')::bigint, r.content ->> 'finality', (r.content ->> 'confirmations')::integer, (r.content ->> 'minimum')::numeric,
+    (r.content ->> 'recheck_hours')::integer, r.request, r.requested_by, r.decided_by
+FROM channel_registrations r WHERE r.entity_id = $1 AND r.request = $2
+`
+
+type ApplyDepositPolicyParams struct {
+	EntityID string
+	Request  string
+}
+
+func (q *Queries) ApplyDepositPolicy(ctx context.Context, arg ApplyDepositPolicyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, applyDepositPolicy, arg.EntityID, arg.Request)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const applyOwnReceiver = `-- name: ApplyOwnReceiver :execrows
+INSERT INTO channel_own_receivers (entity_id, receiver_id, provider, environment, provider_account, network, location, asset, vault, pool_key, ended_receiver_id, reference, registration, requested_by, approved_by)
+SELECT r.entity_id, r.content ->> 'receiver_id', r.content ->> 'provider', r.content ->> 'environment', r.content ->> 'provider_account', r.content ->> 'network', r.content ->> 'location', r.content ->> 'asset',
+    r.content ->> 'vault', r.content ->> 'pool_key', r.content ->> 'ended_receiver_id', r.content ->> 'reference', r.request, r.requested_by, r.decided_by
+FROM channel_registrations r WHERE r.entity_id = $1 AND r.request = $2
+`
+
+type ApplyOwnReceiverParams struct {
+	EntityID string
+	Request  string
+}
+
+func (q *Queries) ApplyOwnReceiver(ctx context.Context, arg ApplyOwnReceiverParams) (int64, error) {
+	result, err := q.db.Exec(ctx, applyOwnReceiver, arg.EntityID, arg.Request)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const approveChannelCase = `-- name: ApproveChannelCase :execrows
@@ -174,10 +220,8 @@ func (q *Queries) ChannelCase(ctx context.Context, arg ChannelCaseParams) (Chann
 }
 
 const channelCaseBasis = `-- name: ChannelCaseBasis :one
-SELECT jsonb_build_array(
-    (SELECT jsonb_agg(jsonb_build_array(f.subject, f.stage, f.outcome) ORDER BY f.subject COLLATE "C") FROM channel_facts f WHERE f.entity_id = c.entity_id AND f.stage <> 'NONE'
-        AND f.subject IN ('transfer:' || c.provider || ':' || c.transfer_id, 'screening:' || c.provider || ':' || c.transfer_id)),
-    (SELECT jsonb_build_array(trim_scale(t.amount)::text, t.destination, t.counterparty_cipher IS NOT NULL, t.adopted_case_id) FROM channel_transfers t WHERE t.entity_id = c.entity_id AND t.transfer_id = c.transfer_id),
+SELECT jsonb_build_array(c.confirmations IS NOT NULL,
+    (SELECT jsonb_build_array(trim_scale(t.amount)::text, trim_scale(t.deducted)::text, t.destination, t.counterparty_cipher IS NOT NULL, t.adopted_case_id) FROM channel_transfers t WHERE t.entity_id = c.entity_id AND t.transfer_id = c.transfer_id),
     (SELECT jsonb_build_array(d.status, d.revision) FROM wallet_deposits d WHERE d.entity_id = c.entity_id AND d.transfer_id = c.transfer_id),
     (SELECT jsonb_agg(jsonb_build_array(o.case_id, o.status = 'CLOSED') ORDER BY o.case_id) FROM channel_cases o WHERE o.entity_id = c.entity_id AND o.transfer_id = c.transfer_id AND o.case_id <> c.case_id))::text AS basis
 FROM channel_cases c WHERE c.entity_id = $1 AND c.case_id = $2
@@ -188,11 +232,11 @@ type ChannelCaseBasisParams struct {
 	CaseID   int64
 }
 
-// What a decision about a case is made on: the facts, the movement, its deposit and the
-// other cases about it. Whether the account of the customer is active is not part of
-// it, because that is looked at when the decision is carried out. Nor is how often the
-// report has come again and how far it is by now, because its content is the same. No
-// personal data is in it.
+// What a decision about a case is made on, together with ChannelCaseReports: the
+// movement, its deposit and the other cases about it, and whether the report of this
+// one is final by now. Whether the account of the customer is active is not part of it,
+// because that is looked at when the decision is carried out. Nor is how often the
+// report has come again. No personal data is in it.
 func (q *Queries) ChannelCaseBasis(ctx context.Context, arg ChannelCaseBasisParams) (string, error) {
 	row := q.db.QueryRow(ctx, channelCaseBasis, arg.EntityID, arg.CaseID)
 	var basis string
@@ -200,29 +244,112 @@ func (q *Queries) ChannelCaseBasis(ctx context.Context, arg ChannelCaseBasisPara
 	return basis, err
 }
 
+const channelCaseKeys = `-- name: ChannelCaseKeys :one
+SELECT (EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = $1 AND c.kind = $2 AND c.subject = $3 AND c.content_hmac_key_version < $4::integer)
+    OR EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = $1 AND c.kind = $2 AND c.subject = $3 AND c.content_hmac_key_version > $5::integer)
+    OR EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = $1 AND c.kind = $2 AND c.subject = $3 AND c.content_hmac_key_version = ANY ($6::integer[])))::boolean AS missing
+`
+
+type ChannelCaseKeysParams struct {
+	EntityID string
+	Kind     string
+	Subject  string
+	First    int32
+	Last     int32
+	Gaps     []int32
+}
+
+// Whether there is a case about the subject under a key that is not at hand: older than
+// the first one, newer than the last one, or in between.
+func (q *Queries) ChannelCaseKeys(ctx context.Context, arg ChannelCaseKeysParams) (bool, error) {
+	row := q.db.QueryRow(ctx, channelCaseKeys,
+		arg.EntityID,
+		arg.Kind,
+		arg.Subject,
+		arg.First,
+		arg.Last,
+		arg.Gaps,
+	)
+	var missing bool
+	err := row.Scan(&missing)
+	return missing, err
+}
+
+const channelCaseReports = `-- name: ChannelCaseReports :many
+SELECT r.case_id::bigint AS case_id, coalesce(t.stage = 'FINAL', false)::boolean AS final, coalesce(s.outcome, '')::text AS risk
+FROM channel_cases c CROSS JOIN LATERAL (SELECT 0 AS case_id, '' AS under UNION ALL SELECT o.case_id, 'case-' || o.case_id || '-' FROM channel_cases o
+        WHERE o.entity_id = c.entity_id AND o.transfer_id = c.transfer_id AND o.kind IN ('TRANSFER_DIVERGENT', 'SECOND_SPELLING')) r
+    LEFT JOIN channel_facts t ON t.entity_id = c.entity_id AND t.subject = r.under || 'transfer:' || c.provider || ':' || c.transfer_id
+    LEFT JOIN channel_facts s ON s.entity_id = c.entity_id AND s.subject = r.under || 'screening:' || c.provider || ':' || c.transfer_id
+WHERE c.entity_id = $1 AND c.case_id = $2 AND c.transfer_id IS NOT NULL ORDER BY r.case_id
+`
+
+type ChannelCaseReportsParams struct {
+	EntityID string
+	CaseID   int64
+}
+
+type ChannelCaseReportsRow struct {
+	CaseID int64
+	Final  bool
+	Risk   string
+}
+
+// The first report about the movement, under the number 0, and every one that
+// contradicts it or names the other network: whether it is final, and how it was
+// screened. That of another network is never final here, see its own case.
+func (q *Queries) ChannelCaseReports(ctx context.Context, arg ChannelCaseReportsParams) ([]ChannelCaseReportsRow, error) {
+	rows, err := q.db.Query(ctx, channelCaseReports, arg.EntityID, arg.CaseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChannelCaseReportsRow
+	for rows.Next() {
+		var i ChannelCaseReportsRow
+		if err := rows.Scan(&i.CaseID, &i.Final, &i.Risk); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const channelCasesAbout = `-- name: ChannelCasesAbout :many
 
-SELECT case_id, status, coalesce(decision, '') AS decision, content_hmac, content_hmac_key_version FROM channel_cases
-WHERE entity_id = $1 AND kind = $2 AND subject = $3 ORDER BY case_id FOR UPDATE
+SELECT c.case_id, c.status, coalesce(c.decision, '') AS decision, (c.confirmations IS NOT NULL)::boolean AS final,
+    EXISTS (SELECT FROM wallet_deposits d WHERE d.entity_id = c.entity_id AND d.transfer_id = c.transfer_id AND d.journal_id IS NULL AND d.status <> 'REVERSED')::boolean AS unbooked
+FROM channel_cases c WHERE c.entity_id = $1 AND c.kind = $2 AND c.subject = $3 AND c.content_hmac = ANY ($4::bytea[]) ORDER BY c.case_id FOR UPDATE
 `
 
 type ChannelCasesAboutParams struct {
 	EntityID string
 	Kind     string
 	Subject  string
+	Digests  [][]byte
 }
 
 type ChannelCasesAboutRow struct {
-	CaseID                int64
-	Status                string
-	Decision              string
-	ContentHmac           []byte
-	ContentHmacKeyVersion int32
+	CaseID   int64
+	Status   string
+	Decision string
+	Final    bool
+	Unbooked bool
 }
 
 // What a person has to look at. Whoever files about a movement holds its guard.
+// The cases about exactly this report, by its digest under every key at hand. Nothing
+// else about the subject is locked.
 func (q *Queries) ChannelCasesAbout(ctx context.Context, arg ChannelCasesAboutParams) ([]ChannelCasesAboutRow, error) {
-	rows, err := q.db.Query(ctx, channelCasesAbout, arg.EntityID, arg.Kind, arg.Subject)
+	rows, err := q.db.Query(ctx, channelCasesAbout,
+		arg.EntityID,
+		arg.Kind,
+		arg.Subject,
+		arg.Digests,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -234,8 +361,8 @@ func (q *Queries) ChannelCasesAbout(ctx context.Context, arg ChannelCasesAboutPa
 			&i.CaseID,
 			&i.Status,
 			&i.Decision,
-			&i.ContentHmac,
-			&i.ContentHmacKeyVersion,
+			&i.Final,
+			&i.Unbooked,
 		); err != nil {
 			return nil, err
 		}
@@ -273,6 +400,36 @@ func (q *Queries) CloseChannelCase(ctx context.Context, arg CloseChannelCasePara
 	return result.RowsAffected(), nil
 }
 
+const decideChannelRegistration = `-- name: DecideChannelRegistration :execrows
+UPDATE channel_registrations SET status = $1, decided_by = $2::text, decision_request = $3::text, decided_at = clock_timestamp(),
+    return_reason = nullif($4::text, '')
+WHERE entity_id = $5 AND request = $6
+`
+
+type DecideChannelRegistrationParams struct {
+	Status          string
+	DecidedBy       string
+	DecisionRequest string
+	ReturnReason    string
+	EntityID        string
+	Request         string
+}
+
+func (q *Queries) DecideChannelRegistration(ctx context.Context, arg DecideChannelRegistrationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, decideChannelRegistration,
+		arg.Status,
+		arg.DecidedBy,
+		arg.DecisionRequest,
+		arg.ReturnReason,
+		arg.EntityID,
+		arg.Request,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const dueChannelCases = `-- name: DueChannelCases :many
 SELECT case_id FROM channel_cases WHERE entity_id = $1 AND status = 'APPROVED' AND due_at <= clock_timestamp() ORDER BY due_at, case_id LIMIT $2
 `
@@ -303,8 +460,9 @@ func (q *Queries) DueChannelCases(ctx context.Context, arg DueChannelCasesParams
 }
 
 const lockChannelCase = `-- name: LockChannelCase :one
-SELECT status, coalesce(decision, '') AS decision, coalesce(asked_movement, '') AS asked_movement, coalesce(grounds, '') AS grounds, decided_digest,
-    coalesce(proposed_by, '') AS proposed_by, coalesce(propose_request, '') AS propose_request, coalesce(approved_by, '') AS approved_by, coalesce(approve_request, '') AS approve_request, rounds, attempts,
+SELECT environment, kind, subject, status, coalesce(decision, '') AS decision, coalesce(asked_movement, '') AS asked_movement, coalesce(grounds, '') AS grounds, decided_digest,
+    coalesce(proposed_by, '') AS proposed_by, coalesce(propose_request, '') AS propose_request, coalesce(approved_by, '') AS approved_by, coalesce(approve_request, '') AS approve_request,
+    coalesce(recall_by, '') AS recall_by, coalesce(recall_request, '') AS recall_request, coalesce(recall_reason, '') AS recall_reason, rounds, attempts,
     confirmations, required_confirmations, policy_version,
     coalesce(due_at <= clock_timestamp(), false)::boolean AS due, coalesce(execute_by < clock_timestamp(), false)::boolean AS overdue
 FROM channel_cases WHERE entity_id = $1 AND case_id = $2 FOR UPDATE
@@ -316,6 +474,9 @@ type LockChannelCaseParams struct {
 }
 
 type LockChannelCaseRow struct {
+	Environment           string
+	Kind                  string
+	Subject               string
 	Status                string
 	Decision              string
 	AskedMovement         string
@@ -325,6 +486,9 @@ type LockChannelCaseRow struct {
 	ProposeRequest        string
 	ApprovedBy            string
 	ApproveRequest        string
+	RecallBy              string
+	RecallRequest         string
+	RecallReason          string
 	Rounds                []byte
 	Attempts              int32
 	Confirmations         pgtype.Int4
@@ -338,6 +502,9 @@ func (q *Queries) LockChannelCase(ctx context.Context, arg LockChannelCaseParams
 	row := q.db.QueryRow(ctx, lockChannelCase, arg.EntityID, arg.CaseID)
 	var i LockChannelCaseRow
 	err := row.Scan(
+		&i.Environment,
+		&i.Kind,
+		&i.Subject,
 		&i.Status,
 		&i.Decision,
 		&i.AskedMovement,
@@ -347,6 +514,9 @@ func (q *Queries) LockChannelCase(ctx context.Context, arg LockChannelCaseParams
 		&i.ProposeRequest,
 		&i.ApprovedBy,
 		&i.ApproveRequest,
+		&i.RecallBy,
+		&i.RecallRequest,
+		&i.RecallReason,
 		&i.Rounds,
 		&i.Attempts,
 		&i.Confirmations,
@@ -358,8 +528,47 @@ func (q *Queries) LockChannelCase(ctx context.Context, arg LockChannelCaseParams
 	return i, err
 }
 
+const lockChannelRegistration = `-- name: LockChannelRegistration :one
+SELECT kind, content::text AS content, status, requested_by, coalesce(decided_by, '') AS decided_by, coalesce(decision_request, '') AS decision_request, coalesce(return_reason, '') AS return_reason,
+    (content = $1::text::jsonb)::boolean AS same
+FROM channel_registrations WHERE entity_id = $2 AND request = $3 FOR UPDATE
+`
+
+type LockChannelRegistrationParams struct {
+	Same     string
+	EntityID string
+	Request  string
+}
+
+type LockChannelRegistrationRow struct {
+	Kind            string
+	Content         string
+	Status          string
+	RequestedBy     string
+	DecidedBy       string
+	DecisionRequest string
+	ReturnReason    string
+	Same            bool
+}
+
+func (q *Queries) LockChannelRegistration(ctx context.Context, arg LockChannelRegistrationParams) (LockChannelRegistrationRow, error) {
+	row := q.db.QueryRow(ctx, lockChannelRegistration, arg.Same, arg.EntityID, arg.Request)
+	var i LockChannelRegistrationRow
+	err := row.Scan(
+		&i.Kind,
+		&i.Content,
+		&i.Status,
+		&i.RequestedBy,
+		&i.DecidedBy,
+		&i.DecisionRequest,
+		&i.ReturnReason,
+		&i.Same,
+	)
+	return i, err
+}
+
 const ownReceiver = `-- name: OwnReceiver :one
-SELECT provider, environment, provider_account, coalesce(network, '') AS network, location, asset, vault, pool_key, coalesce(ended_receiver_id, '') AS ended_receiver_id, requested_by, approved_by, reference
+SELECT provider, environment, provider_account, coalesce(network, '') AS network, location, asset, vault, pool_key
 FROM channel_own_receivers WHERE entity_id = $1 AND receiver_id = $2
 `
 
@@ -377,10 +586,6 @@ type OwnReceiverRow struct {
 	Asset           string
 	Vault           string
 	PoolKey         string
-	EndedReceiverID string
-	RequestedBy     string
-	ApprovedBy      string
-	Reference       string
 }
 
 func (q *Queries) OwnReceiver(ctx context.Context, arg OwnReceiverParams) (OwnReceiverRow, error) {
@@ -395,10 +600,6 @@ func (q *Queries) OwnReceiver(ctx context.Context, arg OwnReceiverParams) (OwnRe
 		&i.Asset,
 		&i.Vault,
 		&i.PoolKey,
-		&i.EndedReceiverID,
-		&i.RequestedBy,
-		&i.ApprovedBy,
-		&i.Reference,
 	)
 	return i, err
 }
@@ -455,9 +656,36 @@ func (q *Queries) ProposeChannelCase(ctx context.Context, arg ProposeChannelCase
 	return result.RowsAffected(), nil
 }
 
+const recallChannelCase = `-- name: RecallChannelCase :execrows
+UPDATE channel_cases SET recall_by = $1::text, recall_request = $2::text, recall_reason = $3::text, recalled_at = clock_timestamp()
+WHERE entity_id = $4 AND case_id = $5
+`
+
+type RecallChannelCaseParams struct {
+	RecallBy      string
+	RecallRequest string
+	RecallReason  string
+	EntityID      string
+	CaseID        int64
+}
+
+func (q *Queries) RecallChannelCase(ctx context.Context, arg RecallChannelCaseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recallChannelCase,
+		arg.RecallBy,
+		arg.RecallRequest,
+		arg.RecallReason,
+		arg.EntityID,
+		arg.CaseID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const returnChannelCase = `-- name: ReturnChannelCase :execrows
 UPDATE channel_cases SET status = 'OPEN', decision = NULL, asked_movement = NULL, grounds = NULL, decided_digest = NULL, proposed_by = NULL, propose_request = NULL, proposed_at = NULL, approved_by = NULL,
-    approve_request = NULL, approved_at = NULL, due_at = NULL, execute_by = NULL, attempts = 0, returned_by = $1::text, return_reason = $2::text
+    approve_request = NULL, approved_at = NULL, due_at = NULL, execute_by = NULL, attempts = 0, recall_by = NULL, recall_request = NULL, recall_reason = NULL, recalled_at = NULL, returned_by = $1::text, return_reason = $2::text
 WHERE entity_id = $3 AND case_id = $4
 `
 
@@ -483,8 +711,7 @@ func (q *Queries) ReturnChannelCase(ctx context.Context, arg ReturnChannelCasePa
 }
 
 const seeChannelCase = `-- name: SeeChannelCase :exec
-UPDATE channel_cases SET seen = seen + 1, last_seen_at = clock_timestamp(), confirmations = coalesce(confirmations, $1),
-    required_confirmations = coalesce(required_confirmations, $2), policy_version = CASE WHEN confirmations IS NULL THEN $3 ELSE policy_version END
+UPDATE channel_cases SET seen = seen + 1, last_seen_at = clock_timestamp(), confirmations = $1, required_confirmations = $2, policy_version = $3
 WHERE entity_id = $4 AND case_id = $5
 `
 
@@ -496,7 +723,7 @@ type SeeChannelCaseParams struct {
 	CaseID                int64
 }
 
-// The report may have become final since. Its first count stays.
+// The report may have become final since, or is so no longer.
 func (q *Queries) SeeChannelCase(ctx context.Context, arg SeeChannelCaseParams) error {
 	_, err := q.db.Exec(ctx, seeChannelCase,
 		arg.Confirmations,
@@ -506,4 +733,111 @@ func (q *Queries) SeeChannelCase(ctx context.Context, arg SeeChannelCaseParams) 
 		arg.CaseID,
 	)
 	return err
+}
+
+const unmatchedAtReceiver = `-- name: UnmatchedAtReceiver :many
+SELECT d.transfer_id FROM channel_own_receivers r JOIN wallet_deposits d ON d.entity_id = r.entity_id JOIN channel_transfers t ON t.entity_id = d.entity_id AND t.transfer_id = d.transfer_id
+WHERE r.entity_id = $1 AND r.receiver_id = $2 AND r.ended_receiver_id IS NULL AND d.wallet_account_id IS NULL AND d.status NOT IN ('RETURNED', 'REVERSED')
+    AND channel_place(CASE WHEN t.asset <> 'USD' THEN t.network END, t.provider, t.destination) = channel_place(r.network, r.provider, r.location) ORDER BY d.transfer_id
+`
+
+type UnmatchedAtReceiverParams struct {
+	EntityID   string
+	ReceiverID string
+}
+
+// Money that was put on hold for nobody although the place is ours, as is known now.
+func (q *Queries) UnmatchedAtReceiver(ctx context.Context, arg UnmatchedAtReceiverParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, unmatchedAtReceiver, arg.EntityID, arg.ReceiverID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var transfer_id string
+		if err := rows.Scan(&transfer_id); err != nil {
+			return nil, err
+		}
+		items = append(items, transfer_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const waitingChannelCases = `-- name: WaitingChannelCases :many
+SELECT case_id, kind, subject FROM channel_cases WHERE entity_id = $1 AND status IN ('OPEN', 'PROPOSED') AND first_seen_at < clock_timestamp() - $2::bigint * interval '1 microsecond'
+ORDER BY first_seen_at, case_id LIMIT $3
+`
+
+type WaitingChannelCasesParams struct {
+	EntityID string
+	AgeUs    int64
+	Page     int32
+}
+
+type WaitingChannelCasesRow struct {
+	CaseID  int64
+	Kind    string
+	Subject string
+}
+
+// Nobody has decided about them for so long, oldest first.
+func (q *Queries) WaitingChannelCases(ctx context.Context, arg WaitingChannelCasesParams) ([]WaitingChannelCasesRow, error) {
+	rows, err := q.db.Query(ctx, waitingChannelCases, arg.EntityID, arg.AgeUs, arg.Page)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WaitingChannelCasesRow
+	for rows.Next() {
+		var i WaitingChannelCasesRow
+		if err := rows.Scan(&i.CaseID, &i.Kind, &i.Subject); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const waitingRegistrations = `-- name: WaitingRegistrations :many
+SELECT request, kind FROM channel_registrations WHERE entity_id = $1 AND status = 'PROPOSED' AND requested_at < clock_timestamp() - $2::bigint * interval '1 microsecond'
+ORDER BY requested_at, request LIMIT $3
+`
+
+type WaitingRegistrationsParams struct {
+	EntityID string
+	AgeUs    int64
+	Page     int32
+}
+
+type WaitingRegistrationsRow struct {
+	Request string
+	Kind    string
+}
+
+// Nobody has decided about them for so long, oldest first.
+func (q *Queries) WaitingRegistrations(ctx context.Context, arg WaitingRegistrationsParams) ([]WaitingRegistrationsRow, error) {
+	rows, err := q.db.Query(ctx, waitingRegistrations, arg.EntityID, arg.AgeUs, arg.Page)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WaitingRegistrationsRow
+	for rows.Next() {
+		var i WaitingRegistrationsRow
+		if err := rows.Scan(&i.Request, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

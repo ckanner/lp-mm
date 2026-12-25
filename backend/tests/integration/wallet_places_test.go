@@ -13,16 +13,15 @@ const (
 	hotTron  = "TKqvPQrZeZhJHhzLvBnXyWmTcD1f2G3H45"
 	coldTron = "TKqvPQrZeZhJHhzLvBnXyWmTcD1f2G3H46"
 	hotEther = "0x00000000000000000000000000000000000000Ab"
-	ownPlace = "INSERT INTO channel_own_receivers(entity_id,environment,requested_by,approved_by,reference,provider,provider_account,receiver_id,network,location,asset,vault,pool_key) VALUES('issuer','SIMULATED','admin','lead','case-1','cobo','pool',"
-	ownBank  = "INSERT INTO channel_own_receivers(entity_id,environment,requested_by,approved_by,reference,provider,provider_account,receiver_id,location,asset,vault,pool_key) VALUES('issuer','SIMULATED','admin','lead','case-1','bank','bank-1',"
+	ownPlace = "SELECT test_place('admin','lead','cobo','pool',"
+	ownBank  = "SELECT test_bank('admin','lead','bank','bank-1',"
 	hotPlace = ownPlace + "'hot','TRC20','" + hotTron + "','USDT','HOT','wallet:vault')"
 	caseRow  = "INSERT INTO channel_cases(entity_id,provider,environment,provider_account,source_channel,source_reference,content_hmac_key_version,evidence_cipher,evidence_key_version,kind,transfer_id,subject,content_hmac) VALUES('issuer','cobo','SIMULATED','pool','QUERY','7.1',1,~report~,1,"
 )
 
 // endPlace is the second row, with everything as in the first.
 func endPlace(id string) string {
-	return "INSERT INTO channel_own_receivers(entity_id,environment,requested_by,approved_by,reference,provider,provider_account,receiver_id,network,location,asset,vault,pool_key,ended_receiver_id)" +
-		" SELECT entity_id,environment,'admin','lead','case-2',provider,provider_account,receiver_id||'-end',network,location,asset,vault,pool_key,receiver_id FROM channel_own_receivers WHERE receiver_id='" + id + "'"
+	return "SELECT test_place('admin','lead',provider,provider_account,receiver_id||'-end',network,location,asset,vault,pool_key,receiver_id) FROM channel_own_receivers WHERE receiver_id='" + id + "'"
 }
 
 // payCase starts with a proposal, since a person raises it.
@@ -42,7 +41,7 @@ func approveCase(subject string) string {
 
 func returnCase(subject string) string {
 	return "UPDATE channel_cases SET status='OPEN',decision=NULL,grounds=NULL,decided_digest=NULL,proposed_by=NULL,propose_request=NULL,proposed_at=NULL,approved_by=NULL,approve_request=NULL,approved_at=NULL," +
-		"due_at=NULL,execute_by=NULL,attempts=0,returned_by='worker',return_reason='another report came in' WHERE subject='" + subject + "'"
+		"due_at=NULL,execute_by=NULL,attempts=0,recall_by=NULL,recall_request=NULL,recall_reason=NULL,recalled_at=NULL,returned_by='wallet-funds',return_reason='another report came in' WHERE subject='" + subject + "'"
 }
 
 func executeCase(subject, more string) string {
@@ -78,6 +77,8 @@ func TestWalletOwnPlaces(t *testing.T) {
 	}
 	other, ours, twice := "LP014 at another place", "LP014 place of ours", "LP013 registered already"
 	unfit := "LP014 do not fit together"
+	const asked = `INSERT INTO channel_registrations(entity_id,request,kind,content,requested_by) VALUES('issuer','n1','channel_accounts','{"provider":"cobo","environment":"SIMULATED","provider_account":"pool-8","reference":"case-1"}','admin');`
+	const account = "INSERT INTO channel_accounts(entity_id,provider,environment,provider_account,registration,requested_by,approved_by,reference) VALUES('issuer','cobo','SIMULATED','pool-8','n1','admin','lead','case-1')"
 	d.refuse(t, []refusal{
 		{"place of a customer", "LP014 customer receives", ownPlace + "'x','TRC20','" + tronAddress + "','USDT','HOT','wallet:vault')"},
 		{"place of a customer in another case", "LP014 customer receives", ownPlace + "'x','ERC20','" + strings.ToLower(ethAddress) + "','USDT','HOT','wallet:ether')"},
@@ -86,7 +87,7 @@ func TestWalletOwnPlaces(t *testing.T) {
 		{"customer at our bank account", "LP014 one of ours", virtualAccount + "'va9','w2','USD','bank','main-1',~va9~,1,#va9#,'0009')"},
 		{"place registered twice", twice, strings.Replace(hotPlace, "'hot'", "'x'", 1)},
 		{"place of two accounts", twice, strings.NewReplacer("'pool'", "'pool-2'", "'hot'", "'x'", hotTron, coldTron, "'wallet:vault'", "'wallet:vault:2'", "'USDT'", "'TRX'").Replace(hotPlace)},
-		{"place registered by one person", "23514 channel_own_two_people", strings.NewReplacer("'lead'", "'admin'", hotTron, coldTron[:33]+"7").Replace(strings.Replace(hotPlace, "'hot'", "'x'", 1))},
+		{"place registered by one person", "23514 channel_registration_two_people", strings.NewReplacer("'lead'", "'admin'", hotTron, coldTron[:33]+"7").Replace(strings.Replace(hotPlace, "'hot'", "'x'", 1))},
 		{"place in no vault", "23502", strings.NewReplacer("'hot'", "'x'", hotTron, coldTron[:33]+"7", "'HOT'", "NULL").Replace(hotPlace)},
 		{"place in an unknown vault", "23514 channel_own_receivers_vault_check", strings.NewReplacer("'hot'", "'x'", hotTron, coldTron[:33]+"7", "'HOT'", "'WARM'").Replace(hotPlace)},
 		{"place without a pool", unfit, strings.NewReplacer("'hot'", "'x'", hotTron, coldTron[:33]+"7", "'wallet:vault'", "'wallet:none'").Replace(hotPlace)},
@@ -97,14 +98,26 @@ func TestWalletOwnPlaces(t *testing.T) {
 		{"place at an unknown account", "23503 channel_own_account", strings.NewReplacer("'hot'", "'x'", hotTron, coldTron[:33]+"7", "'cobo'", "'cobo-2'").Replace(hotPlace)},
 		{"bank account on a network", "23514 channel_own_bank", strings.NewReplacer("'hot'", "'x'", hotTron, coldTron[:33]+"7", "'HOT'", "'BANK'", "'wallet:vault'", "'wallet:bank'", "'pool'", "'bank-1'", "'cobo'", "'bank'").Replace(hotPlace)},
 		{"coin of another network", "23514 channel_own_asset", "SET LOCAL session_replication_role=replica;UPDATE channel_own_receivers SET asset='ETH' WHERE receiver_id='gas'"},
-		{"end of nothing", "LP014 names another place", strings.Replace(endPlace("hot"), "pool_key,receiver_id FROM", "pool_key,'hot-9' FROM", 1)},
-		{"end of another place", "LP014 names another place", strings.Replace(endPlace("hot"), "pool_key,receiver_id FROM", "pool_key,'ether' FROM", 1)},
-		{"end in another vault", "LP014 names another place", strings.Replace(endPlace("hot"), "asset,vault,pool_key,receiver_id FROM", "asset,'GAS',pool_key,receiver_id FROM", 1)},
+		{"end of nothing", "LP014 names another place", strings.Replace(endPlace("hot"), "pool_key,receiver_id) FROM", "pool_key,'hot-9') FROM", 1)},
+		{"end of another place", "LP014 names another place", strings.Replace(endPlace("hot"), "pool_key,receiver_id) FROM", "pool_key,'ether') FROM", 1)},
+		{"end in another vault", "LP014 names another place", strings.Replace(endPlace("hot"), "asset,vault,pool_key,receiver_id) FROM", "asset,'GAS',pool_key,receiver_id) FROM", 1)},
 		{"end of an end", "LP014 names another place", endPlace("cold-end")},
 		{"place ended twice", "23505 channel_own_once_ended", strings.Replace(endPlace("cold"), "||'-end'", "||'-again'", 1)},
 		{"place rewritten", "LP003", "UPDATE channel_own_receivers SET pool_key='wallet:cold' WHERE receiver_id='hot'"},
 		{"place erased", "LP003", "DELETE FROM channel_own_receivers"},
-		{"account of two providers", "23505 channel_accounts_pkey", "INSERT INTO channel_accounts(entity_id,provider,environment,provider_account,registered_by,reference) VALUES('issuer','cobo-2','SIMULATED','pool','admin','case-1')"},
+		{"account of two providers", "23505 channel_accounts_pkey", "SELECT test_account('cobo-2','SIMULATED','pool')"},
+		{"account that nobody has approved", "LP013 nobody has approved", "INSERT INTO channel_accounts(entity_id,provider,environment,provider_account,registration,requested_by,approved_by,reference) VALUES('issuer','cobo','SIMULATED','pool-8','account-cobo-SIMULATED-pool','admin','lead','case-1')"},
+		{"account approved by somebody else", "LP013 nobody has approved", asked + "UPDATE channel_registrations SET status='APPROVED',decided_by='other',decision_request='n2',decided_at=now() WHERE request='n1';" + account},
+		{"place that nobody has approved", "LP013 nobody has approved", "INSERT INTO channel_own_receivers(entity_id,receiver_id,provider,environment,provider_account,network,location,asset,vault,pool_key,registration,requested_by,approved_by,reference) VALUES('issuer','x','cobo','SIMULATED','pool','TRC20','" + coldTron[:33] + "7','USDT','HOT','wallet:vault','place-hot','admin','lead','case-1')"},
+		{"registration in another spelling of a name", "23514 channel_registrations_requested_by_check", strings.Replace(asked, "'admin'", "'Admin'", 1)},
+		{"account that is only proposed", "LP013 nobody has approved", asked + account},
+		{"account that was sent back", "LP013 nobody has approved", asked + "UPDATE channel_registrations SET status='RETURNED',decided_by='lead',decision_request='n2',decided_at=now(),return_reason='no' WHERE request='n1';" + account},
+		{"registration decided twice", "LP013", "UPDATE channel_registrations SET status='RETURNED',return_reason='no' WHERE request='place-hot'"},
+		{"registration rewritten", "LP003", "UPDATE channel_registrations SET content='{}' WHERE request='place-hot'"},
+		{"registration without a decision", "23514 channel_registration_decision", asked + "UPDATE channel_registrations SET status='APPROVED',decided_by='lead' WHERE request='n1'"},
+		{"registration under a used number", "23505 channel_requests_pkey", "INSERT INTO channel_registrations(entity_id,request,kind,content,requested_by) VALUES('issuer','place-hot-ok','channel_accounts','{}','admin')"},
+		{"number of a request erased", "LP003", "DELETE FROM channel_requests"},
+		{"account of another environment", "LP013 belongs to another environment", "SELECT test_account('cobo','PRODUCTION','pool-9')"},
 		{"account given to another provider", "LP003", "UPDATE channel_accounts SET provider='bank' WHERE provider_account='pool'"},
 
 		{"transfer to another place", other, arrive("t9", "USDT", "TRC20", "hot", coldTron)},
@@ -180,6 +193,8 @@ func TestWalletAdoptedReport(t *testing.T) {
 		{"payer replaced", only, named("t-d6", "b")},
 		{"payer forgotten", only, "UPDATE channel_transfers SET counterparty_cipher=NULL,counterparty_key_version=NULL WHERE transfer_id='t-d6'"},
 		{"amount replaced", only, "SET CONSTRAINTS ALL DEFERRED;UPDATE channel_transfers SET amount=6 WHERE transfer_id='t-d6'"},
+		{"deduction replaced", only, "UPDATE channel_transfers SET deducted=1 WHERE transfer_id='t-d6'"},
+		{"report adopted by a case that stays open", "LP014 adopted case is still open", proposeCase("s6", "ADOPT") + ";" + approveCase("s6") + ";" + adopt("t-d6", "s6", "counterparty_cipher=~b~,counterparty_key_version=1")},
 		{"receiver replaced", "LP013 receiver was already reported", "UPDATE channel_transfers SET destination='" + walletReceivers["w2/TRC20"] + "' WHERE transfer_id='t-d6'"},
 		{"receiver forgotten", "LP013 receiver was already reported", "UPDATE channel_transfers SET destination=NULL,destination_missing='NOT_REPORTED' WHERE transfer_id='t-d6'"},
 		{"report adopted by nobody", nobody, adopt("t-d6", "s6", "amount=6")},
@@ -205,11 +220,12 @@ func TestWalletAdoptedReport(t *testing.T) {
 		adopt("t-d6", "s6", "amount=6,counterparty_cipher=~b~,counterparty_key_version=1")+";"+walletStep("deposit", "d6", "OBSERVED", "amount=6")+";"+executeCase("s6", ",replaced_cipher=~was~,replaced_key_version=1"),
 		// On hold the payer alone may still be corrected.
 		proposeCase("s5", "ADOPT"), approveCase("s5"), adopt("t-d5", "s5", "counterparty_cipher=~b~,counterparty_key_version=1")+";"+executeCase("s5", ",replaced_cipher=~was~,replaced_key_version=1"),
-		// What is not a contradiction does not stop the money.
-		proposeCase("s7", "KEEP"), approveCase("s7"), executeCase("s7", "")+";"+final)
+		proposeCase("s7", "KEEP"), approveCase("s7"), executeCase("s7", ""))
 	expect(t, d.b, "(SELECT amount=6 AND adopted_case_id IS NOT NULL FROM channel_transfers WHERE transfer_id='t-d6') AND (SELECT attempts=2 AND approved_at>=proposed_at AND executed_at>=approved_at FROM channel_cases WHERE subject='s6')")
 	d.refuse(t, []refusal{
 		{"second report adopted", nobody, "SET LOCAL session_replication_role=replica;UPDATE channel_cases SET transfer_id='t-d6',status='APPROVED',closed_at=NULL,executed_at=NULL,replaced_cipher=NULL,replaced_key_version=NULL WHERE subject='s5';SET LOCAL session_replication_role=origin;" + adopt("t-d6", "s5", "amount=7")},
+		// Two screenings that differ are a clear one and a risky one, whatever was decided.
+		{"credit after a screening that differs", "LP013 called this money risky", final},
 		{"late payer replaced", only, named("t-d7", "other")},
 	})
 	d.rekey(t, "channel_transfers", "channel_cases")
@@ -234,11 +250,19 @@ func TestWalletCases(t *testing.T) {
 		// The same report once more counts, and after the end it is a new case.
 		"UPDATE channel_cases SET seen=2,last_seen_at='2001-01-01' WHERE subject='proposed'", caseRow+"'FAKE_TOKEN','t1','over',#a#)",
 		"UPDATE channel_cases SET status='CLOSED',closed_at=now(),returned_by='ops-2',return_reason='the letter is about another payment' WHERE subject='RETURN_CLAIM'")
-	expect(t, d.b, `(SELECT jsonb_array_length(rounds)=2 AND rounds->0->>'decision'='DISMISS' AND rounds->0->>'approved_by'='ops-2' AND rounds->0->>'attempts'='1' AND rounds->0->>'returned_by'='worker'
+	expect(t, d.b, `(SELECT jsonb_array_length(rounds)=2 AND rounds->0->>'decision'='DISMISS' AND rounds->0->>'approved_by'='ops-2' AND rounds->0->>'attempts'='1' AND rounds->0->>'returned_by'='wallet-funds'
  AND rounds->1->>'decision'='RECHECK' AND rounds->1->>'proposed_by'='ops-1' AND rounds->1->>'approved_by' IS NULL AND attempts=0 FROM channel_cases WHERE subject='back')`)
 	with := func(subject, set string) string {
 		return "UPDATE channel_cases SET " + set + " WHERE subject='" + subject + "'"
 	}
+	// The count is that of the last report, which may not be final any more.
+	d.run(t, with("counted", "confirmations=4"), with("counted", "confirmations=NULL,required_confirmations=NULL,policy_version=NULL"))
+	d.run(t, caseRow+"'TRANSFER_DIVERGENT','t1','failed',#c#)", proposeCase("failed", "KEEP"), approveCase("failed"), with("failed", "attempts=1"))
+	failed := "LP013 two people take back"
+	byHand := func(name string) string {
+		return strings.Replace(returnCase("failed"), "'wallet-funds'", "'"+name+"'", 1)
+	}
+	recall := with("failed", "recall_by='ops-3',recall_request='r-1',recall_reason='it cannot be done',recalled_at=now()")
 	made, start, count := "LP013 decision was already made", "LP013 cannot start like this", "LP013 over or was counted wrongly"
 	refusals := []refusal{
 		{"same report opens a second case", "23505 channel_case_open", caseRow + "'FAKE_TOKEN','t1','FAKE_TOKEN',#a#)"},
@@ -273,7 +297,7 @@ func TestWalletCases(t *testing.T) {
 		{"approver replaced", made, with("approved", "approved_by='ops-3'")},
 		{"time limit moved", made, with("approved", "execute_by=execute_by+interval '1 day'")},
 		{"something else carried out", made, executeCase("approved", ",decision='RECHECK'")},
-		{"returned by nobody", "23514 channel_case_return", strings.Replace(returnCase("proposed"), "returned_by='worker'", "returned_by=NULL", 1)},
+		{"returned by nobody", "23514 channel_case_return", strings.Replace(returnCase("proposed"), "returned_by='wallet-funds'", "returned_by=NULL", 1)},
 		{"proposed beside its return", "23514 channel_case_return", strings.Replace(proposeCase("back", "RECHECK"), ",returned_by=NULL,return_reason=NULL", "", 1)},
 		{"history rewritten", "LP003", with("back", "rounds='[]'")},
 		{"report rewritten", "LP003", with("FAKE_TOKEN", "evidence_cipher=~other~")},
@@ -283,8 +307,8 @@ func TestWalletCases(t *testing.T) {
 		{"report forgotten", count, with("proposed", "seen=1")},
 		{"report counted twice", count, with("proposed", "seen=4")},
 		{"attempt forgotten", count, with("approved", "attempts=attempts+2")},
-		{"request used twice", "23505 channel_case_propose_request", strings.Replace(proposeCase("FAKE_TOKEN", "RECHECK"), "'p-'||case_id||'-'||jsonb_array_length(rounds)", "'p-RETURN_CLAIM'", 1)},
-		{"approval used twice", "23505 channel_case_approve_request", strings.Replace(approveCase("proposed"), "'a-'||case_id||'-'||jsonb_array_length(rounds)", "(SELECT approve_request FROM channel_cases WHERE subject='approved')", 1)},
+		{"request used twice", "23505 channel_requests_pkey", strings.Replace(proposeCase("FAKE_TOKEN", "RECHECK"), "'p-'||case_id||'-'||jsonb_array_length(rounds)", "'p-RETURN_CLAIM'", 1)},
+		{"approval used twice", "23505 channel_requests_pkey", strings.Replace(approveCase("proposed"), "'a-'||case_id||'-'||jsonb_array_length(rounds)", "(SELECT approve_request FROM channel_cases WHERE subject='approved')", 1)},
 		{"movement for a case that has one", "23514 channel_case_movement", strings.Replace(proposeCase("BAD_LINE", "RECHECK"), "grounds=", "asked_movement='{}',grounds=", 1)},
 		{"line asked about without a movement", "23514 channel_case_movement", proposeCase("nameless", "RECHECK")},
 		{"dismissed line with a movement", "23514 channel_case_movement", strings.Replace(proposeCase("nameless", "DISMISS"), "grounds=", "asked_movement='{}',grounds=", 1)},
@@ -293,8 +317,14 @@ func TestWalletCases(t *testing.T) {
 		{"count without its rule", "23514 channel_case_final", with("TRANSFER_DIVERGENT", "confirmations=3")},
 		{"policy without a count", "23514 channel_case_final", with("TRANSFER_DIVERGENT", "policy_version=1")},
 		{"too few confirmations", "23514 channel_case_final", with("TRANSFER_DIVERGENT", "confirmations=2,required_confirmations=3")},
-		{"count replaced", "LP013 already decided", with("counted", "confirmations=4,required_confirmations=3")},
-		{"count forgotten", "LP013 already decided", with("counted", "confirmations=NULL,required_confirmations=NULL,policy_version=NULL")},
+		{"count changed after the end", count, "UPDATE channel_cases SET confirmations=4,required_confirmations=3 WHERE subject='over' AND status='CLOSED'"},
+		{"recall before it has failed", failed, strings.Replace(recall, "'failed'", "'approved'", 1)},
+		{"recall of a proposal", failed, strings.Replace(recall, "'failed'", "'proposed'", 1)},
+		{"second recall", failed, recall + ";" + strings.NewReplacer("'ops-3'", "'ops-4'", "'r-1'", "'r-2'").Replace(recall)},
+		{"recall without a reason", "23514 channel_case_recall", strings.Replace(recall, "'it cannot be done'", "NULL", 1)},
+		{"taken back without a recall", failed, byHand("ops-3")},
+		{"taken back by one person", failed, recall + ";" + byHand("ops-3")},
+		{"recall under a used number", "23505 channel_requests_pkey", strings.Replace(recall, "'r-1'", "'p-RETURN_CLAIM'", 1)},
 		{"replacement without its key", "23514 channel_case_replaced", proposeCase("TRANSFER_DIVERGENT", "ADOPT") + ";" + approveCase("TRANSFER_DIVERGENT") + ";" + executeCase("TRANSFER_DIVERGENT", ",replaced_cipher=~was~")},
 		{"replacement that nobody decided", "23514 channel_case_replaced", executeCase("approved", ",replaced_cipher=~was~,replaced_key_version=1")},
 		{"replacement that nobody kept", "23514 channel_case_replaced", proposeCase("TRANSFER_DIVERGENT", "ADOPT") + ";" + approveCase("TRANSFER_DIVERGENT") + ";" + executeCase("TRANSFER_DIVERGENT", "")},
@@ -303,6 +333,8 @@ func TestWalletCases(t *testing.T) {
 		refusals = append(refusals, refusal{"decision that does not fit " + kind, "23514 channel_case_decision", proposeCase(kind, decision)})
 	}
 	d.refuse(t, refusals)
+	d.run(t, recall+";"+byHand("ops-4"))
+	expect(t, d.b, "(SELECT status='OPEN' AND recall_by IS NULL AND rounds->0->>'recall_by'='ops-3' AND rounds->0->>'returned_by'='ops-4' FROM channel_cases WHERE subject='failed')")
 	// Two processes carry out the same decision.
 	d.onlyOne(t, executeCase("approved", ""), executeCase("approved", ""), count)
 }

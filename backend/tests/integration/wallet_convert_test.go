@@ -4,6 +4,8 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +62,9 @@ func convert(id, quote, account string) conversion {
 	}
 }
 
+// Money of a customer that no deposit explains. A real journal of a deposit has one.
+const unexplained, explained = "ALTER TABLE journals DISABLE TRIGGER journals_wallet_deposit", "ALTER TABLE journals ENABLE TRIGGER journals_wallet_deposit"
+
 const convertAccounts = `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
  SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:inventory','TRADING','issuer','wallet_inventory'),('wallet:convert','FEE','issuer','convert_fee_revenue'),
   ('wallet:other','TRADING','issuer','wallet_other'),('wallet:foreign','TRADING','elsewhere','wallet_inventory')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`
@@ -68,9 +73,9 @@ const convertAccounts = `INSERT INTO ledger_accounts(entity_id,account_key,categ
 func (d *walletTables) conversions(t *testing.T) {
 	t.Helper()
 	d.cashflows(t)
-	d.run(t, convertAccounts,
+	d.run(t, convertAccounts, unexplained,
 		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
-		postWallet("WALLET_DEPOSIT", "cash-2", "credit", "USD", "D wallet:bank 10000", "C wallet:w2 10000"),
+		postWallet("WALLET_DEPOSIT", "cash-2", "credit", "USD", "D wallet:bank 10000", "C wallet:w2 10000"), explained,
 		"INSERT INTO execution_locks VALUES('issuer');INSERT INTO execution_controls VALUES('issuer',1,'start','manager','','session-1',false,0,ARRAY['spot-1'])",
 		"INSERT INTO risk_books(entity_id) VALUES('issuer') ON CONFLICT DO NOTHING;INSERT INTO position_heads(entity_id,instrument) VALUES('issuer','USDT/USD')",
 		convertTerms("BUY", "1")+convertTerms("SELL", "1"),
@@ -95,6 +100,31 @@ func swapped(sql string, pairs ...string) string {
 	return strings.NewReplacer(pairs...).Replace(sql)
 }
 
+// The examples that the customer's page checks a quote against, judged by the table itself.
+func (d *walletTables) sharedRounding(t *testing.T) {
+	t.Helper()
+	raw, err := os.ReadFile("../../../contracts/examples/convert.json")
+	var rows []struct {
+		Name, FromCurrency, FromAmount, Rate, FeeAmount, ToAmount string
+		Valid                                                     bool
+	}
+	if err != nil || json.Unmarshal(raw, &rows) != nil || len(rows) < 20 {
+		t.Fatal("shared conversions", err)
+	}
+	var rule string
+	if err := d.b.QueryRow(t.Context(), "SELECT pg_get_expr(conbin,conrelid) FROM pg_constraint WHERE conname='wallet_quote_rounding' AND conrelid='wallet_convert_quotes'::regclass").Scan(&rule); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		side := map[string]string{"USD": "BUY", "USDT": "SELL"}[row.FromCurrency]
+		var valid bool
+		if err := d.b.QueryRow(t.Context(), "SELECT "+rule+" FROM (VALUES('USDT/USD',$1::text,$2::numeric,$3::numeric,$4::numeric,$5::numeric)) q(pair,side,from_amount,rate,fee_amount,to_amount)",
+			side, row.FromAmount, row.Rate, row.FeeAmount, row.ToAmount).Scan(&valid); err != nil || valid != row.Valid {
+			t.Error(row.Name, valid, err)
+		}
+	}
+}
+
 func TestWalletConvertTables(t *testing.T) {
 	d := openConversions(t)
 	buy := convertQuote("q1", "w1", "BUY", "200")
@@ -111,6 +141,7 @@ func TestWalletConvertTables(t *testing.T) {
  AND NOT EXISTS(SELECT FROM position_events) AND NOT EXISTS(SELECT FROM capacity_holds) AND NOT EXISTS(SELECT FROM obligations) AND NOT EXISTS(SELECT FROM hedge_tasks) AND NOT EXISTS(SELECT FROM customer_trades)
  AND (SELECT sum(balance)=0 FROM ledger_accounts WHERE currency='USD') AND (SELECT sum(balance)=0 FROM ledger_accounts WHERE currency='USDT')`)
 	walletBalance(t, d.database, "wallet:inventory", "USD", "-0.31") // -200 paid in, 199.69 paid out
+	d.sharedRounding(t)
 	terms := convertTerms("BUY", "2")
 	d.refuse(t, []refusal{
 		{"terms that skip a version", "LP013", convertTerms("BUY", "3")},
@@ -377,8 +408,8 @@ func TestWalletConvertDesk(t *testing.T) {
 	d := &walletTables{database: b.database}
 	d.users(t)
 	d.run(t, walletAccountRows, `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
- SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts,
-		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
+ SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts, unexplained,
+		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"), explained,
 		convertTerms("BUY", "1")+convertQuote("q1", "w1", "BUY", "2000"))
 	s, req := b.scope, orders.Request{Pair: btcRisk.Instrument, Side: "BUY", Quantity: "0.05"}
 	coin := func(o catalog.Observation) { s.Observations["USDT"] = o }
@@ -431,8 +462,8 @@ func TestWalletConvertRecon(t *testing.T) {
 	controls = read()
 	d.users(t)
 	d.run(t, walletAccountRows, `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
- SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts,
-		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
+ SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts, unexplained,
+		postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"), explained,
 		"INSERT INTO execution_controls SELECT 'issuer',max(revision)+1,'again','manager','','session-9',false,max(revision),ARRAY['spot-1'] FROM execution_controls",
 		convertTerms("BUY", "1")+convertQuote("q1", "w1", "BUY", "200")+convertQuote("q2", "w1", "BUY", "300"))
 	d.exchange(t, "o1", "q1", time.Now().UTC().Truncate(time.Microsecond))

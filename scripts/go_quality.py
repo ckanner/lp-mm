@@ -30,7 +30,7 @@ DECIMAL = "github.com/cockroachdb/apd/v3"
 KECCAK = "golang.org/x/crypto/sha3"
 # Every adapter package, by its complete path below adapters/. A new one, also
 # one below a listed package, fails until somebody has decided which it is.
-PRODUCTION = {"cex", "clamd", "fx", "httpapi", "passhash", "password", "postgres", "s3store", "smtp", "statement", "wire"}
+PRODUCTION = {"cex", "clamd", "fx", "httpapi", "passhash", "password", "postgres", "s3store", "smtp", "statement", "sumsub", "wire"}
 # Wired into the local mode of the trading system, which only the test program has.
 LOCAL_VENUE = {"simvenue"}
 # The test program is built with this tag. A release is built without any tag.

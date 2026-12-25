@@ -84,13 +84,15 @@ func (d *depositDesk) on(t *testing.T, pool postgres.Beginner, contracts map[str
 	requireOK(t, err)
 	out.inbox, err = postgres.NewInbox(store, "issuer", d.keys.vault(t, 1), quick)
 	requireOK(t, err)
-	out.Service, err = deposits.New(out.books, d.keys.sealer(t, 1), func(_ context.Context, i inbox.Incident) {
-		out.lock.Lock()
-		defer out.lock.Unlock()
-		out.told = append(out.told, string(i.Kind)+" "+i.Subject)
-	}, inbox.Retry{Limit: 2, First: time.Minute, Max: time.Hour, Lease: time.Minute}, contracts)
+	out.Service, err = deposits.New(out.books, "SIMULATED", d.keys.sealer(t, 1), out.hear, inbox.Retry{Limit: 2, First: time.Minute, Max: time.Hour, Lease: time.Minute}, contracts)
 	requireOK(t, err)
 	return out
+}
+
+func (d *depositDesk) hear(_ context.Context, i inbox.Incident) {
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	d.told = append(d.told, string(i.Kind)+" "+i.Subject)
 }
 
 // news gives the alarms since the last call.
@@ -163,7 +165,7 @@ const depositState = `SELECT coalesce((SELECT concat_ws(' ',d.status,coalesce(d.
  (SELECT string_agg(v.to_status,'>' ORDER BY v.revision) FROM wallet_deposit_events v WHERE v.deposit_id=d.deposit_id),
  coalesce((SELECT string_agg(j.event_kind||':'||e.side||':'||e.account_key||':'||trim_scale(e.amount),',' ORDER BY e.line_no) FROM journals j JOIN entries e ON e.journal_id=j.id WHERE j.reference=d.deposit_id),'-'))
  FROM wallet_deposits d WHERE d.transfer_id=$1),CASE WHEN EXISTS (SELECT FROM channel_transfers WHERE transfer_id=$1) THEN 'LISTED' ELSE 'NOTHING' END)
- ||CASE WHEN EXISTS (SELECT FROM channel_lookups WHERE reference=$1 AND recorded AND ended_at IS NULL) THEN ' ASKED' ELSE '' END`
+ ||coalesce((SELECT CASE WHEN recorded THEN ' ASKED' ELSE ' ASKED ONCE' END FROM channel_lookups WHERE reference=$1 AND ended_at IS NULL),'')`
 
 func (d *depositDesk) stands(t *testing.T, x ports.Transfer, want string) {
 	t.Helper()
@@ -675,7 +677,7 @@ func TestWalletDepositsMessages(t *testing.T) {
 	hears(lied, false, inbox.Triggered)
 	lied.Kind, lied.PayoutID = ports.Deposit, ""
 	d.lists(t, lied)
-	d.stands(t, lied, creditedAs("5"))
+	d.stands(t, lied, creditedAs("5")+" ASKED ONCE")
 }
 
 func (d *depositDesk) count(t *testing.T, table string) (n int) {
@@ -728,19 +730,34 @@ func (d *depositDesk) blocked(t *testing.T, sessions int) {
 // Whatever happens to the owner of a place in the middle of a transaction, the money
 // gets one owner, and the state of the account at that moment counts.
 func TestWalletDepositsMeanwhile(t *testing.T) {
-	d := openDeposits(t, usdtContracts)
-	ctx := t.Context()
-	// The place becomes one of a customer, or one of ours, after we have looked.
+	desk := openDecisions(t)
+	d, ctx := desk.depositDesk, t.Context()
+	// The place becomes one of a customer, or one of ours, just before we look.
 	for _, k := range []struct{ sql, tx, place, want string }{
 		{"UPDATE wallet_virtual_accounts SET status='CLOSED' WHERE virtual_account_id='va1';" + virtualAccount + "'va8','w1','USD','bank','acct-w8',~va8~,1,#va8#,'0008')", "H1", "acct-w8", "AVAILABLE w1 PASSED MATCHED 0/0/v0 {} OBSERVED>KYT_PENDING>AVAILABLE WALLET_DEPOSIT:D:wallet:bank:5,WALLET_DEPOSIT:C:wallet:w1:5"},
 		{ownBank + "'main','main-1','USD','BANK','wallet:bank')", "H2", "main-1", "LISTED"},
 	} {
 		x := wire("w1", k.tx, "5", "Ada Example")
 		x.Destination = k.place
-		p := d.traced(t, &after{name: "MovementPlace ", nth: 1, do: func(*pgx.Conn) { d.run(t, k.sql) }})
+		p := d.traced(t, &after{name: "MovementListing ", nth: 1, do: func(*pgx.Conn) { d.run(t, k.sql) }})
 		p.lists(t, x)
 		d.stands(t, x, k.want)
 	}
+	// Whoever registers it after we have looked waits, and then finds the money.
+	admitted := make(chan error, 1)
+	hidden := coin("w1", "TRC20", "h0", "5")
+	hidden.Destination = hotTron
+	_, err := desk.ProposeReceiver(ctx, "hot", "ops-1", deposits.Receiver{Account: accountOf(hidden), Network: "TRC20", Location: hotTron, Asset: "USDT", Vault: "HOT", Pool: "wallet:vault", Reference: "letter-1"})
+	requireOK(t, err)
+	d.traced(t, &after{name: "MovementPlace ", nth: 1, do: func(*pgx.Conn) {
+		go func() {
+			_, err := desk.Admit(ctx, "hot", "a1", "ops-2")
+			admitted <- err
+		}()
+		d.blocked(t, 1)
+	}}).lists(t, hidden)
+	requireOK(t, <-admitted)
+	d.cases(t, hidden, "OWN_PLACE_UNMATCHED*1")
 	// Whoever suspends the account waits until the money is booked, and the other way round.
 	x, done := coin("w1", "TRC20", "h3", "5"), make(chan error, 1)
 	p := d.traced(t, &after{name: "WalletDepositAccounts ", nth: 1, do: func(*pgx.Conn) {

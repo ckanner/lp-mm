@@ -47,7 +47,7 @@ func assemble(ctx context.Context, v localSetup, db localCluster, key, bank []by
 		return err
 	}
 	trading, control, opsStore := postgres.NewTrading(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
-	r := &localSites{enabled: v.enabled, localScenario: x, cert: v.cert, trading: trading, control: control, ops: opsStore, source: localStore{trading}, syncSource: control,
+	r := &localSites{enabled: v.enabled, localScenario: x, cert: v.cert, trading: trading, control: control, ops: opsStore, halts: postgres.NewHalts(db.halts), source: localStore{trading}, syncSource: control,
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: 10 * time.Minute, Absolute: time.Hour}}
 	r.wheel, r.observe = wheel, opsStore.ObserveSystem
 	return r.run(ctx, net.Listen)
@@ -74,8 +74,8 @@ func (r *localSites) bind(platform, operations net.Listener) (*server.Hertz, *se
 	o := httpapi.Operations(tls.NewListener(operations, secure))
 	customer := httpapi.Browser{Site: id.Platform, Organization: issuer, Origin: "https://platform.localhost:5173", Rules: r.rules}
 	operator := httpapi.Browser{Site: id.Operations, Organization: issuer, Origin: "https://ops.localhost:5174", Rules: r.rules}
-	err := errors.Join(r.institution(p, customer, r.desk().Run), r.sessions(operator, r.ops).Bind(o),
-		(httpapi.OpsConsole{Browser: operator, Run: r.ops.RunOperations}).Bind(o))
+	err := errors.Join(r.institution(p, customer, r.halts.Desk(r.desk().Run)), r.sessions(operator, r.ops).Bind(o),
+		(httpapi.OpsConsole{Browser: operator, Run: r.halts.Console(r.ops.RunOperations)}).Bind(o))
 	return p, o, err
 }
 
@@ -150,7 +150,9 @@ func (r *localSites) run(ctx context.Context, listen func(string, string) (net.L
 			g.Go(func() error { return r.peer.serve(ctx, r.acceptMaterial, time.Now) })
 		}
 		g.Go(func() error {
-			return pair(ctx, Config{Platform: "127.0.0.1:8080", Ops: "127.0.0.1:8081"}, listen, r.bind)
+			return r.halts.Serve(ctx, func(ctx context.Context) error {
+				return pair(ctx, Config{Platform: "127.0.0.1:8080", Ops: "127.0.0.1:8081"}, listen, r.bind)
+			})
 		})
 		return g.Wait()
 	})

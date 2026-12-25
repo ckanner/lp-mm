@@ -21,25 +21,27 @@ func TestPatience(t *testing.T) {
 		found    deposits.Found
 		recorded bool
 		attempt  int32
+		misses   int32
 		result   string
 		wait     time.Duration
 	}{
-		{deposits.Settled, false, 1, deposits.Final, 0},
-		{deposits.Settled, true, 9, deposits.Final, 0},
-		{deposits.Missing, false, 1, "", time.Minute},
-		{deposits.Missing, false, 2, "", 2 * time.Minute},
-		{deposits.Missing, false, 3, deposits.NotFound, 0},
-		{deposits.Pending, false, 2, "", 2 * time.Minute},
-		{deposits.Pending, false, 3, deposits.Exhausted, 0},
-		{deposits.Foreign, false, 1, deposits.Mismatch, 0},
+		{deposits.Settled, false, 1, 0, deposits.Final, 0},
+		{deposits.Settled, true, 9, 8, deposits.Final, 0},
+		{deposits.Missing, false, 1, 0, "", time.Minute},
+		{deposits.Missing, false, 2, 1, "", 2 * time.Minute},
+		{deposits.Missing, false, 3, 2, deposits.NotFound, 0},
+		{deposits.Pending, false, 2, 1, "", 2 * time.Minute},
+		{deposits.Pending, false, 3, 2, deposits.Exhausted, 0},
+		{deposits.Foreign, false, 1, 0, deposits.Mismatch, 0},
 		// Without an answer nothing is known about the movement.
-		{deposits.Unreachable, false, 9, "", 5 * time.Minute},
-		{deposits.Unreachable, true, 9, "", 5 * time.Minute},
-		{deposits.Missing, true, 9, "", 5 * time.Minute},
-		{deposits.Pending, true, 9, "", 5 * time.Minute},
-		{deposits.Foreign, true, 1, "", time.Minute},
+		{deposits.Unreachable, false, 9, 8, "", 5 * time.Minute},
+		{deposits.Missing, false, 9, 1, "", 5 * time.Minute}, // Not reached the other times.
+		{deposits.Unreachable, true, 9, 8, "", 5 * time.Minute},
+		{deposits.Missing, true, 9, 8, "", 5 * time.Minute},
+		{deposits.Pending, true, 9, 8, "", 5 * time.Minute},
+		{deposits.Foreign, true, 1, 0, "", time.Minute},
 	} {
-		if result, wait := p.After(inbox.Question{Lookup: inbox.Lookup{Recorded: c.recorded}, Attempt: c.attempt}, c.found); result != c.result || wait != c.wait {
+		if result, wait := p.After(inbox.Question{Lookup: inbox.Lookup{Recorded: c.recorded}, Attempt: c.attempt, Misses: c.misses}, c.found); result != c.result || wait != c.wait {
 			t.Error(c, result, wait)
 		}
 	}

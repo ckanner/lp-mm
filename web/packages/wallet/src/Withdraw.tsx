@@ -11,6 +11,7 @@ import { Form, Press, Problem, useHeading, type Visit } from "./Form";
 import { Fact, only } from "./Funds";
 import { code, type Field, fundProof } from "./fields";
 import { formatMoney, formatTime } from "./format";
+import { queues } from "./intent";
 import { Mail } from "./Mail";
 import { Facts, Needs, Rows } from "./Recipients";
 import { fieldsOf, railField, wantedOf } from "./recipient";
@@ -56,8 +57,7 @@ const contact = {
   wrong: "form.emailInvalid",
 } as const satisfies Field;
 
-function amountOf(rail: Rail): Field {
-  const currency = currencyOf(rail);
+export function amountOf(currency: Currency): Field {
   return {
     name: "amount",
     label: amounts[currency],
@@ -124,10 +124,10 @@ function Doubt({ visit, session, doubt }: Own & { doubt: "unclear" | "stuck" }) 
 }
 
 /**
- * What the customer has in that currency. It only informs: the server judges the amount,
+ * What the customer has in these currencies. It only informs: the server judges the amount,
  * and nothing waits for this.
  */
-function Available({ visit, session, currency }: Own & { currency: Currency }) {
+export function Balance({ visit, session, of }: Own & { of: readonly Currency[] }) {
   const { desk } = visit;
   const { t } = useText();
   const [items, show] = useState<Output<"readAssets">["items"]>();
@@ -147,13 +147,26 @@ function Available({ visit, session, currency }: Own & { currency: Currency }) {
       live = false;
     };
   }, [desk, session]);
-  const row = only((items ?? []).filter((item) => item.currency === currency));
   const none = t(items ? "assets.none" : "form.loading");
   return (
+    <dl className="facts">
+      {of.map((currency) => {
+        const row = only((items ?? []).filter((item) => item.currency === currency));
+        return (
+          <Fact key={currency} name="withdraw.available">
+            {row ? formatMoney(row.available, currency) : none}
+          </Fact>
+        );
+      })}
+    </dl>
+  );
+}
+
+function Available({ currency, ...own }: Own & { currency: Currency }) {
+  const { t } = useText();
+  return (
     <>
-      <dl className="facts">
-        <Fact name="withdraw.available">{row ? formatMoney(row.available, currency) : none}</Fact>
-      </dl>
+      <Balance {...own} of={[currency]} />
       <p>{t("withdraw.availableHint")}</p>
     </>
   );
@@ -171,7 +184,7 @@ function Fill({ visit, session, to }: Own & { to: Saved | "new" }) {
     { ...railField, when: !saved },
     ...target,
     { ...bearerField, when: rail === "USD_SWIFT" },
-    ...(rail ? [amountOf(rail)] : []),
+    ...(rail ? [amountOf(currencyOf(rail))] : []),
     contact,
     { ...keepField, when: !saved },
     ...(label ? [{ ...label, when: keep }] : []),
@@ -325,7 +338,7 @@ const parts = [
 ] as const satisfies readonly (readonly [MessageKey, keyof Order])[];
 
 /** Every amount and state comes from the server. Nothing is added up here. */
-function Result({ order }: { order: Order }) {
+export function Result({ order }: { order: Order }) {
   const { t } = useText();
   const currency = currencyOf(order.rail);
   const some = (value: string) => amountUnits(value, currency, true) > 0n;
@@ -423,7 +436,11 @@ function Progress({
       </dl>
       <Result order={order} />
       {offer && <p className="notice">{t("withdraw.earlier")}</p>}
-      {unlike && <p className="notice">{t("withdraw.unlike")}</p>}
+      {unlike && (
+        <p className="notice">
+          {t(status === "PROCESSING" ? "withdraw.unlike" : "withdraw.unlikeEnded")}
+        </p>
+      )}
       <div className="kyc-actions">
         <button type="button" className="wallet-plain" onClick={look}>
           {t("withdraw.refresh")}
@@ -440,7 +457,7 @@ function Progress({
             {t("withdraw.discard")}
           </button>
         )}
-        {!unlike && (
+        {!(unlike && status === "PROCESSING") && (
           <button
             type="button"
             className="wallet-plain"
@@ -546,7 +563,7 @@ export function Withdraw({ visit, session }: Own) {
       )}
       {step !== "order" && step !== "before" && (
         <Needs visit={visit} session={session}>
-          {!keeps && <p className="notice">{t("withdraw.storage")}</p>}
+          {!keeps && <p className="notice">{t(queues() ? "withdraw.storage" : "form.locks")}</p>}
           {keeps && step === "choose" && <Choose visit={visit} session={session} />}
           {step === "fill" && to && <Fill visit={visit} session={session} to={to} />}
           {step === "confirm" && offer && <Terms offer={offer} />}

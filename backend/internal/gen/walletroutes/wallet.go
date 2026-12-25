@@ -44,6 +44,8 @@ const (
 	QuoteConversionPath            = "/wallet/v1/convert/quotes"
 	ReadAssetsMethod               = "GET"
 	ReadAssetsPath                 = "/wallet/v1/assets"
+	ReadConvertTermsMethod         = "GET"
+	ReadConvertTermsPath           = "/wallet/v1/convert/terms"
 	ReadDepositInstructionsMethod  = "GET"
 	ReadDepositInstructionsPath    = "/wallet/v1/deposits/instructions"
 	ReadEmailChangeMethod          = "GET"
@@ -123,6 +125,7 @@ var BodyLimits = map[string]int{
 	PreviewWithdrawalMethod + " " + PreviewWithdrawalPath:               65536,
 	QuoteConversionMethod + " " + QuoteConversionPath:                   65536,
 	ReadAssetsMethod + " " + ReadAssetsPath:                             65536,
+	ReadConvertTermsMethod + " " + ReadConvertTermsPath:                 65536,
 	ReadDepositInstructionsMethod + " " + ReadDepositInstructionsPath:   65536,
 	ReadEmailChangeMethod + " " + ReadEmailChangePath:                   65536,
 	ReadKycMethod + " " + ReadKycPath:                                   65536,
@@ -154,7 +157,7 @@ var BodyLimits = map[string]int{
 
 // Queries are the only query parameters of each route. The others take none.
 var Queries = map[string][]string{
-	ExportTransactionsMethod + " " + ExportTransactionsPath:             {"type", "status", "currency", "from", "to", "cursor", "limit"},
+	ExportTransactionsMethod + " " + ExportTransactionsPath:             {"from", "to", "zone", "locale", "type", "status", "currency"},
 	ListBeneficiariesMethod + " " + ListBeneficiariesPath:               {"cursor", "limit"},
 	ListTransactionsMethod + " " + ListTransactionsPath:                 {"type", "status", "currency", "from", "to", "cursor", "limit"},
 	UploadAttachmentMethod + " " + UploadAttachmentPath:                 {"slot", "ownerId"},

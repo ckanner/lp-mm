@@ -62,7 +62,7 @@ func trialCluster(t *testing.T, base string) string {
 		checkLocal(t, os.CopyFS(data, os.DirFS(base)))
 		checkLocal(t, os.Chmod(data, 0700))
 	}
-	settings := fmt.Sprintf("listen_addresses=''\nunix_socket_directories='%s'\nunix_socket_permissions=0700\nport=59871\nlpmm.runtime='%s'\nshared_buffers='16MB'\nmax_connections=16\n", root, root)
+	settings := fmt.Sprintf("listen_addresses=''\nunix_socket_directories='%s'\nunix_socket_permissions=0700\nport=59871\nlpmm.runtime='%s'\nshared_buffers='16MB'\nmax_connections=16\nlog_error_verbosity=terse\n", root, root)
 	checkLocal(t, os.WriteFile(filepath.Join(data, "postgresql.conf"), []byte(settings), 0600))
 	checkLocal(t, run("pg_ctl", "-D", data, "-w", "-l", filepath.Join(root, "cluster.log"), "start"))
 	return root
@@ -195,7 +195,7 @@ func exported(t *testing.T, pool *pgxpool.Pool) [2]int64 {
 	}
 	values, err := rows.Values()
 	checkLocal(t, err)
-	if len(values) != 10 {
+	if len(values) != 12 {
 		t.Fatal(values)
 	}
 	differences, ok := values[3].(int32)

@@ -23,10 +23,10 @@ import (
 // nobody else's request, so they come after the user. A request that needs both
 // kinds counts the shared ones in a transaction of their own.
 type WalletAuth struct {
-	store  *Store
-	entity string
-	vault  *Vault
-	rules  walletauth.Rules
+	kycDesk
+	store *Store
+	vault *Vault
+	rules walletauth.Rules
 }
 
 const (
@@ -53,7 +53,7 @@ func NewWalletAuth(store *Store, entity string, vault *Vault, rules walletauth.R
 	if store == nil || !identifier.MatchString(entity) || !rules.Valid() {
 		return nil, ErrInvalid
 	}
-	return &WalletAuth{store, entity, vault, rules}, nil
+	return &WalletAuth{kycDesk{entity, vault.kyc}, store, vault, rules}, nil
 }
 
 // digests are one value under every key in use. New rows take the current one.
@@ -222,9 +222,15 @@ func sqlState(err error) string {
 var granted = walletauth.Refusal{}
 
 func (s *WalletAuth) log(ctx context.Context, f *Facts, who subject, uid, kind, reason string) error {
-	return f.q.AddWalletEvent(ctx, db.AddWalletEventParams{EntityID: s.entity, Uid: uid, Kind: kind, ReasonCode: reason, RequestID: who.from.RequestID,
+	return remember(ctx, f, s.entity, who, uid, kind, reason)
+}
+
+// remember writes the log of the customer. What the staff do comes from no
+// address of his, so there is none.
+func remember(ctx context.Context, f *Facts, entity string, who subject, uid, kind, reason string) error {
+	return f.q.AddWalletEvent(ctx, db.AddWalletEventParams{EntityID: entity, Uid: uid, Kind: kind, ReasonCode: reason, RequestID: who.from.RequestID,
 		EmailHmac: who.email.current, EmailHmacKeyVersion: pgtype.Int4{Int32: who.email.version, Valid: who.email.current != nil},
-		IpHmac: who.sources[0].current, IpHmacKeyVersion: pgtype.Int4{Int32: who.sources[0].version, Valid: true}})
+		IpHmac: who.sources[0].current, IpHmacKeyVersion: pgtype.Int4{Int32: who.sources[0].version, Valid: who.sources[0].current != nil}})
 }
 
 // count adds one attempt and reports a lock that is running or that it starts.
@@ -406,7 +412,7 @@ func (s *WalletAuth) Register(ctx context.Context, from walletauth.Origin, in wa
 			return granted, s.log(ctx, f, who, taken, "REGISTER", "EMAIL_TAKEN")
 		}
 		if err = f.q.AddWalletUser(ctx, db.AddWalletUserParams{EntityID: s.entity, Uid: in.UID, Locale: in.Locale, KeyVersion: s.vault.current,
-			EmailCipher: s.vault.seal(s.address(in.UID), []byte(in.Email.Reveal())), EmailHmac: who.email.current}); err != nil {
+			EmailCipher: s.vault.seal(s.address(in.UID), []byte(in.Email.Reveal())), EmailHmac: who.email.current, EmailMasked: authn.MaskEmail(in.Email.Reveal())}); err != nil {
 			return granted, err
 		}
 		if err = s.password(ctx, f, in.UID, 1, in.Credential); err != nil {

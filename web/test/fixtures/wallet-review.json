@@ -1,0 +1,493 @@
+{
+  "customers": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "items": [
+      {
+        "uid": "SYNTHETICUID0001",
+        "applicationId": "SYNTHETICAPPLICATION000001",
+        "version": "2",
+        "kind": "INDIVIDUAL",
+        "name": "J*** R***",
+        "content": "SHOWN",
+        "country": "SG",
+        "email": "j***@example.com",
+        "balance": null,
+        "status": "PENDING_INTERNAL",
+        "group": "PENDING",
+        "registeredAt": "2026-12-19T01:02:03.004Z"
+      },
+      {
+        "uid": "SYNTHETICUID0002",
+        "applicationId": "SYNTHETICAPPLICATION000002",
+        "version": "1",
+        "kind": "BUSINESS",
+        "name": "E***",
+        "content": "SHOWN",
+        "country": "HK",
+        "email": "***@example.org",
+        "balance": "1250.5",
+        "status": "SUSPENDED",
+        "group": "OTHER",
+        "registeredAt": "2026-12-18T01:02:03.004Z"
+      },
+      {
+        "uid": "SYNTHETICUID0003",
+        "applicationId": "",
+        "version": "",
+        "kind": "",
+        "name": "",
+        "content": "NONE",
+        "country": "",
+        "email": "n***@example.net",
+        "balance": null,
+        "status": "UNSUBMITTED",
+        "group": "UNSUBMITTED",
+        "registeredAt": "2026-12-17T01:02:03.004Z"
+      }
+    ],
+    "nextCursor": ""
+  },
+  "application": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "uid": "SYNTHETICUID0001",
+    "applicationId": "SYNTHETICAPPLICATION000001",
+    "version": "2",
+    "latestVersion": "2",
+    "schemaVersion": "3",
+    "kind": "INDIVIDUAL",
+    "purpose": "OPENING",
+    "status": "PENDING_INTERNAL",
+    "group": "PENDING",
+    "revision": "1",
+    "submittedAt": "2026-12-19T03:00:00.000Z",
+    "statusAt": "2026-12-19T03:00:00.000Z",
+    "registeredAt": "2026-12-19T01:02:03.004Z",
+    "email": "j***@example.com",
+    "userStatus": "ACTIVE",
+    "accountStatus": "",
+    "finalRefusal": false,
+    "released": false,
+    "content": "SHOWN",
+    "fields": [
+      {
+        "field": "firstName",
+        "tier": "PII",
+        "value": "J***"
+      },
+      {
+        "field": "lastName",
+        "tier": "PII",
+        "value": "R***"
+      },
+      {
+        "field": "nationality",
+        "tier": "BASIC",
+        "value": "SG"
+      },
+      {
+        "field": "passportNumber",
+        "tier": "SENSITIVE",
+        "value": "****5678"
+      }
+    ],
+    "owners": [],
+    "papers": [
+      {
+        "attachmentId": "00000000-0000-4000-8000-000000000001",
+        "slot": "passport",
+        "ownerId": "",
+        "mediaType": "image/jpeg",
+        "sizeBytes": "204800",
+        "state": "CLEAN",
+        "uploadedAt": "2026-12-19T02:00:00.000Z",
+        "scannedAt": "2026-12-19T02:01:00.000Z",
+        "purgedAt": null
+      }
+    ],
+    "events": [
+      {
+        "revision": "1",
+        "at": "2026-12-19T03:00:00.000Z",
+        "actor": "SYNTHETICUID0001",
+        "source": "CUSTOMER",
+        "from": "UNSUBMITTED",
+        "to": "PENDING_INTERNAL",
+        "reasonCode": "",
+        "reference": "",
+        "customerReason": "",
+        "hasNote": false,
+        "pairId": ""
+      }
+    ],
+    "reviews": [],
+    "steps": [],
+    "channel": {
+      "status": "UNKNOWN",
+      "code": "",
+      "lastCheckAt": null
+    },
+    "actions": ["APPROVE", "REJECT"]
+  },
+  "suspended": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "uid": "SYNTHETICUID0002",
+    "applicationId": "SYNTHETICAPPLICATION000002",
+    "version": "1",
+    "latestVersion": "1",
+    "schemaVersion": "3",
+    "kind": "BUSINESS",
+    "purpose": "OPENING",
+    "status": "SUSPENDED",
+    "group": "OTHER",
+    "revision": "8",
+    "submittedAt": "2026-12-19T03:00:00.000Z",
+    "statusAt": "2026-12-20T02:00:00.000Z",
+    "registeredAt": "2026-12-19T01:02:03.004Z",
+    "email": "***@example.org",
+    "userStatus": "ACTIVE",
+    "accountStatus": "SUSPENDED",
+    "finalRefusal": false,
+    "released": false,
+    "content": "SHOWN",
+    "fields": [
+      {
+        "field": "companyName",
+        "tier": "BASIC",
+        "value": "Example Trading Ltd"
+      },
+      {
+        "field": "registrationNumber",
+        "tier": "SENSITIVE",
+        "value": "****0001"
+      }
+    ],
+    "owners": [
+      {
+        "ownerId": "00000000-0000-4000-8000-0000000000a1",
+        "principal": true,
+        "controls": false,
+        "percent": "60",
+        "fields": [
+          {
+            "field": "name",
+            "tier": "PII",
+            "value": "A***"
+          },
+          {
+            "field": "idNumber",
+            "tier": "SENSITIVE",
+            "value": "****567D"
+          }
+        ]
+      }
+    ],
+    "papers": [
+      {
+        "attachmentId": "00000000-0000-4000-8000-000000000001",
+        "slot": "passport",
+        "ownerId": "",
+        "mediaType": "image/jpeg",
+        "sizeBytes": "204800",
+        "state": "CLEAN",
+        "uploadedAt": "2026-12-19T02:00:00.000Z",
+        "scannedAt": "2026-12-19T02:01:00.000Z",
+        "purgedAt": null
+      }
+    ],
+    "events": [
+      {
+        "revision": "1",
+        "at": "2026-12-19T03:00:00.000Z",
+        "actor": "SYNTHETICUID0001",
+        "source": "CUSTOMER",
+        "from": "UNSUBMITTED",
+        "to": "PENDING_INTERNAL",
+        "reasonCode": "",
+        "reference": "",
+        "customerReason": "",
+        "hasNote": false,
+        "pairId": ""
+      },
+      {
+        "revision": "8",
+        "at": "2026-12-20T02:00:00.000Z",
+        "actor": "compliance-a",
+        "source": "OPERATOR",
+        "from": "ACTIVE",
+        "to": "SUSPENDED",
+        "reasonCode": "SANCTIONS_CHECK",
+        "reference": "CASE-7",
+        "customerReason": "",
+        "hasNote": true,
+        "pairId": ""
+      }
+    ],
+    "reviews": [
+      {
+        "pairId": "wallet-resume-1",
+        "action": "RESUME",
+        "state": "PENDING",
+        "revision": "8",
+        "proposedBy": "compliance-a",
+        "proposedAt": "2026-12-20T03:00:00.000Z",
+        "dueAt": "2026-12-27T03:00:00.000Z",
+        "reasonCode": "",
+        "reference": "",
+        "decidedBy": "",
+        "decidedAt": null,
+        "decisionCode": "",
+        "decisionReference": ""
+      },
+      {
+        "pairId": "wallet-resume-0",
+        "action": "RESUME",
+        "state": "REJECTED",
+        "revision": "8",
+        "proposedBy": "compliance-b",
+        "proposedAt": "2026-12-20T02:10:00.000Z",
+        "dueAt": "2026-12-27T02:10:00.000Z",
+        "reasonCode": "CHECK_CLEARED",
+        "reference": "CASE-7",
+        "decidedBy": "compliance-a",
+        "decidedAt": "2026-12-20T02:30:00.000Z",
+        "decisionCode": "MORE_EVIDENCE",
+        "decisionReference": "CASE-7"
+      }
+    ],
+    "steps": [
+      {
+        "step": "KYC_SUBMIT",
+        "status": "DONE",
+        "attempts": "1",
+        "applicant": "****de12ab",
+        "errorCode": "",
+        "sentAt": "2026-12-19T04:00:00.000Z",
+        "nextAt": null
+      }
+    ],
+    "channel": {
+      "status": "DISCONNECTED",
+      "code": "UNCONFIGURED",
+      "lastCheckAt": "2026-12-20T07:59:00.000Z"
+    },
+    "actions": ["RESUME"]
+  },
+  "decision": {
+    "operationId": "wallet-reject-1",
+    "version": "2",
+    "expectedVersion": "1",
+    "action": "REJECT",
+    "consent": "",
+    "pairId": "",
+    "reasonCode": "DOCUMENT_BLURRED",
+    "reference": "CASE-8",
+    "customerReason": "证件照片不清晰，请重新上传。",
+    "note": "护照照片边缘缺失"
+  },
+  "proposal": {
+    "operationId": "wallet-resume-1",
+    "version": "1",
+    "expectedVersion": "8",
+    "action": "RESUME",
+    "consent": "",
+    "pairId": "",
+    "reasonCode": "CHECK_CLEARED",
+    "reference": "CASE-7",
+    "customerReason": "",
+    "note": "核查已完成"
+  },
+  "consent": {
+    "operationId": "wallet-resume-2",
+    "version": "1",
+    "expectedVersion": "8",
+    "action": "RESUME",
+    "consent": "AGREE",
+    "pairId": "wallet-resume-1",
+    "reasonCode": "CHECK_CLEARED",
+    "reference": "CASE-7",
+    "customerReason": "",
+    "note": "复核一致"
+  },
+  "decided": {
+    "operationId": "wallet-reject-1",
+    "revision": "41",
+    "status": "APPLIED",
+    "audit": {
+      "section": "wallet",
+      "operationId": "wallet-reject-1",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "SYNTHETICAPPLICATION000001",
+      "kind": "WALLET_KYC_REJECT",
+      "oldValue": "PENDING_INTERNAL",
+      "newValue": "REJECTED_INTERNAL",
+      "version": "2",
+      "actor": "compliance-a",
+      "reason": "DOCUMENT_BLURRED CASE-8"
+    }
+  },
+  "proposed": {
+    "operationId": "wallet-resume-1",
+    "revision": "42",
+    "status": "SECOND_REVIEW_AWAITED",
+    "audit": {
+      "section": "wallet",
+      "operationId": "wallet-resume-1",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "SYNTHETICAPPLICATION000002",
+      "kind": "WALLET_KYC_RESUME",
+      "oldValue": "SUSPENDED",
+      "newValue": "SUSPENDED / SECOND_REVIEW_AWAITED",
+      "version": "8",
+      "actor": "compliance-a",
+      "reason": "SECOND_REVIEW_AWAITED"
+    }
+  },
+  "recoveries": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "items": [
+      {
+        "recoveryId": "SYNTHETICRECOVERY000000001",
+        "uid": "SYNTHETICUID0001",
+        "email": "j***@example.com",
+        "kind": "LOST_TOTP",
+        "status": "PENDING_REVIEW",
+        "agreed": true,
+        "submittedAt": "2026-12-20T03:00:00.000Z",
+        "dueAt": "2026-12-27T03:00:00.000Z",
+        "decidedAt": null
+      },
+      {
+        "recoveryId": "SYNTHETICRECOVERY000000002",
+        "uid": "SYNTHETICUID0002",
+        "email": "***@example.org",
+        "kind": "LOST_FUND_PASSWORD",
+        "status": "EXPIRED",
+        "agreed": false,
+        "submittedAt": "2026-12-10T03:00:00.000Z",
+        "dueAt": "2026-12-17T03:00:00.000Z",
+        "decidedAt": null
+      }
+    ],
+    "nextCursor": ""
+  },
+  "recovery": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "recoveryId": "SYNTHETICRECOVERY000000001",
+    "uid": "SYNTHETICUID0001",
+    "email": "j***@example.com",
+    "userStatus": "ACTIVE",
+    "kind": "LOST_TOTP",
+    "status": "PENDING_REVIEW",
+    "submittedAt": "2026-12-20T03:00:00.000Z",
+    "dueAt": "2026-12-27T03:00:00.000Z",
+    "papers": [
+      {
+        "attachmentId": "00000000-0000-4000-8000-000000000002",
+        "slot": "recoveryIdentity",
+        "ownerId": "",
+        "mediaType": "image/jpeg",
+        "sizeBytes": "204800",
+        "state": "CLEAN",
+        "uploadedAt": "2026-12-20T02:50:00.000Z",
+        "scannedAt": "2026-12-20T02:51:00.000Z",
+        "purgedAt": null
+      }
+    ],
+    "applicationId": "SYNTHETICAPPLICATION000001",
+    "version": "2",
+    "applicationStatus": "ACTIVE",
+    "enrolled": [
+      {
+        "attachmentId": "00000000-0000-4000-8000-000000000001",
+        "slot": "passport",
+        "ownerId": "",
+        "mediaType": "image/jpeg",
+        "sizeBytes": "204800",
+        "state": "CLEAN",
+        "uploadedAt": "2026-12-19T02:00:00.000Z",
+        "scannedAt": "2026-12-19T02:01:00.000Z",
+        "purgedAt": null
+      }
+    ],
+    "agreedBy": "compliance-a",
+    "agreedAt": "2026-12-20T04:00:00.000Z",
+    "agreedReason": "",
+    "decidedBy": "",
+    "decidedAt": null,
+    "reason": "",
+    "actions": ["REFUSE"],
+    "blocked": "APPROVAL_NOT_OPEN"
+  },
+  "released": {
+    "asOf": "2026-12-20T08:00:00.000Z",
+    "recoveryId": "SYNTHETICRECOVERY000000003",
+    "uid": "SYNTHETICUID0003",
+    "email": "n***@example.net",
+    "userStatus": "ACTIVE",
+    "kind": "LOST_FUND_PASSWORD",
+    "status": "APPROVED",
+    "submittedAt": "2026-12-19T03:00:00.000Z",
+    "dueAt": "2026-12-26T03:00:00.000Z",
+    "papers": [],
+    "applicationId": "",
+    "version": "",
+    "applicationStatus": "",
+    "enrolled": [],
+    "agreedBy": "compliance-a",
+    "agreedAt": "2026-12-19T04:00:00.000Z",
+    "agreedReason": "资料一致",
+    "decidedBy": "compliance-b",
+    "decidedAt": "2026-12-19T05:00:00.000Z",
+    "reason": "复核一致",
+    "actions": [],
+    "blocked": ""
+  },
+  "agreement": {
+    "operationId": "wallet-recovery-1",
+    "consent": "AGREE",
+    "reason": "证件与开户资料一致"
+  },
+  "refusal": {
+    "operationId": "wallet-recovery-2",
+    "consent": "REFUSE",
+    "reason": "证件照片不清晰"
+  },
+  "agreed": {
+    "operationId": "wallet-recovery-1",
+    "revision": "43",
+    "status": "SECOND_REVIEW_AWAITED",
+    "audit": {
+      "section": "wallet",
+      "operationId": "wallet-recovery-1",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "SYNTHETICRECOVERY000000001",
+      "kind": "WALLET_RECOVERY_AGREE",
+      "oldValue": "PENDING_REVIEW",
+      "newValue": "PENDING_REVIEW",
+      "version": "",
+      "actor": "compliance-a",
+      "reason": "AGREE"
+    }
+  },
+  "expired": {
+    "operationId": "wallet-recovery-3",
+    "revision": "44",
+    "status": "SECOND_REVIEW_EXPIRED",
+    "audit": {
+      "section": "wallet",
+      "operationId": "wallet-recovery-3",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "SYNTHETICRECOVERY000000002",
+      "kind": "WALLET_RECOVERY_AGREE",
+      "oldValue": "PENDING_REVIEW",
+      "newValue": "EXPIRED",
+      "version": "",
+      "actor": "compliance-b",
+      "reason": "AGREE"
+    }
+  }
+}

@@ -131,6 +131,48 @@ test("来源按 IPv4 单地址、IPv6 的 /64 归并", () => {
     assert.equal(sourceOf(client), source, client);
 });
 
+test("导出的表格原样转发，摘要、长度与文件名不丢，上游自己的头不外传", async (t) => {
+  const file = Buffer.from('\u{feff}"交易编号"\r\n"D1"\r\n');
+  const digest = `sha-256=:${createHash("sha256").update(file).digest("base64")}:`;
+  const back = createServer(api, (_, res) => {
+    res.writeHead(200, {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": 'attachment; filename="transactions.csv"',
+      "content-digest": digest,
+      "content-length": file.length,
+      "x-internal": "kept here",
+    });
+    res.end(file);
+  });
+  back.listen(0, "127.0.0.1");
+  await once(back, "listening");
+  t.onTestFinished(() => back.close());
+  const listen = await free();
+  const host = `wallet.localhost:${listen}`;
+  const server = launch(
+    ["wallet"],
+    {
+      LPMM_SITE_CERT: site.pem,
+      LPMM_SITE_KEY: join(root, "site.key"),
+      LPMM_SITE_CA: api.pem,
+      LPMM_SITE_PORT: String(listen),
+      LPMM_SITE_ORIGIN: `https://${host}`,
+      LPMM_SITE_API: `https://127.0.0.1:${back.address().port}`,
+    },
+    root,
+  );
+  t.onTestFinished(() => server.close());
+  await once(server, "listening");
+  const reply = await send(listen, host, "/wallet/v1/transactions/export?zone=UTC");
+  assert.equal(reply.status, 200);
+  assert.equal(reply.body, file.toString());
+  assert.equal(reply.headers["content-digest"], digest);
+  assert.equal(reply.headers["content-length"], String(file.length));
+  assert.equal(reply.headers["content-disposition"], 'attachment; filename="transactions.csv"');
+  assert.equal(reply.headers["cache-control"], "no-store");
+  assert.equal(reply.headers["x-internal"], undefined);
+});
+
 // Every way an attachment can end has to give its slot back, once.
 const attachments = {
   成功: async ({ clients, held, send }) => {

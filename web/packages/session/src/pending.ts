@@ -55,7 +55,9 @@ export function pending(profile: Access["profile"], scope: "controls" | "operati
     read,
     reserve(operationId: string, page: Page) {
       validate({ operationId, page });
-      if (read()) throw new Error("请先核查原操作");
+      // A halt may be sent again and pressed anew while an earlier one is unknown. It only
+      // ever stops. Everything else waits for the result of its original.
+      if (read() && scope !== "controls") throw new Error("请先核查原操作");
       sessionStorage.setItem(key, JSON.stringify([operationId, page]));
     },
     release(operationId: string) {

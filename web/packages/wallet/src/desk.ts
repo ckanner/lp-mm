@@ -1,7 +1,8 @@
 import type { MessageKey } from "@lpmm/contracts/wallet";
 import type { CallName, Gateway, Input, Output, Session } from "./api";
 import { type Application, createApplication } from "./application";
-import { type Issue, issueOf } from "./issue";
+import { type Conversion, createConversion } from "./conversion";
+import { type Issue, issueOf, QuoteLost } from "./issue";
 import type { Links } from "./links";
 import { createRecipient, type Recipient } from "./recipient";
 import { type Page, replacePage } from "./route";
@@ -51,10 +52,12 @@ export type Desk = Readonly<{
   /** Another address was typed. What the server said about the last one is over. */
   forget: () => void;
   call: <N extends CallName>(name: N, input: Input<N>, session?: Session) => Promise<Output<N>>;
+  history: Gateway["history"];
   links: Links;
   application: Application;
   recipient: Recipient;
   withdrawal: Withdrawal;
+  conversion: Conversion;
   check: () => Promise<void>;
   /** Asks once whether a session still stands. False: it was asked before. */
   doubt: (csrf: string | undefined) => boolean;
@@ -95,13 +98,16 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
     publish({ notice: { text: "notice.handedOver", of: "recipients", on: "recipients" } }),
   );
   const withdrawal = createWithdrawal(gateway);
+  const conversion = createConversion(gateway);
   return {
     now: gateway.now,
     call: gateway.call,
+    history: gateway.history,
     links,
     application,
     recipient,
     withdrawal,
+    conversion,
     check,
     doubt(csrf) {
       if (csrf === doubted) return false;
@@ -122,6 +128,7 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
       if (page !== left) {
         recipient.clear();
         withdrawal.clear();
+        conversion.clear();
       }
       const { notice } = state;
       if (!notice && left === "onboarding" && page !== left && application.unsaved())
@@ -181,10 +188,14 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
             ...(otp ? { otp } : {}),
             ...(again ? { rest: gateway.now() + 30000 } : {}),
           });
-        if (view !== state.work.view) {
+        // Nothing depends on a quote that nobody waits for any more.
+        if (view !== state.work.view && !(error instanceof QuoteLost)) {
           // The same page again, for another letter: there is nowhere to go back to.
           const refused = of === current ? "notice.notDone" : "notice.refused";
-          publish({ notice: { text: code ? refused : "form.unknown", of, on: current } });
+          const unknown = of === "convert" ? "notice.conversionUnknown" : "form.unknown";
+          publish({
+            notice: { text: issue.kind === "unknown" ? unknown : refused, of, on: current },
+          });
         }
       } finally {
         publish({ busy: false });
@@ -201,6 +212,7 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
       application.clear();
       recipient.clear();
       withdrawal.clear();
+      conversion.clear();
       store.signOut();
     },
   };

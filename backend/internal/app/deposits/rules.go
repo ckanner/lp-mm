@@ -30,8 +30,11 @@ func standing[T Books](ctx context.Context, tx T, e inbox.Event) (inbox.Standing
 	if err != nil || !known.Registered {
 		return inbox.Stranger, err
 	}
-	if known.Listed || known.Asked {
+	if known.Asked || known.Listed && !known.Done {
 		return inbox.Recorded, nil
+	}
+	if known.Listed {
+		return inbox.Expected, nil // Something new about it can wait behind the open ones.
 	}
 	place, err := tx.Place(ctx, e.Key.Provider, id, e.Detail["destination"])
 	if err != nil || !place.Ours && place.Account == "" {

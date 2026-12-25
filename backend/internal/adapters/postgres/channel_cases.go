@@ -2,10 +2,10 @@ package postgres
 
 import (
 	"context"
-	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,34 +28,56 @@ func finalCount(c *deposits.Confirmed) (confirmations, required pgtype.Int4, pol
 	return count(c.Confirmations), count(c.Required), pgtype.Int8{Int64: c.Policy, Valid: c.Policy > 0}
 }
 
-// File implements deposits.Tx. A report belongs to the open case about the same one. If
-// that has been decided for good, it needs none. A case that led to another look says
-// nothing about what the look finds.
-func (x *DepositTx) File(ctx context.Context, c deposits.Case) (int64, bool, error) {
-	vault, text := x.vault.review, []byte(c.Evidence.Reveal())
+// File implements deposits.Cases. The report is looked up by its digest under every key
+// at hand. If there may be a case under another key, nobody can tell whether it is a new
+// one, and nothing is filed. A case that led to another look says nothing about what the
+// look finds.
+func (x *CaseTx) File(ctx context.Context, c deposits.Case) (int64, bool, error) {
+	text := []byte(c.Evidence.Reveal())
 	confirmations, required, policy := finalCount(c.Final)
-	rows, err := x.q.ChannelCasesAbout(ctx, db.ChannelCasesAboutParams{EntityID: x.entity, Kind: c.Kind, Subject: c.Subject})
+	versions := x.review.versions()
+	slices.Sort(versions)
+	digests, gaps := make([][]byte, 0, len(versions)), []int32{}
+	for i, version := range versions {
+		digests = append(digests, caseDigest(x.review.keys[int32(version)].digest, x.entity, c.Kind, c.Subject, text))
+		for gap := versions[max(i, 1)-1] + 1; gap < version; gap++ {
+			gaps = append(gaps, int32(gap))
+		}
+	}
+	first, last := int32(versions[0]), int32(versions[len(versions)-1])
+	missing, err := x.q.ChannelCaseKeys(ctx, db.ChannelCaseKeysParams{EntityID: x.entity, Kind: c.Kind, Subject: c.Subject, First: first, Last: last, Gaps: gaps})
 	if err != nil {
 		return 0, false, x.fail(err)
 	}
+	if missing { // The caller decides what becomes of the rest.
+		return 0, false, &inbox.Incomparable{Subject: c.Subject, Source: c.Source}
+	}
+	rows, err := x.q.ChannelCasesAbout(ctx, db.ChannelCasesAboutParams{EntityID: x.entity, Kind: c.Kind, Subject: c.Subject, Digests: digests})
+	if err != nil {
+		return 0, false, x.fail(err)
+	}
+	silenced := int64(0)
 	for _, row := range rows {
-		key, err := vault.key(row.ContentHmacKeyVersion)
-		if err != nil {
-			return 0, false, x.fail(err)
+		switch {
+		case row.Status != "CLOSED":
+			return row.CaseID, false, x.fail(x.q.SeeChannelCase(ctx, db.SeeChannelCaseParams{EntityID: x.entity, CaseID: row.CaseID,
+				Confirmations: confirmations, RequiredConfirmations: required, PolicyVersion: policy}))
+		case row.Decision == "RECHECK":
+		case c.Final != nil && (!row.Final || row.Unbooked):
+			// Two people have decided about a report that was not final, or that has
+			// not brought the deposit to an end. Now it is news.
+			silenced = 0
+		default:
+			silenced = row.CaseID
 		}
-		if row.Decision == "RECHECK" && row.Status == "CLOSED" || !hmac.Equal(caseDigest(key.digest, x.entity, c.Kind, c.Subject, text), row.ContentHmac) {
-			continue
-		}
-		if row.Status == "CLOSED" {
-			return 0, false, nil
-		}
-		return row.CaseID, false, x.fail(x.q.SeeChannelCase(ctx, db.SeeChannelCaseParams{EntityID: x.entity, CaseID: row.CaseID,
-			Confirmations: confirmations, RequiredConfirmations: required, PolicyVersion: policy}))
+	}
+	if silenced != 0 {
+		return silenced, false, nil
 	}
 	id, err := x.q.AddChannelCase(ctx, db.AddChannelCaseParams{EntityID: x.entity, Provider: c.Provider, Environment: c.Environment, ProviderAccount: c.Number, Kind: c.Kind, Subject: c.Subject,
-		TransferID: c.Transfer, SourceChannel: string(c.Source.Channel), SourceReference: c.Source.Reference, KeyVersion: vault.current,
-		ContentHmac:    caseDigest(vault.keys[vault.current].digest, x.entity, c.Kind, c.Subject, text),
-		EvidenceCipher: vault.seal(casePlace("evidence", x.entity, c.Kind, c.Subject), text), Confirmations: confirmations, RequiredConfirmations: required, PolicyVersion: policy})
+		TransferID: c.Transfer, SourceChannel: string(c.Source.Channel), SourceReference: c.Source.Reference, KeyVersion: x.review.current,
+		ContentHmac:    caseDigest(x.review.keys[x.review.current].digest, x.entity, c.Kind, c.Subject, text),
+		EvidenceCipher: x.review.seal(casePlace("evidence", x.entity, c.Kind, c.Subject), text), Confirmations: confirmations, RequiredConfirmations: required, PolicyVersion: policy})
 	return id, err == nil, x.fail(err)
 }
 
@@ -99,7 +121,8 @@ func (s *Deposits) Due(ctx context.Context, limit int) (out []int64, err error) 
 	return out, err
 }
 
-// Case implements deposits.Cases.
+// Case implements deposits.Cases. The rest of the transaction may go on without the
+// evidence.
 func (x *CaseTx) Case(ctx context.Context, id int64) (deposits.Case, error) {
 	row, err := x.q.ChannelCase(ctx, db.ChannelCaseParams{EntityID: x.entity, CaseID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -109,8 +132,11 @@ func (x *CaseTx) Case(ctx context.Context, id int64) (deposits.Case, error) {
 		return deposits.Case{}, x.fail(err)
 	}
 	text, err := x.review.unseal(row.EvidenceKeyVersion, casePlace("evidence", x.entity, row.Kind, row.Subject), row.EvidenceCipher)
+	if err != nil {
+		err = errors.Join(deposits.ErrSealed, err)
+	}
 	return deposits.Case{Account: deposits.Account{Provider: row.Provider, Environment: row.Environment, Number: row.ProviderAccount}, Kind: row.Kind, Subject: row.Subject, Transfer: row.TransferID,
-		Source: inbox.Source{Channel: inbox.Channel(row.SourceChannel), Reference: row.SourceReference}, Evidence: ports.NewSecret(string(text))}, x.fail(err)
+		Source: inbox.Source{Channel: inbox.Channel(row.SourceChannel), Reference: row.SourceReference}, Evidence: ports.NewSecret(string(text))}, err
 }
 
 // earlier is a round as the table keeps it.
@@ -122,12 +148,16 @@ type earlier struct {
 	Request  string `json:"propose_request"`
 	Approver string `json:"approved_by"`
 	Approval string `json:"approve_request"`
+	Recall   string `json:"recall_request"`
+	Recaller string `json:"recall_by"`
+	Why      string `json:"recall_reason"`
 	Returned string `json:"returned_by"`
 	Reason   string `json:"return_reason"`
 }
 
 func (e earlier) round() deposits.Round {
-	out := deposits.Round{Decision: deposits.Decision{Request: e.Request, By: e.By, Choice: e.Decision, Grounds: e.Grounds}, Approval: e.Approval, ApprovedBy: e.Approver, ReturnedBy: e.Returned, Reason: e.Reason}
+	out := deposits.Round{Decision: deposits.Decision{Request: e.Request, By: e.By, Choice: e.Decision, Grounds: e.Grounds}, Approval: e.Approval, ApprovedBy: e.Approver,
+		Recall: e.Recall, RecalledBy: e.Recaller, RecallReason: e.Why, ReturnedBy: e.Returned, Reason: e.Reason}
 	_ = json.Unmarshal([]byte(e.Movement), &out.Movement) // Empty, or written by Propose.
 	return out
 }
@@ -135,11 +165,15 @@ func (e earlier) round() deposits.Round {
 // Ruling implements deposits.Cases. The facts are read once the case is locked.
 func (x *CaseTx) Ruling(ctx context.Context, id int64) (deposits.Ruling, error) {
 	row, err := x.q.LockChannelCase(ctx, db.LockChannelCaseParams{EntityID: x.entity, CaseID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = deposits.ErrNoCase
+	}
 	if err != nil {
 		return deposits.Ruling{}, x.fail(err)
 	}
-	out := deposits.Ruling{Status: deposits.CaseStatus(row.Status), Digest: row.DecidedDigest, Attempts: int(row.Attempts), Due: row.Due, Overdue: row.Overdue,
-		Now: earlier{Decision: row.Decision, Movement: row.AskedMovement, Grounds: row.Grounds, By: row.ProposedBy, Request: row.ProposeRequest, Approver: row.ApprovedBy, Approval: row.ApproveRequest}.round()}
+	out := deposits.Ruling{Environment: row.Environment, Kind: row.Kind, Subject: row.Subject, Status: deposits.CaseStatus(row.Status), Digest: row.DecidedDigest, Attempts: int(row.Attempts), Due: row.Due, Overdue: row.Overdue,
+		Now: earlier{Decision: row.Decision, Movement: row.AskedMovement, Grounds: row.Grounds, By: row.ProposedBy, Request: row.ProposeRequest, Approver: row.ApprovedBy, Approval: row.ApproveRequest,
+			Recall: row.RecallRequest, Recaller: row.RecallBy, Why: row.RecallReason}.round()}
 	if row.Confirmations.Valid {
 		out.Final = &deposits.Confirmed{Confirmations: uint32(max(row.Confirmations.Int32, 0)), Required: uint32(max(row.RequiredConfirmations.Int32, 0)), Policy: row.PolicyVersion.Int64}
 	}
@@ -150,13 +184,19 @@ func (x *CaseTx) Ruling(ctx context.Context, id int64) (deposits.Ruling, error) 
 	for _, e := range before {
 		out.Before = append(out.Before, e.round())
 	}
-	out.Basis, err = x.q.ChannelCaseBasis(ctx, db.ChannelCaseBasisParams{EntityID: x.entity, CaseID: id})
+	if out.Basis, err = x.q.ChannelCaseBasis(ctx, db.ChannelCaseBasisParams{EntityID: x.entity, CaseID: id}); err != nil {
+		return deposits.Ruling{}, x.fail(err)
+	}
+	reports, err := x.q.ChannelCaseReports(ctx, db.ChannelCaseReportsParams{EntityID: x.entity, CaseID: id})
+	for _, r := range reports {
+		out.Reports = append(out.Reports, deposits.Reported{Case: r.CaseID, Final: r.Final, Risk: ports.Risk(r.Risk)})
+	}
 	return out, x.fail(err)
 }
 
 // Record implements deposits.Cases.
 func (x *CaseTx) Record(ctx context.Context, key string) (deposits.Record, error) {
-	row, err := x.q.DepositRecord(ctx, db.DepositRecordParams{EntityID: x.entity, TransferID: key})
+	row, err := x.q.MovementRecord(ctx, db.MovementRecordParams{EntityID: x.entity, TransferID: key})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return deposits.Record{}, nil
 	}
@@ -165,9 +205,9 @@ func (x *CaseTx) Record(ctx context.Context, key string) (deposits.Record, error
 	}
 	value, _ := amount.Parse(row.Amount, 18) // The columns admit nothing else.
 	deducted, _ := amount.Parse(row.Deducted, 18)
-	out := deposits.Record{Deposit: row.DepositID, Status: deposits.Status(row.Status), Adopted: row.Adopted, Transfer: ports.Transfer{
+	out := deposits.Record{Deposit: row.DepositID, Status: deposits.Status(row.Status), Adopted: row.Adopted, Final: row.Final, Transfer: ports.Transfer{
 		ID:   ports.TransferID{Env: row.Environment, ProviderAccount: row.ProviderAccount, Asset: row.Asset, Network: row.Network, ExternalTxID: row.ExternalTxID, LineIndex: uint32(max(row.LineIndex, 0))},
-		Kind: ports.TransferKind(row.Kind), Amount: value, Deducted: deducted, Contract: row.Contract, Destination: row.Destination, PayoutID: row.PayoutReference}}
+		Kind: ports.TransferKind(row.Kind), Amount: value, Deducted: deducted, Contract: row.Contract, Destination: row.Destination, PayoutID: row.PayoutReference, At: moment(row.OccurredAt)}}
 	if row.CounterpartyCipher != nil {
 		var name []byte
 		name, err = x.review.unseal(row.CounterpartyKeyVersion, payerPlace(x.entity, key), row.CounterpartyCipher)
@@ -216,14 +256,41 @@ func (x *CaseTx) Return(ctx context.Context, id int64, by, reason string) error 
 	return x.one(x.q.ReturnChannelCase(ctx, db.ReturnChannelCaseParams{EntityID: x.entity, CaseID: id, ReturnedBy: by, ReturnReason: reason}))
 }
 
+// Recall implements deposits.ReviewTx.
+func (x *CaseTx) Recall(ctx context.Context, id int64, number, by, reason string) error {
+	n, err := x.q.RecallChannelCase(ctx, db.RecallChannelCaseParams{EntityID: x.entity, CaseID: id, RecallBy: by, RecallRequest: number, RecallReason: reason})
+	return x.one(n, request(err))
+}
+
+// Waiting implements deposits.Tx.
+func (x *CaseTx) Waiting(ctx context.Context, age time.Duration, limit int) (out []deposits.Case, err error) {
+	rows, err := x.q.WaitingChannelCases(ctx, db.WaitingChannelCasesParams{EntityID: x.entity, AgeUs: age.Microseconds(), Page: page(limit)})
+	for _, row := range rows {
+		out = append(out, deposits.Case{Kind: row.Kind, Subject: row.Subject})
+	}
+	return out, x.fail(err)
+}
+
+// Proposed implements deposits.Tx.
+func (x *CaseTx) Proposed(ctx context.Context, age time.Duration, limit int) (out []deposits.Registration, err error) {
+	rows, err := x.q.WaitingRegistrations(ctx, db.WaitingRegistrationsParams{EntityID: x.entity, AgeUs: age.Microseconds(), Page: page(limit)})
+	for _, row := range rows {
+		out = append(out, deposits.Registration{Request: row.Request, Kind: row.Kind})
+	}
+	return out, x.fail(err)
+}
+
 // Adopt implements deposits.Tx. The deposit follows with a step of its own.
 func (x *DepositTx) Adopt(ctx context.Context, id int64, key string, next deposits.Replacement) error {
-	value := ""
+	value, deducted := "", ""
 	if next.Amount.Sign() > 0 {
 		value = next.Amount.String()
 	}
+	if next.Deducted != nil {
+		deducted = next.Deducted.String()
+	}
 	cipher, version := x.payer(key, next.Payer)
-	return x.one(x.q.AdoptMovement(ctx, db.AdoptMovementParams{EntityID: x.entity, TransferID: key, CaseID: id, Amount: value, CounterpartyCipher: cipher, CounterpartyKeyVersion: version}))
+	return x.one(x.q.AdoptMovement(ctx, db.AdoptMovementParams{EntityID: x.entity, TransferID: key, CaseID: id, Amount: value, Deducted: deducted, CounterpartyCipher: cipher, CounterpartyKeyVersion: version}))
 }
 
 // Close implements deposits.Tx. What was replaced belongs to the case it was replaced for.
@@ -243,20 +310,4 @@ func (x *DepositTx) Close(ctx context.Context, id int64, was ports.Secret) error
 // Postpone implements deposits.Tx.
 func (x *DepositTx) Postpone(ctx context.Context, id int64, wait time.Duration) error {
 	return x.one(x.q.PostponeChannelCase(ctx, db.PostponeChannelCaseParams{EntityID: x.entity, CaseID: id, WaitUs: wait.Microseconds()}))
-}
-
-// Receiver implements deposits.ReviewTx.
-func (x *CaseTx) Receiver(ctx context.Context, id string) (deposits.Receiver, error) {
-	row, err := x.q.OwnReceiver(ctx, db.OwnReceiverParams{EntityID: x.entity, ReceiverID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return deposits.Receiver{}, deposits.ErrNoReceiver
-	}
-	return deposits.Receiver{ID: id, Account: deposits.Account{Provider: row.Provider, Environment: row.Environment, Number: row.ProviderAccount}, Network: row.Network, Location: row.Location, Asset: row.Asset,
-		Vault: row.Vault, Pool: row.PoolKey, Ends: row.EndedReceiverID, RequestedBy: row.RequestedBy, ApprovedBy: row.ApprovedBy, Reference: row.Reference}, x.fail(err)
-}
-
-// Register implements deposits.ReviewTx. The database refuses a place of a customer.
-func (x *CaseTx) Register(ctx context.Context, r deposits.Receiver) error {
-	return x.fail(x.q.AddOwnReceiver(ctx, db.AddOwnReceiverParams{EntityID: x.entity, ReceiverID: r.ID, Provider: r.Provider, Environment: r.Environment, ProviderAccount: r.Number, Network: r.Network,
-		Location: r.Location, Asset: r.Asset, Vault: r.Vault, PoolKey: r.Pool, EndedReceiverID: r.Ends, RequestedBy: r.RequestedBy, ApprovedBy: r.ApprovedBy, Reference: r.Reference}))
 }

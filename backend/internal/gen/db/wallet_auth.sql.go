@@ -138,11 +138,11 @@ func (q *Queries) AddWalletDevice(ctx context.Context, arg AddWalletDeviceParams
 
 const addWalletEmailChange = `-- name: AddWalletEmailChange :exec
 INSERT INTO wallet_email_changes (entity_id, change_id, uid, old_email_hmac, old_email_hmac_key_version, new_email_cipher, new_email_key_version, new_email_hmac, new_email_hmac_key_version,
-    old_required, identity_revision, expires_at)
+    new_email_masked, old_required, identity_revision, expires_at)
 SELECT u.entity_id, $1::text, u.uid, u.email_hmac, u.email_hmac_key_version, $2::bytea, $3::integer,
     ($4::bytea[])[array_position($5::integer[], u.email_hmac_key_version)], u.email_hmac_key_version,
-    u.email_verified_at IS NOT NULL, u.identity_revision, clock_timestamp() + $6::bigint * interval '1 microsecond'
-FROM wallet_users u WHERE u.entity_id = $7 AND u.uid = $8
+    $6::text, u.email_verified_at IS NOT NULL, u.identity_revision, clock_timestamp() + $7::bigint * interval '1 microsecond'
+FROM wallet_users u WHERE u.entity_id = $8 AND u.uid = $9
 `
 
 type AddWalletEmailChangeParams struct {
@@ -151,6 +151,7 @@ type AddWalletEmailChangeParams struct {
 	KeyVersion     int32
 	Digests        [][]byte
 	Versions       []int32
+	NewEmailMasked string
 	LifeUs         int64
 	EntityID       string
 	Uid            string
@@ -165,6 +166,7 @@ func (q *Queries) AddWalletEmailChange(ctx context.Context, arg AddWalletEmailCh
 		arg.KeyVersion,
 		arg.Digests,
 		arg.Versions,
+		arg.NewEmailMasked,
 		arg.LifeUs,
 		arg.EntityID,
 		arg.Uid,
@@ -388,8 +390,8 @@ func (q *Queries) AddWalletToken(ctx context.Context, arg AddWalletTokenParams) 
 }
 
 const addWalletUser = `-- name: AddWalletUser :exec
-INSERT INTO wallet_users (entity_id, uid, email_cipher, email_key_version, email_hmac, email_hmac_key_version, locale, login_revision)
-VALUES ($1, $2, $3, $4, $5, $4, $6, 1)
+INSERT INTO wallet_users (entity_id, uid, email_cipher, email_key_version, email_hmac, email_hmac_key_version, email_masked, locale, login_revision)
+VALUES ($1, $2, $3, $4, $5, $4, $6, $7, 1)
 `
 
 type AddWalletUserParams struct {
@@ -398,6 +400,7 @@ type AddWalletUserParams struct {
 	EmailCipher []byte
 	KeyVersion  int32
 	EmailHmac   []byte
+	EmailMasked string
 	Locale      string
 }
 
@@ -408,6 +411,7 @@ func (q *Queries) AddWalletUser(ctx context.Context, arg AddWalletUserParams) er
 		arg.EmailCipher,
 		arg.KeyVersion,
 		arg.EmailHmac,
+		arg.EmailMasked,
 		arg.Locale,
 	)
 	return err
@@ -776,7 +780,7 @@ func (q *Queries) LockWalletUser(ctx context.Context, arg LockWalletUserParams) 
 
 const moveWalletAddress = `-- name: MoveWalletAddress :exec
 UPDATE wallet_users u SET email_cipher = c.new_email_cipher, email_key_version = c.new_email_key_version, email_hmac = c.new_email_hmac, email_hmac_key_version = c.new_email_hmac_key_version,
-    email_verified_at = clock_timestamp(), identity_revision = u.identity_revision + 1
+    email_masked = c.new_email_masked, email_verified_at = clock_timestamp(), identity_revision = u.identity_revision + 1
 FROM wallet_email_changes c WHERE c.entity_id = $1 AND c.change_id = $2 AND u.entity_id = c.entity_id AND u.uid = c.uid
 `
 
@@ -853,42 +857,6 @@ func (q *Queries) PrepareWalletGuard(ctx context.Context, arg PrepareWalletGuard
 		arg.Digests,
 	)
 	return err
-}
-
-const readWalletRecovery = `-- name: ReadWalletRecovery :one
-SELECT kind, status, fund_revision, identity_revision, coalesce(reviewed_by, '')::text AS reviewed_by, (attachment_id IS NULL OR EXISTS (
-    SELECT FROM kyc_attachments a WHERE a.entity_id = r.entity_id AND a.uid = r.uid AND a.attachment_id = r.attachment_id AND a.scan_status = 'CLEAN'))::boolean AS checked
-FROM wallet_recoveries r WHERE r.entity_id = $1 AND r.recovery_id = $2
-`
-
-type ReadWalletRecoveryParams struct {
-	EntityID   string
-	RecoveryID string
-}
-
-type ReadWalletRecoveryRow struct {
-	Kind             string
-	Status           string
-	FundRevision     pgtype.Int8
-	IdentityRevision int64
-	ReviewedBy       string
-	Checked          bool
-}
-
-// Read under the lock of its user, which every change of it takes first. A
-// document counts once it has passed the scanner.
-func (q *Queries) ReadWalletRecovery(ctx context.Context, arg ReadWalletRecoveryParams) (ReadWalletRecoveryRow, error) {
-	row := q.db.QueryRow(ctx, readWalletRecovery, arg.EntityID, arg.RecoveryID)
-	var i ReadWalletRecoveryRow
-	err := row.Scan(
-		&i.Kind,
-		&i.Status,
-		&i.FundRevision,
-		&i.IdentityRevision,
-		&i.ReviewedBy,
-		&i.Checked,
-	)
-	return i, err
 }
 
 const readWalletSession = `-- name: ReadWalletSession :one

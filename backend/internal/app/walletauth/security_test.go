@@ -77,10 +77,6 @@ func (d *desk) Recover(_ context.Context, _ Origin, c Challenge, r Request) (Rec
 func (d *desk) Recovery(_ context.Context, uid string) (Recovery, error) {
 	return Recovery{ID: uid}, d.step("read recovery")
 }
-func (d *desk) Review(_ context.Context, _ Origin, r Review) (Recovery, error) {
-	d.reviewed = r
-	return Recovery{ID: r.ID}, d.step("review")
-}
 
 const (
 	loginText = "correct horse battery"
@@ -420,16 +416,6 @@ func TestRecovery(t *testing.T) {
 	}
 	if r, err := s.ReadRecovery(t.Context(), rescue); err != nil || r.ID != "U1" {
 		t.Error("read", err)
-	}
-	for name, c := range map[string]struct {
-		in   Review
-		want error
-	}{"approve": {Review{ID: "R1", By: " Staff-07 ", Approve: true, Reason: " seen "}, nil}, "no reason to approve": {Review{ID: "R1", By: "a", Approve: true}, ErrInvalid}, "refuse": {Review{ID: "R1", By: "a", Reason: "blurred"}, nil}, "no reason": {Review{ID: "R1", By: "a", Reason: " "}, ErrInvalid},
-		"nobody": {Review{ID: "R1", Approve: true, Reason: "seen"}, ErrInvalid}, "the system": {Review{ID: "R1", By: "system:expired", Approve: true, Reason: "seen"}, ErrInvalid}, "a name": {Review{ID: "R1", By: "Ann Other", Approve: true, Reason: "seen"}, ErrInvalid},
-		"wide letters": {Review{ID: "R1", By: "a", Reason: strings.Repeat("证", 500)}, nil}, "a novel": {Review{ID: "R1", By: "a", Reason: strings.Repeat("a", 501)}, ErrInvalid}} {
-		if _, err := s.ReviewRecovery(t.Context(), who, c.in); err != c.want || name == "approve" && (d.reviewed.By != "staff-07" || d.reviewed.Reason != "seen") {
-			t.Error(name, err, d.reviewed)
-		}
 	}
 	s.Letters = nil
 	if _, err := s.SendRecoveryMail(t.Context(), who, rescue); err != ErrUnavailable {

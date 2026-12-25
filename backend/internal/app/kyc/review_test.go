@@ -49,6 +49,18 @@ func TestOrders(t *testing.T) {
 		"broken note":              {func(o *Order) { o.Note = "\xff" }, []string{"note"}},
 		"long note":                {func(o *Order) { o.Note += "x" }, []string{"note"}},
 		"nothing":                  {func(o *Order) { *o = Order{} }, []string{"request_id", "by", "reference", "application_id", "version", "revision", "action", "reason_code"}},
+		"resume":                   {func(o *Order) { o.Action = Resume }, nil},
+		"resume without a note":    {func(o *Order) { o.Action, o.Note = Resume, " " }, []string{"note"}},
+		"release without a note":   {func(o *Order) { o.Action, o.Note = Release, "" }, []string{"note"}},
+		"agreed":                   {func(o *Order) { o.Action, o.Pair = Release, "R0" }, nil},
+		"refused":                  {func(o *Order) { o.Action, o.Pair, o.Refuse = Resume, "R0", true }, nil},
+		"refused without a review": {func(o *Order) { o.Action, o.Refuse = Resume, true }, []string{"pair"}},
+		"agreed with itself":       {func(o *Order) { o.Action, o.Pair = Resume, "R1" }, []string{"pair"}},
+		"agreed to something else": {func(o *Order) { o.Action, o.Pair = Resume, "a b" }, []string{"pair"}},
+		"closed by two people":     {func(o *Order) { o.Pair = "R0" }, []string{"pair"}},
+		"closed and refused":       {func(o *Order) { o.Refuse = true }, []string{"pair"}},
+		"another spelling":         {func(o *Order) { o.By = "Ops-1" }, []string{"by"}},
+		"the system":               {func(o *Order) { o.By = "system:expiry" }, []string{"by"}},
 		"spaces":                   {func(o *Order) { o.RequestID, o.By, o.Reference, o.ID = "a b", "a b", "a b", "a b" }, []string{"request_id", "by", "reference", "application_id"}},
 	} {
 		o := good

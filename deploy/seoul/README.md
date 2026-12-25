@@ -130,7 +130,7 @@ python3 -B deploy/seoul/check_nomad.py
 - **退回旧版本**：以旧 backend 镜像作 `IMAGE` 重跑 U2、U3、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。**退回模拟场所移出之前的版本（`3f469e2` 及更早）时，N1 会拒绝旧镜像**，因为旧程序含模拟场所。此时改用该旧提交自己的部署手册执行 N1，不要改动或跳过现行 N1 的核对。停作业之前先按[清单第 2 条](#首次发布清单)核对镜像，就能提前知道该用哪一份。
 - **重建与换版都必须先通过 U3。** 重建会丢掉订单记录，之后无从核对。U3 失败时不停库、不重建、不换版，先按原订单号到测试网查清，唯一例外见 U3 的负责人裁定。不换号、不重发。重建后以测试网当时的实际余额建立期初。
 - **允许过下单的批次不能再用来建库。** 每次重建都先备好新批次的授权文件，`allowOrders` 为 `false`。从未允许下单的批次可以沿用。
-- 重建会更换 `keys.json`，全部会话与测试账号随之作废。新的初始账号在 `/srv/lpmm/users.json`，经受控通道交给使用人，不要打印或入库。
+- 重建会更换 `keys.json`，全部会话与测试账号随之作废。新的初始账号在 `/srv/lpmm/users.json` 与 `/srv/lpmm/wallet-staff.json`，经受控通道交给使用人，不要打印或入库。后者是三个合成的钱包人员，**首尔的登录服务没有登记他们，目前登录不了**，见[单层登录](#单层登录仅限本环境)。
 - 不带迁移的换版执行 U2 停作业、U3 确认没有未决委托、换作业文件与镜像、逐组确认，不必重建。它不经过 N1，所以停作业之前先对新 backend 镜像执行 `timeout -k 5 90 python3 -B /opt/octoport/release.py image <引用>`，未通过不得继续。**就绪标志不能代替 U3**：库里有未决的委托、未处理的预留，或有未经确认的撤销、被拒委托时，worker 跳过预检而仍会打印 `LPMM_WORKER_READY`。撤销与被拒的委托在运营台确认后恢复自动下单，撤回的预留不需要确认，都不必重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
 
 ### 命令段的用法
@@ -415,8 +415,8 @@ rm -f "$COPY"
 as pg_ctl -w -D "$DATA" -m fast stop >/dev/null 2>&1 || true
 echo "N1 未完成，新库不可用。查明上面的报错后直接重跑 N1，残留会一并移走。这次移走的数据在 $OLD" >&2' EXIT
 as mkdir "$OLD"
-# 新库会生成新的 keys.json 与 users.json，程序不覆盖已有的文件。
-for path in "$DATA" /srv/lpmm/keys.json /srv/lpmm/users*.json; do
+# 新库会生成新的 keys.json、users.json 与 wallet-staff.json，程序不覆盖已有的文件。
+for path in "$DATA" /srv/lpmm/keys.json /srv/lpmm/users*.json /srv/lpmm/wallet-staff.json; do
   if [ -e "$path" ]; then as mv "$path" "$OLD/"; fi
 done
 # 程序要求目录恰为 0700。登录服务的 ACL 会让它变成 0710，由 N2 重新加上。
@@ -441,6 +441,8 @@ unix_socket_directories = '/srv/lpmm'
 unix_socket_permissions = 0700
 lpmm.runtime = '/srv/lpmm'
 listen_addresses = ''
+# 不加这一行，写入失败时日志会带上整行数据。
+log_error_verbosity = terse
 END
 # 迁移与初始数据只接受本机套接字，完成后才开放监听。
 as pg_ctl -w -D "$DATA" -l /srv/lpmm/server.log start >/dev/null || fail "新库启动失败。查 /srv/lpmm/server.log"
@@ -841,7 +843,7 @@ openssl x509 -in "$API/crt" -noout -enddate
 echo "证书已更换。依次重启 wallet-api 与 wallet-site"
 ```
 
-**容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。以后启用 `wallet-documents` 另加 112 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `timeout -k 5 30 nomad node status -namespace=default -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
+**容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。以后启用 `wallet-documents`、`wallet-channels` 各另加 112 MiB，后者以 `GOMEMLIMIT=64MiB` 运行。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `timeout -k 5 30 nomad node status -namespace=default -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
 
 附件须先登录，API 只凭请求头就拒绝未登录的请求。站点和 API 各自最多同时处理 4 个附件，每个来源（IPv4 单地址、IPv6 的 /64）最多 2 个，每个客户 1 个，超出立即返回 503 和 `Retry-After: 10`，不读正文并断开。其他请求不占名额。站点另设 `NODE_OPTIONS=--max-semi-space-size=1`，让转发过的数据尽早回收。
 
@@ -1039,7 +1041,7 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 
 - 访问 /app 时，缺少会话的请求跳转 /access。用站内账号登录，浏览器无需另输入口密码。原始 POST /v1/session/login 和 /ops/v1/session/login 不通过边缘代理。既有 API 继续核验会话、CSRF、权限和版本。钱包不经过公网入口，边缘配置中没有它的域名和地址。
 - [登录单元](access/octo-login.service) 设置 `OCTOPORT_SEOUL_LOGIN=simulation-password-only`，所有测试角色仅用账号和密码。不得将该开关用于生产。去掉开关时恢复原有验证器规则，切换策略后应撤销旧会话。原有验证器资料仍加密保留。
-- 交易站支持 buyer、viewer、dealer。运营站支持 finance 和 observer。账号区分大小写，不能跨角色使用。平台和运营登录页有相互跳转链接，所有测试者独立登录。授权范围只限模拟站，AWS、监控、Nomad 和数据库不对公众开放。
+- 交易站支持 buyer、viewer、dealer。运营站支持 finance 和 observer。`compliance-a`、`compliance-b`、`wallet-viewer` 不在登录服务中，密码正确也登录不了。本环境只验密码，指定管理员又能重置他人密码，直接登记会让一个人就能凑齐两人复核，须在启用钱包配置时一并设计。账号区分大小写，不能跨角色使用。平台和运营登录页有相互跳转链接，所有测试者独立登录。授权范围只限模拟站，AWS、监控、Nomad 和数据库不对公众开放。
 - 指定管理员 finance 使用运营账号和密码登录，在页首「测试用户管理」创建用户。模拟客户和只读客户共用 client 的模拟资产及历史，不能用于隔离真实客户。临时密码只在操作成功时显示，24 小时有效，首次登录修改。停用、重置和角色切换均撤销已有会话。免动态码期间隐藏并拒绝重置 MFA。管理表单不创建管理员。三次错误锁定，核实身份后由管理员解锁。不要将测试者凭据、AWS 权限或签发私钥写入仓库。
 - [登录服务](access/main.go) 是独立测试部署模块。用本地 PG19 与同版 Go 执行 `bash deploy/seoul/access/test.sh`。运行 web 检查生成两个站点，从 access 目录以 linux/amd64 和 CGO_ENABLED=0 编译。用 [打包工具](access/package.py) 传入二进制文件和新归档路径，核验摘要后装入新站点镜像。测试站点标记仅控制展示，授权在服务端完成。
 - 库内的角色与表由 [install.sql](access/install.sql) 建立，包装密钥 `/etc/octo-login/auth` 仅 octologin 可读，两者都由 [N2](#建新库与换版) 完成。octologin 采用本机同名 peer 身份，仅需要遍历 /srv/lpmm 和连接 PG socket 的 ACL，前者由 N2 设置，后者每次启动由 [PG 附加单元](access/socket.conf) 重新赋予。按 [服务单元](access/octo-login.service) 安装。独立 Unix socket 仅开放给 octoauthsock 组。该服务在 Nomad 外由 systemd 管理。
@@ -1049,4 +1051,10 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 
 - 使用独立 Docker internal 网络 octoport-monitor，172.28.23.0/24，网关 .1，动态地址段 .128/25。由 [采集单元](monitor/octo-metrics.service) 运行 [exporter](monitor/exporter.py)。在 /opt/octo-monitor 同目录放置仓库 scripts 下的 metrics.py、services.py 和 local_demo.py。只接收 .10 请求，走本机 PG socket，以 lpmm_app 做只读查询。所需的 HBA 与身份映射由 N1 写好。
 - 在仓库根目录用带 PyYAML 的 Python 执行 `python3 -B deploy/seoul/monitor/render.py > "$BASE/monitor.json"`，复用 [监控配置](../monitoring/compose.yml)。核对锁定镜像，传至节点依次执行 `timeout -k 5 30 nomad job validate -namespace=default -json`、`timeout -k 5 30 nomad job plan -namespace=default -json` 和 `nomad job run -namespace=default -json -check-index <计划索引>`。Collector .10:8889、Prometheus .11:9090、Alertmanager .12:9093、Grafana .13:3000 都不映射公网。核对仪表盘和数据源实际查询。钱包 API 停止时，只有放了 `/opt/octo-monitor/wallet-ca` 才会告警 `LPWalletDown`，见[启用钱包配置](#启用钱包配置)。它只说明进程在应答，不代表能登录或发信。**钱包站点停止仍不会告警**，由 Nomad 状态人工核对。库内检查函数失败时 `lpmm_database_up` 为 0，迁移后采集正常。仅本机告警，监控数据随分配重建可能丢失。行情来源的状态见[worker 受控出网](#worker-受控出网)。
+- **`LPHaltLost`**：有急停在 60 秒内没有写入主库。立即重新急停，在两站核对控制状态与各发送端应答。站点日志「急停未生效」给出编号与到达时刻。数据库完全不可用时审计写不进去，只有该日志与 `LPDatabaseDown`。`stopping=true` 表示发生在进程退出时，可能没有本告警。
+- **主库异常期间重启过平台、运营或合并站点的，须重新急停并核对。** 重启前按下的急停可能没有写入，进程也不再替它重试，审计和告警都可能没有。重启后还没有会话经主库核实过，急停只有 2 个等待名额，答 429 时立即重试或由他人急停。
+- **站点日志「急停未受理」** 表示等待名额已满，或同一会话已有另一笔急停在等待，这次急停没有执行。它没有单独的告警。`command` 与 `request` 给出编号，立即重试或由他人急停。
+- **`LPHaltLate`**：急停在到达 10 秒之后才写入，说明其间仍可能外发或成交。按审计的 `arrived_at` 与 `occurred_at` 核对这段时间的委托与成交，再查主库为何停顿。两项告警都统计最近一小时，之后自行消失。
+- **恢复交易前**，从最后一次按下急停起等满 60 秒，两站都算，再核对控制状态与上述两项告警。规则见[急停在数据库停顿时](../../docs/engineering/02-后端模块与接口.md#23-失败语义)。
+- `metrics.py` 读取新库才有的列。先建新库，再更新 `/opt/octo-monitor/metrics.py`，次序相反时 `lpmm_database_up` 会变为 0。
 - 首次基线使用 pg_dump 自定义归档和单独的加密数据盘快照。一次性快照不覆盖系统盘、证书、Nomad 状态、后续写入，也不代表已演练恢复。快照在 Terraform 外管理，退役时单独核对。恢复只在另一个隔离卷上验证。单机禁止实盘或真实客户资料。

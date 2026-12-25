@@ -42,6 +42,16 @@ func kycNotePlace(entity, uid string, e db.KycNoteKeysRow) []byte {
 	return kycPlace("kyc_review_events", "note", entity, uid, e.ApplicationID, e.Version, e.Revision, e.Actor, e.Source, e.FromStatus, e.ToStatus, e.ReasonCode, e.CustomerReason, e.RequestID, e.Reference)
 }
 
+// The two texts of a review by two people. What the second one says belongs to
+// what was asked as well.
+func kycReasonPlace(entity, uid string, p db.KycPairKeysRow) []byte {
+	return kycPlace("kyc_paired_reviews", "reason", entity, uid, p.ReviewID, p.ApplicationID, p.Version, p.Kind, p.Revision, p.ProposedBy, p.ReasonCode, p.Reference)
+}
+
+func kycDecisionPlace(entity, uid string, p db.KycPairKeysRow) []byte {
+	return kycPlace("kyc_paired_reviews", "decision", entity, uid, p.ReviewID, p.ApplicationID, p.Version, p.Kind, p.Revision, p.ProposedBy, p.ReasonCode, p.Reference, p.Status, p.DecidedBy, p.DecisionRequest, p.DecisionCode, p.DecisionReference)
+}
+
 // kycContent is what a submitted version seals beside the answers. The digest of
 // the content lies in the text itself, so that another key can sign it again.
 type kycContent struct {
@@ -52,11 +62,15 @@ func kycDigest(key []byte, entity, uid, application string, version int64, diges
 	return keyed(key, "kyc_applications", entity, uid, application, fmt.Sprint(version), digest)
 }
 
-// again opens a text and seals it with the current key, for the same place.
+// again opens a text and seals it with the current key, for the same place. What has
+// that key already stays as it is: the rest of its row may be older.
 func (v *Vault) again(version int32, place, sealed []byte) (text, next []byte, ok bool) {
 	text, err := v.unseal(version, place, sealed)
 	if err != nil {
 		return nil, nil, false
+	}
+	if version >= v.current {
+		return text, sealed, true
 	}
 	return text, v.seal(place, text), true
 }
@@ -69,7 +83,7 @@ func (s *WalletAuth) rekeyKYC(ctx context.Context, f *Facts, after string) (stri
 		return after, nil, err
 	}
 	who := db.KycDraftKeysParams{EntityID: s.entity, Uid: uid, KeyVersion: s.vault.current}
-	tables := []func(context.Context, *db.Queries, db.KycDraftKeysParams) (int64, error){s.rekeyDrafts, s.rekeyApplications, s.rekeyOwners, s.rekeyNotes, s.rekeyDocuments}
+	tables := []func(context.Context, *db.Queries, db.KycDraftKeysParams) (int64, error){s.rekeyDrafts, s.rekeyApplications, s.rekeyOwners, s.rekeyPairs, s.rekeyNotes, s.rekeyDocuments}
 	moved := make([]int64, len(tables))
 	for i, table := range tables {
 		if moved[i], err = table(ctx, f.q, who); err != nil {
@@ -129,6 +143,24 @@ func (s *WalletAuth) rekeyOwners(ctx context.Context, q *db.Queries, who db.KycD
 			return false, nil
 		}
 		return true, q.RekeyKycOwner(ctx, db.RekeyKycOwnerParams{EntityID: who.EntityID, ApplicationID: r.ApplicationID, Version: r.Version, OwnerID: r.OwnerID, KeyVersion: who.KeyVersion, DetailsCipher: next})
+	})
+}
+
+// Either text may have been written under the current key already.
+func (s *WalletAuth) rekeyPairs(ctx context.Context, q *db.Queries, who db.KycDraftKeysParams) (int64, error) {
+	rows, err := q.KycPairKeys(ctx, db.KycPairKeysParams(who))
+	return resealed(rows, err, func(r db.KycPairKeysRow) (bool, error) {
+		to, ok := db.RekeyKycPairParams{EntityID: who.EntityID, ReviewID: r.ReviewID, KeyVersion: who.KeyVersion}, true
+		if r.ReasonKeyVersion < who.KeyVersion {
+			_, to.ReasonCipher, ok = s.kyc.again(r.ReasonKeyVersion, kycReasonPlace(who.EntityID, who.Uid, r), r.ReasonCipher)
+		}
+		if ok && r.DecisionCipher != nil && r.DecisionKeyVersion < who.KeyVersion {
+			_, to.DecisionCipher, ok = s.kyc.again(r.DecisionKeyVersion, kycDecisionPlace(who.EntityID, who.Uid, r), r.DecisionCipher)
+		}
+		if !ok {
+			return false, nil
+		}
+		return true, q.RekeyKycPair(ctx, to)
 	})
 }
 

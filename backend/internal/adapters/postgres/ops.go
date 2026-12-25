@@ -180,6 +180,9 @@ func (f *Facts) priorOperation(ctx context.Context, s ops.Operator, id, digest s
 	case "SETTLEMENT_ALLOCATE":
 		read = "SETTLEMENT_READ"
 	}
+	if ops.Compliance(row.Action) {
+		read = actionGrant(row.Action)
+	}
 	if row.Action == "USER_ADMIN" && !s.Manages(row.Party) || !s.Has(read) || !s.CanWrite(actionGrant(row.Action)) || !s.Within(row.Party, row.AccountKey) || !s.Within(row.SubjectID, "") || row.GlobalAccess && !s.AllParties || (read == "RECON_READ" || read == "EXTERNAL_READ") && !s.AllAccounts || read == "SETTLEMENT_READ" && row.AuthRevision != s.Revision {
 		return ops.Receipt{}, opForbidden()
 	}
@@ -266,6 +269,9 @@ func (f *Facts) writeCommand(ctx context.Context, s ops.Operator, c ops.Command,
 			// A fresh GET remains indistinguishable from a missing key.
 			if errors.Is(e, pgx.ErrNoRows) {
 				return Result{}, opError("OPERATION_MISMATCH")
+			}
+			if p, ok := c.(preparedCommand); ok && e == nil && p.verify != nil {
+				e = p.verify(ctx, r)
 			}
 			return Result{Replay: true}, e
 		}

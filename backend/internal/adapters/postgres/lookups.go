@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/deposits"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
@@ -20,6 +21,8 @@ const (
 	lookupFinal     = "FINAL"
 	lookupDivergent = "DIVERGENT"
 	lookupClosed    = "CLOSED"
+	lookupMissing   = "NOT_FOUND"
+	lookupMismatch  = "MISMATCH"
 )
 
 // withdrawn is a refusal that also takes back what the transaction has written.
@@ -42,9 +45,9 @@ type inquiry struct {
 // answer is the last write of a transaction with an answer. The caller decides
 // whether that was the last word: without a result the question goes on after the
 // wait. Either way it is asked again after the gap if a message has come in between.
-func (f *Facts) answer(ctx context.Context, q inquiry, result string, wait time.Duration) error {
+func (f *Facts) answer(ctx context.Context, q inquiry, end deposits.End) error {
 	n, err := f.q.SettleChannelLookup(ctx, db.SettleChannelLookupParams{LookupID: q.id, ClaimedBy: q.by, Attempt: q.attempt,
-		Result: pgtype.Text{String: result, Valid: result != ""}, WaitUs: wait.Microseconds(), GapUs: inbox.Gap.Microseconds()})
+		Missed: end.Missed, Returned: end.Returned, Result: pgtype.Text{String: end.Result, Valid: end.Result != ""}, WaitUs: end.Wait.Microseconds(), GapUs: inbox.Gap.Microseconds()})
 	if err == nil && n != 1 {
 		err = withdrawn{walletauth.ErrConflict}
 	}
@@ -63,11 +66,12 @@ func (x *InboxTx) Trigger(ctx context.Context, q inbox.Lookup, room int) (bool, 
 	return n == 1, x.fail(err)
 }
 
-// Ask is a question of our own about something that is on our books, in the
-// transaction that puts it there. It counts as no message, there is always room for
-// it, and it becomes due after the wait, or when somebody has asked for earlier.
-func (x *InboxTx) Ask(ctx context.Context, q inbox.Lookup, wait time.Duration) error {
-	_, err := x.ask(ctx, q, db.AskChannelLookupParams{Recorded: true, WaitUs: wait.Microseconds()})
+// Ask is a question of our own, in the transaction that needs the answer. There is always
+// room for it, and it becomes due after the wait, or when somebody has asked for earlier.
+// It counts as no message, unless somebody has decided to ask: an answer that is on its
+// way already does not know of the case and must not end the question.
+func (x *InboxTx) Ask(ctx context.Context, q inbox.Lookup, wait time.Duration, cases ...int64) error {
+	_, err := x.ask(ctx, q, db.AskChannelLookupParams{Recorded: q.Recorded, CaseIds: cases, Triggers: int32(min(len(cases), 1)), Room: math.MaxInt32, WaitUs: wait.Microseconds()})
 	return x.fail(err)
 }
 
@@ -86,8 +90,8 @@ func (x *InboxTx) ask(ctx context.Context, q inbox.Lookup, p db.AskChannelLookup
 
 // Settle is the last write of a transaction with an answer, see answer. If somebody
 // else has the question by now, it is ErrTaken and nothing of the transaction stays.
-func (x *InboxTx) Settle(ctx context.Context, q inbox.Question, result string, wait time.Duration) error {
-	err := x.answer(ctx, inquiry{q.ID, q.Owner, q.Attempt}, result, wait)
+func (x *InboxTx) Settle(ctx context.Context, q inbox.Question, end deposits.End) error {
+	err := x.answer(ctx, inquiry{q.ID, q.Owner, q.Attempt}, end)
 	if _, gone := errors.AsType[withdrawn](err); gone {
 		err = inbox.ErrTaken
 	}
@@ -128,7 +132,7 @@ func (s *Inbox) Question(ctx context.Context, worker string, of Wanted, lease ti
 			about.Transfer = ports.TransferID{Env: of.Environment, ProviderAccount: row.ProviderAccount, Asset: row.Asset, Network: row.Network,
 				ExternalTxID: row.ExternalTxID, LineIndex: uint32(row.LineIndex)}
 		}
-		out, found = inbox.Question{Lookup: about, ID: row.LookupID, Owner: worker, Attempt: claim.Attempts, Until: moment(claim.ClaimedUntil)}, true
+		out, found = inbox.Question{Lookup: about, ID: row.LookupID, Owner: worker, Attempt: claim.Attempts, Misses: claim.Misses, Until: moment(claim.ClaimedUntil), Cases: claim.CaseIds}, true
 		return x.fail(err)
 	})
 	if err != nil {

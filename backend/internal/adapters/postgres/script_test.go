@@ -36,6 +36,7 @@ func asJSON(v any) []byte {
 type scriptTx struct {
 	*fakeTx
 	script []sqlStep
+	heard  map[string][]any // What the named statements were given, if anybody asks.
 }
 
 func (s *scriptTx) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
@@ -64,6 +65,9 @@ func (s *scriptTx) next(query string, args []any) sqlStep {
 	_ = s.take(query, args)
 	k := s.script[0]
 	s.script = s.script[1:]
+	if s.heard != nil {
+		s.heard[k.name] = args
+	}
 	return k
 }
 func (s *scriptTx) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {

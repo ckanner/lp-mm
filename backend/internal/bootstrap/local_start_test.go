@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,7 +107,11 @@ func TestLocalDatabaseGate(t *testing.T) {
 			setup := localSetup{root: dir, sql: "SELECT 1;"}
 			open := func(c context.Context, cfg *pgxpool.Config) (localDB, error) {
 				x := cfg.ConnConfig
-				if cfg.MaxConns != 5 || x.Host != dir || x.Port != 59871 || x.User != "lpmm_test" || x.Database != "postgres" || len(x.Fallbacks) > 0 || x.ConnectTimeout != 5*time.Second || x.RuntimeParams["lock_timeout"] != "5s" {
+				size, dial, lock, whole := int32(5), 5*time.Second, "5s", ""
+				if len(opened) == 3 {
+					size, dial, lock, whole = 4, 3*time.Second, "3s", "4s"
+				}
+				if cfg.MaxConns != size || x.Host != dir || x.Port != 59871 || x.User != "lpmm_test" || x.Database != "postgres" || len(x.Fallbacks) > 0 || x.ConnectTimeout != dial || x.RuntimeParams["lock_timeout"] != lock || x.RuntimeParams["transaction_timeout"] != whole {
 					t.Fatal("unsafe pool")
 				}
 				halted, cancel := context.WithCancel(c)
@@ -140,7 +145,7 @@ func TestLocalDatabaseGate(t *testing.T) {
 				return db, nil
 			}
 			start := func(_ context.Context, v localSetup, db localCluster) error {
-				if db.trading == db.ops || db.control == db.trading || db.ops == db.control || v.root != dir {
+				if pools := []localDB{db.trading, db.control, db.ops, db.halts}; len(opened) != 4 || slices.ContainsFunc(pools, func(p localDB) bool { return p == nil }) || len(slices.Compact(pools)) != 4 || db.trading == db.ops || db.halts == db.trading || db.halts == db.control || v.root != dir {
 					t.Fatal("pools not isolated")
 				}
 				served = true

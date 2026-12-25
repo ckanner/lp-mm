@@ -148,6 +148,8 @@ tests:
       - {series: lpmm_manual_probes, values: "1+0x12"}
       - {series: lpmm_open_probes, values: "2+0x12"}
       - {series: lpmm_sending_halted, values: "1+0x12"}
+      - {series: lpmm_lost_halts, values: "0 0 2+0x10"}
+      - {series: lpmm_late_halts, values: "0 0 1+0x10"}
       - {series: lpmm_reconciliation_differences, values: "3+0x12"}
       - {series: lpmm_unallocated_accounts, values: "4+0x12"}
       - {series: 'lpmm_market_up{venue="binance"}', values: "1+0x12"}
@@ -188,6 +190,18 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: 已停发，保持当前状态并核对原因}
+      - {eval_time: 5s, alertname: LPHaltLost, exp_alerts: []}
+      - eval_time: 10s
+        alertname: LPHaltLost
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 急停未生效：一小时内有 2 次在 60 秒内没有写入。立即重新急停，核对控制状态与各发送端}
+      - {eval_time: 5s, alertname: LPHaltLate, exp_alerts: []}
+      - eval_time: 10s
+        alertname: LPHaltLate
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 急停迟到生效：一小时内有 1 次在到达 10 秒之后才写入。核对这段时间的外部委托与成交}
       - eval_time: 10s
         alertname: LPReconciliationMismatch
         exp_alerts:

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/deposits"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
@@ -18,6 +19,13 @@ import (
 func movement(reference string) inbox.Lookup {
 	return inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: reference,
 		Transfer: ports.TransferID{Env: "sandbox", ProviderAccount: "vault", Asset: "USDT", Network: "TRC20", ExternalTxID: "tx-" + strings.ToLower(reference), LineIndex: 3}}
+}
+
+// ours is about a movement on our books.
+func ours(reference string) inbox.Lookup {
+	q := movement(reference)
+	q.Recorded = true
+	return q
 }
 
 var movements = postgres.Wanted{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer}
@@ -48,9 +56,9 @@ func TestWalletQuestionsNext(t *testing.T) {
 				t.Fatal(name, noted, err)
 			}
 		}
-		later := movement("T5")
+		later := ours("T5")
 		later.Provider = "other"
-		return errors.Join(x.Ask(ctx, movement("T3"), 0), x.Ask(ctx, movement("T4"), time.Hour), x.Ask(ctx, later, 0))
+		return errors.Join(x.Ask(ctx, ours("T3"), 0), x.Ask(ctx, ours("T4"), time.Hour), x.Ask(ctx, later, 0))
 	}))
 	c.past(t, "UPDATE channel_lookups SET due_at=due_at-interval '3 minutes' WHERE reference='T1'; UPDATE channel_lookups SET due_at=due_at-interval '2 minutes' WHERE reference='T2'")
 	expect(t, c.b, "(SELECT recorded AND triggers=0 AND attempts=0 FROM channel_lookups WHERE reference='T3')")
@@ -106,10 +114,10 @@ func TestWalletQuestionsTakenOver(t *testing.T) {
 			if _, err := service.merger.Apply(ctx, x, inbox.Source{Channel: inbox.Query}, arrived(q.Lookup)); err != nil {
 				return err
 			}
-			return x.Settle(ctx, q, "FINAL", 0)
+			return x.Settle(ctx, q, deposits.End{Result: "FINAL"})
 		})
 	}
-	requireOK(t, s.Within(ctx, func(ctx context.Context, x inboxTx) error { return x.Ask(ctx, movement("T1"), 0) }))
+	requireOK(t, s.Within(ctx, func(ctx context.Context, x inboxTx) error { return x.Ask(ctx, ours("T1"), 0) }))
 	first := next(t, s, "w1", movements)
 	c.past(t, "UPDATE channel_lookups SET claimed_until=now()-interval '1 second'")
 	second := next(t, s, "w1", movements)
@@ -145,10 +153,10 @@ func TestWalletQuestionsLostCommit(t *testing.T) {
 				if _, err := service.merger.Apply(ctx, x, inbox.Source{Channel: inbox.Query}, arrived(q.Lookup)); err != nil {
 					return err
 				}
-				return x.Settle(ctx, q, "FINAL", 0)
+				return x.Settle(ctx, q, deposits.End{Result: "FINAL"})
 			})
 		}
-		requireOK(t, other.Within(ctx, func(ctx context.Context, x inboxTx) error { return x.Ask(ctx, movement("T1"), 0) }))
+		requireOK(t, other.Within(ctx, func(ctx context.Context, x inboxTx) error { return x.Ask(ctx, ours("T1"), 0) }))
 		q := next(t, other, "w1", movements)
 		pool.commit = func(store func() error) error {
 			if !stored {

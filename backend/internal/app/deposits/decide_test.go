@@ -18,6 +18,7 @@ func TestJudge(t *testing.T) {
 	for name, c := range map[string]struct {
 		d       Deposit
 		pending bool // The stored fact is not final.
+		early   bool // This report is not.
 		risk    ports.Risk
 		seen    *Confirmed
 		want    []string
@@ -31,6 +32,9 @@ func TestJudge(t *testing.T) {
 		"somebody else":       {d: with(usd, func(d *Deposit) { d.Payer = eve }), want: []string{"COMPLIANCE_HOLD MISMATCHED MISMATCHED MISMATCHED booked"}},
 		"high risk":           {d: usdt, risk: ports.RiskHigh, want: []string{"COMPLIANCE_HOLD HIGH_RISK HIGH_RISK HIGH_RISK booked"}, settled: true},
 		"settled on the risk": {d: with(usdt, func(d *Deposit) { d.RiskConfirmed = true }), risk: ports.RiskClear, want: []string{"COMPLIANCE_HOLD HIGH_RISK HIGH_RISK HIGH_RISK booked"}, settled: true},
+		"risky by another":    {d: with(usdt, func(d *Deposit) { d.RiskReported = true }), risk: ports.RiskClear, want: []string{"COMPLIANCE_HOLD HIGH_RISK HIGH_RISK HIGH_RISK booked"}, settled: true},
+		"risky, not screened": {d: with(usdt, func(d *Deposit) { d.RiskReported = true }), want: []string{"COMPLIANCE_HOLD HIGH_RISK HIGH_RISK HIGH_RISK booked"}},
+		"final no more":       {d: usdt, risk: ports.RiskClear, early: true},
 		"nobody":              {d: with(usdt, func(d *Deposit) { d.Account, d.Active = "", false }), risk: ports.RiskClear, want: []string{"COMPLIANCE_HOLD UNMATCHED PASSED UNMATCHED booked"}, settled: true},
 		"not active":          {d: with(usdt, func(d *Deposit) { d.Active = false }), want: []string{"COMPLIANCE_HOLD ACCOUNT_NOT_ACTIVE ACCOUNT_NOT_ACTIVE booked"}},
 		"clear, then high":    {d: with(usdt, func(d *Deposit) { d.RisksDiffer = true }), risk: ports.RiskClear, want: []string{"COMPLIANCE_HOLD KYT_CONFLICT KYT_CONFLICT booked"}, settled: true},
@@ -63,6 +67,9 @@ func TestJudge(t *testing.T) {
 		"credited":           {d: with(usdt, func(d *Deposit) { d.Status, d.Risk = Available, Passed }), risk: ports.RiskHigh, settled: true},
 		"reversed":           {d: with(usdt, func(d *Deposit) { d.Status = Reversed }), risk: ports.RiskClear, seen: seen, settled: true},
 	} {
+		if c.d.Status == KYTPending && !c.early {
+			c.seen = seen
+		}
 		steps := judge(c.d, !c.pending, c.risk, c.seen)
 		var got []string
 		for _, s := range steps {

@@ -121,6 +121,7 @@ unix_socket_permissions = 0700
 port = 59871
 shared_buffers = '32MB'
 lpmm.runtime = '{root}'
+log_error_verbosity = terse
 """)
         fresh.rename(data)
 

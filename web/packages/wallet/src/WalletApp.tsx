@@ -4,7 +4,13 @@ import { createDesk, type Desk } from "./desk";
 import type { Links } from "./links";
 import { fields, Navigation, PageBody } from "./Pages";
 import { entryOf, hrefOf, menu, resolve, useHash } from "./route";
-import { createSession, type Gateway, type SessionState, type SessionStore } from "./session";
+import {
+  createSession,
+  type Gateway,
+  isGuest,
+  type SessionState,
+  type SessionStore,
+} from "./session";
 import { locales, TextProvider, useText } from "./text";
 import "@lpmm/ui/theme.css";
 import "./wallet.css";
@@ -39,9 +45,13 @@ function Failure({
   const { t } = useText();
   const unknown = state.during === "signOut";
   return (
-    <div className="empty">
+    <div className={state.guest ? "wallet-problem" : "empty"}>
       <p role="alert">{t(unknown ? "shell.signOutUnknownHint" : `problem.${state.code}`)}</p>
-      <button type="button" className="wallet-action" onClick={store.check}>
+      <button
+        type="button"
+        className={state.guest ? "wallet-plain" : "wallet-action"}
+        onClick={store.check}
+      >
         {t(unknown ? "shell.checkSession" : "shell.retry")}
       </button>
     </div>
@@ -76,14 +86,18 @@ function Shell({
   const connected = useSyncExternalStore(followNetwork, online);
   const link = useSyncExternalStore(desk.links.subscribe, desk.links.read);
   const { busy, work, notice } = useSyncExternalStore(desk.subscribe, desk.read);
-  const { application, recipient, withdrawal } = desk;
+  const { application, recipient, withdrawal, conversion } = desk;
   const unsaved = useSyncExternalStore(application.subscribe, application.unsaved);
   const [warned, warn] = useState(false);
   const main = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef<Readonly<{ view: string; place: string }>>(undefined);
   const session = state.kind === "ready" ? state.session : undefined;
-  const settled = state.kind === "ready" || state.kind === "guest";
+  // A guest keeps the page, and what is being typed there, while the session is checked.
+  const guest = isGuest(state);
+  const checking = state.kind === "checking";
+  const asking = checking && guest;
+  const settled = state.kind === "ready" || guest;
   const page = settled ? resolve(hash, session, link?.page) : undefined;
   const view = page ?? state.kind;
   const letter = link?.page === page ? link : undefined;
@@ -104,9 +118,11 @@ function Shell({
     application.own(uid);
     recipient.own(uid);
     withdrawal.own(uid);
-  }, [application, recipient, withdrawal, settled, uid]);
+    conversion.own(uid);
+  }, [application, recipient, withdrawal, conversion, settled, uid]);
   useEffect(() => recipient.listen(), [recipient]);
   useEffect(() => withdrawal.listen(), [withdrawal]);
+  useEffect(() => conversion.listen(), [conversion]);
   useEffect(() => {
     if (!unsaved) return warn(false);
     const ask = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -122,9 +138,18 @@ function Shell({
   useEffect(() => {
     // Keep the address honest after the guard chose another page. A query may be
     // the token of a letter whose event is still to come. Leave it to the links.
+    // Another tab may have signed in. Until that is known the address stands.
+    if (state.kind !== "ready" && state.kind !== "guest") return;
     if (page && page !== "missing" && hash !== hrefOf(page) && !hash.includes("?"))
       window.history.replaceState(null, "", hrefOf(page));
-  }, [page, hash]);
+  }, [state.kind, page, hash]);
+  useEffect(() => {
+    if (!asking) return;
+    // The button that asked for the check is gone. Do not lose the focus with it.
+    return () => {
+      if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+    };
+  }, [asking]);
   useEffect(() => {
     const before = shown.current;
     if (view === "checking" && !before) return;
@@ -174,8 +199,12 @@ function Shell({
             {t("shell.offline")}
           </p>
         )}
-        {state.kind === "checking" && <p role="status">{t("shell.checking")}</p>}
-        <section className="panel" hidden={state.kind === "checking"}>
+        {checking && (
+          <p role="status" className={guest ? "wallet-checking" : undefined}>
+            {t("shell.checking")}
+          </p>
+        )}
+        <section className="panel" hidden={checking && !guest}>
           <h1 ref={heading} tabIndex={-1}>
             {title}
           </h1>

@@ -55,24 +55,67 @@ func NewWalletVault(current VaultKey, others ...VaultKey) (*Vault, error) {
 	v, err := newVault("octoport-wallet/v1", current, others...)
 	if err == nil {
 		// The same secrets once more, so neither can fail.
-		v.kyc, _ = newVault("octoport-kyc/v1", current, others...)
+		v.kyc, _ = newVault(documents, current, others...)
 		v.review, _ = newVault("octoport-payout-review/v1", current, others...)
 	}
 	return v, err
 }
 
 func newVault(label string, current VaultKey, older ...VaultKey) (*Vault, error) {
+	return buildVault(func(k VaultKey) vaultKey {
+		derive := func(use string) []byte { return keyed([]byte(k.Secret.Reveal()), label, use) }
+		return vaultKey{sealing(derive("encryption")), derive("digest")}
+	}, current, older...)
+}
+
+func buildVault(derive func(VaultKey) vaultKey, current VaultKey, others ...VaultKey) (*Vault, error) {
 	v := &Vault{current: current.Version, keys: make(map[int32]vaultKey)}
-	for _, k := range append([]VaultKey{current}, older...) {
+	for _, k := range append([]VaultKey{current}, others...) {
 		if _, used := v.keys[k.Version]; used || k.Version < 1 || !k.Secret.UsableKey() {
 			return nil, ErrVaultKeys
 		}
-		derive := func(use string) []byte { return keyed([]byte(k.Secret.Reveal()), label, use) }
-		block, _ := aes.NewCipher(derive("encryption")) // 32 bytes always fit.
-		aead, _ := cipher.NewGCMWithRandomNonce(block)
-		v.keys[k.Version] = vaultKey{aead, derive("digest")}
+		v.keys[k.Version] = derive(k)
 	}
 	return v, nil
+}
+
+func sealing(key []byte) cipher.AEAD {
+	block, _ := aes.NewCipher(key) // Always 32 bytes.
+	aead, _ := cipher.NewGCMWithRandomNonce(block)
+	return aead
+}
+
+// documents names the keys for what a customer submits.
+const documents = "octoport-kyc/v1"
+
+// ReviewKeys open what a customer has submitted and seal what the staff write
+// about it. They open nothing else of the wallet, and can compare nothing.
+type ReviewKeys struct {
+	ports.Redacted
+	vault *Vault
+}
+
+// ReviewKey takes from a key of the wallet the part that the staff need. The
+// way back does not exist.
+func ReviewKey(k VaultKey) (VaultKey, error) {
+	if k.Version < 1 || !k.Secret.UsableKey() {
+		return VaultKey{}, ErrVaultKeys
+	}
+	return VaultKey{Version: k.Version, Secret: ports.NewSecret(string(keyed([]byte(k.Secret.Reveal()), documents, "encryption")))}, nil
+}
+
+// NewReviewKeys takes what ReviewKey has made of each key of the wallet.
+func NewReviewKeys(current VaultKey, others ...VaultKey) (*ReviewKeys, error) {
+	for _, k := range append([]VaultKey{current}, others...) {
+		if len(k.Secret.Reveal()) != 32 {
+			return nil, ErrVaultKeys
+		}
+	}
+	v, err := buildVault(func(k VaultKey) vaultKey { return vaultKey{aead: sealing([]byte(k.Secret.Reveal()))} }, current, others...)
+	if err != nil {
+		return nil, err
+	}
+	return &ReviewKeys{vault: v}, nil
 }
 
 func keyed(key []byte, parts ...string) []byte {

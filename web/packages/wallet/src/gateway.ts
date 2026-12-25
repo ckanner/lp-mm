@@ -2,6 +2,7 @@ import {
   type Currency,
   decodeWallet,
   encodeWallet,
+  type Locale,
   messageBytes,
   NothingSchema,
   type ProblemCode,
@@ -10,6 +11,7 @@ import {
   WalletProblemSchema,
   type WalletRoute,
   WalletSessionSchema,
+  walletValues,
 } from "@lpmm/contracts/wallet";
 import { bounded } from "@lpmm/session/reply";
 import { clockStart } from "@lpmm/ui/Clock";
@@ -17,12 +19,14 @@ import {
   type CallName,
   calls,
   type Gateway,
+  history,
   type Input,
   type Output,
   type Session,
   upload,
   WalletFailure,
 } from "./api";
+import { isTable } from "./history";
 
 type Options = Readonly<{
   signal?: AbortSignal | undefined;
@@ -32,6 +36,8 @@ type Options = Readonly<{
   params?: Readonly<Record<string, unknown>> | undefined;
   /** The largest reply. */
   most?: number | undefined;
+  /** What a successful reply is, when it is not a message. */
+  type?: "text/csv";
 }>;
 
 // A file may take as long as the site waits for it, and a little more.
@@ -57,20 +63,26 @@ function resumesAt(response: Response): string | undefined {
   return new Date(gateway.now() + Number(seconds) * 1000).toISOString();
 }
 
-/** Sends one request, once. Resolves to the JSON text of a successful reply. */
+/** RFC 9530, over the very bytes that were read: strict UTF-8 has only one way to write them. */
+async function digestOf(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return `sha-256=:${btoa(String.fromCharCode(...new Uint8Array(digest)))}:`;
+}
+
+/** Sends one request, once. Resolves to the text of a successful reply. */
 export async function send(route: WalletRoute, options: Options): Promise<string> {
-  const { signal, body, session, params = {} } = options;
+  const { signal, body, session, params = {}, type } = options;
   const [method, path] = route.split(" ") as [string, string];
   const target = path.replace(/:(\w+)/g, (_, name) => encodeURIComponent(`${params[name]}`));
   const asked = (queries as Partial<Record<WalletRoute, readonly string[]>>)[route] ?? [];
   const given = asked.flatMap((name) => (params[name] ? [[name, `${params[name]}`]] : []));
   const query = given.length ? `?${new URLSearchParams(given)}` : "";
   const file = body instanceof File;
-  const deadline = AbortSignal.timeout(file ? patience.file : patience.json);
+  const deadline = AbortSignal.timeout(file || type ? patience.file : patience.json);
   const response = await fetch(target + query, {
     method,
     headers: {
-      Accept: "application/json",
+      Accept: type ? `${type}, application/json` : "application/json",
       ...(body === undefined ? {} : { "Content-Type": file ? body.type : "application/json" }),
       // Another tab can replace the shared cookie. Bind the request to the
       // session this view belongs to.
@@ -91,8 +103,14 @@ export async function send(route: WalletRoute, options: Options): Promise<string
   if (file && resumes && !response.headers.has("content-type"))
     throw new WalletFailure("UNAVAILABLE", resumes);
   const reply = await bounded(response, options.most ?? messageBytes(WalletSessionSchema));
-  if (reply.type !== "application/json") throw new TypeError("unexpected reply type");
-  if (response.status === 200) return reply.body;
+  const done = response.status === 200;
+  // A refusal is always a message.
+  if (reply.type !== ((done && type) || "application/json"))
+    throw new TypeError("unexpected reply type");
+  // What was cut off on the way, or changed, must not pass for a whole file.
+  if (done && type && response.headers.get("content-digest") !== (await digestOf(reply.body)))
+    throw new TypeError("broken file");
+  if (done) return reply.body;
   const problem = decodeWallet(WalletProblemSchema, reply.body);
   const code = problem.code as ProblemCode;
   if (problemStatus(code) !== response.status) throw new TypeError("unexpected reply status");
@@ -140,5 +158,13 @@ export const gateway: Gateway = {
     written(upload.input, purpose);
     const reply = await send(upload.route, { signal, body: file, session, params: purpose });
     return decodeWallet(upload.output, reply);
+  },
+  async history(request, session, signal) {
+    written(history.input, request);
+    const most = walletValues.transactionExport.bytes;
+    const options = { signal, session, params: request, most, type: "text/csv" } as const;
+    const text = await send(history.route, options);
+    if (!isTable(text, request.locale as Locale)) throw new TypeError("unexpected table");
+    return text;
   },
 };

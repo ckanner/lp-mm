@@ -32,3 +32,14 @@ func TestEmailDigest(t *testing.T) {
 		t.Fatal("accepted a short key")
 	}
 }
+
+func TestMaskEmail(t *testing.T) {
+	for address, want := range map[string]string{
+		"Person@Example.test": "p***@example.test", "ab@example.test": "a***@example.test", "pe@example.test": "p***@example.test",
+		"a@example.test": "***@example.test", "+tag@example.test": "+***@example.test", "a.b+c@sub.example.test": "a***@sub.example.test",
+	} {
+		if got := MaskEmail(address); got != want {
+			t.Error(address, got)
+		}
+	}
+}

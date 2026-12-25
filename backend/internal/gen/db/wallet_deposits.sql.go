@@ -125,13 +125,15 @@ func (q *Queries) AddWalletDepositEvent(ctx context.Context, arg AddWalletDeposi
 
 const adoptMovement = `-- name: AdoptMovement :execrows
 UPDATE channel_transfers SET adopted_case_id = $1::bigint, amount = coalesce(nullif($2::text, '')::numeric, amount),
-    counterparty_cipher = coalesce($3, counterparty_cipher), counterparty_key_version = coalesce($4, counterparty_key_version)
-WHERE entity_id = $5 AND transfer_id = $6
+    deducted = coalesce(nullif($3::text, '')::numeric, deducted),
+    counterparty_cipher = coalesce($4, counterparty_cipher), counterparty_key_version = coalesce($5, counterparty_key_version)
+WHERE entity_id = $6 AND transfer_id = $7
 `
 
 type AdoptMovementParams struct {
 	CaseID                 int64
 	Amount                 string
+	Deducted               string
 	CounterpartyCipher     []byte
 	CounterpartyKeyVersion pgtype.Int4
 	EntityID               string
@@ -142,6 +144,7 @@ func (q *Queries) AdoptMovement(ctx context.Context, arg AdoptMovementParams) (i
 	result, err := q.db.Exec(ctx, adoptMovement,
 		arg.CaseID,
 		arg.Amount,
+		arg.Deducted,
 		arg.CounterpartyCipher,
 		arg.CounterpartyKeyVersion,
 		arg.EntityID,
@@ -302,62 +305,26 @@ func (q *Queries) DepositPolicy(ctx context.Context, arg DepositPolicyParams) (D
 	return i, err
 }
 
-const depositRecord = `-- name: DepositRecord :one
-SELECT d.deposit_id, d.status, t.kind, t.environment, t.provider_account, t.asset, t.network, t.external_tx_id, t.line_index, trim_scale(t.amount)::text AS amount, trim_scale(t.deducted)::text AS deducted,
-    coalesce(t.contract, '') AS contract, coalesce(t.destination, '') AS destination, coalesce(t.payout_reference, '') AS payout_reference, t.counterparty_cipher,
-    coalesce(t.counterparty_key_version, 0)::integer AS counterparty_key_version, (t.adopted_case_id IS NOT NULL)::boolean AS adopted
-FROM wallet_deposits d JOIN channel_transfers t USING (entity_id, transfer_id)
-WHERE d.entity_id = $1 AND d.transfer_id = $2 FOR NO KEY UPDATE OF d
+const holdChannelPlace = `-- name: HoldChannelPlace :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended('channel-place/' || channel_place(CASE WHEN $1::text <> 'USD' THEN $2::text END, $3::text, $4::text), 0))
 `
 
-type DepositRecordParams struct {
-	EntityID   string
-	TransferID string
+type HoldChannelPlaceParams struct {
+	Asset       string
+	Network     string
+	Provider    string
+	Destination string
 }
 
-type DepositRecordRow struct {
-	DepositID              string
-	Status                 string
-	Kind                   string
-	Environment            string
-	ProviderAccount        string
-	Asset                  string
-	Network                string
-	ExternalTxID           string
-	LineIndex              int32
-	Amount                 string
-	Deducted               string
-	Contract               string
-	Destination            string
-	PayoutReference        string
-	CounterpartyCipher     []byte
-	CounterpartyKeyVersion int32
-	Adopted                bool
-}
-
-func (q *Queries) DepositRecord(ctx context.Context, arg DepositRecordParams) (DepositRecordRow, error) {
-	row := q.db.QueryRow(ctx, depositRecord, arg.EntityID, arg.TransferID)
-	var i DepositRecordRow
-	err := row.Scan(
-		&i.DepositID,
-		&i.Status,
-		&i.Kind,
-		&i.Environment,
-		&i.ProviderAccount,
-		&i.Asset,
-		&i.Network,
-		&i.ExternalTxID,
-		&i.LineIndex,
-		&i.Amount,
-		&i.Deducted,
-		&i.Contract,
-		&i.Destination,
-		&i.PayoutReference,
-		&i.CounterpartyCipher,
-		&i.CounterpartyKeyVersion,
-		&i.Adopted,
+// Whoever registers this place comes before or after the movement, see channel_own_guard.
+func (q *Queries) HoldChannelPlace(ctx context.Context, arg HoldChannelPlaceParams) error {
+	_, err := q.db.Exec(ctx, holdChannelPlace,
+		arg.Asset,
+		arg.Network,
+		arg.Provider,
+		arg.Destination,
 	)
-	return i, err
+	return err
 }
 
 const lockWalletDeposit = `-- name: LockWalletDeposit :one
@@ -367,7 +334,8 @@ SELECT d.deposit_id, d.status, d.currency, d.network, trim_scale(d.amount)::text
     t.provider, t.provider_account, coalesce(t.destination, '') AS destination, t.counterparty_cipher, coalesce(t.counterparty_key_version, 0)::integer AS counterparty_key_version,
     EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = d.entity_id AND c.transfer_id = d.transfer_id AND c.kind = 'TRANSFER_DIVERGENT' AND c.status <> 'CLOSED')::boolean AS reports_differ,
     EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = d.entity_id AND c.transfer_id = d.transfer_id AND c.kind = 'SCREENING_DIVERGENT' AND c.status <> 'CLOSED')::boolean AS risks_differ,
-    EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = d.entity_id AND c.transfer_id = d.transfer_id AND c.kind = 'SCREENING_DIVERGENT' AND c.status = 'CLOSED' AND c.decision = 'CONFIRM_RISK')::boolean AS risk_confirmed
+    EXISTS (SELECT FROM channel_cases c WHERE c.entity_id = d.entity_id AND c.transfer_id = d.transfer_id AND c.kind = 'SCREENING_DIVERGENT' AND c.status = 'CLOSED' AND c.decision = 'CONFIRM_RISK')::boolean AS risk_confirmed,
+    wallet_high_risk(d.entity_id, d.transfer_id)::boolean AS risk_reported
 FROM wallet_deposits d JOIN channel_transfers t USING (entity_id, transfer_id)
 WHERE d.entity_id = $1 AND d.transfer_id = $2 FOR NO KEY UPDATE OF d
 `
@@ -396,6 +364,7 @@ type LockWalletDepositRow struct {
 	ReportsDiffer          bool
 	RisksDiffer            bool
 	RiskConfirmed          bool
+	RiskReported           bool
 }
 
 // Until the money is booked, whoever receives money there today is its owner.
@@ -421,6 +390,7 @@ func (q *Queries) LockWalletDeposit(ctx context.Context, arg LockWalletDepositPa
 		&i.ReportsDiffer,
 		&i.RisksDiffer,
 		&i.RiskConfirmed,
+		&i.RiskReported,
 	)
 	return i, err
 }
@@ -476,7 +446,9 @@ SELECT EXISTS (SELECT FROM channel_accounts a WHERE a.entity_id = $1 AND a.provi
     coalesce((SELECT o.transfer_id FROM channel_transfers o WHERE o.environment = $3 AND o.provider_account = $4 AND o.asset = 'USD' AND $5::text = 'USD'
         AND o.external_tx_id = $6 AND o.line_index = $7 AND o.transfer_id <> $8), '')::text AS other,
     EXISTS (SELECT FROM channel_lookups l WHERE l.entity_id = $1 AND l.provider = $2 AND l.environment = $3 AND l.kind = 'TRANSFER'
-        AND l.reference = $8 AND l.recorded AND l.ended_at IS NULL)::boolean AS asked
+        AND l.reference = $8 AND l.recorded AND l.ended_at IS NULL)::boolean AS asked,
+    (t.transfer_id IS NOT NULL AND NOT EXISTS (SELECT FROM wallet_deposits d WHERE d.entity_id = t.entity_id AND d.transfer_id = t.transfer_id
+        AND (d.status IN ('OBSERVED', 'CONFIRMING', 'KYT_PENDING') OR d.status IN ('COMPLIANCE_HOLD', 'RETURNING') AND d.kyt_result IS NULL)))::boolean AS done
 FROM (SELECT) one LEFT JOIN channel_transfers t ON t.entity_id = $1 AND t.transfer_id = $8
 `
 
@@ -499,6 +471,7 @@ type MovementListingRow struct {
 	Destination bool
 	Other       string
 	Asked       bool
+	Done        bool
 }
 
 // Movements that the providers report, and the deposits that come of them. Every
@@ -524,6 +497,7 @@ func (q *Queries) MovementListing(ctx context.Context, arg MovementListingParams
 		&i.Destination,
 		&i.Other,
 		&i.Asked,
+		&i.Done,
 	)
 	return i, err
 }
@@ -571,6 +545,70 @@ func (q *Queries) MovementPlace(ctx context.Context, arg MovementPlaceParams) (M
 	)
 	var i MovementPlaceRow
 	err := row.Scan(&i.Account, &i.Ours, &i.Receiver)
+	return i, err
+}
+
+const movementRecord = `-- name: MovementRecord :one
+SELECT coalesce(d.deposit_id, '') AS deposit_id, coalesce(d.status, '') AS status, t.kind, t.environment, t.provider_account, t.asset, t.network, t.external_tx_id, t.line_index, trim_scale(t.amount)::text AS amount, trim_scale(t.deducted)::text AS deducted,
+    coalesce(t.contract, '') AS contract, coalesce(t.destination, '') AS destination, coalesce(t.payout_reference, '') AS payout_reference, t.counterparty_cipher,
+    coalesce(t.counterparty_key_version, 0)::integer AS counterparty_key_version, (t.adopted_case_id IS NOT NULL)::boolean AS adopted, t.occurred_at,
+    EXISTS (SELECT FROM channel_facts f WHERE f.entity_id = t.entity_id AND f.stage = 'FINAL'
+        AND f.subject = coalesce('case-' || t.adopted_case_id || '-', '') || 'transfer:' || t.provider || ':' || t.transfer_id)::boolean AS final
+FROM channel_transfers t LEFT JOIN wallet_deposits d ON d.entity_id = t.entity_id AND d.transfer_id = t.transfer_id
+WHERE t.entity_id = $1 AND t.transfer_id = $2
+`
+
+type MovementRecordParams struct {
+	EntityID   string
+	TransferID string
+}
+
+type MovementRecordRow struct {
+	DepositID              string
+	Status                 string
+	Kind                   string
+	Environment            string
+	ProviderAccount        string
+	Asset                  string
+	Network                string
+	ExternalTxID           string
+	LineIndex              int32
+	Amount                 string
+	Deducted               string
+	Contract               string
+	Destination            string
+	PayoutReference        string
+	CounterpartyCipher     []byte
+	CounterpartyKeyVersion int32
+	Adopted                bool
+	OccurredAt             pgtype.Timestamptz
+	Final                  bool
+}
+
+func (q *Queries) MovementRecord(ctx context.Context, arg MovementRecordParams) (MovementRecordRow, error) {
+	row := q.db.QueryRow(ctx, movementRecord, arg.EntityID, arg.TransferID)
+	var i MovementRecordRow
+	err := row.Scan(
+		&i.DepositID,
+		&i.Status,
+		&i.Kind,
+		&i.Environment,
+		&i.ProviderAccount,
+		&i.Asset,
+		&i.Network,
+		&i.ExternalTxID,
+		&i.LineIndex,
+		&i.Amount,
+		&i.Deducted,
+		&i.Contract,
+		&i.Destination,
+		&i.PayoutReference,
+		&i.CounterpartyCipher,
+		&i.CounterpartyKeyVersion,
+		&i.Adopted,
+		&i.OccurredAt,
+		&i.Final,
+	)
 	return i, err
 }
 

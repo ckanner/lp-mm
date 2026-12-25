@@ -28,49 +28,70 @@ func (r *round[T]) apply(ctx context.Context, t ports.Transfer) (Found, error) {
 		return Pending, ErrUnregistered
 	}
 	if known.Other != "" {
-		_, err := r.about(ctx, secondSpelling, known.Other, t, nil)
-		return Settled, err
+		return Settled, r.respelled(ctx, known.Other, t)
 	}
 	seen, err := r.confirm(ctx, &t)
 	if err != nil {
 		return Pending, err
 	}
+	var at Place
+	if !known.Listed {
+		var found Found
+		var goes bool
+		if at, found, goes, err = r.sort(ctx, t, seen != nil); err != nil {
+			return Pending, err
+		}
+		if !goes {
+			return found, r.follow(ctx, known, t.ID, found)
+		}
+	}
 	final, risk, divergent, err := r.merge(ctx, t, known.Adopted, seen)
 	if err != nil {
 		return Pending, err
 	}
-	found := Pending
-	if !divergent {
-		found, err = r.route(ctx, known, t, final)
-	} else if known.Listed {
-		found = Settled
+	if !known.Listed {
+		err = r.list(ctx, at, t)
+	} else if !divergent {
+		err = r.complete(ctx, known, t)
 	}
 	if err != nil {
 		return Pending, err
 	}
-	d, settled, err := r.decide(ctx, key, final, risk, seen)
+	// Why this report is final says nothing about another one, whose money would be
+	// booked with it.
+	why := seen
+	if divergent {
+		why = nil
+	}
+	d, settled, err := r.decide(ctx, key, final, risk, why)
 	if err != nil {
 		return Pending, err
 	}
-	if !settled {
-		found = Pending
+	found := Settled
+	if back := final && seen == nil && !divergent && r.from.Channel == inbox.Query; back || !settled {
+		if found = Pending; back {
+			r.tell(Receded, key)
+		}
 	}
 	if d.Status == Reversed && seen != nil {
 		if _, err := r.about(ctx, rebooked, key, t, nil); err != nil {
 			return Pending, err
 		}
 	}
-	r.ours = found == Pending
-	if r.ours && !known.Asked {
-		// From now on it is asked about until it is decided.
-		return found, r.tx.Ask(ctx, r.question(t.ID), r.patience.pace.Delay(1))
-	}
-	return found, nil
+	return found, r.follow(ctx, known, t.ID, found)
 }
 
-// question about a movement that we have on record.
-func (r *round[T]) question(id ports.TransferID) inbox.Lookup {
-	return inbox.Lookup{Provider: r.provider, Environment: id.Env, Kind: ports.EventTransfer, Reference: id.Key(), Transfer: id, Recorded: true}
+// follow asks about what is still open, from now on until it is decided.
+func (r *round[T]) follow(ctx context.Context, known Listing, id ports.TransferID, found Found) error {
+	if r.ours = found == Pending; !r.ours || known.Asked {
+		return nil
+	}
+	return r.tx.Ask(ctx, r.question(id, true), r.patience.pace.Delay(1))
+}
+
+// question about a movement. Only what is recorded is asked about without a limit.
+func (r *round[T]) question(id ports.TransferID, recorded bool) inbox.Lookup {
+	return inbox.Lookup{Provider: r.provider, Environment: id.Env, Kind: ports.EventTransfer, Reference: id.Key(), Transfer: id, Recorded: recorded}
 }
 
 // decide takes the deposit of a movement as far as the facts allow. It says whether
@@ -110,8 +131,8 @@ func (r *round[T]) known(ctx context.Context, key string, adopted int64) (final 
 	return arrived.Stage == inbox.Final, ports.Risk(screened.Outcome), err
 }
 
-// about files a case about a movement. It gives the number of the case while that is
-// open. The report is final if seen says why.
+// about files a case about a movement, and gives its number. The report is final if seen
+// says why.
 func (r *round[T]) about(ctx context.Context, kind, transfer string, t ports.Transfer, seen *Confirmed) (int64, error) {
 	subject, screening := inbox.Subjects(r.provider, t.ID.Key())
 	if kind == screeningDiffers {
@@ -142,18 +163,20 @@ func (r *round[T]) confirm(ctx context.Context, t *ports.Transfer) (*Confirmed, 
 }
 
 // merge compares the report with what is known, and gives what is known afterwards.
-// The screening that comes with a contradicting report is about other money, so
-// nothing of it counts unless two people adopt the report.
+// What a contradicting report says about its end and its screening is kept under its
+// case. Its money counts only if two people adopt it, and a high risk counts anyway.
 func (r *round[T]) merge(ctx context.Context, t ports.Transfer, adopted int64, seen *Confirmed) (final bool, risk ports.Risk, divergent bool, err error) {
-	if divergent, err = r.compare(ctx, t, adopted, inbox.Transfer); divergent {
+	found, err := r.compare(ctx, t, adopted, inbox.Transfer)
+	if divergent = found == inbox.Divergent; divergent {
 		var id int64
-		if id, err = r.about(ctx, transferDivergent, t.ID.Key(), t, seen); err == nil && id != 0 {
-			if _, err = r.compare(ctx, t, id, inbox.Transfer); err == nil {
-				err = r.screen(ctx, t, id)
-			}
+		if id, err = r.about(ctx, transferDivergent, t.ID.Key(), t, seen); err == nil {
+			_, err = r.compare(ctx, t, id, inbox.Transfer)
+		}
+		if err == nil {
+			err = r.aside(ctx, t, id)
 		}
 	} else if err == nil {
-		err = r.screen(ctx, t, adopted)
+		_, err = r.screen(ctx, t, adopted)
 	}
 	if err != nil {
 		return false, "", divergent, err
@@ -162,76 +185,115 @@ func (r *round[T]) merge(ctx context.Context, t ports.Transfer, adopted int64, s
 	return final, risk, divergent, err
 }
 
-func (r *round[T]) screen(ctx context.Context, t ports.Transfer, id int64) error {
-	divergent, err := r.compare(ctx, t, id, inbox.Screening)
-	if divergent {
-		_, err = r.about(ctx, screeningDiffers, t.ID.Key(), t, nil)
+// aside keeps the screening of a report that does not count under its case, and tells
+// about a high risk: whatever the case comes to, it is about the same money.
+func (r *round[T]) aside(ctx context.Context, t ports.Transfer, id int64) error {
+	news, err := r.screen(ctx, t, id)
+	if err == nil && news && t.Risk == ports.RiskHigh {
+		r.tell(RiskReported, t.ID.Key())
 	}
 	return err
 }
 
-func (r *round[T]) compare(ctx context.Context, t ports.Transfer, id int64, says func(string, ports.Transfer) inbox.Evidence) (divergent bool, err error) {
+// respelled files a wire that is listed under the other network already. It is never
+// booked twice. Its screening belongs to the listed one, whose deposit has to know.
+func (r *round[T]) respelled(ctx context.Context, listed string, t ports.Transfer) error {
+	id, err := r.about(ctx, secondSpelling, listed, t, nil)
+	if err != nil {
+		return err
+	}
+	if t.ID.Network = "USD_ABA"; t.ID.Key() != listed {
+		t.ID.Network = "USD_SWIFT"
+	}
+	if err = r.aside(ctx, t, id); err == nil {
+		_, _, err = r.decide(ctx, listed, false, ports.Unscreened, nil)
+	}
+	return err
+}
+
+// screen says whether the report has brought the first screening.
+func (r *round[T]) screen(ctx context.Context, t ports.Transfer, id int64) (news bool, err error) {
+	found, err := r.compare(ctx, t, id, inbox.Screening)
+	if found == inbox.Divergent {
+		_, err = r.about(ctx, screeningDiffers, t.ID.Key(), t, nil)
+	}
+	return found == inbox.Applied, err
+}
+
+func (r *round[T]) compare(ctx context.Context, t ports.Transfer, id int64, says func(string, ports.Transfer) inbox.Evidence) (inbox.Disposition, error) {
 	e := says(r.provider, t)
 	e.Fact.Subject = followed(e.Fact.Subject, id)
 	merged, err := r.merger.Apply(ctx, r.tx, r.from, e)
-	return merged.Disposition == inbox.Divergent, err
+	return merged.Disposition, err
 }
 
-// route writes a movement down where it belongs. Only the place where the money has
-// arrived decides about that, never who has sent it. It says whether anything but the
-// deposit still has to be asked about.
-func (r *round[T]) route(ctx context.Context, known Listing, t ports.Transfer, final bool) (Found, error) {
-	key := t.ID.Key()
-	if known.Listed {
-		if !known.Payer && t.Counterparty != (ports.Secret{}) || !known.Destination && t.Destination != "" {
-			return Settled, r.tx.Complete(ctx, r.provider, t)
-		}
-		return Settled, nil
-	}
+// sort says where a movement belongs that is not on the books yet. Only the place where
+// the money has arrived decides about that, never who has sent it. What is no money of a
+// customer goes there once it is final: until then its amount may still change, and
+// nothing in the books could follow it back. Without a place there is only a verdict.
+func (r *round[T]) sort(ctx context.Context, t ports.Transfer, final bool) (at Place, found Found, goes bool, err error) {
 	if t.Kind != ports.Deposit {
-		if !final {
-			return Pending, nil
-		}
-		if t.Kind == ports.Payout && t.PayoutID == "" {
-			r.tell(Unclaimed, key)
-		}
-		return Settled, r.tx.List(ctx, r.provider, "", r.from, t)
+		return at, Pending, final, nil
 	}
 	native := t.Contract == "" && coins[t.ID.Network] == t.ID.Asset
 	if t.ID.Asset != "USD" && !native {
 		contract := r.tokens[t.ID.Network]
 		if contract == "" {
 			r.tell(NoContract, t.ID.Network)
-			return Pending, nil
+			return at, Pending, false, nil
 		}
 		// The label alone can be forged. No such money is in our pool.
 		if t.ID.Asset != "USDT" || address.Spelling(t.ID.Network, t.Contract) != address.Spelling(t.ID.Network, contract) {
-			_, err := r.about(ctx, fakeToken, key, t, nil)
-			return Settled, err
+			_, err = r.about(ctx, fakeToken, t.ID.Key(), t, nil)
+			return at, Settled, false, err
 		}
 	}
-	place, err := r.tx.Place(ctx, r.provider, t.ID, t.Destination)
+	at, err = r.tx.Place(ctx, r.provider, t.ID, t.Destination)
 	switch {
 	case err != nil:
-		return Pending, err
-	case !place.Ours && !native:
-		if err := r.tx.List(ctx, r.provider, "", r.from, t); err != nil {
-			return Pending, err
-		}
-		return Settled, r.tx.Open(ctx, key, place.Account, r.from)
-	case !final:
-		return Pending, nil // Nothing in the books can follow it back.
-	case !place.Ours:
-		_, err = r.about(ctx, nativeToCustomer, key, t, nil)
-	case place.Receiver == "":
+		return at, Pending, false, err
+	case !at.Ours && !native:
+		return at, Pending, true, nil
+	case final && at.Ours && at.Receiver == "":
 		// Nobody owes it to a customer, and there is no pool to put it in.
-		_, err := r.about(ctx, unregisteredAsset, key, t, nil)
-		return Settled, err
-	default:
+		_, err = r.about(ctx, unregisteredAsset, t.ID.Key(), t, nil)
+		return at, Settled, false, err
+	}
+	return at, Pending, final, nil
+}
+
+// list writes the movement down, and opens a deposit if it may be owed to a customer.
+func (r *round[T]) list(ctx context.Context, at Place, t ports.Transfer) error {
+	key := t.ID.Key()
+	if err := r.tx.List(ctx, r.provider, at.Receiver, r.from, t); err != nil {
+		return err
+	}
+	switch {
+	case t.Kind == ports.Payout && t.PayoutID == "" || at.Ours:
 		r.tell(Unclaimed, key)
+	case t.Kind != ports.Deposit:
+	case coins[t.ID.Network] == t.ID.Asset:
+		_, err := r.about(ctx, nativeToCustomer, key, t, nil)
+		return err
+	default:
+		return r.tx.Open(ctx, key, at.Account, r.from)
 	}
-	if err != nil {
-		return Pending, err
+	return nil
+}
+
+// complete adds what an earlier report did not say. If that shows the money at a place
+// of ours, it was taken for somebody else's until now.
+func (r *round[T]) complete(ctx context.Context, known Listing, t ports.Transfer) error {
+	placed := !known.Destination && t.Destination != ""
+	if !placed && (known.Payer || t.Counterparty == (ports.Secret{})) {
+		return nil
 	}
-	return Settled, r.tx.List(ctx, r.provider, place.Receiver, r.from, t)
+	if err := r.tx.Complete(ctx, r.provider, t); err != nil || !placed {
+		return err
+	}
+	at, err := r.tx.Place(ctx, r.provider, t.ID, t.Destination)
+	if err == nil && at.Ours {
+		_, err = r.about(ctx, ownUnmatched, t.ID.Key(), t, nil)
+	}
+	return err
 }

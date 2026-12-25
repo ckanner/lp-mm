@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/deposits"
 	"github.com/ckanner/lp-mm/backend/internal/app/inbox"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
@@ -605,11 +608,11 @@ func TestInboxNextQuestion(t *testing.T) {
 	yes := true
 	of := Wanted{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Recorded: &yes}
 	until := time.Date(2026, 12, 25, 1, 2, 3, 0, time.UTC)
-	claimed := rowOf("ClaimChannelLookup", int32(4), stamp(until))
+	claimed := rowOf("ClaimChannelLookup", int32(4), stamp(until), int32(3), []int64{9})
 	id := ports.TransferID{Env: "sandbox", ProviderAccount: "vault", Asset: "USDT", Network: "TRC20", ExternalTxID: "abc", LineIndex: 2}
-	want := inbox.Question{Lookup: inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: "T1", Recorded: true, Transfer: id}, ID: 7, Owner: "w1", Attempt: 4, Until: until}
+	want := inbox.Question{Lookup: inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: "T1", Recorded: true, Transfer: id}, ID: 7, Owner: "w1", Attempt: 4, Misses: 3, Cases: []int64{9}, Until: until}
 	s, source := scriptInbox(t, run(rowOf("NextChannelLookup", int64(7), "T1", true, "vault", "USDT", "TRC20", "abc", int32(2)), claimed))
-	if got, found, err := s.Question(t.Context(), "w1", of, time.Minute); err != nil || !found || got != want {
+	if got, found, err := s.Question(t.Context(), "w1", of, time.Minute); err != nil || !found || !reflect.DeepEqual(got, want) {
 		t.Error(got, found, err)
 	}
 	source.done(true)
@@ -638,7 +641,7 @@ func TestInboxNextQuestion(t *testing.T) {
 		"no claim":       {[]sqlStep{rowOf("NextChannelLookup", int64(8), "P1", false, "", "", "", "", int32(0)), sqlError("ClaimChannelLookup", io.EOF)}, io.EOF, false},
 	} {
 		s, source := scriptInbox(t, run(c.steps...))
-		if got, found, err := s.Question(t.Context(), "w1", of, time.Minute); !errors.Is(err, c.want) || (err == nil) != (c.want == nil) || found || got != (inbox.Question{}) {
+		if got, found, err := s.Question(t.Context(), "w1", of, time.Minute); !errors.Is(err, c.want) || (err == nil) != (c.want == nil) || found || !reflect.DeepEqual(got, inbox.Question{}) {
 			t.Error(name, got, found, err)
 		}
 		source.done(c.commit)
@@ -657,14 +660,14 @@ func TestInboxNextQuestion(t *testing.T) {
 		s, source := scriptInbox(t, run(countOf("SettleChannelLookup", rows)))
 		// Whoever ignores it still writes nothing.
 		err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error {
-			_ = x.Settle(ctx, inbox.Question{ID: 7, Owner: "w1", Attempt: 4}, "FINAL", time.Minute)
+			_ = x.Settle(ctx, inbox.Question{ID: 7, Owner: "w1", Attempt: 4}, deposits.End{Result: "FINAL", Wait: time.Minute, Missed: true, Returned: []int64{9}})
 			return nil
 		})
 		if !errors.Is(err, want) || (err == nil) != (want == nil) {
 			t.Error(rows, err)
 		}
 		source.done(rows == 1)
-		if got := source.args["SettleChannelLookup"]; !slices.Equal(got, []any{pgtype.Text{String: "FINAL", Valid: true}, time.Minute.Microseconds(), inbox.Gap.Microseconds(), int64(7), "w1", int32(4)}) {
+		if got := source.args["SettleChannelLookup"]; !reflect.DeepEqual(got, []any{true, []int64{9}, pgtype.Text{String: "FINAL", Valid: true}, time.Minute.Microseconds(), inbox.Gap.Microseconds(), int64(7), "w1", int32(4)}) {
 			t.Error(got)
 		}
 	}
@@ -696,32 +699,49 @@ func TestInboxQuestions(t *testing.T) {
 		if got := source.args["GuardChannel"]; !slices.Equal(got, []any{"issuer", "deposit/T1"}) {
 			t.Error(got)
 		}
-		if got := source.args["AskChannelLookup"]; !slices.Equal(got, slices.Concat([]any{"issuer", "sim", "sandbox", "TRANSFER", "T1", true, int32(1), int64(0), inbox.Gap.Microseconds()}, columns, []any{int32(1 << 30)})) {
+		if got := source.args["AskChannelLookup"]; !reflect.DeepEqual(got, slices.Concat([]any{"issuer", "sim", "sandbox", "TRANSFER", "T1", true, int32(1), []int64(nil), int64(0), inbox.Gap.Microseconds()}, columns, []any{int32(1 << 30)})) {
 			t.Error(got)
 		}
 	}
-	s, source := scriptInbox(t, run(countOf("AskChannelLookup", 1)))
-	if err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error {
-		return x.Ask(ctx, inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventPayout, Reference: "P1"}, time.Minute)
-	}); err != nil {
-		t.Error(err)
+	// A question of ours is no message, unless it is the decision of a case.
+	for _, cases := range [][]int64{nil, {7}} {
+		s, source := scriptInbox(t, run(countOf("AskChannelLookup", 1)))
+		if err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error {
+			return x.Ask(ctx, inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventPayout, Reference: "P1"}, time.Minute, cases...)
+		}); err != nil {
+			t.Error(err)
+		}
+		source.done(true)
+		if got := source.args["AskChannelLookup"]; !reflect.DeepEqual(got, []any{"issuer", "sim", "sandbox", "PAYOUT", "P1", false, int32(len(cases)), cases, time.Minute.Microseconds(), inbox.Gap.Microseconds(),
+			pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, pgtype.Int4{}, int32(math.MaxInt32)}) {
+			t.Error(got)
+		}
 	}
-	source.done(true)
-	if got := source.args["AskChannelLookup"]; !slices.Equal(got, []any{"issuer", "sim", "sandbox", "PAYOUT", "P1", true, int32(0), time.Minute.Microseconds(), inbox.Gap.Microseconds(),
-		pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, pgtype.Text{}, pgtype.Int4{}, int32(0)}) {
-		t.Error(got)
+	for _, missed := range []bool{false, true} {
+		s, source := scriptInbox(t, run(countOf("SettleChannelLookup", 1)))
+		if err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error {
+			return x.Settle(ctx, inbox.Question{ID: 5, Owner: "w1", Attempt: 3}, deposits.End{Wait: time.Minute, Missed: missed, Returned: []int64{7}})
+		}); err != nil {
+			t.Error(err)
+		}
+		source.done(true)
+		if got := source.args["SettleChannelLookup"]; !reflect.DeepEqual(got, []any{missed, []int64{7}, pgtype.Text{}, time.Minute.Microseconds(), inbox.Gap.Microseconds(), int64(5), "w1", int32(3)}) {
+			t.Error(got)
+		}
 	}
 	about.Transfer.LineIndex = 1 << 31
-	s, source = scriptInbox(t, run())
+	s, source := scriptInbox(t, run())
 	if err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error { return x.Ask(ctx, about, 0) }); !errors.Is(err, ErrInvalid) {
 		t.Error("another line would be asked for", err)
 	}
 	source.done(false)
 	about.Transfer = id
 	for name, do := range map[string]func(context.Context, *InboxTx) error{
-		"GuardChannel":        func(ctx context.Context, x *InboxTx) error { return x.Guard(ctx, "deposit/T1") },
-		"AskChannelLookup":    func(ctx context.Context, x *InboxTx) error { _, err := x.Trigger(ctx, about, 1); return err },
-		"SettleChannelLookup": func(ctx context.Context, x *InboxTx) error { return x.Settle(ctx, inbox.Question{}, "FINAL", 0) },
+		"GuardChannel":     func(ctx context.Context, x *InboxTx) error { return x.Guard(ctx, "deposit/T1") },
+		"AskChannelLookup": func(ctx context.Context, x *InboxTx) error { _, err := x.Trigger(ctx, about, 1); return err },
+		"SettleChannelLookup": func(ctx context.Context, x *InboxTx) error {
+			return x.Settle(ctx, inbox.Question{}, deposits.End{Result: "FINAL"})
+		},
 	} {
 		s, source := scriptInbox(t, run(sqlError(name, io.EOF)))
 		// A listener that ignores the failure still commits nothing.

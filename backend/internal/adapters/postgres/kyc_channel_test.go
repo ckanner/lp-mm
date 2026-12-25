@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ import (
 	port "github.com/ckanner/lp-mm/backend/internal/ports/kyc"
 )
 
-var simChannel = kyc.Channel{Provider: "sim", Environment: "sandbox", Types: []string{kyc.Individual}, Lease: time.Minute}
+var simChannel = kyc.Channel{Provider: "sim", Environment: "sandbox", Level: "L-new", Types: []string{kyc.Individual}, Lease: time.Minute}
 
 // channelOf notes who was called in alarms.
 func channelOf(t *testing.T, s *WalletAuth, alarms *[]inbox.Incident) *KycChannel {
@@ -59,17 +60,18 @@ func TestKycTake(t *testing.T) {
 	var found bool
 	who := "worker-1"
 	take := func(s *WalletAuth) (err error) {
-		job, found, err = channelOf(t, s, new([]inbox.Incident)).Take(t.Context(), who)
+		job, found, err = channelOf(t, s, new([]inbox.Incident)).Take(t.Context(), who, true)
 		return err
 	}
 	nothing := sqlError("DueKycStep", pgx.ErrNoRows)
-	question := rowOf("DueKycLookup", int64(7), "A1", int64(2), "A1:2", "V1", "INDIVIDUAL")
+	question := rowOf("DueKycLookup", int64(7), "A1", int64(2), "A1:2", "V1", "L1", "INDIVIDUAL")
 	due := func(status, stands, reference string) sqlStep {
-		return rowOf("DueKycStep", "A1", int64(2), "A1:2", status, int32(1), reference, stamp(walletAt), false, "U1", "INDIVIDUAL", "OPENING", stands, int64(3))
+		return rowOf("DueKycStep", "A1", int64(2), "A1:2", status, int32(1), reference, "L1", stamp(walletAt), false, "U1", "INDIVIDUAL", "OPENING", stands, int64(3))
 	}
 	heard := due("PENDING", "PENDING_KYC_VENDOR", "")
-	heard.values[7] = true
-	claim, reserve := rowOf("ClaimKycStep", int32(2), stamp(walletAt)), rowOf("ReserveKycStep", int32(2), stamp(walletAt))
+	heard.values[8] = true
+	// The step keeps the level of its first request, whatever the settings say.
+	claim, reserve := rowOf("ClaimKycStep", int32(2), stamp(walletAt), "L1"), rowOf("ReserveKycStep", int32(2), stamp(walletAt))
 	for name, c := range map[string]struct {
 		steps []sqlStep
 		task  kyc.Task
@@ -79,11 +81,11 @@ func TestKycTake(t *testing.T) {
 		"expired": {[]sqlStep{due("SENDING", "PENDING_KYC_VENDOR", ""), reserve}, kyc.Find},
 		"unknown": {[]sqlStep{due("UNKNOWN", "PENDING_KYC_VENDOR", ""), reserve}, kyc.Find},
 		"heard":   {[]sqlStep{heard, reserve}, kyc.Find},
-		"filed":   {[]sqlStep{nothing, question, rowOf("ClaimChannelLookup", int32(2), stamp(walletAt))}, kyc.Poll},
+		"filed":   {[]sqlStep{nothing, question, rowOf("ClaimChannelLookup", int32(2), stamp(walletAt), int32(0), []int64{})}, kyc.Poll},
 	} {
 		walletPath(t, name, c.steps, nil, take)
 		err := walletRun(t, c.steps, nil, take)
-		want := kyc.Job{Task: c.task, ID: "A1", Type: "INDIVIDUAL", Version: 2, RequestID: "A1:2", Owner: who, Attempt: 2, Due: walletAt}
+		want := kyc.Job{Task: c.task, ID: "A1", Type: "INDIVIDUAL", Version: 2, RequestID: "A1:2", Level: "L1", Owner: who, Attempt: 2, Due: walletAt}
 		if c.task == kyc.Poll {
 			want.Reference, want.Lookup = "V1", 7
 		}
@@ -102,7 +104,7 @@ func TestKycTake(t *testing.T) {
 	often := []sqlStep{heard, rowOf("ReserveKycStep", int32(kyc.MostSearches+1), stamp(walletAt))}
 	tell := func(s *WalletAuth) (err error) {
 		alarms = nil
-		job, found, err = channelOf(t, s, &alarms).Take(t.Context(), who)
+		job, found, err = channelOf(t, s, &alarms).Take(t.Context(), who, true)
 		return err
 	}
 	if err := walletRun(t, often, nil, tell); err != nil || !found || job.Attempt != kyc.MostSearches+1 || len(alarms) != 1 || alarms[0].Kind != inbox.NeedsPerson || alarms[0].Subject != "kyc:sim:A1:2" ||
@@ -111,6 +113,15 @@ func TestKycTake(t *testing.T) {
 	}
 	if err := walletRun(t, often, io.EOF, tell); err == nil || alarms != nil {
 		t.Error("called without knowing", alarms, err)
+	}
+	// Whether an application may go is up to the caller.
+	for _, sends := range []bool{true, false} {
+		runs := &inboxRuns{t: t, args: map[string][]any{}, runs: []inboxRun{{steps: []sqlStep{nothing, sqlError("DueKycLookup", pgx.ErrNoRows)}}}}
+		s := authFor(t, nil)
+		s.store = New(runs)
+		if _, _, err := channelOf(t, s, new([]inbox.Incident)).Take(t.Context(), who, sends); err != nil || !slices.Contains(runs.args["DueKycStep"], any(sends)) {
+			t.Error(sends, runs.args["DueKycStep"], err)
+		}
 	}
 	who = "no name"
 	if err := take(authFor(t, nil)); err != (walletauth.Refusal{Code: kyc.Invalid}) {
@@ -154,6 +165,40 @@ func TestKycSettle(t *testing.T) {
 		t.Error("counts what was forgiven", plan, err)
 	}
 	job.Attempt = 1
+
+	// An attempt that was not its fault does not count, however many there were.
+	runs := &inboxRuns{t: t, args: map[string][]any{}}
+	forgiven := func(answer kyc.Answer) any {
+		job.Attempt, last.values[4] = 8, int32(4)
+		in = kyc.Result{Answer: answer, Code: "DOCUMENT_STORE_DENIED"}
+		runs.runs = []inboxRun{{steps: []sqlStep{held, last, write, countOf("ResendKycStep", 1)}}}
+		s := authFor(t, nil)
+		s.store = New(runs)
+		if err := settle(s); err != nil || !plan.Resend || alarms != nil {
+			t.Error(answer, plan, alarms, err)
+		}
+		return runs.args["ResendKycStep"][0]
+	}
+	if halted, postponed := forgiven(kyc.Halted), forgiven(kyc.Postponed); halted != int32(5) || postponed != int32(4) {
+		t.Error("who pays for the store", halted, postponed)
+	}
+	job.Attempt = 1
+
+	// A review at another level ends it, and says why.
+	in = kyc.Result{Answer: kyc.Mismatched, Code: kyc.LevelChanged}
+	walletPath(t, "another level", []sqlStep{held, sending, write, closed}, nil, settle)
+	if err := walletRun(t, []sqlStep{held, sending, write, closed}, nil, settle); err != nil || plan != (kyc.Plan{Status: "FAILED", Code: kyc.Divergent}) || len(alarms) != 1 || alarms[0].Source.Reference != kyc.LevelChanged {
+		t.Error("nobody was called", plan, alarms, err)
+	}
+	// What the provider does not show is searched for ever, and tells a person once.
+	in = kyc.Result{Answer: kyc.Unclear, Code: kyc.Hidden}
+	job.Task, job.Attempt = kyc.Find, 5
+	for was, calls := range map[string]int{"TIMEOUT": 1, kyc.Hidden: 0, kyc.Divergent: 0} {
+		if err := walletRun(t, []sqlStep{held, asked("UNKNOWN", "w1", "V1", was, 1, 0), write}, nil, settle); err != nil || plan.Status != "UNKNOWN" || plan.Wait == 0 || len(alarms) != calls || calls == 1 && alarms[0].Source.Reference != kyc.Hidden {
+			t.Error("not shown", was, plan, alarms, err)
+		}
+	}
+	job.Task, job.Attempt = kyc.Send, 1
 
 	in = kyc.Result{}
 	if err := walletRun(t, []sqlStep{held, sending}, nil, settle); err == nil || plan != (kyc.Plan{}) {
@@ -247,8 +292,8 @@ func channelFact(stage, outcome, source, reference string) []sqlStep {
 func TestKycLearn(t *testing.T) {
 	var got string
 	var alarms []inbox.Incident
-	job := kyc.Job{Task: kyc.Poll, ID: "A1", Version: 2, Reference: "V1", Owner: "w1", Attempt: 1, Due: walletAt, Lookup: 7}
-	d := port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, State: port.Approved, At: walletAt}
+	job := kyc.Job{Task: kyc.Poll, ID: "A1", Version: 2, Reference: "V1", Level: "L1", Owner: "w1", Attempt: 1, Due: walletAt, Lookup: 7}
+	d := port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, Level: "L1", State: port.Approved, At: walletAt}
 	learn := func(s *WalletAuth) (err error) {
 		alarms = nil
 		got, err = channelOf(t, s, &alarms).Learn(t.Context(), job, d)
@@ -265,6 +310,9 @@ func TestKycLearn(t *testing.T) {
 	}
 	marked := path(waiting)
 	marked[5] = asked("DONE", "", "V1", kyc.Divergent, 1, 0)
+	// It was not shown before.
+	shown := path(waiting, move, event, countOf("DoubtKycStep", 1))
+	shown[5] = asked("DONE", "", "V1", kyc.Hidden, 1, 0)
 	for name, c := range map[string]struct {
 		state port.State
 		steps []sqlStep
@@ -279,6 +327,7 @@ func TestKycLearn(t *testing.T) {
 		"decided already": {port.Approved, path(reviewed("APPROVED_KYC_VENDOR", 4, false, false)), "APPROVED_KYC_VENDOR"},
 		"closed":          {port.Pending, path(reviewed("CLOSED", 4, false, false)), "CLOSED"},
 		"contradiction":   {port.Approved, marked, "PENDING_KYC_VENDOR"},
+		"shown again":     {port.Approved, shown, "APPROVED_KYC_VENDOR"},
 	} {
 		d.State = c.state
 		walletPath(t, name, c.steps, nil, learn)
@@ -317,14 +366,88 @@ func TestKycLearn(t *testing.T) {
 			t.Error(name, err)
 		}
 	}
+	// Approved, and at another level than it was sent for. The settings of today do
+	// not matter. Nothing is kept of it and nothing moves.
+	d.State = port.Approved
+	for _, level := range []string{"L2", "L-new", "l1", "L1 "} {
+		d.Level = level
+		if err := walletRun(t, []sqlStep{held, waiting, step, countOf("DisputeKycStep", 1), last}, nil, learn); err != nil || got != "" || len(alarms) != 1 || alarms[0].Source.Reference != kyc.LevelChanged {
+			t.Error("judged at another level", level, got, alarms, err)
+		}
+	}
+	d.Level = "L1"
 	right, own := d, job
 	for name, change := range map[string]func(){"task": func() { job.Task = kyc.Find }, "application": func() { d.ApplicationID = "A2" }, "version": func() { d.Version = 1 }, "number": func() { d.VendorRef = "V2" },
-		"no number": func() { d.VendorRef, job.Reference = "", "" }} {
+		"no number": func() { d.VendorRef, job.Reference = "", "" }, "no level": func() { d.Level = "" }, "no level at all": func() { d.Level, job.Level = "", "" }} {
 		change()
 		if err := walletRun(t, nil, nil, learn); err != (walletauth.Refusal{Code: kyc.Invalid}) {
 			t.Error("the answer about another", name, err)
 		}
 		d, job = right, own
+	}
+}
+
+// An answer that nobody can use moves nothing. What is left to ask, and who hears of
+// it, depends on the reason.
+func TestKycStall(t *testing.T) {
+	var alarms []inbox.Incident
+	job, code := kyc.Job{Task: kyc.Poll, ID: "A1", Version: 2, Reference: "V1", Owner: "w1", Attempt: 3, Lookup: 7}, ""
+	stall := func(s *WalletAuth) error {
+		alarms = nil
+		return channelOf(t, s, &alarms).Stall(t.Context(), job, code)
+	}
+	last := countOf("SettleChannelLookup", 1)
+	for name, c := range map[string]struct {
+		code, status, was string
+		write             []sqlStep
+		result            string
+		wait              time.Duration
+		calls             int
+	}{
+		"not shown":                {kyc.Hidden, "PENDING_KYC_VENDOR", "", []sqlStep{countOf("DoubtKycStep", 1)}, "", 5 * time.Minute, 1},
+		"not shown again":          {kyc.Hidden, "PENDING_KYC_VENDOR", kyc.Hidden, []sqlStep{countOf("DoubtKycStep", 0)}, "", 5 * time.Minute, 0},
+		"lost":                     {kyc.Lost, "PENDING_KYC_VENDOR", "", []sqlStep{countOf("DoubtKycStep", 1)}, "", 5 * time.Minute, 1},
+		"unclear":                  {"VERDICT_UNCLEAR", "PENDING_KYC_VENDOR", "", []sqlStep{countOf("DoubtKycStep", 1)}, "", 5 * time.Minute, 1},
+		"not shown, in a dispute":  {kyc.Hidden, "PENDING_KYC_VENDOR", kyc.Divergent, nil, "NOT_FOUND", 0, 1},
+		"not shown, and decided":   {kyc.Hidden, "APPROVED_KYC_VENDOR", "", nil, "NOT_FOUND", 0, 1},
+		"another level":            {kyc.LevelChanged, "PENDING_KYC_VENDOR", "", []sqlStep{countOf("DisputeKycStep", 1)}, "MISMATCH", 0, 1},
+		"another level, decided":   {kyc.LevelChanged, "APPROVED_KYC_VENDOR", "", []sqlStep{countOf("DisputeKycStep", 1)}, "MISMATCH", 0, 1},
+		"another level once again": {kyc.LevelChanged, "PENDING_KYC_VENDOR", kyc.Divergent, []sqlStep{countOf("DisputeKycStep", 1)}, "MISMATCH", 0, 0},
+	} {
+		code = c.code
+		steps := slices.Concat([]sqlStep{held, reviewed(c.status, 3, false, false), asked("DONE", "", "V1", c.was, 1, 0)}, c.write, []sqlStep{last})
+		walletPath(t, name, steps, nil, stall)
+		runs := &inboxRuns{t: t, args: map[string][]any{}, runs: []inboxRun{{steps: steps}}}
+		s := authFor(t, nil)
+		s.store = New(runs)
+		err := stall(s)
+		if want := []any{false, []int64(nil), pgtype.Text{String: c.result, Valid: c.result != ""}, c.wait.Microseconds(), inbox.Gap.Microseconds(), int64(7), "w1", int32(3)}; err != nil || !reflect.DeepEqual(runs.args["SettleChannelLookup"], want) ||
+			len(alarms) != c.calls || c.calls == 1 && (alarms[0].Kind != inbox.NeedsPerson || alarms[0].Subject != "kyc:sim:A1:2" || alarms[0].Source != (inbox.Source{Channel: inbox.Query, Reference: c.code})) {
+			t.Error(name, runs.args["SettleChannelLookup"], alarms, err)
+		}
+		late := append(slices.Clone(steps[:len(steps)-1]), countOf("SettleChannelLookup", 0))
+		if err = walletRun(t, late, nil, stall); err != walletauth.ErrConflict || alarms != nil {
+			t.Error("too late", name, alarms, err)
+		}
+	}
+	code = kyc.Hidden
+	for name, steps := range map[string][]sqlStep{
+		"no application": {sqlError("LockKycApplication", pgx.ErrNoRows)},
+		"not done":       {reviewed("PENDING_KYC_VENDOR", 3, false, false), asked("UNKNOWN", "", "V1", "", 1, 0)},
+		"another number": {reviewed("PENDING_KYC_VENDOR", 3, false, false), asked("DONE", "", "V2", "", 1, 0)},
+	} {
+		if err := walletRun(t, slices.Concat([]sqlStep{held}, steps), nil, stall); err != walletauth.ErrConflict || alarms != nil {
+			t.Error(name, alarms, err)
+		}
+	}
+	for _, code = range []string{"", "no word", kyc.Divergent} {
+		if err := walletRun(t, nil, nil, stall); err != (walletauth.Refusal{Code: kyc.Invalid}) {
+			t.Error("for no reason", code, err)
+		}
+	}
+	code, job.Task = kyc.Hidden, kyc.Find
+	if err := walletRun(t, nil, nil, stall); err != (walletauth.Refusal{Code: kyc.Invalid}) {
+		t.Error("a search", err)
 	}
 }
 
@@ -358,9 +481,9 @@ func TestKycQuestionEnds(t *testing.T) {
 		runs := &inboxRuns{t: t, args: map[string][]any{}, runs: []inboxRun{{steps: slices.Concat([]sqlStep{held}, facts, []sqlStep{reviewed(c.status, 3, false, false), asked("DONE", "", "V1", c.code, 1, 0)}, facts, between, []sqlStep{countOf("SettleChannelLookup", 1)})}}}
 		s := authFor(t, nil)
 		s.store = New(runs)
-		_, err := channelOf(t, s, new([]inbox.Incident)).Learn(t.Context(), kyc.Job{Task: kyc.Poll, ID: "A1", Version: 2, Reference: "V1", Owner: "w1", Attempt: 3, Lookup: 7},
-			port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, State: c.state, At: walletAt})
-		if want := []any{pgtype.Text{String: c.want.result, Valid: c.want.result != ""}, c.want.wait.Microseconds(), inbox.Gap.Microseconds(), int64(7), "w1", int32(3)}; err != nil || !slices.Equal(runs.args["SettleChannelLookup"], want) {
+		_, err := channelOf(t, s, new([]inbox.Incident)).Learn(t.Context(), kyc.Job{Task: kyc.Poll, ID: "A1", Version: 2, Reference: "V1", Level: "L1", Owner: "w1", Attempt: 3, Lookup: 7},
+			port.Decision{VendorRef: "V1", ApplicationID: "A1", Version: 2, Level: "L1", State: c.state, At: walletAt})
+		if want := []any{false, []int64(nil), pgtype.Text{String: c.want.result, Valid: c.want.result != ""}, c.want.wait.Microseconds(), inbox.Gap.Microseconds(), int64(7), "w1", int32(3)}; err != nil || !reflect.DeepEqual(runs.args["SettleChannelLookup"], want) {
 			t.Error(name, runs.args["SettleChannelLookup"], err)
 		}
 	}
@@ -406,9 +529,10 @@ func TestKycHeard(t *testing.T) {
 
 // A message names a request that this provider has got from here, or nobody asks.
 func TestKycListener(t *testing.T) {
-	knows, hurry := rowOf("KnowsKycRequest", true), countOf("HurryKycStep", 1)
+	knows, hurry, elsewhere := rowOf("KnowsKycRequest", true, "L1"), countOf("HurryKycStep", 1), rowOf("KnowsKycRequest", true, "L2")
+	level := "L1"
 	message := func(provider string) inbox.Event {
-		return inbox.Event{Key: inbox.Key{Provider: provider, EventID: "E1"}, Kind: ports.EventDecision, Evidence: inbox.Decision(provider, port.Decision{ApplicationID: "A1", Version: 2, VendorRef: "V9", State: port.Approved})}
+		return inbox.Event{Key: inbox.Key{Provider: provider, EventID: "E1"}, Kind: ports.EventDecision, Evidence: inbox.Decision(provider, port.Decision{ApplicationID: "A1", Version: 2, Level: level, VendorRef: "V9", State: port.Approved})}
 	}
 	var got inbox.Standing
 	hear := func(provider string) func(*WalletAuth) error {
@@ -430,7 +554,8 @@ func TestKycListener(t *testing.T) {
 		want     inbox.Standing
 	}{
 		"known":          {"sim", []sqlStep{knows, hurry}, inbox.Recorded},
-		"ended":          {"sim", []sqlStep{rowOf("KnowsKycRequest", false), hurry}, inbox.Ended},
+		"ended":          {"sim", []sqlStep{rowOf("KnowsKycRequest", false, "L1"), hurry}, inbox.Ended},
+		"another level":  {"sim", []sqlStep{elsewhere, countOf("DisputeKycStep", 1)}, inbox.Ended},
 		"unknown":        {"sim", []sqlStep{sqlError("KnowsKycRequest", pgx.ErrNoRows)}, inbox.Stranger},
 		"other provider": {"other", nil, inbox.Stranger},
 	} {
@@ -438,7 +563,12 @@ func TestKycListener(t *testing.T) {
 			t.Error(name, got, err)
 		}
 	}
-	for _, steps := range [][]sqlStep{{sqlError("KnowsKycRequest", io.EOF)}, {knows, sqlError("HurryKycStep", io.EOF)}} {
+	level = "" // It says nothing about the level, so it is only a reason to ask.
+	if err := walletRun(t, []sqlStep{knows, hurry}, nil, hear("sim")); err != nil || got != inbox.Recorded {
+		t.Error("without a level", got, err)
+	}
+	level = "L1"
+	for _, steps := range [][]sqlStep{{sqlError("KnowsKycRequest", io.EOF)}, {knows, sqlError("HurryKycStep", io.EOF)}, {elsewhere, sqlError("DisputeKycStep", io.EOF)}} {
 		if err := walletRun(t, steps, nil, hear("sim")); !errors.Is(err, io.EOF) {
 			t.Error(err)
 		}
@@ -451,9 +581,9 @@ func TestKycBacklog(t *testing.T) {
 		got, err = s.KycBacklog(t.Context())
 		return err
 	}
-	steps := []sqlStep{rowOf("KycBacklog", int64(1), int64(2), int64(3), int64(4), int64(5), int64(6), int64(7), int64(8), stamp(walletAt))}
+	steps := []sqlStep{rowOf("KycBacklog", int64(1), int64(2), int64(3), int64(4), int64(5), int64(6), int64(7), int64(8), int64(9), stamp(walletAt))}
 	walletPath(t, "backlog", steps, nil, read)
-	if err := walletRun(t, steps, nil, read); err != nil || got != (kyc.Backlog{Waiting: 1, Reviewing: 2, Unsent: 3, Failed: 4, Lost: 5, Divergent: 6, Heard: 7, Endless: 8, Oldest: walletAt}) {
+	if err := walletRun(t, steps, nil, read); err != nil || got != (kyc.Backlog{Waiting: 1, Reviewing: 2, Unsent: 3, Failed: 4, Lost: 5, Doubtful: 6, Divergent: 7, Heard: 8, Endless: 9, Oldest: walletAt}) {
 		t.Error(got, err)
 	}
 }

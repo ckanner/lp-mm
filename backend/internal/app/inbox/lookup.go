@@ -3,7 +3,6 @@ package inbox
 import (
 	"context"
 	"errors"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +46,9 @@ type Question struct {
 	ID      int64
 	Owner   string
 	Attempt int32 // Which question about it this is.
+	Misses  int32 // After how many of the earlier ones we knew no more than before.
 	Until   time.Time
+	Cases   []int64 // Whose decision was to ask, and which open again if nothing comes of it.
 }
 
 // Standing says what the platform knows about the thing that a message names.
@@ -113,8 +114,7 @@ func (l Listener[T]) about(e Event) (Lookup, bool) {
 	if e.Kind == ports.EventTransfer || e.Kind == ports.EventScreening {
 		id, err := Moved(e)
 		q.Kind, q.Transfer = ports.EventTransfer, id
-		named = named && err == nil && id.Env == l.Environment && id.Valid() && id.Key() == number &&
-			!slices.ContainsFunc([]string{id.ProviderAccount, id.Asset, id.Network, id.ExternalTxID}, func(s string) bool { return !storable.MatchString(s) })
+		named = named && err == nil && id.Env == l.Environment && id.Valid() && id.Key() == number
 	}
 	return q, named && storable.MatchString(number)
 }

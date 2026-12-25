@@ -36,6 +36,7 @@ export function reader(page: Page, locale: Locale, width: number) {
         "main button, main a, main select, main .kyc-choice, main .wallet-field > input";
       for (const height of await page
         .locator(targets)
+        .filter({ visible: true })
         .evaluateAll((all) => all.map((node) => node.getBoundingClientRect().height)))
         expect(height).toBeGreaterThanOrEqual(44 - 1 / 60);
       await page.screenshot({

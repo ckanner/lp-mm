@@ -216,6 +216,7 @@ func TestWalletChannelTables(t *testing.T) {
 		{"question kept without an end", "23514 channel_lookup_claim", "UPDATE channel_lookups SET claimed_until=NULL WHERE reference='p2'"},
 		{"messages forgotten", "LP013 taken back", "UPDATE channel_lookups SET triggers=0 WHERE reference='p3'"},
 		{"record forgotten", "LP013 taken back", "UPDATE channel_lookups SET recorded=false WHERE reference='p1'"},
+		{"answers counted twice", "LP013 taken back", "UPDATE channel_lookups SET misses=misses+2 WHERE reference='p3'"},
 		{"question opened again", "LP013 taken back", "UPDATE channel_lookups SET result=NULL,ended_at=NULL WHERE result='FINAL'"},
 		{"question about something else", "LP003", "UPDATE channel_lookups SET reference='p9' WHERE reference='p1'"},
 		{"question erased", "LP003", "DELETE FROM channel_lookups"},

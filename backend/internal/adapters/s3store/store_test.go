@@ -166,6 +166,17 @@ func TestRefusals(t *testing.T) {
 		t.Error("trusted a stranger", err)
 	}
 	s := open(t, cfg)
+	// A bucket that is not there would make every object look lost.
+	b.instead = func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchBucket</Code><Message>x</Message></Error>`)
+	}
+	if _, err := s.Get(t.Context(), docstore.Clean, "a"); !errors.Is(err, docstore.ErrDenied) {
+		t.Error("every document looks lost", err)
+	}
+	if err := s.Delete(t.Context(), docstore.Clean, "a"); !errors.Is(err, docstore.ErrDenied) {
+		t.Error("deleted from nowhere", err)
+	}
 	status := func(code int) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Location", "/elsewhere")

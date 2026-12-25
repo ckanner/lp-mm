@@ -49,6 +49,9 @@ type Fail func(call string, executed bool)
 type Webhooks struct {
 	Event   func() ports.SignedPayload // The newest event the provider has raised.
 	Expired func() ports.SignedPayload // Older than the accepted window.
+	// Ageless says that the provider signs no time. Then there is no window, and
+	// Expired is missing.
+	Ageless bool
 	Garbled func() ports.SignedPayload // The body cannot be read.
 }
 
@@ -129,10 +132,13 @@ func webhooks[E comparable](s suite, h Webhooks, verify func(ports.SignedPayload
 		s.rule(errors.Is(err, ports.ErrSignature), "a changed "+name+" is rejected", got, err)
 		s.rule(got == none, "a rejected event is empty", name, got)
 	}
-	got, err := verify(h.Expired())
-	s.rule(errors.Is(err, ports.ErrWindow) && got == none, "an event outside the time window is rejected", got, err)
+	s.rule(h.Ageless == (h.Expired == nil), "the harness says whether the signature has a time")
+	if h.Expired != nil {
+		got, err := verify(h.Expired())
+		s.rule(errors.Is(err, ports.ErrWindow) && got == none, "an event outside the time window is rejected", got, err)
+	}
 	event = h.Garbled()
-	got, err = verify(event)
+	got, err := verify(event)
 	d = *delivery(&got)
 	*delivery(&none) = d
 	s.rule(errors.Is(err, ports.ErrMalformed) && got == none && d.EventID != "" && d.Provider == event.Provider && d.Digest == sha256.Sum256(event.RawBody),
@@ -373,9 +379,77 @@ type KYC struct {
 	Decide     func(vendorRef string) error // Approve the review.
 }
 
+// held submits again and again, and is stopped each time one request later. So
+// it finds everything that a crash may leave behind.
+func (h KYC) held(ctx context.Context, s suite) {
+	s.Helper()
+	in, stop := h.Submission, errors.New("somebody else has it")
+	in.ApplicationID += "-held"
+	in.RequestID, in.Version = in.ApplicationID+":1", 1
+	at := kyc.Review{RequestID: in.RequestID, Level: in.Level}
+	found, err := h.Provider.FindReview(ctx, at)
+	s.rule(errors.Is(err, ports.ErrNotFound) && found == (kyc.VendorReceipt{}), "a request that was never sent is not found", found, err)
+	numbered := at
+	numbered.VendorRef = "never-issued"
+	found, err = h.Provider.FindReview(ctx, numbered)
+	s.rule(errors.Is(err, kyc.ErrHidden) && found == (kyc.VendorReceipt{}), "a request with a number is not simply missing", found, err)
+	known := in
+	known.VendorRef = "never-issued"
+	got, err := h.Provider.SubmitApplication(ctx, known)
+	s.rule(errors.Is(err, kyc.ErrHidden) && got == (kyc.VendorReceipt{}), "a number that the provider has lost opens nothing new", got, err)
+	_, err = h.Provider.FindReview(ctx, at)
+	s.rule(errors.Is(err, ports.ErrNotFound), "a refused submission leaves nothing behind", err)
+	refs := map[string]bool{}
+	calls, allowed := 0, 0
+	for ; ; allowed++ {
+		calls = 0
+		in.Hold = func(_ context.Context, ref string) error {
+			if ref != "" {
+				refs[ref] = true
+			}
+			if calls++; calls > allowed {
+				return stop
+			}
+			return nil
+		}
+		got, err = h.Provider.SubmitApplication(ctx, in)
+		if err == nil || !errors.Is(err, stop) || allowed == mostRequests {
+			break
+		}
+		s.rule(calls == allowed+1 && got == (kyc.VendorReceipt{}), "nothing leaves after a refused hold", calls, got)
+		found, err = h.Provider.FindReview(ctx, at)
+		s.rule(errors.Is(err, ports.ErrNotFound) || err == nil && !found.Filed, "a stopped submission is not in review", found, err)
+	}
+	s.rule(calls <= allowed, "a refused submission stops", calls)
+	s.rule(err == nil && got.Filed && got.RequestID == in.RequestID, "a stopped submission can be finished", got, err)
+	delete(refs, got.VendorRef)
+	s.rule(len(refs) == 0, "a request has one number at the provider", refs)
+	found, err = h.Provider.FindReview(ctx, at)
+	s.rule(err == nil && found == got, "the request number finds the review", found, err)
+}
+
+// level asks about a review that is approved, for a request that wanted another one.
+func (h KYC) level(ctx context.Context, s suite, at kyc.Review) {
+	s.Helper()
+	at.Level += " and more"
+	in := h.Submission
+	in.Level = at.Level
+	d, err := h.Provider.QueryStatus(ctx, at)
+	s.rule(errors.Is(err, kyc.ErrLevel) && d.State == kyc.Unknown, "an approval at another level is no answer", d, err)
+	found, err := h.Provider.FindReview(ctx, at)
+	s.rule(errors.Is(err, kyc.ErrLevel) && found == (kyc.VendorReceipt{}), "a review at another level is not the one", found, err)
+	got, err := h.Provider.SubmitApplication(ctx, in)
+	s.rule(errors.Is(err, kyc.ErrLevel) && got == (kyc.VendorReceipt{}), "a review at another level is not continued", got, err)
+}
+
+// mostRequests is more than any submission needs.
+const mostRequests = 40
+
 func (h KYC) Run(ctx context.Context, r Reporter) {
 	r.Helper()
 	s := suite{r, "kyc"}
+	s.rule(h.Provider.Ready(ctx) == nil, "the account can be used")
+	h.held(ctx, s)
 	other := h.Submission
 	other.Version++
 	receipt := numbered(ctx, s, Submit, h.Fail,
@@ -385,19 +459,24 @@ func (h KYC) Run(ctx context.Context, r Reporter) {
 		func(ctx context.Context) (kyc.VendorReceipt, error) { return h.Provider.SubmitApplication(ctx, other) })
 	_, err := h.Provider.SubmitApplication(ctx, kyc.Submission{})
 	s.rule(errors.Is(err, ports.ErrInvalid), "an empty submission is invalid", err)
-	d, err := h.Provider.QueryStatus(ctx, receipt.VendorRef+"-none")
+	at := kyc.Review{RequestID: receipt.RequestID, VendorRef: receipt.VendorRef, Level: h.Submission.Level}
+	none := at
+	none.VendorRef += "-none"
+	d, err := h.Provider.QueryStatus(ctx, none)
 	s.rule(errors.Is(err, ports.ErrUnknown) && d.State == kyc.Unknown, "an empty query is unknown", d, err)
-	d, err = h.Provider.QueryStatus(canceled(ctx), receipt.VendorRef)
+	d, err = h.Provider.QueryStatus(canceled(ctx), at)
 	s.rule(errors.Is(err, ports.ErrUnknown) && d.State == kyc.Unknown, "a canceled query is unknown", d, err)
 	h.Fail(Query, true)
-	d, err = h.Provider.QueryStatus(ctx, receipt.VendorRef)
+	d, err = h.Provider.QueryStatus(ctx, at)
 	s.rule(errors.Is(err, ports.ErrUnknown) && d.State == kyc.Unknown, "a lost query is unknown", d, err)
-	d, err = h.Provider.QueryStatus(ctx, receipt.VendorRef)
+	d, err = h.Provider.QueryStatus(ctx, at)
 	s.rule(err == nil && d.ApplicationID == h.Submission.ApplicationID && d.Version == h.Submission.Version, "a decision names the application version", d, err)
+	s.rule(d.Level == h.Submission.Level, "a decision names its level", d)
 	err = h.Decide(receipt.VendorRef)
 	s.rule(err == nil, "the harness decides the review", err)
-	d, err = h.Provider.QueryStatus(ctx, receipt.VendorRef)
+	d, err = h.Provider.QueryStatus(ctx, at)
 	s.rule(err == nil && d.State == kyc.Approved, "an approval is reported", d, err)
+	h.level(ctx, s, at)
 	e, err := h.Provider.VerifyWebhook(h.Event())
 	s.rule(err == nil && e.Kind == ports.EventDecision && e.Decision == d, "a webhook reports the decision a query reports", e, err)
 	webhooks(s, h.Webhooks, h.Provider.VerifyWebhook, func(e *kyc.WebhookEvent) *ports.Delivery { return &e.Delivery })
