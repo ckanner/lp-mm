@@ -1,0 +1,425 @@
+package postgres
+
+import (
+	"context"
+	"crypto/hmac"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/ckanner/lp-mm/backend/internal/app/payees"
+	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
+)
+
+// The names in the security log.
+const (
+	payeeAdded   = "BENEFICIARY_ADD"
+	payeeMailed  = "BENEFICIARY_MAIL"
+	payeeDeleted = "BENEFICIARY_DELETE"
+	noKey        = "KEY_UNREADABLE"
+)
+
+var (
+	errKYC       = walletauth.Refusal{Code: "KYC_REQUIRED"}
+	errSuspended = walletauth.Refusal{Code: "ACCOUNT_SUSPENDED"}
+)
+
+// payeePlace is the row that a target belongs to, with what it shows in plain text.
+func payeePlace(entity, account, id, rail, shown string) []byte {
+	return []byte(ports.Canonical("wallet", "payee", entity, account, id, rail, shown).Reveal())
+}
+
+// Of one target under one key: what the customer has asked for, what a link is good
+// for, and where the money goes. None can stand for another, nor for that of another
+// customer.
+func payeeIntent(key []byte, entity, account string, c payees.Content) []byte {
+	return keyed(key, "payee intent", entity, account, c.Label, c.Full.Reveal())
+}
+
+func payeeLink(key []byte, entity, account string, c payees.Content) string {
+	return hex.EncodeToString(keyed(key, "payee link", entity, account, c.Full.Reveal()))
+}
+
+func payeeWhere(key []byte, entity, account string, c payees.Content) []byte {
+	return keyed(key, "payee place", entity, account, c.Place.Reveal())
+}
+
+// mistakes count for one customer: those of one window and those of a day.
+func (s *WalletAuth) mistakes(uid, kind string) []counter {
+	d := s.vault.digests(func(key []byte) []byte { return keyed(key, "mistake", s.entity, uid, kind) })
+	return []counter{{d, kind, s.rules.Numbers.Window, s.rules.Window}, {d, kind + daily, s.rules.Numbers.Day, walletauth.Day}}
+}
+
+// keyless leaves a trace of a key that was taken away too early. Nobody but the
+// operators can help.
+func (s *WalletAuth) keyless(ctx context.Context, what string, version int32) {
+	slog.ErrorContext(ctx, "收款方式所用的密钥版本读不到", "what", what, "version", version)
+}
+
+type payeeRow struct {
+	account, id, rail, shown string
+	number                   pgtype.Text
+	content                  []byte
+	version                  int32
+	verified                 bool
+	created, deleted         pgtype.Timestamptz
+}
+
+func (s *WalletAuth) payee(r payeeRow) (payees.Payee, error) {
+	raw, err := s.vault.unseal(r.version, payeePlace(s.entity, r.account, r.id, r.rail, r.shown), r.content)
+	if err != nil {
+		return payees.Payee{}, err
+	}
+	c, err := payees.ReadContent(raw)
+	return payees.Payee{ID: r.id, Number: r.number.String, Label: c.Label, Rail: r.rail, Currency: c.Target.Currency(), Holder: c.Target.Holder, Bank: c.Target.Bank, Shown: r.shown,
+		Verified: r.verified, CreatedAt: moment(r.created), DeletedAt: moment(r.deleted)}, err
+}
+
+// replay answers for a number that has a record: with the record, or with one of
+// three refusals that all leave open what is stored. The order is fixed. While the
+// lock runs even the same content is refused, or an old number would still tell
+// whether a guess is right.
+func (s *WalletAuth) replay(ctx context.Context, f *Facts, from subject, uid string, e payees.Entry) (out payees.Payee, found bool, _ walletauth.Refusal, _ error) {
+	row, err := f.q.WalletPayeeByNumber(ctx, db.WalletPayeeByNumberParams{EntityID: s.entity, Uid: uid, ClientBeneficiaryID: e.Number})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, false, granted, nil
+	}
+	if err != nil {
+		return out, false, granted, err
+	}
+	wrong := s.mistakes(uid, guardNumber)
+	locked, err := s.until(ctx, f, time.Time{}, wrong)
+	if err != nil {
+		return out, true, granted, err
+	}
+	if !locked.IsZero() {
+		return out, true, walletauth.Limited(locked), s.log(ctx, f, from, uid, payeeAdded, "NUMBER_LOCKED")
+	}
+	key, err := s.vault.key(row.IntentHmacKeyVersion)
+	if err != nil {
+		s.keyless(ctx, "number", row.IntentHmacKeyVersion)
+		return out, true, walletauth.ErrUnknown, s.log(ctx, f, from, uid, payeeAdded, noKey)
+	}
+	if !hmac.Equal(payeeIntent(key.digest, s.entity, row.WalletAccountID, e.Content), row.IntentHmac) {
+		if _, err = s.countAll(ctx, f, from, wrong); err != nil {
+			return out, true, granted, err
+		}
+		return out, true, walletauth.ErrConflict, s.log(ctx, f, from, uid, payeeAdded, "NUMBER_REUSED")
+	}
+	out, err = s.payee(payeeRow{row.WalletAccountID, row.BeneficiaryID, row.Rail, row.DisplayTarget, row.ClientBeneficiaryID, row.TargetCipher, row.TargetKeyVersion, row.Verified, row.CreatedAt, row.DeletedAt})
+	return out, true, granted, err
+}
+
+// claim locks the customer and looks for the number before anything else can refuse.
+// From then on free says that it has no record, for as long as the lock is held.
+func (s *WalletAuth) claim(ctx context.Context, f *Facts, from subject, who walletauth.Session, e payees.Entry, free *bool) (out payees.Payee, account string, found bool, _ walletauth.Refusal, _ error) {
+	user, err := f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.entity, Uid: who.UID})
+	if err != nil {
+		return out, "", false, granted, err
+	}
+	out, found, refusal, err := s.replay(ctx, f, from, who.UID, e)
+	if err != nil || found {
+		return out, "", found, refusal, err
+	}
+	*free = true
+	account, refusal, err = s.payer(ctx, f, user, who, true)
+	return out, account, false, refusal, err
+}
+
+// payer decides whether the customer may have targets. Only a request that saves one
+// needs the two secrets, and waits for the end of the cooldown.
+func (s *WalletAuth) payer(ctx context.Context, f *Facts, user db.LockWalletUserRow, who walletauth.Session, saves bool) (string, walletauth.Refusal, error) {
+	if user.Status != "ACTIVE" || user.IdentityRevision != who.Revision {
+		return "", walletauth.ErrUnauthenticated, nil
+	}
+	if !user.Verified {
+		return "", walletauth.ErrUnverified, nil
+	}
+	row, err := f.q.WalletPayer(ctx, db.WalletPayerParams{EntityID: s.entity, Uid: who.UID})
+	switch {
+	case err != nil:
+		return "", granted, err
+	case saves && !row.FundPassword:
+		return "", walletauth.ErrNoFundPassword, nil
+	case saves && !row.TwoFactor:
+		return "", walletauth.ErrNoFactor, nil
+	case row.Status == "SUSPENDED":
+		return "", errSuspended, nil
+	case row.Status != "ACTIVE":
+		return "", errKYC, nil
+	case saves && row.CooldownUntil.Valid:
+		return "", walletauth.Cooling(moment(row.CooldownUntil)), nil
+	}
+	return row.Account, granted, nil
+}
+
+// FindPayee implements payees.Store.
+func (s *WalletAuth) FindPayee(ctx context.Context, from walletauth.Origin, who walletauth.Session, e payees.Entry) (payees.Payee, bool, error) {
+	var out payees.Payee
+	var found bool
+	free, by := false, s.about(from, who.Email)
+	err := s.conclude(ctx, "find target", &free, func(f *Facts) (refusal walletauth.Refusal, err error) {
+		out, _, found, refusal, err = s.claim(ctx, f, by, who, e, &free)
+		return refusal, err
+	})
+	if err != nil {
+		return payees.Payee{}, false, err
+	}
+	return out, found, nil
+}
+
+// AddPayee implements payees.Store. Everything that can refuse comes before the first
+// write. A write that finds something else after all takes the whole record back.
+func (s *WalletAuth) AddPayee(ctx context.Context, from walletauth.Origin, who walletauth.Session, e payees.Entry, token []byte, proof walletauth.Proof) (payees.Payee, bool, error) {
+	var out payees.Payee
+	var found, undone bool
+	free, by := false, s.about(from, who.Email)
+	err := s.conclude(ctx, "save target", &free, func(f *Facts) (walletauth.Refusal, error) {
+		undone = false
+		var account, about string
+		var refusal walletauth.Refusal
+		var err error
+		if out, account, found, refusal, err = s.claim(ctx, f, by, who, e, &free); err != nil || found || refusal != granted {
+			return refusal, err
+		}
+		// What follows is the link's subject, or why there is none.
+		if about, refusal, err = s.judge(ctx, f, by, who, account, e, token, proof); err != nil {
+			return granted, err
+		}
+		if refusal != granted {
+			return refusal, s.log(ctx, f, by, who.UID, payeeAdded, about)
+		}
+		out, err = s.savePayee(ctx, f, by, who, account, e, token, about, proof)
+		_, undone = errors.AsType[withdrawn](err)
+		if clash, ok := errors.AsType[*pgconn.PgError](err); ok && clash.ConstraintName == "wallet_beneficiary_request" {
+			free = false // Somebody else has used the number without the lock.
+		}
+		return granted, err
+	})
+	if undone {
+		// Its own transaction, and whatever becomes of it the answer stays.
+		late, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = s.decide(late, "record refusal", func(f *Facts) (walletauth.Refusal, error) {
+			return granted, s.log(late, f, by, who.UID, payeeAdded, "TAKEN_BACK")
+		})
+	}
+	if err != nil {
+		return payees.Payee{}, false, err
+	}
+	return out, found, nil
+}
+
+// judge asks about the secrets first. Nobody who lacks one of them learns from here
+// whether a target is saved. It returns the subject of the link, or the reason of the
+// refusal for the security log.
+func (s *WalletAuth) judge(ctx context.Context, f *Facts, from subject, who walletauth.Session, account string, e payees.Entry, token []byte, proof walletauth.Proof) (string, walletauth.Refusal, error) {
+	if proof.Refusal != granted {
+		return proof.Reason, proof.Refusal, nil
+	}
+	fresh, err := f.q.WalletCodeFresh(ctx, db.WalletCodeFreshParams{EntityID: s.entity, Uid: who.UID, FactorID: proof.Factor, Step: proof.Step})
+	if err != nil {
+		return "", granted, err
+	}
+	if !fresh {
+		return "CODE_USED", walletauth.ErrCode, nil
+	}
+	about, refusal, err := s.confirmed(ctx, f, from, who, account, e, token)
+	if err != nil || refusal != granted {
+		return about, refusal, err
+	}
+	if wrong, ok := errors.AsType[walletauth.Refusal](e.Wrong); ok {
+		return wrong.Code, wrong, nil
+	}
+	places := s.vault.digests(func(key []byte) []byte { return payeeWhere(key, s.entity, account, e.Content) })
+	row, err := f.q.WalletPayeeSaved(ctx, db.WalletPayeeSavedParams{EntityID: s.entity, WalletAccountID: account, Digests: places.all, Held: s.vault.versions()})
+	switch {
+	case err != nil:
+		return "", granted, err
+	case row.Saved:
+		return "SAVED_BEFORE", payees.ErrSaved, nil
+	case row.Unreadable != 0:
+		s.keyless(ctx, "saved targets", row.Unreadable)
+		return noKey, walletauth.ErrUnavailable, nil
+	}
+	return about, granted, nil
+}
+
+// confirmed leaves the link alone when it is for another target, or for a version of
+// the key that this process has not got. The latter is nobody's mistake.
+func (s *WalletAuth) confirmed(ctx context.Context, f *Facts, from subject, who walletauth.Session, account string, e payees.Entry, token []byte) (string, walletauth.Refusal, error) {
+	wrong := s.mistakes(who.UID, guardLink)
+	locked, err := s.until(ctx, f, time.Time{}, wrong)
+	if err != nil {
+		return "", granted, err
+	}
+	if !locked.IsZero() {
+		return "TOKEN_LOCKED", walletauth.Limited(locked), nil
+	}
+	about, err := f.q.WalletTargetToken(ctx, db.WalletTargetTokenParams{EntityID: s.entity, Uid: who.UID, TokenHash: token, IdentityRevision: who.Revision})
+	if err != nil {
+		return "", granted, err
+	}
+	if version, digest, ok := strings.Cut(about, ":"); ok {
+		number, _ := strconv.ParseInt(version, 10, 32) // Written by linkFor. No key has the number 0.
+		key, missing := s.vault.key(int32(number))
+		if missing != nil {
+			s.keyless(ctx, "link", int32(number))
+			return noKey, walletauth.ErrToken, nil
+		}
+		if hmac.Equal([]byte(payeeLink(key.digest, s.entity, account, e.Content)), []byte(digest)) {
+			return about, granted, nil
+		}
+	}
+	_, err = s.countAll(ctx, f, from, wrong)
+	return "BAD_TOKEN", walletauth.ErrToken, err
+}
+
+func (s *WalletAuth) linkFor(version int32, account string, c payees.Content) string {
+	return strconv.Itoa(int(version)) + ":" + payeeLink(s.vault.keys[version].digest, s.entity, account, c)
+}
+
+// savePayee writes. From here on a refusal is an error, because it has to take back
+// what came before it.
+func (s *WalletAuth) savePayee(ctx context.Context, f *Facts, from subject, who walletauth.Session, account string, e payees.Entry, token []byte, about string, proof walletauth.Proof) (payees.Payee, error) {
+	var none payees.Payee
+	n, err := f.q.SpendWalletCode(ctx, db.SpendWalletCodeParams{EntityID: s.entity, Uid: who.UID, FactorID: proof.Factor, Step: proof.Step})
+	if err == nil && n != 1 {
+		err = withdrawn{walletauth.ErrCode}
+	}
+	if err != nil {
+		return none, err
+	}
+	n, err = f.q.UseWalletToken(ctx, db.UseWalletTokenParams{TokenHash: token, Uid: who.UID, Purpose: walletauth.SaveRecipient.Purpose, IdentityRevision: who.Revision, Subject: about})
+	if err == nil && n != 1 {
+		err = withdrawn{walletauth.ErrToken}
+	}
+	if err != nil {
+		return none, err
+	}
+	key, version := s.vault.keys[s.vault.current].digest, s.vault.current
+	at, err := f.q.AddWalletPayee(ctx, db.AddWalletPayeeParams{EntityID: s.entity, BeneficiaryID: e.ID, WalletAccountID: account, ClientBeneficiaryID: e.Number,
+		IntentHmac: payeeIntent(key, s.entity, account, e.Content), KeyVersion: version, Currency: e.Currency, Rail: e.Rail,
+		TargetCipher: s.vault.seal(payeePlace(s.entity, account, e.ID, e.Rail, e.Shown), e.Content.Bytes()), TargetHmac: payeeWhere(key, s.entity, account, e.Content), DisplayTarget: e.Shown})
+	if err != nil {
+		return none, err
+	}
+	t := e.Content.Target
+	return payees.Payee{ID: e.ID, Number: e.Number, Label: e.Content.Label, Rail: e.Rail, Currency: e.Currency, Holder: t.Holder, Bank: t.Bank, Shown: e.Shown, CreatedAt: moment(at)},
+		s.log(ctx, f, from, who.UID, payeeAdded, "")
+}
+
+// MailPayee implements payees.Store. The answer is the same when the target is saved
+// already: whoever only has the session must not learn it.
+func (s *WalletAuth) MailPayee(ctx context.Context, from walletauth.Origin, who walletauth.Session, e payees.Entry, link walletauth.Link) (time.Time, error) {
+	var again time.Time
+	by := s.about(from, who.Email)
+	err := s.decide(ctx, "mail target", func(f *Facts) (walletauth.Refusal, error) {
+		user, err := f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.entity, Uid: who.UID})
+		if err != nil {
+			return granted, err
+		}
+		account, refusal, err := s.payer(ctx, f, user, who, false)
+		if err != nil || refusal != granted {
+			return refusal, err
+		}
+		if refusal, ok := errors.AsType[walletauth.Refusal](e.Wrong); ok {
+			return refusal, nil
+		}
+		mine := s.vault.digests(func(key []byte) []byte { return keyed(key, "target mail", s.entity, who.UID) })
+		day := []counter{{mine, guardTarget + daily, s.rules.Targets, walletauth.Day}}
+		locked, err := s.until(ctx, f, time.Time{}, day)
+		if err != nil || !locked.IsZero() {
+			return walletauth.Limited(locked), err
+		}
+		ends, taken, err := s.turn(ctx, f, guardTarget, mine)
+		if err != nil || !taken {
+			return walletauth.Limited(ends), err
+		}
+		if _, err = s.countAll(ctx, f, by, day); err != nil {
+			return granted, err
+		}
+		again = ends
+		if err = s.sendFor(ctx, f, who.UID, s.linkFor(s.vault.current, account, e.Content), link); err != nil {
+			return granted, err
+		}
+		return granted, s.log(ctx, f, by, who.UID, payeeMailed, "")
+	})
+	return again, err
+}
+
+// Payees implements payees.Store.
+func (s *WalletAuth) Payees(ctx context.Context, uid, after string, most int) (out []payees.Payee, err error) {
+	err = s.decide(ctx, "list targets", func(f *Facts) (walletauth.Refusal, error) {
+		out = nil
+		rows, err := f.q.WalletPayees(ctx, db.WalletPayeesParams{EntityID: s.entity, Uid: uid, After: after, Most: int32(most)})
+		if err != nil {
+			return granted, err
+		}
+		for _, r := range rows {
+			p, err := s.payee(payeeRow{r.WalletAccountID, r.BeneficiaryID, r.Rail, r.DisplayTarget, r.ClientBeneficiaryID, r.TargetCipher, r.TargetKeyVersion, r.Verified, r.CreatedAt, pgtype.Timestamptz{}})
+			if err != nil {
+				s.keyless(ctx, "list", r.TargetKeyVersion)
+				return granted, err
+			}
+			out = append(out, p)
+		}
+		return granted, nil
+	})
+	return out, err
+}
+
+// PayeeByNumber implements payees.Store. Nothing limits it, and it compares nothing.
+// While its text does not open the record exists all the same, so this is a failure
+// and never NOT_FOUND.
+func (s *WalletAuth) PayeeByNumber(ctx context.Context, uid, number string) (out payees.Payee, err error) {
+	err = s.decide(ctx, "look up target", func(f *Facts) (walletauth.Refusal, error) {
+		r, err := f.q.WalletPayeeByNumber(ctx, db.WalletPayeeByNumberParams{EntityID: s.entity, Uid: uid, ClientBeneficiaryID: number})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return walletauth.ErrMissing, nil
+		}
+		if err != nil {
+			return granted, err
+		}
+		if out, err = s.payee(payeeRow{r.WalletAccountID, r.BeneficiaryID, r.Rail, r.DisplayTarget, r.ClientBeneficiaryID, r.TargetCipher, r.TargetKeyVersion, r.Verified, r.CreatedAt, r.DeletedAt}); err != nil {
+			s.keyless(ctx, "lookup", r.TargetKeyVersion)
+		}
+		return granted, err
+	})
+	return out, err
+}
+
+// DeletePayee implements payees.Store. The row stays for the withdrawals that name it.
+func (s *WalletAuth) DeletePayee(ctx context.Context, from walletauth.Origin, who walletauth.Session, id string) error {
+	by := s.about(from, who.Email)
+	return s.decide(ctx, "delete target", func(f *Facts) (walletauth.Refusal, error) {
+		user, err := f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.entity, Uid: who.UID})
+		if err != nil {
+			return granted, err
+		}
+		if user.Status != "ACTIVE" || user.IdentityRevision != who.Revision {
+			return walletauth.ErrUnauthenticated, nil
+		}
+		n, err := f.q.DeleteWalletPayee(ctx, db.DeleteWalletPayeeParams{EntityID: s.entity, Uid: who.UID, BeneficiaryID: id})
+		if err != nil {
+			return granted, err
+		}
+		if n == 1 {
+			return granted, s.log(ctx, f, by, who.UID, payeeDeleted, "")
+		}
+		gone, err := f.q.WalletPayeeDeleted(ctx, db.WalletPayeeDeletedParams{EntityID: s.entity, Uid: who.UID, BeneficiaryID: id})
+		if err != nil || gone {
+			return granted, err
+		}
+		return walletauth.ErrMissing, nil
+	})
+}

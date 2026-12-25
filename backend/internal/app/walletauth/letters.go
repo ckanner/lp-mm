@@ -54,16 +54,35 @@ func (l *Letters) Valid() bool {
 // link makes a token that exists only in this letter. The page and the token
 // are in the fragment, which no browser sends to a server. The blank keeps mail
 // programs from taking the punctuation behind the address for a part of it.
-func (l *Letters) link(to ports.Secret, locale string, kind Kind, life time.Duration) Link {
+func (l *Letters) link(to ports.Secret, locale string, kind Kind, life time.Duration, more ...string) Link {
 	token, page := newToken(), l.Origin+"/app"
 	if kind.Purpose != "" {
 		page += "#" + l.Pages[kind.Purpose] + "?token=" + token
 	}
-	text := strings.NewReplacer("{brand}", l.Brand, "{minutes}", strconv.Itoa(int(life.Minutes())),
-		"{link}", "\n"+page+" ", "{supportEmail}", l.Support)
+	// What a customer has typed is put in once and never read for a name itself.
+	text := strings.NewReplacer(append(more, "{brand}", l.Brand, "{minutes}", strconv.Itoa(int(life.Minutes())),
+		"{link}", "\n"+page+" ", "{supportEmail}", l.Support)...)
 	return Link{Digest: tokenDigest(token), Purpose: kind.Purpose, Letter: Letter{
 		Template: kind.Template, To: to,
 		Subject: text.Replace(l.Text(locale, kind.Template+".subject")),
 		Body:    ports.NewSecret(text.Replace(l.Text(locale, kind.Template+".body"))),
 	}}
+}
+
+// Recipient is what the letter about a new payout target says of it. The customer
+// compares it before the link is opened. A target on a chain has an Address and
+// nothing of a bank.
+type Recipient struct {
+	ports.Redacted
+	Label, Rail, Holder, Bank, Last4, Address string
+}
+
+// Confirm writes to the customer who is about to save a payout target.
+func (l *Letters) Confirm(to ports.Secret, locale string, life time.Duration, r Recipient) Link {
+	part := "mail.target.bank"
+	if r.Address != "" {
+		part = "mail.target.chain"
+	}
+	target := strings.NewReplacer("{rail}", l.Text(locale, "rail."+r.Rail), "{holder}", r.Holder, "{bank}", r.Bank, "{last4}", r.Last4, "{address}", r.Address).Replace(l.Text(locale, part))
+	return l.link(to, locale, SaveRecipient, life, "{label}", r.Label, "{target}", target)
 }

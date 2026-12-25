@@ -31,7 +31,7 @@ ORDER BY b.created_at DESC, b.beneficiary_id DESC LIMIT sqlc.arg(most);
 -- One place has another digest under every key. A target under a key that this
 -- process has not got might be the same one.
 SELECT coalesce(bool_or(b.target_hmac = ANY(sqlc.arg(digests)::bytea[])), false)::boolean AS saved,
-    coalesce(bool_or(b.target_hmac_key_version <> ALL(sqlc.arg(held)::bigint[])), false)::boolean AS unreadable
+    coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL(sqlc.arg(held)::bigint[])), 0)::integer AS unreadable
 FROM wallet_beneficiaries b
 WHERE b.entity_id = sqlc.arg(entity_id) AND b.wallet_account_id = sqlc.arg(wallet_account_id) AND b.saved AND b.deleted_at IS NULL;
 

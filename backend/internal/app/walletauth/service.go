@@ -375,6 +375,9 @@ func newToken() string {
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
+// LinkDigest is what the store knows of the token in a letter.
+func LinkDigest(token ports.Secret) []byte { return tokenDigest(token.Reveal()) }
+
 func tokenDigest(token string) []byte {
 	h := sha256.Sum256([]byte("lpmm/wallet/link/1|" + token))
 	return h[:]

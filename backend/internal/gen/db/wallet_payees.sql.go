@@ -164,7 +164,7 @@ func (q *Queries) WalletPayeeDeleted(ctx context.Context, arg WalletPayeeDeleted
 
 const walletPayeeSaved = `-- name: WalletPayeeSaved :one
 SELECT coalesce(bool_or(b.target_hmac = ANY($1::bytea[])), false)::boolean AS saved,
-    coalesce(bool_or(b.target_hmac_key_version <> ALL($2::bigint[])), false)::boolean AS unreadable
+    coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL($2::bigint[])), 0)::integer AS unreadable
 FROM wallet_beneficiaries b
 WHERE b.entity_id = $3 AND b.wallet_account_id = $4 AND b.saved AND b.deleted_at IS NULL
 `
@@ -178,7 +178,7 @@ type WalletPayeeSavedParams struct {
 
 type WalletPayeeSavedRow struct {
 	Saved      bool
-	Unreadable bool
+	Unreadable int32
 }
 
 // One place has another digest under every key. A target under a key that this
