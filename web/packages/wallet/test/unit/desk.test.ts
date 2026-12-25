@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { createDesk, issueOf } from "../../src/desk";
+import { createDesk } from "../../src/desk";
+import { issueOf } from "../../src/issue";
 import { type Outcome, type SessionStore, WalletFailure } from "../../src/session";
 import { account, gatewayOf, linksOf, token } from "../sample";
 

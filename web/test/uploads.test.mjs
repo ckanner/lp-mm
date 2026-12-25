@@ -17,7 +17,7 @@ const root = mkdtempSync(join(tmpdir(), "lpmm-uploads-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 const site = cert(root, "site", "DNS:wallet.localhost");
 const api = cert(root, "api", "IP:127.0.0.1");
-const page = "<title>Octoport</title>";
+const page = '<title>Octoport</title><meta name="lpmm-environment" content="sandbox" />';
 mkdirSync(join(root, "wallet/assets"), { recursive: true });
 writeFileSync(join(root, "wallet/index.html"), page);
 writeFileSync(

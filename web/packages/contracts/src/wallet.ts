@@ -233,6 +233,15 @@ export function translate(
   });
 }
 
+export const isMessage = (key: string): key is MessageKey => Object.hasOwn(zhCN, key);
+
+export const countryCodes: readonly string[] = countries.codes;
+/** The shared copy names some countries itself. The browser knows the others. */
+export function countryNames(locale: Locale): (code: string) => string {
+  const others = new Intl.DisplayNames(locale, { type: "region" });
+  return (code) => messages[locale][`country.${code}`] ?? `${others.of(code)}`;
+}
+
 // JSON.parse keeps the last duplicate silently and forgets how a number was
 // spelled. The body already parsed, so a colon always follows a key of the
 // innermost object, and every number belongs to an integer field.

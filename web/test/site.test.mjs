@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:https";
@@ -529,3 +530,50 @@ for (const [app, feature] of [
     assert.equal(release.files["index.html"], summary.assets["index.html"].sha256);
   });
 }
+
+test("运行环境默认是测试环境，只有明确写明生产才改，写错即拒绝启动", async (t) => {
+  const page = async (name, extra) => {
+    const { listen, host } = await start(t, name, {
+      LPMM_SITE_API: "https://127.0.0.1:1",
+      ...extra,
+    });
+    const reply = await send(listen, host, "/app");
+    assert.equal(reply.status, 200);
+    assert.equal(Number(reply.headers["content-length"]), Buffer.byteLength(reply.body));
+    return reply.body;
+  };
+  const built = readFileSync(join(sites, "wallet", "index.html"), "utf8");
+  assert.match(built, /<meta name="lpmm-environment" content="sandbox" \/>/);
+  assert.equal(await page("wallet", {}), built);
+  assert.equal(await page("wallet", { LPMM_SITE_ENVIRONMENT: "sandbox" }), built);
+  assert.equal(
+    await page("wallet", { LPMM_SITE_ENVIRONMENT: "production" }),
+    built.replace('content="sandbox"', 'content="production"'),
+  );
+  // The other sites have no such word to change.
+  assert.doesNotMatch(
+    await page("ops", { LPMM_SITE_ENVIRONMENT: "production" }),
+    /lpmm-environment/,
+  );
+  for (const value of ["", "prod", "Production", "production ", "test"])
+    assert.throws(
+      () => configuration(["wallet"], { ...env, LPMM_SITE_ENVIRONMENT: value }),
+      /运行环境只能是/,
+      value,
+    );
+});
+
+test("钱包入口没有或重复出现运行环境标记时拒绝启动", () => {
+  const copy = mkdtempSync(join(root, "unmarked-"));
+  cpSync(join(sites, "wallet"), join(copy, "wallet"), { recursive: true });
+  const [path, manifest] = ["index.html", "site.json"].map((name) => join(copy, "wallet", name));
+  const built = readFileSync(path, "utf8");
+  const mark = 'name="lpmm-environment" content="sandbox"';
+  for (const html of [built.replace(mark, ""), built.replace(mark, `${mark} ${mark}`)]) {
+    writeFileSync(path, html);
+    const site = JSON.parse(readFileSync(manifest, "utf8"));
+    site.files["index.html"] = createHash("sha256").update(html).digest("hex");
+    writeFileSync(manifest, JSON.stringify(site));
+    assert.throws(() => launch(["wallet"], env, copy), /缺少运行环境标记/);
+  }
+});

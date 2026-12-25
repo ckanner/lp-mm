@@ -40,6 +40,9 @@ export function sampleGateway(name: string | null): Gateway {
       }
       return session;
     },
+    async upload() {
+      throw new WalletFailure("UNAVAILABLE");
+    },
     async signOut() {
       session = null;
     },

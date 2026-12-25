@@ -6,6 +6,7 @@ import {
   type ProblemCode,
   problemStatus,
   WalletProblemSchema,
+  type WalletRoute,
   WalletSessionSchema,
 } from "@lpmm/contracts/wallet";
 import { bounded } from "@lpmm/session/reply";
@@ -13,19 +14,27 @@ import { clockStart } from "@lpmm/ui/Clock";
 import {
   type CallName,
   calls,
-  type Fixed,
   type Gateway,
   type Input,
   type Output,
   type Session,
+  upload,
   WalletFailure,
 } from "./api";
 
 type Options = Readonly<{
   signal?: AbortSignal | undefined;
-  body?: string | undefined;
+  body?: string | File | undefined;
   session?: Session | undefined;
+  /** Fills the parameters of the path. */
+  params?: Readonly<Record<string, unknown>> | undefined;
+  query?: string | undefined;
+  /** The largest reply. */
+  most?: number | undefined;
 }>;
+
+// A file may take as long as the site waits for it, and a little more.
+const patience = { json: 10000, file: 35000 };
 
 // The server's clock as of the last reply. This device only measures how much
 // time has passed since then, so its own setting never matters. The time is that
@@ -41,15 +50,17 @@ function calibrate(response: Response) {
 }
 
 /** Sends one request, once. Resolves to the JSON text of a successful reply. */
-export async function send(route: Fixed, options: Options): Promise<string> {
-  const { signal, body, session } = options;
+export async function send(route: WalletRoute, options: Options): Promise<string> {
+  const { signal, body, session, params = {}, query = "" } = options;
   const [method, path] = route.split(" ") as [string, string];
-  const deadline = AbortSignal.timeout(10000);
-  const response = await fetch(path, {
+  const target = path.replace(/:(\w+)/g, (_, name) => encodeURIComponent(`${params[name]}`));
+  const file = body instanceof File;
+  const deadline = AbortSignal.timeout(file ? patience.file : patience.json);
+  const response = await fetch(target + query, {
     method,
     headers: {
       Accept: "application/json",
-      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(body === undefined ? {} : { "Content-Type": file ? body.type : "application/json" }),
       // Another tab can replace the shared cookie. Bind the request to the
       // session this view belongs to.
       ...(session ? { "X-CSRF-Token": session.csrf } : {}),
@@ -64,27 +75,29 @@ export async function send(route: Fixed, options: Options): Promise<string> {
   });
   calibrate(response);
   if (response.status === 204) return "";
-  const reply = await bounded(response, messageBytes(WalletSessionSchema));
+  const reply = await bounded(response, options.most ?? messageBytes(WalletSessionSchema));
   if (reply.type !== "application/json") throw new TypeError("unexpected reply type");
   if (response.status === 200) return reply.body;
   const problem = decodeWallet(WalletProblemSchema, reply.body);
   const code = problem.code as ProblemCode;
   if (problemStatus(code) !== response.status) throw new TypeError("unexpected reply status");
-  throw new WalletFailure(code, problem.retryAt);
+  throw new WalletFailure(code, problem.retryAt, problem.fields);
+}
+
+/** Writes a message, or refuses it on this side, so that it is certainly not sent. */
+function written(...message: Parameters<typeof encodeWallet>): string {
+  try {
+    return encodeWallet(...message);
+  } catch {
+    throw new WalletFailure("INVALID_REQUEST");
+  }
 }
 
 async function call<N extends CallName>(name: N, input: Input<N>, session?: Session) {
   const { route, input: request, output } = calls[name];
-  let body: string | undefined;
-  if (!/^(?:GET|DELETE) /.test(route)) {
-    try {
-      body = encodeWallet(request, input);
-    } catch {
-      // Refused by the contract on this side, so certainly not sent.
-      throw new WalletFailure("INVALID_REQUEST");
-    }
-  }
-  const reply = await send(route, { body, session });
+  const message = written(request, input);
+  const body = /^(?:GET|DELETE) /.test(route) ? undefined : message;
+  const reply = await send(route, { body, session, params: input, most: messageBytes(output) });
   if ((reply === "") !== (output === NothingSchema)) throw new TypeError("unexpected reply body");
   return (reply === "" ? {} : decodeWallet(output, reply)) as Output<N>;
 }
@@ -106,4 +119,11 @@ export const gateway: Gateway = {
     await send("POST /wallet/v1/session/logout", { signal, session, body: "{}" });
   },
   call,
+  async upload(purpose, file, session, signal) {
+    written(upload.input, purpose);
+    const { slot, ownerId } = purpose;
+    const query = `?${new URLSearchParams({ slot, ...(ownerId ? { ownerId } : {}) })}`;
+    const reply = await send(upload.route, { signal, body: file, session, params: purpose, query });
+    return decodeWallet(upload.output, reply);
+  },
 };

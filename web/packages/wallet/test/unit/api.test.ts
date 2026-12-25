@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { calls } from "../../src/api";
+import { calls, upload } from "../../src/api";
 
 test("每个调用的路由、请求与答复和契约服务定义一致", () => {
   const source = readFileSync("../contracts/wallet_routes.proto", "utf8");
@@ -15,6 +15,6 @@ test("每个调用的路由、请求与答复和契约服务定义一致", () =>
     ]),
   );
   expect(served.size).toBeGreaterThan(20);
-  for (const { route, input, output } of Object.values(calls))
+  for (const { route, input, output } of [...Object.values(calls), upload])
     expect([input.name, output.name], route).toEqual(served.get(route));
 });

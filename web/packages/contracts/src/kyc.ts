@@ -75,7 +75,7 @@ interface Owners<Id extends string = string, Applicant extends string = string>
   readonly idPattern: string;
   readonly rules: readonly Rule<Id, Applicant>[];
 }
-interface Kind {
+export interface Kind {
   readonly max?: number;
   readonly scale?: 2;
   readonly pattern?: string;
@@ -187,16 +187,19 @@ function valid(kind: Kind, value: string, today: string): boolean {
   );
 }
 
+/** The type of an answer, which another answer may narrow. */
+const typeOf = (field: Section["fields"][number], values: Values): string =>
+  field.typeWhen?.find((row) => holds(row.when, values))?.type ?? field.type;
+
 function answers(prefix: string, section: Section, values: Values, today: string): string[] {
   return section.fields
     .filter((field) => {
       const value = answer(values, field.id);
       const { must, never } = needs(field.required, values);
       if (blank.test(value)) return must;
-      const special = field.typeWhen?.find((row) => holds(row.when, values));
       return (
         (never && field.otherwise === undefined) ||
-        !valid(kindOf(special?.type ?? field.type), value, today)
+        !valid(kindOf(typeOf(field, values)), value, today)
       );
     })
     .map((field) => prefix + field.id);
@@ -231,6 +234,48 @@ function together(rules: readonly Rule[], form: KycForm): string[] {
     return wrong ? [rule.reports] : [];
   });
 }
+
+/** One question or document that a form asks for. It is optional unless it is a must. */
+export interface KycQuestion {
+  readonly id: string;
+  readonly type: string;
+  readonly must: boolean;
+}
+export interface KycPaper {
+  readonly slot: string;
+  readonly must: boolean;
+}
+export interface KycPlan {
+  readonly questions: readonly KycQuestion[];
+  readonly papers: readonly KycPaper[];
+}
+function plan(section: Section, values: Values): KycPlan {
+  return {
+    questions: section.fields.flatMap((field) => {
+      const { must, never } = needs(field.required, values);
+      if (never && field.otherwise === undefined) return [];
+      return [{ id: field.id, type: typeOf(field, values), must }];
+    }),
+    papers: section.attachments.flatMap(({ slot, required }) => {
+      const { must, never } = needs(required, values);
+      return never ? [] : [{ slot, must }];
+    }),
+  };
+}
+/** What to ask, in the order of the matrix. What must be absent is left out. */
+export const planKyc = (type: ApplicantType, values: Values) => plan(parts[type].body, values);
+export const planKycOwner = (values: Values) => plan(matrix.business.owners, values);
+/** How many owners a kind of applicant lists. */
+export const kycOwners = (type: ApplicantType) => ({
+  min: parts[type].own.min,
+  max: parts[type].own.max,
+});
+/** What a page needs in order to ask: the choices, the length, the last day. */
+export const kycKind = (type: string): Kind => kindOf(type);
+export const isBlank = (value: string) => blank.test(value);
+/** The type of a field whatever the other answers are, to show its value. */
+export const kycTypeOf = (type: ApplicantType, id: string, owner: boolean): string =>
+  parts[type][owner ? "own" : "body"].fields.find((field) => field.id === id)?.type ?? "text";
 
 /** The numbers appear in answers, so they are never anything but a UUID. */
 const named = (owners: readonly KycFormOwner[]) =>

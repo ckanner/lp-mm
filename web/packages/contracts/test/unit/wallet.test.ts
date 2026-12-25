@@ -8,12 +8,15 @@ import {
   brand,
   type Currency,
   compareAmounts,
+  countryCodes,
+  countryNames,
   decodeWallet,
   encodeWallet,
   file_wallet,
   formatAmount,
   formatUnits,
   isCountry,
+  isMessage,
   KycDraftRequestSchema,
   KycDraftSchema,
   kycFields,
@@ -490,3 +493,22 @@ test("合法提现单投影出的交易记录可编码，反之亦然", () => {
     }
   }
 }, 120_000);
+
+test("国家都有名称，共享文案优先，其余由浏览器给出", () => {
+  for (const [locale, shared, other] of [
+    ["zh-CN", zhCN, "法国"],
+    ["en-US", enUS, "France"],
+  ] as const) {
+    const name = countryNames(locale);
+    expect(name("FR")).toBe(other);
+    expect(name("KP")).toBe(shared["country.KP"]);
+    for (const code of countryCodes) expect(name(code), code).not.toBe(code);
+  }
+  expect(countryCodes.every(isCountry)).toBe(true);
+});
+
+test("只有共享文案里的键才算文案", () => {
+  expect(isMessage("kyc.save")).toBe(true);
+  expect(isMessage("kyc.nothing")).toBe(false);
+  expect(isMessage("constructor")).toBe(false);
+});

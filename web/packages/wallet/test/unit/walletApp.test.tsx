@@ -46,7 +46,7 @@ test("未登录只见登录、注册和忘记密码，深链接回到登录并�
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("受限会话各自落点说明原因，只有开户页写明尚未开放", async () => {
+test("受限会话各自落点说明原因，页面均已开放", async () => {
   for (const [change, page, params] of [
     [{ emailVerified: false }, "verifyEmail", { email: account.email }],
     [{ kycStatus: "PENDING_INTERNAL" }, "onboarding", {}],
@@ -57,14 +57,18 @@ test("受限会话各自落点说明原因，只有开户页写明尚未开放",
     const { unmount } = open(null, {
       ...gatewayOf(
         { ...chinese, ...change },
-        { readRecovery: () => Promise.reject(new WalletFailure("NOT_FOUND")) },
+        {
+          readRecovery: () => Promise.reject(new WalletFailure("NOT_FOUND")),
+          readKyc: () => Promise.reject(new WalletFailure("NOT_FOUND")),
+        },
       ),
     });
     await title(zh(`page.${page}`));
     expect(screen.getByText(zh(`page.${page}.hint`, params))).toBeVisible();
-    expect(screen.queryAllByRole("heading", { name: zh("shell.notOpen") })).toHaveLength(
-      page === "onboarding" ? 1 : 0,
-    );
+    expect(screen.queryByRole("heading", { name: zh("shell.notOpen") })).toBeNull();
+    expect(window.location.hash).toBe(hrefOf(page));
+    // The same landing for another closed page keeps the address right as well.
+    go("#/withdraw");
     expect(window.location.hash).toBe(hrefOf(page));
     unmount();
   }
