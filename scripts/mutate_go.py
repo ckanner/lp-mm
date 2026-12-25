@@ -1150,6 +1150,8 @@ def wallet_papers():
     detect(store, "wallet_papers.go", "if err = s.takeBack(ctx, f, who.UID, in.Document); err != nil {", "if false {", "TestWalletAddPaper")
     detect(store, "wallet_papers.go", " || err == nil && row.Slot == \"recoveryIdentity\"", "", "TestWalletDropPaper")
     detect(boot, "runtime.go", "!customers.fits(r.Action)", "false", "TestWalletDocumentsProcess")
+    detect(boot, "runtime.go", "return err // It names", "return errConfig // It names", "TestWalletDocumentsProcess")
+    detect(boot, "rekey.go", "readWallet(r.WalletFile, r.WalletOrigin)\n\tif err != nil {\n\t\treturn err\n", "readWallet(r.WalletFile, r.WalletOrigin)\n\tif err != nil {\n\t\treturn errConfig\n", "TestWalletRekeyCommand")
     detect(boot, "runtime.go", "r.Action != \"wallet\" && !r.background() && !rekey", "r.Action != \"wallet\" && r.Action != walletChannels && !rekey", "TestWalletDocumentsProcess")
     detect(bucket, "sign.go", "escape(req.URL.Path, true)", "req.URL.Path", "TestSignatureOfAWS")
     detect(bucket, "sign.go", "req.Header.Set(hashed, digest(body))", "req.Header.Set(hashed, digest(nil))", "TestSignatureOfAWS")
