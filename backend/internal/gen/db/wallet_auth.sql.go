@@ -358,25 +358,28 @@ func (q *Queries) AddWalletSession(ctx context.Context, arg AddWalletSessionPara
 }
 
 const addWalletToken = `-- name: AddWalletToken :exec
-INSERT INTO wallet_email_tokens (token_hash, entity_id, uid, purpose, target_email_hmac, target_email_hmac_key_version, identity_revision, expires_at)
-SELECT $1::bytea, u.entity_id, u.uid, $2::text, u.email_hmac, u.email_hmac_key_version, u.identity_revision,
-    clock_timestamp() + $3::bigint * interval '1 microsecond'
-FROM wallet_users u WHERE u.entity_id = $4 AND u.uid = $5
+INSERT INTO wallet_email_tokens (token_hash, entity_id, uid, purpose, subject_id, target_email_hmac, target_email_hmac_key_version, identity_revision, expires_at)
+SELECT $1::bytea, u.entity_id, u.uid, $2::text, nullif($3::text, ''), u.email_hmac, u.email_hmac_key_version, u.identity_revision,
+    clock_timestamp() + $4::bigint * interval '1 microsecond'
+FROM wallet_users u WHERE u.entity_id = $5 AND u.uid = $6
 `
 
 type AddWalletTokenParams struct {
 	TokenHash []byte
 	Purpose   string
+	Subject   string
 	LifeUs    int64
 	EntityID  string
 	Uid       string
 }
 
-// The link goes to the address that the user has at this moment.
+// The link goes to the address that the user has at this moment. The subject is the
+// payout target that it confirms, by digest.
 func (q *Queries) AddWalletToken(ctx context.Context, arg AddWalletTokenParams) error {
 	_, err := q.db.Exec(ctx, addWalletToken,
 		arg.TokenHash,
 		arg.Purpose,
+		arg.Subject,
 		arg.LifeUs,
 		arg.EntityID,
 		arg.Uid,
@@ -1180,6 +1183,7 @@ func (q *Queries) UnknownWalletKey(ctx context.Context, arg UnknownWalletKeyPara
 const useWalletToken = `-- name: UseWalletToken :execrows
 UPDATE wallet_email_tokens SET consumed_at = clock_timestamp()
 WHERE token_hash = $1 AND uid = $2 AND purpose = $3 AND identity_revision = $4
+    AND (purpose <> 'VERIFY_BENEFICIARY' OR subject_id = $5::text)
     AND consumed_at IS NULL AND voided_at IS NULL AND expires_at > clock_timestamp()
 `
 
@@ -1188,14 +1192,17 @@ type UseWalletTokenParams struct {
 	Uid              string
 	Purpose          string
 	IdentityRevision int64
+	Subject          string
 }
 
+// A link for a payout target is of use to nobody who does not name that target.
 func (q *Queries) UseWalletToken(ctx context.Context, arg UseWalletTokenParams) (int64, error) {
 	result, err := q.db.Exec(ctx, useWalletToken,
 		arg.TokenHash,
 		arg.Uid,
 		arg.Purpose,
 		arg.IdentityRevision,
+		arg.Subject,
 	)
 	if err != nil {
 		return 0, err

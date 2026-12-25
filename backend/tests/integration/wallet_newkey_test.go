@@ -497,8 +497,8 @@ func TestWalletNewKeyElsewhere(t *testing.T) {
 	d := openTables(t, "00043_wallet_recon")
 	ctx := t.Context()
 	openCustomers(t, d.b, walletKey(1)).client(t, d, 1, "one@example.test")
-	d.past(t, "INSERT INTO wallet_beneficiaries(entity_id,beneficiary_id,wallet_account_id,client_beneficiary_id,currency,rail,intent_hmac,intent_hmac_key_version,target_cipher,target_key_version,target_hmac,target_hmac_key_version,display_target)"+
-		" VALUES('issuer','ben1','w1','c1','USD','USD_ABA',#i#,1,~t~,1,#t#,1,'****1')")
+	d.past(t, "INSERT INTO wallet_beneficiaries(entity_id,saved,beneficiary_id,wallet_account_id,client_beneficiary_id,currency,rail,intent_hmac,intent_hmac_key_version,target_cipher,target_key_version,target_hmac,target_hmac_key_version,display_target)"+
+		" VALUES('issuer',true,'ben1','w1','c1','USD','USD_ABA',#i#,1,~t~,1,#t#,1,'****1')")
 	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
 	got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
 	if !errors.Is(err, postgres.ErrRekeyOther) {

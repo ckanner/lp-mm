@@ -4,6 +4,7 @@ package integration
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,6 +28,7 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		requireOK(t, err)
 		// With another value and version, and what stays the same.
 		change, keys, rest, digest, sealed, lead := []string{}, []string{}, "to_jsonb(r)", "", "", ""
+		moves := map[string]string{}
 		for _, c := range columns {
 			key, next := c+"_key_version", c+"=sha256("+c+")"
 			if short, ok := strings.CutSuffix(c, "_cipher"); ok {
@@ -37,8 +39,11 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 			} else {
 				digest = c
 			}
-			// The last one speaks for the row: a digest, wherever there is one.
-			lead = key
+			// The last one that every row has speaks for it: a digest, wherever there is one.
+			if lead == "" || !slices.Contains(optional, c) {
+				lead = key
+			}
+			moves[c] = "," + next + "," + key + "=" + key + "+1"
 			change, keys = append(change, next, key+"="+key+"+1"), append(keys, key)
 			rest += "-'" + c + "'-'" + key + "'"
 		}
@@ -106,7 +111,7 @@ func (d *walletTables) rekey(t *testing.T, tables ...string) {
 		// What a row does not have cannot get another key, and none loses what it has.
 		for _, c := range optional {
 			key := strings.TrimSuffix(c, "_cipher") + "_key_version"
-			rest := strings.TrimPrefix(strings.Replace(","+set, ","+c+"="+c+"||'\\x01',"+key+"="+key+"+1", "", 1), ",")
+			rest := strings.TrimPrefix(strings.Replace(","+set, moves[c], "", 1), ",")
 			added := c + "=decode(repeat('00',60),'hex')," + key + "=(SELECT max(" + key + ")+1 FROM " + table + ")"
 			empty, full := " WHERE ctid=(SELECT min(ctid) FROM "+table+" WHERE "+c+" IS NULL)", " WHERE ctid=(SELECT min(ctid) FROM "+table+" WHERE "+c+" IS NOT NULL)"
 			if table == "channel_cases" { // Until its end another rule refuses it.

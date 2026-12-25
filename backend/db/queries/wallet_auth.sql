@@ -104,9 +104,10 @@ INSERT INTO wallet_login_credentials (entity_id, uid, revision, algorithm, memor
 VALUES (sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(revision), 'ARGON2ID', sqlc.arg(memory_kib), sqlc.arg(iterations), sqlc.arg(parallelism), sqlc.arg(salt), sqlc.arg(password_hash));
 
 -- name: AddWalletToken :exec
--- The link goes to the address that the user has at this moment.
-INSERT INTO wallet_email_tokens (token_hash, entity_id, uid, purpose, target_email_hmac, target_email_hmac_key_version, identity_revision, expires_at)
-SELECT sqlc.arg(token_hash)::bytea, u.entity_id, u.uid, sqlc.arg(purpose)::text, u.email_hmac, u.email_hmac_key_version, u.identity_revision,
+-- The link goes to the address that the user has at this moment. The subject is the
+-- payout target that it confirms, by digest.
+INSERT INTO wallet_email_tokens (token_hash, entity_id, uid, purpose, subject_id, target_email_hmac, target_email_hmac_key_version, identity_revision, expires_at)
+SELECT sqlc.arg(token_hash)::bytea, u.entity_id, u.uid, sqlc.arg(purpose)::text, nullif(sqlc.arg(subject)::text, ''), u.email_hmac, u.email_hmac_key_version, u.identity_revision,
     clock_timestamp() + sqlc.arg(life_us)::bigint * interval '1 microsecond'
 FROM wallet_users u WHERE u.entity_id = sqlc.arg(entity_id) AND u.uid = sqlc.arg(uid);
 
@@ -161,8 +162,10 @@ SELECT coalesce((SELECT t.uid FROM wallet_email_tokens t JOIN wallet_users u ON 
         AND u.status = 'ACTIVE' AND t.consumed_at IS NULL AND t.voided_at IS NULL AND t.expires_at > clock_timestamp()), '')::text AS uid;
 
 -- name: UseWalletToken :execrows
+-- A link for a payout target is of use to nobody who does not name that target.
 UPDATE wallet_email_tokens SET consumed_at = clock_timestamp()
 WHERE token_hash = sqlc.arg(token_hash) AND uid = sqlc.arg(uid) AND purpose = sqlc.arg(purpose) AND identity_revision = sqlc.arg(identity_revision)
+    AND (purpose <> 'VERIFY_BENEFICIARY' OR subject_id = sqlc.arg(subject)::text)
     AND consumed_at IS NULL AND voided_at IS NULL AND expires_at > clock_timestamp();
 
 -- name: VoidWalletTokens :exec

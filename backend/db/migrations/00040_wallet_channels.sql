@@ -196,17 +196,22 @@ CREATE TRIGGER wallet_crypto_addresses_place BEFORE INSERT ON wallet_crypto_addr
     FOR EACH ROW EXECUTE FUNCTION channel_customer_place('network', 'address');
 
 -- A target cannot be edited. Deleting it keeps the row for past withdrawals.
--- Adding the same target again starts without the earlier verification.
+-- Adding the same target again starts without the earlier verification. One that is
+-- not saved was typed for a single withdrawal: no list shows it, nobody deletes it,
+-- and it may name the place of a saved one.
 CREATE TABLE wallet_beneficiaries (
     entity_id text NOT NULL,
     beneficiary_id text NOT NULL CHECK (beneficiary_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     wallet_account_id text NOT NULL,
-    client_beneficiary_id text NOT NULL CHECK (client_beneficiary_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    -- Keyed digest of the whole request, to tell a repeat from a conflict.
-    intent_hmac bytea NOT NULL CHECK (octet_length(intent_hmac) = 32),
-    intent_hmac_key_version integer NOT NULL CHECK (intent_hmac_key_version > 0),
+    saved boolean NOT NULL,
+    -- Absent when a withdrawal has written the target.
+    client_beneficiary_id text CHECK (client_beneficiary_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- Keyed digest of the label and the whole target, to tell a repeat from a conflict.
+    intent_hmac bytea CHECK (octet_length(intent_hmac) = 32),
+    intent_hmac_key_version integer CHECK (intent_hmac_key_version > 0),
     currency text NOT NULL CHECK (currency IN ('USD', 'USDT')),
     rail text NOT NULL CHECK (rail IN ('USD_ABA', 'USD_SWIFT', 'ERC20', 'TRC20', 'SOL')),
+    -- The label too: a customer may write a name or a number into it.
     target_cipher bytea NOT NULL CHECK (octet_length(target_cipher) BETWEEN 29 AND 16384),
     target_key_version integer NOT NULL CHECK (target_key_version > 0),
     -- Keyed digest of rail and normalized destination.
@@ -224,9 +229,13 @@ CREATE TABLE wallet_beneficiaries (
     FOREIGN KEY (entity_id, wallet_account_id) REFERENCES wallet_accounts (entity_id, wallet_account_id),
     CONSTRAINT wallet_beneficiary_rail CHECK ((rail IN ('USD_ABA', 'USD_SWIFT')) = (currency = 'USD')),
     CONSTRAINT wallet_beneficiary_masked CHECK (currency <> 'USD' OR display_target !~ '[0-9]{5}'),
-    CONSTRAINT wallet_beneficiary_reviewer CHECK ((verified_at IS NULL) = (verified_by IS NULL))
+    CONSTRAINT wallet_beneficiary_reviewer CHECK ((verified_at IS NULL) = (verified_by IS NULL)),
+    CONSTRAINT wallet_beneficiary_intent CHECK (num_nulls(client_beneficiary_id, intent_hmac, intent_hmac_key_version) IN (0, 3)),
+    CONSTRAINT wallet_beneficiary_saved CHECK (saved OR num_nonnulls(client_beneficiary_id, deleted_at) = 0)
 );
-CREATE UNIQUE INDEX wallet_beneficiary_target ON wallet_beneficiaries (entity_id, wallet_account_id, target_hmac) WHERE deleted_at IS NULL;
+-- It cannot see a target that is still under an older key. Whoever saves one looks
+-- under every key first, while the customer is locked.
+CREATE UNIQUE INDEX wallet_beneficiary_target ON wallet_beneficiaries (entity_id, wallet_account_id, target_hmac) WHERE saved AND deleted_at IS NULL;
 CREATE TRIGGER wallet_beneficiaries_clock BEFORE INSERT OR UPDATE ON wallet_beneficiaries
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'verified_at', 'deleted_at');
 CREATE TRIGGER wallet_beneficiaries_columns BEFORE UPDATE OR DELETE ON wallet_beneficiaries
@@ -234,7 +243,7 @@ CREATE TRIGGER wallet_beneficiaries_columns BEFORE UPDATE OR DELETE ON wallet_be
 CREATE TRIGGER wallet_beneficiaries_once_added BEFORE INSERT ON wallet_beneficiaries
     FOR EACH ROW WHEN (num_nonnulls(NEW.verified_at, NEW.deleted_at) > 0) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_beneficiaries_once_deleted BEFORE UPDATE ON wallet_beneficiaries
-    FOR EACH ROW WHEN (OLD.deleted_at IS NOT NULL AND (NEW.intent_hmac_key_version, NEW.target_hmac_key_version) = (OLD.intent_hmac_key_version, OLD.target_hmac_key_version)) EXECUTE FUNCTION wallet_once();
+    FOR EACH ROW WHEN (OLD.deleted_at IS NOT NULL AND (NEW.intent_hmac_key_version, NEW.target_hmac_key_version) IS NOT DISTINCT FROM (OLD.intent_hmac_key_version, OLD.target_hmac_key_version)) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_beneficiaries_once_verified BEFORE UPDATE OF verified_at, verified_by ON wallet_beneficiaries
     FOR EACH ROW WHEN (OLD.verified_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
 
