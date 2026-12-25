@@ -102,6 +102,8 @@ type Condition = Readonly<{
   table?: string;
   // Holds for each message in the list at field, seen from that message.
   every?: Condition;
+  // No two messages in the list at field agree in that field of theirs.
+  distinct?: string;
   not?: Condition;
   if?: Condition;
   then?: Condition;
@@ -361,6 +363,11 @@ function holds(rule: Condition, raw: Json, schema: DescMessage): boolean {
   if (rule.every) {
     const of = schema.fields.find((row) => row.name === rule.field)?.message as DescMessage;
     return (value as Json[]).every((item) => holds(rule.every as Condition, item, of));
+  }
+  if (rule.distinct) {
+    const of = schema.fields.find((row) => row.name === rule.field)?.message as DescMessage;
+    const own = (value as Json[]).map((item) => sibling(item, of, rule.distinct as string));
+    return new Set(own).size === own.length;
   }
   if (rule.in) return rule.in.includes(value);
   if (rule.same !== undefined) {

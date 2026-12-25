@@ -1553,6 +1553,7 @@ CASES = [
     ("packages/contracts/src/wallet.ts", "!== \"ERC20\" || checksummed(value)", "!== \"ERC20\" || value.startsWith(\"0x\")", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B ERC20 全小写"),
     ("packages/contracts/src/wallet.ts", "payoutAccount: /^[A-Z0-9]{4,34}$/", "payoutAccount: /^[A-Za-z0-9]{4,34}$/", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · B 未规范化的账号含小写字母"),
     ("packages/contracts/src/wallet.ts", "(value as Json[]).every(", "(value as Json[]).some(", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · C 列表项带 deletedAt"),
+    ("packages/contracts/src/wallet.ts", "new Set(own).size === own.length", "own.length > 0", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · 兑换 条件里买入 USDT 出现两次"),
     ("packages/contracts/src/wallet.ts", "zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){1,2})$/", "zone: /^(UTC|[A-Za-z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){1,2})$/", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · 历史 导出时区写法不对 5"),
     ("packages/contracts/src/wallet.ts", "zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){1,2})$/", "zone: /^(UTC|[A-Z][A-Za-z0-9_+-]{0,31}(\\/[A-Za-z0-9_+-]{1,31}){0,2})$/", "packages/contracts/test/unit/wallet.test.ts", "钱包共享样例 · 历史 导出时区写法不对 1"),
     ("packages/contracts/src/wallet.ts", "row.toCurrency === \"USDT\" ? (paid * one)", "row.toCurrency === \"USD\" ? (paid * one)", "packages/contracts/test/unit/wallet.test.ts", "兑换舍入 · 买入 USDT 除不尽时舍去余数"),
@@ -1836,7 +1837,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1750
+EXPECTED = 1751
 
 
 def plan(part):

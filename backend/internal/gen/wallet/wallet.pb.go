@@ -3780,8 +3780,9 @@ type ConvertDirection struct {
 	// For one conversion, in from_currency. Both while open, neither otherwise.
 	MinAmount *string `protobuf:"bytes,4,opt,name=min_amount,json=minAmount,proto3,oneof" json:"min_amount,omitempty"`
 	MaxAmount *string `protobuf:"bytes,5,opt,name=max_amount,json=maxAmount,proto3,oneof" json:"max_amount,omitempty"`
-	// Opaque. It is another one as soon as the quotes taken before are refused, whatever the
-	// reason, and does not come back when the reason is gone.
+	// Opaque: a keyed hash, so that nobody reads from it what has changed. It is another one as
+	// soon as the quotes taken before are refused, whatever the reason, and does not come back
+	// when the reason is gone.
 	TermsRevision string `protobuf:"bytes,6,opt,name=terms_revision,json=termsRevision,proto3" json:"terms_revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3972,7 +3973,8 @@ type ConvertQuote struct {
 	// down to the last decimal of to_currency. The fee is rounded up.
 	ToAmount string `protobuf:"bytes,5,opt,name=to_amount,json=toAmount,proto3" json:"to_amount,omitempty"`
 	// USD for one USDT, before the fee, whichever of the two is bought. Buying USDT divides by
-	// it, selling USDT multiplies. Without trailing zeros. Never cut: terms that could give one
+	// it, selling USDT multiplies. The server drops the trailing zeros of its database, here
+	// and wherever else a rate is sent. Never cut: terms that could give one
 	// with more than 12 decimals are refused when they are published.
 	Rate      string `protobuf:"bytes,6,opt,name=rate,proto3" json:"rate,omitempty"`
 	FeeAmount string `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
@@ -4098,10 +4100,12 @@ func (x *ConvertQuote) GetTermsRevision() string {
 }
 
 // A number makes one order at most. If it has one, that is the answer before anything else is
-// looked at, however late: for the same quote the order, for another quote CONFLICT. A quote
-// that does not exist, belongs to somebody else or was used under another number is
-// QUOTE_INVALIDATED each time. Until it is certain that there is no order, a failure is
-// RESULT_UNKNOWN.
+// looked at, however late: for the same quote the order, for another quote CONFLICT. Without
+// one, the first of these that applies is the answer: a quote that does not exist, belongs to
+// somebody else or was used under another number is QUOTE_INVALIDATED, expired or not; one
+// that has expired is QUOTE_EXPIRED; while there is no conversion in that direction it is
+// CONVERT_UNAVAILABLE; terms that are others by now are QUOTE_INVALIDATED. Until it is certain
+// that there is no order, a failure is RESULT_UNKNOWN.
 type ConvertRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ClientOrderId string                 `protobuf:"bytes,1,opt,name=client_order_id,json=clientOrderId,proto3" json:"client_order_id,omitempty"`

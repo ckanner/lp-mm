@@ -1372,6 +1372,7 @@ export const walletFormats = {
       {"iff":[{"field":"completed_at","present":true},{"field":"display_status","in":["COMPLETED","FAILED"]}]}
     ],
     "ConvertTerms": [
+      {"field":"directions","distinct":"from_currency"},
       {"not":{"field":"directions","every":{"field":"from_currency","in":["USD"]}}},
       {"not":{"field":"directions","every":{"field":"from_currency","in":["USDT"]}}}
     ],

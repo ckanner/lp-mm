@@ -249,6 +249,9 @@ func conditionPaths(rules ...cond) (paths []string) {
 				paths = append(paths, c.Field+"."+path)
 			}
 		}
+		if c.Distinct != "" {
+			paths = append(paths, c.Field+"."+c.Distinct)
+		}
 	}
 	return paths
 }

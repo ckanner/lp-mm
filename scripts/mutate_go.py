@@ -1079,6 +1079,7 @@ def wallet_codec():
         (' && (network != "ERC20" || address.Valid("USDT", "ETHEREUM", s, ""))', ' && (network != "ERC20" || address.Valid("USDT", "ETHEREUM", s, "") || true)', "B_ERC20_全小写"),
         ("^[A-Z0-9]{4,34}$", "^[A-Za-z0-9]{4,34}$", "B_未规范化的账号含小写字母"),
         ("return !b.holds(*c.Every, nested, of)", "return !b.holds(*c.Every, nested, of) && false", "C_列表项带_deletedAt"),
+        ("return len(seen) == len(items)", "return len(seen) == len(items) || true", "兑换_条件里买入_USDT_出现两次"),
         ("integer.MatchString(n.String())", "(integer.MatchString(n.String()) || true)", "R12_整数字面量_1.0"),
         ("strings.IndexByte(s, '@') <= 64", "strings.IndexByte(s, '@') <= 65", "R16_邮箱_本地部分_65"),
         ("len(body) <= wallet.limit(descriptor.Name())", "len(body) <= 4*wallet.limit(descriptor.Name())", "R9_其他消息仍是默认上限"),

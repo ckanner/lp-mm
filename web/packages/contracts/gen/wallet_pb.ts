@@ -1948,8 +1948,9 @@ export type ConvertDirection = Message<"octoport.wallet.v1.ConvertDirection"> & 
   maxAmount?: string | undefined;
 
   /**
-   * Opaque. It is another one as soon as the quotes taken before are refused, whatever the
-   * reason, and does not come back when the reason is gone.
+   * Opaque: a keyed hash, so that nobody reads from it what has changed. It is another one as
+   * soon as the quotes taken before are refused, whatever the reason, and does not come back
+   * when the reason is gone.
    *
    * @generated from field: string terms_revision = 6;
    */
@@ -2043,7 +2044,8 @@ export type ConvertQuote = Message<"octoport.wallet.v1.ConvertQuote"> & {
 
   /**
    * USD for one USDT, before the fee, whichever of the two is bought. Buying USDT divides by
-   * it, selling USDT multiplies. Without trailing zeros. Never cut: terms that could give one
+   * it, selling USDT multiplies. The server drops the trailing zeros of its database, here
+   * and wherever else a rate is sent. Never cut: terms that could give one
    * with more than 12 decimals are refused when they are published.
    *
    * @generated from field: string rate = 6;
@@ -2094,10 +2096,12 @@ export const ConvertQuoteSchema: GenMessage<ConvertQuote> = /*@__PURE__*/
 
 /**
  * A number makes one order at most. If it has one, that is the answer before anything else is
- * looked at, however late: for the same quote the order, for another quote CONFLICT. A quote
- * that does not exist, belongs to somebody else or was used under another number is
- * QUOTE_INVALIDATED each time. Until it is certain that there is no order, a failure is
- * RESULT_UNKNOWN.
+ * looked at, however late: for the same quote the order, for another quote CONFLICT. Without
+ * one, the first of these that applies is the answer: a quote that does not exist, belongs to
+ * somebody else or was used under another number is QUOTE_INVALIDATED, expired or not; one
+ * that has expired is QUOTE_EXPIRED; while there is no conversion in that direction it is
+ * CONVERT_UNAVAILABLE; terms that are others by now are QUOTE_INVALIDATED. Until it is certain
+ * that there is no order, a failure is RESULT_UNKNOWN.
  *
  * @generated from message octoport.wallet.v1.ConvertRequest
  */
