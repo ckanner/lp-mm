@@ -279,7 +279,7 @@ class DemoSafety(unittest.TestCase):
             raw = [{"label": "code", "value": "ONLINE"}, {"label": "ageMs", "value": "999"}]
             items.append(dict(id=key, state="ONLINE", lastHealthyAt=at, diagnostics=raw))
         names = ["binance-market", "bitstamp-market", "kraken-market", "binance-trade",
-                 "bitstamp-trade", "kraken-trade", "broker", "alert"]
+                 "bitstamp-trade", "kraken-trade", "broker", "alert", "kyc-vendor"]
         items.extend(dict(id=key, state="UNKNOWN", lastHealthyAt="") for key in names)
         return {"items": items}
 
@@ -288,9 +288,14 @@ class DemoSafety(unittest.TestCase):
         samples = self.samples(at)
         self.assertEqual(demo.signal_check(samples), at)
         for i, change in [(11, {"id": "broker"}), (0, {"state": "UNKNOWN"}), (11, {"state": "ONLINE"}),
-                          (10, {"lastHealthyAt": at}), (2, {"diagnostics": []}), (3, {"lastHealthyAt": "bad"})]:
+                          (10, {"lastHealthyAt": at}), (12, {"id": "alert"}), (12, {"state": "ONLINE"}),
+                          (12, {"lastHealthyAt": at}), (2, {"diagnostics": []}), (3, {"lastHealthyAt": "bad"})]:
             with patch.dict(samples["items"][i], change), self.assertRaises(demo.LocalError):
                 demo.signal_check(samples)
+        with self.assertRaises(demo.LocalError):
+            demo.signal_check({"items": samples["items"][:12]})
+        with self.assertRaises(demo.LocalError):
+            demo.signal_check({"items": samples["items"] + samples["items"][-1:]})
         for i, value in [(2, "15000"), (3, "90000"), (3, "-1")]:
             data = samples["items"][i]["diagnostics"][1]
             with patch.dict(data, {"value": value}), self.assertRaises(demo.LocalError):

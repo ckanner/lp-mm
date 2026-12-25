@@ -67,6 +67,8 @@ def upload(root, port, body, who, number):
         try:
             while chunk := peer.recv(1 << 16):
                 reply += chunk
+        except TimeoutError:
+            raise local.LocalError("附件请求 15 秒没有应答") from None
         except OSError:
             pass
     if not reply:

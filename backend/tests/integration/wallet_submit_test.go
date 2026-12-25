@@ -3,13 +3,17 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
@@ -199,6 +203,73 @@ func TestWalletSubmit(t *testing.T) {
 	// A session that is older than what happened to its customer submits nothing.
 	d.past(t, "UPDATE wallet_users SET status='DISABLED' WHERE uid='"+me.UID+"'")
 	submit(first, "UNAUTHENTICATED")
+}
+
+// frozenLine swallows what is sent while the line is frozen. A database that has stopped
+// looks the same: the connection stays, and no answer ever comes.
+type frozenLine struct {
+	net.Conn
+	frozen *atomic.Bool
+}
+
+func (l frozenLine) Write(b []byte) (int, error) {
+	if l.frozen.Load() {
+		return len(b), nil
+	}
+	return l.Conn.Write(b)
+}
+
+// The answer was lost and the customer sends the same number again, while the row of the
+// customer is locked, and while the database is frozen. As long as nobody has looked for
+// the number the outcome is unknown. Afterwards the first answer is there.
+func TestWalletSubmitUnsure(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings")
+	ctx, files := t.Context(), storeOf(t)
+	c := openCustomers(t, d.a, walletKey(1))
+	one := c.client(t, d, 1, "one@example.test")
+	me, p := filler(one.pass.Session), c.papers(t, files)
+	in := kyc.Request{Key: "S1", ID: p.applies(t, me, "america").ID, Revision: 1}
+	first, err := p.Submit(ctx, me, in)
+	requireOK(t, err)
+	same := func(name string, through *papers) {
+		t.Helper()
+		if again, err := through.Submit(ctx, me, in); err != nil || !reflect.DeepEqual(again, first) {
+			t.Fatal(name, again, err)
+		}
+	}
+
+	execute(t, d.a, "SET lock_timeout='200ms'")
+	tx, err := d.b.Begin(ctx)
+	requireOK(t, err)
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	_, err = tx.Exec(ctx, "SELECT FROM wallet_users WHERE uid=$1 FOR UPDATE", me.UID)
+	requireOK(t, err)
+	_, err = p.Submit(ctx, me, in)
+	answered(t, err, "RESULT_UNKNOWN")
+	// Another number does not learn more. It may have been accepted just as well.
+	_, err = p.Submit(ctx, me, kyc.Request{Key: "S2", ID: in.ID, Revision: 1})
+	answered(t, err, "RESULT_UNKNOWN")
+	requireOK(t, tx.Rollback(ctx))
+	same("after the lock", p)
+
+	var frozen atomic.Bool
+	cfg := d.cfg.Copy()
+	plain := cfg.DialFunc
+	cfg.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := plain(ctx, network, address)
+		return frozenLine{conn, &frozen}, err
+	}
+	cold := openCustomers(t, connect(t, cfg), walletKey(1)).papers(t, files)
+	same("before the frost", cold)
+	frozen.Store(true)
+	short, stop := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer stop()
+	_, err = cold.Submit(short, me, in)
+	answered(t, err, "RESULT_UNKNOWN")
+	frozen.Store(false)
+	// That connection is given up. The next one finds the first answer.
+	same("after the frost", openCustomers(t, connect(t, cfg), walletKey(1)).papers(t, files))
+	expect(t, d.b, "(SELECT count(*)=1 FROM kyc_applications)")
 }
 
 func TestWalletSubmitBusiness(t *testing.T) {

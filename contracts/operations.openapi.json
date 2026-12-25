@@ -5134,7 +5134,10 @@
               "ACK",
               "DUPLICATE",
               "VERIFY",
-              "EXECUTION_MISMATCH"
+              "EXECUTION_MISMATCH",
+              "SECOND_REVIEW_AWAITED",
+              "SECOND_REVIEW_REFUSED",
+              "SECOND_REVIEW_EXPIRED"
             ],
             "type": "string"
           }
@@ -8168,6 +8171,792 @@
           "source",
           "asset",
           "amount"
+        ],
+        "type": "object"
+      },
+      "WalletApplication": {
+        "additionalProperties": false,
+        "properties": {
+          "accountStatus": {
+            "enum": [
+              "",
+              "PROVISIONING",
+              "ACTIVE",
+              "SUSPENDED"
+            ],
+            "type": "string"
+          },
+          "actions": {
+            "items": {
+              "enum": [
+                "APPROVE",
+                "REJECT",
+                "SUSPEND",
+                "RESUME",
+                "CLOSE",
+                "RETRY",
+                "RELEASE"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "applicationId": {
+            "type": "string"
+          },
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/WalletChannel"
+          },
+          "content": {
+            "description": "SHOWN 可显示。NONE 尚未提交。LOCKED 本进程没有密钥。UNREADABLE 现有密钥解不开。UNKNOWN 不认识该版字段表，不用其他版本代替。",
+            "enum": [
+              "SHOWN",
+              "NONE",
+              "LOCKED",
+              "UNREADABLE",
+              "UNKNOWN"
+            ],
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/WalletEvent"
+            },
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/WalletField"
+            },
+            "type": "array"
+          },
+          "finalRefusal": {
+            "type": "boolean"
+          },
+          "group": {
+            "enum": [
+              "UNSUBMITTED",
+              "PENDING",
+              "APPROVED",
+              "REJECTED",
+              "OTHER"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "",
+              "INDIVIDUAL",
+              "BUSINESS"
+            ],
+            "type": "string"
+          },
+          "latestVersion": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "owners": {
+            "items": {
+              "$ref": "#/components/schemas/WalletOwner"
+            },
+            "type": "array"
+          },
+          "papers": {
+            "items": {
+              "$ref": "#/components/schemas/WalletPaper"
+            },
+            "type": "array"
+          },
+          "purpose": {
+            "enum": [
+              "OPENING",
+              "RENEWAL"
+            ],
+            "type": "string"
+          },
+          "registeredAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "released": {
+            "type": "boolean"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/WalletReview"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "schemaVersion": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "UNSUBMITTED",
+              "PENDING_INTERNAL",
+              "APPROVED_INTERNAL",
+              "REJECTED_INTERNAL",
+              "PENDING_KYC_VENDOR",
+              "APPROVED_KYC_VENDOR",
+              "REJECTED_KYC_VENDOR",
+              "PENDING_VA_PROVIDER",
+              "REJECTED_VA_PROVIDER",
+              "VA_OPENED",
+              "ALLOCATING_ADDRESSES",
+              "PROVISIONING_REVIEW",
+              "ACTIVE",
+              "SUSPENDED",
+              "CLOSED",
+              "RENEWED"
+            ],
+            "type": "string"
+          },
+          "statusAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/WalletStep"
+            },
+            "type": "array"
+          },
+          "submittedAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "userStatus": {
+            "enum": [
+              "ACTIVE",
+              "DISABLED"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "uid",
+          "applicationId",
+          "version",
+          "latestVersion",
+          "schemaVersion",
+          "kind",
+          "purpose",
+          "status",
+          "group",
+          "revision",
+          "submittedAt",
+          "statusAt",
+          "registeredAt",
+          "email",
+          "userStatus",
+          "accountStatus",
+          "finalRefusal",
+          "released",
+          "content",
+          "fields",
+          "owners",
+          "papers",
+          "events",
+          "reviews",
+          "steps",
+          "channel",
+          "actions"
+        ],
+        "type": "object"
+      },
+      "WalletChannel": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "lastCheckAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "ONLINE",
+              "DEGRADED",
+              "DISCONNECTED",
+              "UNKNOWN"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "code",
+          "lastCheckAt"
+        ],
+        "type": "object"
+      },
+      "WalletCustomer": {
+        "additionalProperties": false,
+        "properties": {
+          "applicationId": {
+            "type": "string"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "description": "USD 可用余额。没有账户或没有权限时为 null，与零不同。",
+                "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "content": {
+            "description": "SHOWN 可显示。NONE 尚未提交。LOCKED 本进程没有密钥。UNREADABLE 现有密钥解不开。UNKNOWN 不认识该版字段表，不用其他版本代替。",
+            "enum": [
+              "SHOWN",
+              "NONE",
+              "LOCKED",
+              "UNREADABLE",
+              "UNKNOWN"
+            ],
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "group": {
+            "enum": [
+              "UNSUBMITTED",
+              "PENDING",
+              "APPROVED",
+              "REJECTED",
+              "OTHER"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "",
+              "INDIVIDUAL",
+              "BUSINESS"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "registeredAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "UNSUBMITTED",
+              "PENDING_INTERNAL",
+              "APPROVED_INTERNAL",
+              "REJECTED_INTERNAL",
+              "PENDING_KYC_VENDOR",
+              "APPROVED_KYC_VENDOR",
+              "REJECTED_KYC_VENDOR",
+              "PENDING_VA_PROVIDER",
+              "REJECTED_VA_PROVIDER",
+              "VA_OPENED",
+              "ALLOCATING_ADDRESSES",
+              "PROVISIONING_REVIEW",
+              "ACTIVE",
+              "SUSPENDED",
+              "CLOSED",
+              "RENEWED"
+            ],
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "version": {
+            "pattern": "^([1-9][0-9]*)?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid",
+          "applicationId",
+          "version",
+          "kind",
+          "name",
+          "content",
+          "country",
+          "email",
+          "balance",
+          "status",
+          "group",
+          "registeredAt"
+        ],
+        "type": "object"
+      },
+      "WalletCustomerPage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WalletCustomer"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "WalletDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "APPROVE",
+              "REJECT",
+              "SUSPEND",
+              "RESUME",
+              "CLOSE",
+              "RETRY",
+              "RELEASE"
+            ],
+            "type": "string"
+          },
+          "consent": {
+            "enum": [
+              "",
+              "AGREE",
+              "REFUSE"
+            ],
+            "type": "string"
+          },
+          "customerReason": {
+            "description": "只用于拒绝，客户可见",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "expectedVersion": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
+          "note": {
+            "description": "内部备注，加密保存。两人复核的双方必填。不进回执与日志",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "pairId": {
+            "description": "答复哪一张两人复核单。留空即发起新单",
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+            "type": "string"
+          },
+          "reasonCode": {
+            "description": "只有通过可以留空",
+            "pattern": "^([A-Z][A-Z0-9_]{0,47})?$",
+            "type": "string"
+          },
+          "reference": {
+            "description": "依据编号，不填自由文本",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "version": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "version",
+          "expectedVersion",
+          "action",
+          "consent",
+          "pairId",
+          "reasonCode",
+          "reference",
+          "customerReason",
+          "note"
+        ],
+        "type": "object"
+      },
+      "WalletEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "customerReason": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "hasNote": {
+            "type": "boolean"
+          },
+          "pairId": {
+            "type": "string"
+          },
+          "reasonCode": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "CUSTOMER",
+              "OPERATOR",
+              "KYC_VENDOR",
+              "VA_PROVIDER",
+              "SYSTEM"
+            ],
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "at",
+          "actor",
+          "source",
+          "from",
+          "to",
+          "reasonCode",
+          "reference",
+          "customerReason",
+          "hasNote",
+          "pairId"
+        ],
+        "type": "object"
+      },
+      "WalletField": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "BASIC",
+              "PII",
+              "SENSITIVE"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "tier",
+          "value"
+        ],
+        "type": "object"
+      },
+      "WalletOwner": {
+        "additionalProperties": false,
+        "properties": {
+          "controls": {
+            "type": "boolean"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/WalletField"
+            },
+            "type": "array"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "percent": {
+            "type": "string"
+          },
+          "principal": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ownerId",
+          "principal",
+          "controls",
+          "percent",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "WalletPaper": {
+        "additionalProperties": false,
+        "properties": {
+          "attachmentId": {
+            "type": "string"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "purgedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scannedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sizeBytes": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "QUARANTINED",
+              "CLEAN",
+              "REJECTED",
+              "PURGED"
+            ],
+            "type": "string"
+          },
+          "uploadedAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "attachmentId",
+          "slot",
+          "ownerId",
+          "mediaType",
+          "sizeBytes",
+          "state",
+          "uploadedAt",
+          "scannedAt",
+          "purgedAt"
+        ],
+        "type": "object"
+      },
+      "WalletReview": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "RESUME",
+              "RELEASE"
+            ],
+            "type": "string"
+          },
+          "decidedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decisionCode": {
+            "type": "string"
+          },
+          "decisionReference": {
+            "type": "string"
+          },
+          "dueAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "pairId": {
+            "type": "string"
+          },
+          "proposedAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "proposedBy": {
+            "type": "string"
+          },
+          "reasonCode": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "PENDING",
+              "APPROVED",
+              "REJECTED",
+              "EXPIRED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "pairId",
+          "action",
+          "state",
+          "revision",
+          "proposedBy",
+          "proposedAt",
+          "dueAt",
+          "reasonCode",
+          "reference",
+          "decidedBy",
+          "decidedAt",
+          "decisionCode",
+          "decisionReference"
+        ],
+        "type": "object"
+      },
+      "WalletStep": {
+        "additionalProperties": false,
+        "properties": {
+          "applicant": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "string"
+          },
+          "errorCode": {
+            "type": "string"
+          },
+          "nextAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sentAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "SENDING",
+              "UNKNOWN",
+              "DONE",
+              "FAILED"
+            ],
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "status",
+          "attempts",
+          "applicant",
+          "errorCode",
+          "sentAt",
+          "nextAt"
         ],
         "type": "object"
       }
@@ -12493,6 +13282,265 @@
         },
         "summary": "场所账户与行情状态",
         "x-required-grant": "OPS_CONTEXT + CONFIG_READ + 法人全范围 + REGISTRY_READ"
+      }
+    },
+    "/ops/v1/wallet/applications/{id}": {
+      "get": {
+        "operationId": "readWalletApplication",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "pattern": "^[1-9][0-9]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletApplication"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "开户申请某一版本的脱敏资料、附件状态、事件链与送审进度，省略 version 为最新版。待第二人决定的复核单不含原因",
+        "x-required-grant": "WALLET_COMPLIANCE"
+      }
+    },
+    "/ops/v1/wallet/applications/{id}/decisions": {
+      "post": {
+        "operationId": "submitWalletDecision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalletDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过",
+        "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
+      }
+    },
+    "/ops/v1/wallet/customers": {
+      "get": {
+        "operationId": "readWalletCustomerPage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "UNSUBMITTED",
+                "PENDING",
+                "APPROVED",
+                "REJECTED",
+                "OTHER"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "INDIVIDUAL",
+                "BUSINESS"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "description": "UID 或申请号，精确匹配。姓名与邮箱加密保存，不能搜索。",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletCustomerPage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "钱包客户列表。姓名与邮箱已脱敏，UID 与申请号只做精确匹配。未开户或没有余额权限时 balance 为 null",
+        "x-required-grant": "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE。余额另需 BALANCE_READ"
       }
     }
   },

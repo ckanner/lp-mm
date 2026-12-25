@@ -409,6 +409,7 @@ type Provider interface {
   - `scripts/contracts.py` 扩展钱包契约生成，支持 `GET / POST / PUT / DELETE` 路由校验；KYC 附件上传走独立受控流式/分块端点（限制单文件 5MB、魔数与 MIME 双检），**不放大全站 Hertz 普通 JSON 请求体上限**。
 - **交易记录完整投影契约（对齐原 Octo PRD）**：
   - `/wallet/v1/transactions` 每条记录明确映射：`transaction_id`、`transaction_type`（`DEPOSIT` / `WITHDRAWAL` / `CONVERT`）、`requested_amount` / `requested_currency`、`actual_amount` / `actual_currency`、`fee_amount` / `fee_currency`、`created_at`、`completed_at`、`display_status`（`PROCESSING` / `COMPLETED` / `FAILED`）、`detail_status`（含 `UNKNOWN_RECONCILING`、`PARTIAL_SETTLED`、`COMPLIANCE_HOLD`）、`failure_reason_code`；
+  - 另带提现的实收手续费、退回余额，提现与充值的已退回金额，兑换的汇率。规则、排序与导出口径见[后端模块与接口](02-后端模块与接口.md)，页面见 [OC19 交付记录](../delivery/OC19.md)；
   - **关键前端铁律**：`UNKNOWN_RECONCILING` 对客户展示「处理中 / 核查中」，**严禁展示为失败或引导重新提交**。
 - **运营后台独立权限矩阵（与既有人工记账权限严格分离）**：
 
@@ -432,7 +433,7 @@ type Provider interface {
   - `00043_wallet_recon.sql`：`wallet_recon_runs`（独立于 `00016` 12 项数组）、通道健康快照与异常挂账追踪视图；同步更新 `infra_restart_test.go` 的 `managedMigrationCount = 43` 与恢复指纹。
 - **双端共享品牌与 i18n 配置源**：放在 `contracts/brand.json`（暂定 `Octoport`）与 `contracts/i18n/{zh-CN,en-US}.json`，同时供 Go 邮件模板/错误码与 `web/apps/wallet` 前端消费。
 - **前端异常恢复矩阵（解决 P2-04）**：
-  - **提现提交断线/超时**：客户端提交前先生成并持久化 `client_withdrawal_id` 至当前会话存储，超时锁定按钮并展示「查询原提现单」，禁止静默换号重提；
+  - **提现提交断线/超时**：客户端提交前先生成并持久化 `client_withdrawal_id` 至浏览器本地存储（键名用客户号的摘要，值只有编号；关掉标签页或重新登录后仍须查回原单，会话存储做不到），超时锁定按钮并展示「查询原提现单」，禁止静默换号重提；
   - **兑换 15 秒锁价过期/切模式**：前端倒计时归零自动禁用确认按钮并引导重新询价，服务端双重校验过期/版本冲突返回明确可恢复提示；
   - **多标签页与刷新恢复**：个人中心、KYC 草稿、提现待查单与会话变更通过 `storage` 事件或轮询同步状态，改密/登出即时清空全部标签页敏感视图。
 

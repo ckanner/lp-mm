@@ -201,7 +201,7 @@ func (s *Store) WithAccess(ctx context.Context, r identity.Request, rules identi
 	}
 	once := func() error { return s.withDecisionSlot(ctx, x.Action, t, business) }
 	if r.Surface == identity.Operations {
-		err = repeated(ctx, false, once)
+		err = retry(ctx, false, once)
 	} else {
 		err = once()
 	}

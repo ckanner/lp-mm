@@ -74,16 +74,17 @@ test("受限会话各自落点说明原因，页面均已开放", async () => {
   }
 });
 
-test("占位页写明尚未开放，不出现金额或地址", async () => {
+test("读不到数据时各页不出现数字、限额或地址", async () => {
   open(chinese);
   await title(zh("page.assets"));
-  for (const page of ["withdraw", "convert", "transactions"] as const) {
+  for (const page of ["assets", "deposit", "withdraw", "convert"] as const) {
     go(hrefOf(page));
     await title(zh(`page.${page}`));
-    expect(screen.getByRole("heading", { name: zh("shell.notOpen") })).toBeVisible();
     expect(screen.getByRole("link", { current: "page" })).toHaveTextContent(zh(`page.${page}`));
-    expect(screen.getByRole("main").textContent).not.toMatch(/\d|USD|0x|T[A-Za-z0-9]{33}/);
+    expect(screen.getByRole("main").textContent).not.toMatch(/\d|0x|T[A-Za-z0-9]{33}/);
   }
+  go(hrefOf("convert"));
+  expect(await screen.findByText(zh("convert.termsFailed"))).toBeVisible();
 });
 
 test("个人中心只显示会话返回的资料，冷静期结束后不再提示", async () => {

@@ -12,13 +12,16 @@ import {
 import {
   type CallName,
   calls,
+  history,
   type Input,
+  type Limit,
   type Output,
   type Purpose,
   type Session,
   upload,
 } from "../../packages/wallet/src/api";
 import { fundsServer } from "../../packages/wallet/test/funds";
+import { digestOf } from "../../packages/wallet/test/history";
 
 export const origin = "http://127.0.0.1:4178";
 export const customer = "customer@example.test";
@@ -31,14 +34,22 @@ export const totp = {
 const at = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
 // The site answers with its own clock, like every HTTP server.
 const headers = () => ({ "Content-Type": "application/json", Date: new Date().toUTCString() });
+/** What goes with an export. The digest is that of the whole file, whatever is sent. */
+export const csvHeaders = async (file: string) => ({
+  ...headers(),
+  "Content-Type": "text/csv; charset=utf-8",
+  "Content-Digest": await digestOf(file),
+});
 const csrfOf = (n: number) => String(n).padStart(43, "A");
 
 export class Refusal extends Error {
   readonly code: ProblemCode;
   readonly retryAt: string | undefined;
   readonly fields: string[];
-  constructor(code: ProblemCode, seconds?: number, fields: string[] = []) {
+  readonly limit: Limit | undefined;
+  constructor(code: ProblemCode, seconds?: number, fields: string[] = [], limit?: Limit) {
     super(code);
+    this.limit = limit;
     this.fields = fields;
     this.code = code;
     this.retryAt = seconds === undefined ? undefined : at(seconds);
@@ -60,9 +71,12 @@ export class WalletServer {
   readonly requests: string[] = [];
   readonly outside: string[] = [];
   /** Answers once instead of the customer record. */
-  readonly next = new Map<CallName, (input: unknown) => never | "drop">();
+  readonly next = new Map<CallName, (input: unknown) => "drop" | undefined>();
   /** Balances, instructions and payout methods, by the rules that the unit tests use. */
-  readonly bank = fundsServer((code) => new Refusal(code));
+  readonly bank = fundsServer(
+    (code, until, limit) =>
+      new Refusal(code, until ? (Date.parse(until) - Date.now()) / 1000 : undefined, [], limit),
+  );
   /** The letters by page. */
   readonly letters = new Map<string, string>();
   account = {
@@ -91,6 +105,8 @@ export class WalletServer {
   };
   /** Answers the next upload instead of storing it. */
   storing: (() => Promise<void> | void) | undefined;
+  /** Answers the next export instead of the whole file. */
+  exporting: ((route: Route, file: string) => Promise<void>) | undefined;
   readonly stored: Purpose[] = [];
   resend = 60;
   private signedIn = false;
@@ -377,6 +393,14 @@ export class WalletServer {
     }
     const place = /^(\w+) \/wallet\/v1\/kyc\/attachments\/([\w-]+)$/.exec(name);
     if (place?.[1] === "PUT") return this.store(route, request, place[2] ?? "");
+    if (name === history.route) {
+      const asked = Object.fromEntries(new URL(request.url()).searchParams);
+      const file = this.bank.history(decodeWallet(history.input, JSON.stringify(asked)));
+      const { exporting } = this;
+      this.exporting = undefined;
+      if (exporting) return exporting(route, file);
+      return route.fulfill({ headers: await csvHeaders(file), body: file });
+    }
     const found = Object.entries(calls).find(([, call]) => pathOf(call.route, name));
     if (!found) throw new Error(`unexpected ${name}`);
     const [key, call] = found as [CallName, (typeof calls)[CallName]];
@@ -414,7 +438,7 @@ export class WalletServer {
           this.outside.push(String(error));
           return route.abort();
         }
-        const { code, retryAt, fields } = error;
+        const { code, retryAt, fields, limit } = error;
         await route.fulfill({
           status: problemStatus(code),
           headers: headers(),
@@ -423,6 +447,7 @@ export class WalletServer {
             requestId: "R1",
             fields,
             ...(retryAt ? { retryAt } : {}),
+            ...(limit ? { limitAmount: limit.amount, limitCurrency: limit.currency } : {}),
           }),
         });
       }

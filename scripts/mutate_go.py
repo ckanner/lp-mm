@@ -60,6 +60,9 @@ SURFACES = [
     ("internal/adapters/httpapi", "wallet.go", "slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "slices.Min(slices.Collect(maps.Values(routes.BodyLimits)))", "TestWalletTotalLimit"),
     ("internal/adapters/httpapi", "wallet.go", "slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "4*slices.Max(slices.Collect(maps.Values(routes.BodyLimits)))", "TestWalletTotalLimit"),
     ("internal/adapters/httpapi", "wallet.go", "_ = conn.SetReadDeadline(time.Now().Add(walletRead))", "_ = conn.SetReadDeadline(time.Now().Add(2 * walletRead))", "TestWalletBodyAdmission"),
+    ("internal/adapters/httpapi", "wallet.go", "ctx, cancel := context.WithTimeout(ctx, walletTotal)", "ctx, cancel := context.WithCancel(ctx)", "TestWalletSilentStore"),
+    ("internal/adapters/httpapi", "wallet.go", "walletTotal = 8 * time.Second", "walletTotal = 80 * time.Second", "TestWalletSilentStore"),
+    ("internal/adapters/httpapi", "wallet_papers.go", "context.WithTimeout(ctx, uploadTotal)", "context.WithTimeout(ctx, 2*uploadTotal)", "TestWalletUpload"),
     ("internal/adapters/httpapi", "wallet_papers.go", "_ = conn.SetReadTimeout(uploadRead)", "_ = conn.SetReadTimeout(2 * uploadRead)", "TestWalletUploadShares"),
     ("internal/adapters/httpapi", "router.go", "time.Sleep(parting)", "_ = parting", "TestWalletBodyAdmission"),
     ("internal/adapters/httpapi", "wallet.go", "io.LimitReader(c.RequestBodyStream(), int64(most))", "c.RequestBodyStream()", "TestWalletBodyAdmission"),
@@ -711,7 +714,12 @@ def wallet_signin():
     detect(http, "wallet_accounts.go", "	if len(found) != 1 {", "	if len(found) == 0 {", "TestWalletDevice")
     detect(auth, "service.go", "	if scope == ScopeFull {", "	if true {", "TestDevices")
     detect(auth, "service.go", "s.Step-s.Now().Sub(from)%s.Step", "s.Step-s.Now().Sub(from)", "TestSteps")
-    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)", "context.WithTimeout(ctx, 5*time.Second)", "TestRegister")
+    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), time.Second)", "context.WithTimeout(ctx, time.Second)", "TestRegister")
+    detect(auth, "service.go", "context.WithTimeout(context.WithoutCancel(ctx), time.Second)", "context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)", "TestRegister")
+    detect(auth, "service.go", "err == ErrUnavailable {", "err != nil {", "TestUnstoredSignIn")
+    detect(auth, "service.go", "		err = s.unjudged(ctx, waive, err)\n", "", "TestUnstoredSignIn")
+    detect(auth, "service.go", "			return refuse(s.unjudged(ctx, waive, err))\n		}\n	}\n	out := Pass{", "			return refuse(err)\n		}\n	}\n	out := Pass{", "TestSecondFactor")
+    detect(auth, "security.go", "	who.Locale = locale\n	return who, nil\n", "	return s.Store.Read(ctx, Entry{})\n", "TestLocale")
     detect(auth, "rules.go", "2*r.Pair.Wide < r.Email && ", "", "TestRules")
 
 
@@ -869,7 +877,9 @@ def wallet_submit():
     detect(store, "wallet_submit.go", " || row.DraftRevision != in.Revision {", " {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "if !user.Verified {", "if false {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "	first := false\n", "	first := true\n", "TestWalletSubmit")
-    detect(store, "wallet_submit.go", "out, wrong, first = kyc.Standing{}, nil, false", "out, wrong = kyc.Standing{}, nil", "TestWalletSubmit")
+    detect(store, "wallet_auth.go", "		*first = before\n", "		_ = before\n", "TestWalletSubmit")
+    detect(http, "wallet_accounts.go", "var numbered = []string{submitRoute}", "var numbered = []string{progressRoute}", "TestWalletSameNumberWhileFrozen")
+    detect(http, "wallet_accounts.go", "errors.Is(err, auth.ErrUnavailable) && slices.Contains(numbered, route) {", "errors.Is(err, auth.ErrUnavailable) {", "TestWalletSameNumberWhileFrozen")
     detect(store, "wallet_submit.go", "if first = errors.Is(err, pgx.ErrNoRows); !first {", "if !errors.Is(err, pgx.ErrNoRows) {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", "if err != nil || busy {", "if err != nil || busy && false {", "TestWalletSubmit")
     detect(store, "wallet_submit.go", " || err == nil && draft.ApplicationID != in.ID {", " {", "TestWalletSubmit")
@@ -916,7 +926,6 @@ def kyc_review():
     detect(store, "wallet_review.go", "if at.Revision != in.Revision {", "if false {", "TestWalletReviewApplication")
     detect(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "errors.Is(err, ErrCommitUnknown) {", "TestWalletReviewAgain")
     detect(store, "wallet_review.go", "	first := false\n", "	first := true\n", "TestWalletReviewApplication")
-    detect(store, "wallet_review.go", "out, first = kyc.Verdict{}, false", "out = kyc.Verdict{}", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "if first = errors.Is(err, pgx.ErrNoRows); !first {", "if !errors.Is(err, pgx.ErrNoRows) {", "TestWalletReviewApplication")
     detect(store, "wallet_review.go", 'refused.ConstraintName == "kyc_review_request"', 'refused.ConstraintName == "kyc_review_once"', "TestWalletReviewApplication")
     detect(store, "wallet_review.go", "(!at.RefusalFinal || at.Released)", "!at.RefusalFinal", "TestWalletReviewApplication")
@@ -1086,6 +1095,9 @@ def wallet_codec():
         (' && (network != "ERC20" || address.Valid("USDT", "ETHEREUM", s, ""))', ' && (network != "ERC20" || address.Valid("USDT", "ETHEREUM", s, "") || true)', "B_ERC20_全小写"),
         ("^[A-Z0-9]{4,34}$", "^[A-Za-z0-9]{4,34}$", "B_未规范化的账号含小写字母"),
         ("return !b.holds(*c.Every, nested, of)", "return !b.holds(*c.Every, nested, of) && false", "C_列表项带_deletedAt"),
+        ("^[0-9a-f]{32}$", "^[0-9a-f-]+$", "兑换_条件版本看得出是第几版"),
+        ("^[0-9a-f]{32}$", "^[0-9a-fA-F]{32}$", "兑换_条件版本用大写"),
+        ("return len(seen) == len(items)", "return len(seen) == len(items) || true", "兑换_条件里买入_USDT_出现两次"),
         ("integer.MatchString(n.String())", "(integer.MatchString(n.String()) || true)", "R12_整数字面量_1.0"),
         ("strings.IndexByte(s, '@') <= 64", "strings.IndexByte(s, '@') <= 65", "R16_邮箱_本地部分_65"),
         ("len(body) <= wallet.limit(descriptor.Name())", "len(body) <= 4*wallet.limit(descriptor.Name())", "R9_其他消息仍是默认上限"),
@@ -1103,6 +1115,9 @@ def wallet_codec():
         ("	default:\n		return ports.Secret{}, ErrWalletMessage\n", "", "TestWalletTargetIdentity"),
     ):
         detect(wire, "target.go", old, new, case)
+    detect(wire, "wallet.go", "[A-Z][A-Za-z0-9_+-]{0,31}(/", "[A-Za-z][A-Za-z0-9_+-]{0,31}(/", "TestWalletSharedContract/历史_导出时区写法不对_5")
+    detect(wire, "wallet.go", "[A-Za-z0-9_+-]{1,31}){1,2})$", "[A-Za-z0-9_+-]{1,31}){0,2})$", "TestWalletSharedContract/历史_导出时区写法不对_1")
+    detect(wire, "wallet.go", "export.Bytes, export.AtOnce, ", "export.Bytes, ", "TestWalletTableLoading")
     detect(wire, "wallet.go", "return ok && bounded && total.Cmp(bound) == 0", "return ok && (!bounded || total.Cmp(bound) == 0)", "TestWalletAbsentOperand")
 
 

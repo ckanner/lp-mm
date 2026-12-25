@@ -626,9 +626,15 @@ func TestDecisions(t *testing.T) {
 	trouble(t, err, kyc.Trouble{Code: "HTTP_400"})
 	_, err = a.FindReview(t.Context(), asked(""))
 	trouble(t, err, kyc.Trouble{Code: "HTTP_400"})
-	o.replies[lookup] = reply{200, fmt.Sprintf(`{"exists":true,"applicant":{"id":%q,"externalUserId":"A2:1","type":"individual"}}`, p.id), nil}
-	if _, err = a.FindReview(t.Context(), asked("")); !errors.Is(err, ports.ErrUpstream) {
-		t.Error("an answer about somebody else", err)
+	// Nothing is wrong with this answer, except that it is about somebody else.
+	o.replies[lookup] = reply{200, fmt.Sprintf(`{"exists":true,"applicant":{"id":%q,"externalUserId":"A2:1","type":"individual","review":{"levelName":%q,"reviewStatus":"completed","reviewDate":"2026-12-24 06:00:00+0800","reviewResult":{"reviewAnswer":"GREEN"}}}}`, p.id, levelName), nil}
+	for _, ref := range []string{"", p.id} {
+		if out, err := a.FindReview(t.Context(), asked(ref)); out != (kyc.VendorReceipt{}) || !errors.Is(err, ports.ErrUpstream) {
+			t.Error("found somebody else", out, err)
+		}
+	}
+	if got, err := a.QueryStatus(t.Context(), asked(p.id)); got != (kyc.Decision{VendorRef: p.id}) || !errors.Is(err, ports.ErrUpstream) {
+		t.Error("the approval of somebody else", got, err)
 	}
 	delete(o.replies, lookup)
 	p.deleted = true
@@ -653,6 +659,7 @@ func TestDecisions(t *testing.T) {
 			t.Error(name, err)
 		}
 	}
+	o.replies[lookup] = reply{404, `{"code":404}`, nil}
 	if _, err = a.FindReview(t.Context(), asked("")); !errors.Is(err, kyc.ErrHidden) {
 		t.Error("a 404 is no plain no", err)
 	}

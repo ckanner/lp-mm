@@ -910,6 +910,8 @@ def wallet_kyc(probe):
     probe(*versions, "AND version = $3 AND from_status <> to_status ORDER BY revision", "AND $3::bigint > 0 AND from_status <> to_status ORDER BY revision", "TestWalletSubmit")
     probe(store, "wallet_submit.go", "o.ID, o.Principal, o.Percent, o.Controls)", 'o.ID, o.Principal, "", o.Controls)', "TestWalletSubmitBusiness")
     probe(store, "wallet_submit.go", "number, v.Digest)", 'number, "")', "TestWalletSubmitBusiness")
+    probe(store, "wallet_submit.go", "	first := false\n", "	first := true\n", "TestWalletSubmitUnsure")
+    probe("internal/app/walletauth", "service.go", "err == ErrUnavailable {", "err == ErrUnknown {", "TestWalletSignInUnstored")
     papers = sql, "wallet_papers.sql.go"
     probe(*papers, "WHERE entity_id = $1 AND uid = $2 AND attachment_id = $3\n`", "WHERE entity_id = $1 AND $2::text <> '' AND attachment_id = $3\n`", "TestWalletPapers")
     probe(*papers, "coalesce(owner_id, '') = $4::text", "$4::text IS NOT NULL", "TestWalletPapers")

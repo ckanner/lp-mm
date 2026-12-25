@@ -202,11 +202,16 @@ func (r *Signals) Observe(entity, key string, x Signal) bool {
 }
 
 // ChannelCheck is the last look that a process of the wallet has taken at its
-// provider. Unlike a Signal it lies in the database. Code is one word.
+// provider. Unlike a Signal it lies in the database. Code is one word. Success is
+// zero if there was none. Hidden and Lost count the applications that wait and
+// that the provider does not show, or does not know any more.
 type ChannelCheck struct {
-	Status, Code string
-	At, Success  time.Time // Success is zero if there was none.
-	Hidden, Lost int64     // Applications that wait and that the provider does not show, or does not know any more.
+	Status  string    `json:"-"`
+	Code    string    `json:"-"`
+	At      time.Time `json:"-"`
+	Success time.Time `json:"-"`
+	Hidden  int64     `json:"-"`
+	Lost    int64     `json:"-"`
 }
 
 // kycStale is longer than that process ever waits between two looks, with one

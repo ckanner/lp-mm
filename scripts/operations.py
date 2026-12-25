@@ -813,7 +813,7 @@ def schemas():
             result[model]["dependentRequired"] = {"nextLinkCursor": ["linkCount"]}
         return result[model]
 
-    for name in sorted(blocks.keys() - {"Operator", "Request", "Query", "Signal", "sample", "Signals"}):
+    for name in sorted(blocks.keys() - {"Operator", "Request", "Query", "Signal", "sample", "Signals", "ChannelCheck"}):
         build(name)
     # Preserve historical receipts without an alias or purpose. A current
     # settlement source must identify both before the operator can post.

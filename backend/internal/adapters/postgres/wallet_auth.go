@@ -180,9 +180,14 @@ func (s *WalletAuth) decide(ctx context.Context, what string, do func(*Facts) (w
 // caller keeps the number and asks again.
 func (s *WalletAuth) conclude(ctx context.Context, what string, first *bool, do func(*Facts) (walletauth.Refusal, error)) error {
 	var out walletauth.Refusal
-	err := s.store.repeat(ctx, false, func(f *Facts) (err error) {
-		out, err = do(f)
-		return err
+	before := *first
+	err := retry(ctx, false, func() error {
+		// What an earlier try has found ended with its lock.
+		*first = before
+		return s.store.WithinFacts(ctx, func(f *Facts) (err error) {
+			out, err = do(f)
+			return err
+		})
 	})
 	if err == nil {
 		if out.Code != "" {

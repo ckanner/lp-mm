@@ -231,6 +231,7 @@ func TestSilence(t *testing.T) {
 	b.instead = func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body) // Only then the server notices that nobody waits.
 		<-r.Context().Done()
+		panic(http.ErrAbortHandler) // A plain return answers 200, and the client may still read it.
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()

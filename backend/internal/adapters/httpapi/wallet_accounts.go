@@ -47,6 +47,11 @@ const (
 var openRoutes = []string{registerRoute, signInRoute,
 	forgotRoute, resetRoute}
 
+// numbered routes write something under a number that the customer keeps until it is
+// found, so UNAVAILABLE there promises that nothing was accepted under it. Withdrawals
+// and conversions join with their use cases.
+var numbered = []string{submitRoute}
+
 func instant(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -112,6 +117,10 @@ func (w Wallet) signedIn(ctx context.Context, c *app.RequestContext, route strin
 func (w Wallet) answer(ctx context.Context, c *app.RequestContext, r id.Request, route string) (proto.Message, error) {
 	from := auth.Origin{Address: r.Address, RequestID: r.RequestID}
 	ticket, who, err := w.signedIn(ctx, c, route)
+	if errors.Is(err, auth.ErrUnavailable) && slices.Contains(numbered, route) {
+		// Nobody has looked for the number. An earlier request may have been accepted.
+		err = auth.ErrUnknown
+	}
 	if err != nil {
 		return nil, err
 	}
