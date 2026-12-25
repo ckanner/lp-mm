@@ -24,6 +24,14 @@ func kycFirst(app string, version int, uid string) string {
 	return fmt.Sprintf(";%s'%s',%d,'%s','CUSTOMER','UNSUBMITTED','PENDING_INTERNAL','',1,'',NULL,NULL)", kycReview, app, version, uid)
 }
 
+// kycListed adds what an approval has to say, and what else it writes.
+func kycListed(insert, to string) (string, string) {
+	if to != "APPROVED_INTERNAL" {
+		return insert, ""
+	}
+	return strings.Replace(insert, "reference)", "reference,checklist_version,checklist_items)", 1), ",1,'documentValid,nameMatches'"
+}
+
 // kycMove changes the status together with its event. A person has a reason.
 func kycMove(app string, version int, source, from, to string) string {
 	row := fmt.Sprintf(" WHERE application_id='%s' AND version=%d", app, version)
@@ -44,6 +52,8 @@ func kycMove(app string, version int, source, from, to string) string {
 		answer, basis = kycPair(app, version, kind)+";"+kycAgree(app, version, kind)+";", basis+",'"+kind+":'||application_id||':'||version||':'||revision-1"
 		review = strings.Replace(kycReview, "reference)", "reference,paired_review)", 1)
 	}
+	review, listed := kycListed(review, to)
+	basis += listed
 	return answer + "UPDATE kyc_applications SET revision=revision+1,status='" + to + "'" + row + ";" + strings.Replace(review, "VALUES('issuer',", "SELECT 'issuer',", 1) +
 		fmt.Sprintf("application_id,version,'ops-1','%s','%s','%s','%s',revision,%s FROM kyc_applications", source, from, to, reason, basis) + row
 }
@@ -244,7 +254,12 @@ func TestWalletKYCTables(t *testing.T) {
 		{"owner share too precise", "23514 kyc_beneficial_owners_ownership_percent_check", kycOwner + "'app2',1,@o2@,~o2~,1,false,25.001,false)"},
 		{"owner without a reason", "23514 kyc_owner_reason", kycOwner + "'app2',1,@o2@,~o2~,1,false,NULL,false)"},
 		{"rejection without a reason", "23514 kyc_rejection_reason", strings.Replace(kycRefuse("app1", 1), "The document is unreadable.", " ", 1)},
-		{"note without its key", "23514 kyc_note_key", strings.Replace(kycReview, "reference)", "reference,note_cipher)", 1) + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','',2,'','r1','case-1',~n~)"},
+		{"note without its key", "23514 kyc_note_key", strings.Replace(kycReview, "reference)", "reference,note_cipher)", 1) + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','x',2,'TEST','r1','case-1',~n~)"},
+		{"approval without a list", "23514 kyc_review_checklist", kycReview + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','',2,'','r1','case-1')"},
+		{"approval of nothing", "23514 kyc_review_checklist", strings.Replace(kycReview, "reference)", "reference,checklist_version)", 1) + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','',2,'','r1','case-1',1)"},
+		{"refusal with a list", "23514 kyc_review_checklist", strings.Replace(kycReview, "reference)", "reference,checklist_version,checklist_items)", 1) + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','x',2,'TEST','r1','case-1',1,'a')"},
+		{"approval by an odd list", "23514 kyc_review_events_checklist_items_check", strings.Replace(kycMove("app1", 1, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL"), "nameMatches'", "Name matches'", 1)},
+		{"approval by list 0", "23514 kyc_review_events_checklist_version_check", strings.Replace(kycMove("app1", 1, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL"), ",1,'documentValid", ",0,'documentValid", 1)},
 		{"review erased", "LP003", "DELETE FROM kyc_review_events"},
 		{"view erased", "LP003", "DELETE FROM kyc_attachment_views"},
 		{"second account", "23505 wallet_one_account", "INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('issuer','w9','u1','party1')"},

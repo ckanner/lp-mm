@@ -55,7 +55,10 @@ func (d *walletTables) console(t *testing.T, versions ...int32) *postgres.Store 
 		keys, err = postgres.NewReviewKeys(all[0], all[1:]...)
 		requireOK(t, err)
 	}
-	store.ReviewWallet(keys, consoleForms(t))
+	forms := consoleForms(t)
+	guide, err := kyc.ReadGuide(walletspec.KycReview, forms)
+	requireOK(t, err)
+	store.ReviewWallet(keys, forms, guide)
 	return store
 }
 
@@ -117,7 +120,10 @@ func (s *staff) decision(t *testing.T, action kyc.Action, app string) ops.Wallet
 	case kyc.Reject:
 		out.CustomerReason = "Please send it again."
 	case kyc.Approve:
-		out.ReasonCode = ""
+		out.ReasonCode, out.ChecklistVersion = "", at.Checklist.Version
+		for _, c := range at.Checklist.Items {
+			out.Checklist = append(out.Checklist, c.CheckID)
+		}
 	}
 	return out
 }
@@ -307,7 +313,7 @@ func TestWalletConsoleReview(t *testing.T) {
 	}
 	for name, change := range map[string]func(*ops.WalletDecision){
 		"note": func(c *ops.WalletDecision) { c.Note = "Another remark." }, "text": func(c *ops.WalletDecision) { c.CustomerReason = "Call us." }, "word": func(c *ops.WalletDecision) { c.ReasonCode = "OTHER" },
-		"revision": func(c *ops.WalletDecision) { c.ExpectedVersion = "2" }, "action": func(c *ops.WalletDecision) { c.Action, c.ReasonCode, c.CustomerReason = "APPROVE", "", "" }, "no note": func(c *ops.WalletDecision) { c.Note = "" },
+		"revision": func(c *ops.WalletDecision) { c.ExpectedVersion = "2" }, "action": func(c *ops.WalletDecision) { c.Action, c.ReasonCode, c.CustomerReason, c.ChecklistVersion, c.Checklist = "APPROVE", "", "", "1", []string{"nameMatches"} }, "no note": func(c *ops.WalletDecision) { c.Note = "" },
 	} {
 		t.Log("another", name)
 		other := c
@@ -389,6 +395,12 @@ func TestWalletConsoleApproval(t *testing.T) {
 	if d.facts(t) != facts {
 		t.Fatal("a refusal left something behind")
 	}
+	short := c
+	short.Checklist = c.Checklist[1:]
+	d.two.decides(t, short, kyc.HalfReviewed)
+	if d.facts(t) != facts {
+		t.Fatal("half of a review left something behind")
+	}
 	got := d.two.decides(t, c, "")
 	if got.Audit.NewValue != "APPROVED_INTERNAL" || got.Audit.Reason != "ATTACHMENTS_NOT_VIEWED CASE-7" {
 		t.Fatalf("%+v", got.Audit)
@@ -396,7 +408,9 @@ func TestWalletConsoleApproval(t *testing.T) {
 	if again := closed.decides(t, c, ""); !reflect.DeepEqual(again, got) {
 		t.Errorf("%+v", again)
 	}
-	if at := closed.opens(t, d.app); at.Events[1].ReasonCode != "ATTACHMENTS_NOT_VIEWED" {
+	short.OperationID = c.OperationID
+	closed.decides(t, short, "OPERATION_MISMATCH")
+	if at := closed.opens(t, d.app); at.Events[1].ReasonCode != "ATTACHMENTS_NOT_VIEWED" || at.Events[1].ChecklistVersion != "1" || len(at.Events[1].Checklist) != len(c.Checklist) {
 		t.Errorf("%+v", at.Events)
 	}
 	expect(t, d.b, "(SELECT reason_code='ATTACHMENTS_NOT_VIEWED' AND actor='compliance-b' FROM kyc_review_events WHERE to_status='APPROVED_INTERNAL')")

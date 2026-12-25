@@ -26,17 +26,22 @@ const reviewForms = `{"version":3,"individual":{"fields":[{"id":"firstName","tie
 "business":{"fields":[{"id":"companyName","tier":"PII"},{"id":"registrationCountry","tier":"BASIC"}],"owners":{"fields":[{"id":"name","tier":"PII"}]}}}`
 
 // reviewDeskFor has the keys that the staff get, not those of the wallet.
+// reviewGuide has a part of the list, for the few answers above.
+const reviewGuide = `{"version":4,"individual":{"checklist":[{"id":"nameMatches","text":"Name"},{"id":"documentValid","text":"Document"}],"sections":[{"id":"NAME","fields":["firstName","lastName"]},{"id":"DOCUMENT","fields":["passportNumber"]}]},
+"business":{"checklist":[{"id":"ownersComplete","text":"Owners"}],"sections":[{"id":"REGISTRATION","fields":["companyName"]}],"ownerSections":[{"id":"OWNER","fields":["name"]}]}}`
+
 func reviewDeskFor(t *testing.T, with ...func(*Store)) reviewDesk {
 	t.Helper()
 	forms, err := kyc.ReadArchive(reviewForms)
 	first, one := ReviewKey(walletSecret(1))
 	second, two := ReviewKey(walletSecret(2))
 	keys, three := NewReviewKeys(first, second)
-	if err = errors.Join(err, one, two, three); err != nil {
+	guide, four := kyc.ReadGuide(reviewGuide, forms)
+	if err = errors.Join(err, one, two, three, four); err != nil {
 		t.Fatal(err)
 	}
 	s := New(nil)
-	s.ReviewWallet(keys, forms)
+	s.ReviewWallet(keys, forms, guide)
 	for _, set := range with {
 		set(s)
 	}
@@ -221,7 +226,8 @@ func TestOpsWalletApplication(t *testing.T) {
 	}
 	row := individual(t, "SUSPENDED")
 	row.AccountStatus = "SUSPENDED"
-	row.Events = asJSON([]map[string]any{{"Revision": 3, "At": orderUS, "Actor": "ops-2", "Source": "OPERATOR", "From": "ACTIVE", "To": "SUSPENDED", "Code": "CHECK", "Reference": "CASE-1", "Reason": "", "Note": true, "Pair": ""}})
+	row.Events = asJSON([]map[string]any{{"Revision": 3, "At": orderUS, "Actor": "ops-2", "Source": "OPERATOR", "From": "ACTIVE", "To": "SUSPENDED", "Code": "CHECK", "Reference": "CASE-1", "Reason": "", "Note": true, "Pair": ""},
+		{"Revision": 4, "At": orderUS, "Actor": "ops-1", "Source": "OPERATOR", "From": "PENDING_INTERNAL", "To": "APPROVED_INTERNAL", "Reference": "CASE-2", "Checklist": 4, "Checked": "documentValid,nameMatches"}})
 	row.Reviews = asJSON([]map[string]any{{"ID": "P1", "Kind": "RESUME", "Status": "PENDING", "Revision": 3, "By": "ops-2", "At": orderUS, "Due": orderUS + 1}})
 	row.Steps = asJSON([]map[string]any{{"Step": "KYC_SUBMIT", "Status": "DONE", "Attempts": 2, "External": "0123456789abcdef", "Code": "", "Sent": orderUS, "Next": 0}})
 	paper := db.WalletPapersRow{AttachmentID: "D1", Slot: "passport", MediaType: "image/jpeg", SizeBytes: 5, State: "CLEAN", UploadedUs: orderUS, ScannedUs: orderUS}
@@ -233,13 +239,15 @@ func TestOpsWalletApplication(t *testing.T) {
 	looked := opStamp(walletAt.UnixMicro())
 	want := ops.WalletApplication{AsOf: when, UID: "U1", ApplicationID: "A1", Version: "2", LatestVersion: "2", SchemaVersion: "3", Kind: "INDIVIDUAL", Purpose: "OPENING", Status: "SUSPENDED", Group: "OTHER", Revision: "3", SubmittedAt: when, StatusAt: when, RegisteredAt: when,
 		Email: "p***@example.test", UserStatus: "ACTIVE", AccountStatus: "SUSPENDED", Content: "SHOWN",
-		Fields:  []ops.WalletField{{Field: "firstName", Tier: "PII", Value: "S***"}, {Field: "lastName", Tier: "PII", Value: "P***"}, {Field: "residenceCountry", Tier: "BASIC", Value: "SG"}, {Field: "passportNumber", Tier: "SENSITIVE", Value: "****5678"}},
-		Owners:  []ops.WalletOwner{},
-		Papers:  []ops.WalletPaper{{AttachmentID: "D1", Slot: "passport", MediaType: "image/jpeg", SizeBytes: "5", State: "CLEAN", UploadedAt: when, ScannedAt: &when}},
-		Events:  []ops.WalletEvent{{Revision: "3", At: when, Actor: "ops-2", Source: "OPERATOR", From: "ACTIVE", To: "SUSPENDED", ReasonCode: "CHECK", Reference: "CASE-1", HasNote: true}},
+		Fields: []ops.WalletField{{Field: "firstName", Tier: "PII", Section: "NAME", Value: "S***"}, {Field: "lastName", Tier: "PII", Section: "NAME", Value: "P***"}, {Field: "residenceCountry", Tier: "BASIC", Value: "SG"}, {Field: "passportNumber", Tier: "SENSITIVE", Section: "DOCUMENT", Value: "****5678"}},
+		Owners: []ops.WalletOwner{},
+		Papers: []ops.WalletPaper{{AttachmentID: "D1", Slot: "passport", MediaType: "image/jpeg", SizeBytes: "5", State: "CLEAN", UploadedAt: when, ScannedAt: &when}},
+		Events: []ops.WalletEvent{{Revision: "3", At: when, Actor: "ops-2", Source: "OPERATOR", From: "ACTIVE", To: "SUSPENDED", ReasonCode: "CHECK", Reference: "CASE-1", HasNote: true, Checklist: []string{}},
+			{Revision: "4", At: when, Actor: "ops-1", Source: "OPERATOR", From: "PENDING_INTERNAL", To: "APPROVED_INTERNAL", Reference: "CASE-2", ChecklistVersion: "4", Checklist: []string{"documentValid", "nameMatches"}}},
 		Reviews: []ops.WalletReview{{PairID: "P1", Action: "RESUME", State: "PENDING", Revision: "3", ProposedBy: "ops-2", ProposedAt: when, DueAt: opStamp(orderUS + 1)}},
 		Steps:   []ops.WalletStep{{Step: "KYC_SUBMIT", Status: "DONE", Attempts: "2", Applicant: "****abcdef", SentAt: &when}},
-		Channel: ops.WalletChannel{Status: "DISCONNECTED", Code: "UNCONFIGURED", LastCheckAt: &looked}, Actions: []string{"RESUME"}}
+		Channel: ops.WalletChannel{Status: "DISCONNECTED", Code: "UNCONFIGURED", LastCheckAt: &looked}, Actions: []string{"RESUME"},
+		Checklist: ops.WalletChecklist{Version: "4", Items: []ops.WalletCheck{{CheckID: "nameMatches", Text: "Name"}, {CheckID: "documentValid", Text: "Document"}}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %s\nwant %s", asJSON(got), asJSON(want))
 	}
@@ -260,7 +268,7 @@ func TestOpsWalletApplication(t *testing.T) {
 		t.Error(got.Channel, got.Actions)
 	}
 	desk.keys = nil
-	if runSQL(t, silent[:4], read, nil); got.Content != "LOCKED" || got.Fields == nil || len(got.Fields)+len(got.Actions) != 0 || got.Email == "" || len(got.Events) != 1 {
+	if runSQL(t, silent[:4], read, nil); got.Content != "LOCKED" || got.Fields == nil || len(got.Fields)+len(got.Actions) != 0 || got.Email == "" || len(got.Events) != 2 {
 		t.Errorf("without keys: %+v", got)
 	}
 	desk = reviewDeskFor(t)
@@ -300,7 +308,7 @@ func TestOpsWalletOwners(t *testing.T) {
 		return out
 	}
 	got := read(row, owner)
-	if want := []ops.WalletOwner{{OwnerID: "O1", Principal: true, Controls: true, Percent: "60", Fields: []ops.WalletField{{Field: "name", Tier: "PII", Value: "S***"}}}}; got.content != "SHOWN" || !reflect.DeepEqual(got.owners, want) || len(got.fields) != 2 {
+	if want := []ops.WalletOwner{{OwnerID: "O1", Principal: true, Controls: true, Percent: "60", Fields: []ops.WalletField{{Field: "name", Tier: "PII", Section: "OWNER", Value: "S***"}}}}; got.content != "SHOWN" || !reflect.DeepEqual(got.owners, want) || len(got.fields) != 2 {
 		t.Fatalf("%+v", got)
 	}
 	unknown := owner
@@ -402,7 +410,7 @@ func TestOpsWalletDecision(t *testing.T) {
 	vault := authFor(t, nil)
 	note := vault.kyc.seal(vault.notePlace("U1", db.AddKycReviewParams{ApplicationID: "A1", Version: 2, Revision: 4, Actor: "ops-1", Source: "OPERATOR", FromStatus: "PENDING_INTERNAL", ToStatus: "REJECTED_INTERNAL", ReasonCode: "TEST",
 		CustomerReason: "Send it again.", RequestID: "R1", Reference: "case-1"}), []byte("Blurred."))
-	stored := rowOf("KycReviewRequest", "U1", "A1", int64(2), int64(4), "ops-1", "PENDING_INTERNAL", "REJECTED_INTERNAL", "TEST", "Send it again.", "case-1", "", note, int32(1), stamp(walletAt))
+	stored := rowOf("KycReviewRequest", "U1", "A1", int64(2), int64(4), "ops-1", "PENDING_INTERNAL", "REJECTED_INTERNAL", "TEST", "Send it again.", "case-1", "", note, int32(1), stamp(walletAt), int64(0), "")
 	again := append(prior(digest()), stored)
 	got = ops.Receipt{}
 	if deskPath(t, again, write); got.Audit != nil {
@@ -429,12 +437,20 @@ func TestOpsWalletDecision(t *testing.T) {
 	deskFail(t, slices.Concat(path[:1], shown("PENDING_INTERNAL")), write, kyc.Unopened)
 	// Until somebody can look at the documents, nobody approves. The number of an
 	// approval keeps its answer when that is closed again.
-	c.Action, c.ReasonCode, c.CustomerReason = "APPROVE", "", ""
+	c.Action, c.ReasonCode, c.CustomerReason, c.ChecklistVersion, c.Checklist = "APPROVE", "", "", "4", []string{"nameMatches", "documentValid"}
 	deskFail(t, path[:1], write, kyc.NotOpen)
 	desk = open
 	deskFail(t, path[:1], write, kyc.NotOpen)
 	desk = reviewDeskFor(t, (*Store).ApproveUnviewed)
 	pass := slices.Concat(path[:1], shown("PENDING_INTERNAL"), []sqlStep{held, reviewed("PENDING_INTERNAL", 3, false, false), fresh, alone, countOf("AddKycStep", 1), countOf("MoveKycApplication", 1), rowOf("AddKycReview", stamp(walletAt)), opSave()})
+	// Everything on the list of today, and nothing less.
+	whole := c
+	for _, change := range []func(){func() { c.Checklist = c.Checklist[:1] }, func() { c.ChecklistVersion = "3" }, func() { desk.guide = kyc.Guide{} }} {
+		keep := desk.guide
+		change()
+		deskFail(t, slices.Concat(path[:1], shown("PENDING_INTERNAL")), write, "KYC_REVIEW_INCOMPLETE")
+		c, desk.guide = whole, keep
+	}
 	runSQL(t, pass, write, nil)
 	if a := got.Audit; a.Kind != "WALLET_KYC_APPROVE" || a.NewValue != "APPROVED_INTERNAL" || a.Reason != "ATTACHMENTS_NOT_VIEWED case-1" {
 		t.Errorf("%+v", got.Audit)

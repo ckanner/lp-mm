@@ -37,7 +37,8 @@ func TestWalletReviewRules(t *testing.T) {
 	d.run(t, moved("app6", "SYSTEM", "APPROVED_INTERNAL", "PENDING_KYC_VENDOR"), claim("app6", 1), ended("app6", "status='UNKNOWN',error_code='TIMEOUT'"))
 
 	event := func(app string, revision int, source, from, to, basis string) string {
-		return fmt.Sprintf("%s'%s',1,'ops-1','%s','%s','%s','x',%d,%s)", kycReview, app, source, from, to, revision, basis)
+		insert, listed := kycListed(kycReview, to)
+		return fmt.Sprintf("%s'%s',1,'ops-1','%s','%s','%s','x',%d,%s%s)", insert, app, source, from, to, revision, basis, listed)
 	}
 	const person, nobody = "'TEST','r1','case-1'", "'',NULL,NULL"
 	again := func(app, uid, purpose string, version int) string {

@@ -81,6 +81,7 @@ func TestOperationsBrowserContract(t *testing.T) {
 		"wallet.decision":           &WalletDecision{},
 		"wallet.proposal":           &WalletDecision{},
 		"wallet.consent":            &WalletDecision{},
+		"wallet.approval":           &WalletDecision{},
 		"wallet.decided":            &Receipt{},
 		"wallet.proposed":           &Receipt{},
 		"wallet.recoveries":         &WalletRecoveryPage{},

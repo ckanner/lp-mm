@@ -37,9 +37,14 @@ func TestOrders(t *testing.T) {
 		wrong  []string
 	}{
 		"as it is":                 {func(*Order) {}, nil},
-		"approval without a word":  {func(o *Order) { o.Action, o.Code = Approve, "" }, nil},
-		"approval with a word":     {func(o *Order) { o.Action = Approve }, nil},
-		"approval with a phrase":   {func(o *Order) { o.Action, o.Code = Approve, "looks good" }, []string{"reason_code"}},
+		"approval without a word":  {func(o *Order) { o.Action, o.Code, o.Checklist, o.Checked = Approve, "", 1, "a,b" }, nil},
+		"approval with a word":     {func(o *Order) { o.Action, o.Checklist, o.Checked = Approve, 1, "a" }, nil},
+		"approval without a list":  {func(o *Order) { o.Action, o.Checked = Approve, "a" }, []string{"checklist"}},
+		"approval of nothing":      {func(o *Order) { o.Action, o.Checklist = Approve, 1 }, []string{"checklist"}},
+		"approval out of order":    {func(o *Order) { o.Action, o.Checklist, o.Checked = Approve, 1, "b,a" }, []string{"checklist"}},
+		"a list for nothing":       {func(o *Order) { o.Checklist = 1 }, []string{"checklist"}},
+		"items for nothing":        {func(o *Order) { o.Checked = "a" }, []string{"checklist"}},
+		"approval with a phrase":   {func(o *Order) { o.Action, o.Code, o.Checklist, o.Checked = Approve, "looks good", 1, "a" }, []string{"reason_code"}},
 		"closed without a word":    {func(o *Order) { o.Code = "" }, []string{"reason_code"}},
 		"refusal":                  {func(o *Order) { o.Action, o.Reason = Reject, strings.Repeat("字", 500) }, nil},
 		"refusal without a reason": {func(o *Order) { o.Action, o.Reason = Reject, " \n" }, []string{"customer_reason"}},

@@ -143,7 +143,7 @@ func (d kycDesk) settle(ctx context.Context, f *Facts, at *application, in kyc.O
 		change.RefusalFinal, change.ReleasedBy, change.ReleaseReference = true, pgtype.Text{String: in.By, Valid: true}, pgtype.Text{String: in.Reference, Valid: true}
 	}
 	event := db.AddKycReviewParams{ApplicationID: at.id, Version: at.version, Revision: at.Revision + 1, Actor: in.By, Source: byOperator, FromStatus: at.Status, ToStatus: to,
-		ReasonCode: in.Code, CustomerReason: in.Reason, RequestID: in.RequestID, Reference: in.Reference, PairedReview: in.Pair}
+		ReasonCode: in.Code, CustomerReason: in.Reason, RequestID: in.RequestID, Reference: in.Reference, PairedReview: in.Pair, ChecklistVersion: in.Checklist, ChecklistItems: in.Checked}
 	if in.Note != "" && in.Pair == "" { // Two people keep theirs beside their review.
 		event.NoteCipher, event.KeyVersion = d.kyc.seal(d.notePlace(at.Uid, event), []byte(in.Note)), d.kyc.current
 	}
@@ -231,7 +231,7 @@ func (d kycDesk) earlier(ctx context.Context, f *Facts, in kyc.Order) (was *kyc.
 		note, err := d.opened(old.NoteKeyVersion, d.notePlace(old.Uid, db.AddKycReviewParams{ApplicationID: old.ApplicationID, Version: old.Version, Revision: old.Revision, Actor: old.Actor, Source: byOperator,
 			FromStatus: old.FromStatus, ToStatus: old.ToStatus, ReasonCode: old.ReasonCode, CustomerReason: old.CustomerReason, RequestID: in.RequestID, Reference: old.Reference}), old.NoteCipher)
 		was = &kyc.Order{RequestID: in.RequestID, By: old.Actor, Reference: old.Reference, ID: old.ApplicationID, Version: old.Version, Revision: old.Revision - 1, Action: in.Action,
-			Code: old.ReasonCode, Reason: old.CustomerReason, Note: note}
+			Code: old.ReasonCode, Reason: old.CustomerReason, Note: note, Checklist: old.ChecklistVersion, Checked: old.ChecklistItems}
 		if in.Action.From(old.FromStatus) != old.ToStatus {
 			was.Action = ""
 		}

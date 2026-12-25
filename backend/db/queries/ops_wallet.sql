@@ -31,7 +31,8 @@ SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, 
     (extract(epoch FROM u.registered_at) * 1000000)::bigint AS registered_us, u.email_masked, u.status AS user_status, coalesce(w.status, '')::text AS account_status,
     (SELECT max(v.version) FROM kyc_applications v WHERE v.entity_id = a.entity_id AND v.application_id = a.application_id)::bigint AS latest,
     (SELECT jsonb_agg(jsonb_build_object('Revision', e.revision, 'At', (extract(epoch FROM e.created_at) * 1000000)::bigint, 'Actor', e.actor, 'Source', e.source, 'From', e.from_status, 'To', e.to_status,
-            'Code', e.reason_code, 'Reference', coalesce(e.reference, ''), 'Reason', e.customer_reason, 'Note', e.note_cipher IS NOT NULL, 'Pair', coalesce(e.paired_review, '')) ORDER BY e.revision)
+            'Code', e.reason_code, 'Reference', coalesce(e.reference, ''), 'Reason', e.customer_reason, 'Note', e.note_cipher IS NOT NULL, 'Pair', coalesce(e.paired_review, ''),
+            'Checklist', coalesce(e.checklist_version, 0), 'Checked', coalesce(e.checklist_items, '')) ORDER BY e.revision)
         FROM kyc_review_events e WHERE e.entity_id = a.entity_id AND e.application_id = a.application_id AND e.version = a.version)::jsonb AS events,
     (SELECT coalesce(jsonb_agg(jsonb_build_object('ID', p.review_id, 'Kind', p.kind, 'Status', CASE WHEN p.status = 'PENDING' AND now.at >= p.created_at + interval '168 hours' THEN 'EXPIRED' ELSE p.status END,
             'Revision', p.revision, 'By', p.proposed_by, 'At', (extract(epoch FROM p.created_at) * 1000000)::bigint, 'Due', (extract(epoch FROM p.created_at + interval '168 hours') * 1000000)::bigint,

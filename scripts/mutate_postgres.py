@@ -935,6 +935,7 @@ def kyc_review(probe):
     probe(sql, "wallet_auth.sql.go", " AND k.purpose = 'OPENING'", "", "TestWalletRenewal")
     probe(sql, "wallet_kyc.sql.go", " AND from_status <> to_status ORDER BY revision", " ORDER BY revision", "TestWalletFinalRefusal")
     probe(sql, "wallet_review.sql.go", "AND e.request_id = $2::text", "AND e.request_id = $2::text AND false", "TestWalletReviewOrders")
+    probe(sql, "wallet_review.sql.go", "coalesce(e.checklist_items, '')::text", "''::text", "TestWalletReviewOrders")
     probe(sql, "wallet_review.sql.go", "OR s.provider = $3::text AND s.environment = $4::text)", "OR $3::text <> '' AND s.environment = $4::text)", "TestWalletProviderSteps")
     probe(sql, "wallet_review.sql.go", "OR s.provider = $3::text AND s.environment = $4::text)", "OR s.provider = $3::text AND $4::text <> '')", "TestWalletProviderSteps")
     probe(sql, "wallet_review.sql.go", "AND a.applicant_type = ANY ($2::text[])", "AND $2::text[] IS NOT NULL", "TestWalletProviderSteps")

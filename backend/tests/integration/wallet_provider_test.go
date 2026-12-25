@@ -60,6 +60,9 @@ func (r *reviews) order(t *testing.T, action kyc.Action, app string, version int
 	t.Helper()
 	r.orders++
 	o := kyc.Order{RequestID: fmt.Sprintf("%s-%d-%d", app, version, r.orders), By: "ops-1", Reference: "case-1", ID: app, Version: version, Action: action, Code: "TEST"}
+	if action == kyc.Approve {
+		o.Checklist, o.Checked = 1, "documentValid,nameMatches"
+	}
 	if action == kyc.Reject {
 		o.Reason = "Send it again."
 	}
@@ -241,7 +244,7 @@ func TestWalletReviewOrders(t *testing.T) {
 		t.Fatal("another answer", again, err)
 	}
 	for name, change := range map[string]func(*kyc.Order){"note": func(o *kyc.Order) { o.Note = "" }, "person": func(o *kyc.Order) { o.By = "ops-2" }, "revision": func(o *kyc.Order) { o.Revision = 3 },
-		"action": func(o *kyc.Order) { o.Action, o.Reason = kyc.Reject, "x" }, "version": func(o *kyc.Order) { o.ID = "app2" }} {
+		"action": func(o *kyc.Order) { o.Action, o.Reason, o.Checklist, o.Checked = kyc.Reject, "x", 0, "" }, "list": func(o *kyc.Order) { o.Checklist = 2 }, "items": func(o *kyc.Order) { o.Checked = "nameMatches" }, "version": func(o *kyc.Order) { o.ID = "app2" }} {
 		bad := approve
 		change(&bad)
 		if _, err = r.store.ReviewApplication(ctx, bad); codeOf(err) != "CONFLICT" {
@@ -272,7 +275,7 @@ func TestWalletReviewOrders(t *testing.T) {
 	requireOK(t, err)
 	_, err = tx.Exec(ctx, kycRefuse("app4", 1))
 	requireOK(t, err)
-	order := kyc.Order{RequestID: "app4:1:2", By: "ops-1", Reference: "case-1", ID: "app5", Version: 1, Revision: 1, Action: kyc.Approve, Code: "TEST"}
+	order := kyc.Order{RequestID: "app4:1:2", By: "ops-1", Reference: "case-1", ID: "app5", Version: 1, Revision: 1, Action: kyc.Approve, Code: "TEST", Checklist: 1, Checked: "nameMatches"}
 	late := make(chan error, 1)
 	go func() { _, err := next.store.ReviewApplication(ctx, order); late <- err }()
 	for n := 0; n == 0; time.Sleep(5 * time.Millisecond) {

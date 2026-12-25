@@ -13,19 +13,22 @@ import (
 
 // WalletDecision is what one of the compliance staff decides about a version of
 // an application as the page has shown it. PairID and Consent answer a review by
-// two people. Without them such an action opens one.
+// two people. Without them such an action opens one. An approval says what was
+// confirmed, by the list with this version.
 type WalletDecision struct {
-	OperationID     string `json:"operationId"`
-	ApplicationID   string `json:"-"`
-	Version         string `json:"version"`
-	ExpectedVersion string `json:"expectedVersion"`
-	Action          string `json:"action"`
-	Consent         string `json:"consent"`
-	PairID          string `json:"pairId"`
-	ReasonCode      string `json:"reasonCode"`
-	Reference       string `json:"reference"`
-	CustomerReason  string `json:"customerReason"`
-	Note            string `json:"note"`
+	OperationID      string   `json:"operationId"`
+	ApplicationID    string   `json:"-"`
+	Version          string   `json:"version"`
+	ExpectedVersion  string   `json:"expectedVersion"`
+	Action           string   `json:"action"`
+	Consent          string   `json:"consent"`
+	PairID           string   `json:"pairId"`
+	ReasonCode       string   `json:"reasonCode"`
+	Reference        string   `json:"reference"`
+	CustomerReason   string   `json:"customerReason"`
+	Note             string   `json:"note"`
+	ChecklistVersion string   `json:"checklistVersion"`
+	Checklist        []string `json:"checklist"`
 }
 
 // The answers to a review by two people.
@@ -60,8 +63,8 @@ func (c WalletDecision) word() string {
 // the application checks itself.
 func (c WalletDecision) Order(actor string) (kyc.Order, error) {
 	out := kyc.Order{RequestID: c.OperationID, By: actor, Reference: c.Reference, ID: c.ApplicationID, Version: count(c.Version), Revision: count(c.ExpectedVersion), Action: kyc.Action(c.Action),
-		Code: c.word(), Reason: c.CustomerReason, Note: c.Note, Pair: c.PairID, Refuse: c.Consent == Refuse}
-	if !id.ValidID(c.OperationID) || !id.ValidID(c.Reference) || len(c.ReasonCode) > 48 || out.Action == kyc.Approve && c.ReasonCode != "" || (c.PairID == "") != (c.Consent == "") || c.Consent != "" && c.Consent != Agree && c.Consent != Refuse {
+		Code: c.word(), Reason: c.CustomerReason, Note: c.Note, Pair: c.PairID, Refuse: c.Consent == Refuse, Checklist: count(c.ChecklistVersion), Checked: kyc.Items(c.Checklist)}
+	if !id.ValidID(c.OperationID) || !id.ValidID(c.Reference) || len(c.ReasonCode) > 48 || out.Action == kyc.Approve && c.ReasonCode != "" || out.Checklist == 0 && c.ChecklistVersion != "" || (c.PairID == "") != (c.Consent == "") || c.Consent != "" && c.Consent != Agree && c.Consent != Refuse {
 		return kyc.Order{}, kyc.Refusal{Code: kyc.Invalid}
 	}
 	if err := out.Check(); err != nil {
@@ -73,7 +76,7 @@ func (c WalletDecision) Order(actor string) (kyc.Order, error) {
 // Intent is the decision as the common records know it. They get neither what
 // the customer reads nor the note: a short text could be guessed from its digest.
 func (c WalletDecision) Intent(entity string) WalletIntent {
-	fixed, _ := json.Marshal([]string{entity, c.ApplicationID, c.Version, c.ExpectedVersion, c.Action, c.Consent, c.PairID, c.ReasonCode, c.Reference}) // Strings always fit.
+	fixed, _ := json.Marshal([]string{entity, c.ApplicationID, c.Version, c.ExpectedVersion, c.Action, c.Consent, c.PairID, c.ReasonCode, c.Reference, c.ChecklistVersion, kyc.Items(c.Checklist)}) // Strings always fit.
 	sum := sha256.Sum256(fixed)
 	return WalletIntent{c.OperationID, ReviewPrefix + c.Action, strings.TrimSpace(c.word() + " " + c.Reference), hex.EncodeToString(sum[:])}
 }
@@ -136,41 +139,57 @@ type WalletCustomer struct {
 }
 
 // WalletApplication is one version for the people who decide about it. All
-// personal values in it are masked.
+// personal values in it are masked. Checklist is what an approval has to confirm.
 type WalletApplication struct {
-	AsOf          string         `json:"asOf"`
-	UID           string         `json:"uid"`
-	ApplicationID string         `json:"applicationId"`
-	Version       string         `json:"version"`
-	LatestVersion string         `json:"latestVersion"`
-	SchemaVersion string         `json:"schemaVersion"`
-	Kind          string         `json:"kind"`
-	Purpose       string         `json:"purpose"`
-	Status        string         `json:"status"`
-	Group         string         `json:"group"`
-	Revision      string         `json:"revision"`
-	SubmittedAt   string         `json:"submittedAt"`
-	StatusAt      string         `json:"statusAt"`
-	RegisteredAt  string         `json:"registeredAt"`
-	Email         string         `json:"email"`
-	UserStatus    string         `json:"userStatus"`
-	AccountStatus string         `json:"accountStatus"`
-	FinalRefusal  bool           `json:"finalRefusal"`
-	Released      bool           `json:"released"`
-	Content       string         `json:"content"`
-	Fields        []WalletField  `json:"fields"`
-	Owners        []WalletOwner  `json:"owners"`
-	Papers        []WalletPaper  `json:"papers"`
-	Events        []WalletEvent  `json:"events"`
-	Reviews       []WalletReview `json:"reviews"`
-	Steps         []WalletStep   `json:"steps"`
-	Channel       WalletChannel  `json:"channel"`
-	Actions       []string       `json:"actions"`
+	AsOf          string          `json:"asOf"`
+	UID           string          `json:"uid"`
+	ApplicationID string          `json:"applicationId"`
+	Version       string          `json:"version"`
+	LatestVersion string          `json:"latestVersion"`
+	SchemaVersion string          `json:"schemaVersion"`
+	Kind          string          `json:"kind"`
+	Purpose       string          `json:"purpose"`
+	Status        string          `json:"status"`
+	Group         string          `json:"group"`
+	Revision      string          `json:"revision"`
+	SubmittedAt   string          `json:"submittedAt"`
+	StatusAt      string          `json:"statusAt"`
+	RegisteredAt  string          `json:"registeredAt"`
+	Email         string          `json:"email"`
+	UserStatus    string          `json:"userStatus"`
+	AccountStatus string          `json:"accountStatus"`
+	FinalRefusal  bool            `json:"finalRefusal"`
+	Released      bool            `json:"released"`
+	Content       string          `json:"content"`
+	Fields        []WalletField   `json:"fields"`
+	Owners        []WalletOwner   `json:"owners"`
+	Papers        []WalletPaper   `json:"papers"`
+	Events        []WalletEvent   `json:"events"`
+	Reviews       []WalletReview  `json:"reviews"`
+	Steps         []WalletStep    `json:"steps"`
+	Channel       WalletChannel   `json:"channel"`
+	Actions       []string        `json:"actions"`
+	Checklist     WalletChecklist `json:"checklist"`
 }
+
+// WalletChecklist is Confirmed once compliance has agreed to its words.
+type WalletChecklist struct {
+	Version   string        `json:"version"`
+	Confirmed bool          `json:"confirmed"`
+	Items     []WalletCheck `json:"items"`
+}
+type WalletCheck struct {
+	CheckID string `json:"checkId"`
+	Text    string `json:"text"`
+}
+
+// WalletField is one answer. A masked one belongs to a section, which is shown in
+// full as a whole.
 type WalletField struct {
-	Field string `json:"field"`
-	Tier  string `json:"tier"`
-	Value string `json:"value"`
+	Field   string `json:"field"`
+	Tier    string `json:"tier"`
+	Section string `json:"section"`
+	Value   string `json:"value"`
 }
 type WalletOwner struct {
 	OwnerID   string        `json:"ownerId"`
@@ -193,17 +212,19 @@ type WalletPaper struct {
 	PurgedAt     *string `json:"purgedAt"`
 }
 type WalletEvent struct {
-	Revision       string `json:"revision"`
-	At             string `json:"at"`
-	Actor          string `json:"actor"`
-	Source         string `json:"source"`
-	From           string `json:"from"`
-	To             string `json:"to"`
-	ReasonCode     string `json:"reasonCode"`
-	Reference      string `json:"reference"`
-	CustomerReason string `json:"customerReason"`
-	HasNote        bool   `json:"hasNote"`
-	PairID         string `json:"pairId"`
+	Revision         string   `json:"revision"`
+	At               string   `json:"at"`
+	Actor            string   `json:"actor"`
+	Source           string   `json:"source"`
+	From             string   `json:"from"`
+	To               string   `json:"to"`
+	ReasonCode       string   `json:"reasonCode"`
+	Reference        string   `json:"reference"`
+	CustomerReason   string   `json:"customerReason"`
+	HasNote          bool     `json:"hasNote"`
+	PairID           string   `json:"pairId"`
+	ChecklistVersion string   `json:"checklistVersion"`
+	Checklist        []string `json:"checklist"`
 }
 
 // WalletReview is a review by two people. While it waits it only says who has

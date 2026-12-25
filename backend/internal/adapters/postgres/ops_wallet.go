@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -22,14 +23,15 @@ import (
 type reviewDesk struct {
 	keys     *Vault
 	forms    kyc.Archive
+	guide    kyc.Guide
 	unviewed bool // Whether somebody approves without having seen the documents.
 	seen     Viewing
 }
 
 // ReviewWallet lets the console open applications. Call it before the store
 // serves requests. Without keys it only knows how to say so.
-func (s *Store) ReviewWallet(keys *ReviewKeys, forms kyc.Archive) {
-	s.reviews.forms = forms
+func (s *Store) ReviewWallet(keys *ReviewKeys, forms kyc.Archive, guide kyc.Guide) {
+	s.reviews.forms, s.reviews.guide = forms, guide
 	if keys != nil {
 		s.reviews.keys = keys.vault
 	}
@@ -155,7 +157,7 @@ func (f *Facts) walletApplication(ctx context.Context, entity string, d reviewDe
 		return out, nil
 	}
 	fields, known := d.forms.Fields(row.SchemaVersion, row.ApplicantType, in.Fields)
-	out.fields = opFields(fields)
+	out.fields = d.opFields(row.ApplicantType, false, fields)
 	for _, o := range owners {
 		var answers map[string]string
 		if state := d.open(o.DetailsKeyVersion, kycOwnerPlace(entity, row.Uid, id, row.Version, o.OwnerID, o.Principal, o.Percent, o.Controls), o.DetailsCipher, &answers); state != ops.ContentShown {
@@ -164,7 +166,7 @@ func (f *Facts) walletApplication(ctx context.Context, entity string, d reviewDe
 		}
 		shown, complete := d.forms.Owner(row.SchemaVersion, answers)
 		known = known && complete
-		out.owners = append(out.owners, ops.WalletOwner{OwnerID: o.OwnerID, Principal: o.Principal, Controls: o.Controls, Percent: o.Percent, Fields: opFields(shown)})
+		out.owners = append(out.owners, ops.WalletOwner{OwnerID: o.OwnerID, Principal: o.Principal, Controls: o.Controls, Percent: o.Percent, Fields: d.opFields(row.ApplicantType, true, shown)})
 	}
 	if !known { // Half of a form would look like all of it.
 		out.content, out.fields, out.owners = ops.ContentUnknown, nil, nil
@@ -172,10 +174,10 @@ func (f *Facts) walletApplication(ctx context.Context, entity string, d reviewDe
 	return out, nil
 }
 
-func opFields(all []kyc.Shown) []ops.WalletField {
+func (d reviewDesk) opFields(applicant string, owner bool, all []kyc.Shown) []ops.WalletField {
 	out := []ops.WalletField{}
 	for _, x := range all {
-		out = append(out, ops.WalletField{Field: x.ID, Tier: x.Tier, Value: x.Value})
+		out = append(out, ops.WalletField{Field: x.ID, Tier: x.Tier, Section: d.guide.Section(applicant, owner, x.ID), Value: x.Value})
 	}
 	return out
 }
@@ -186,6 +188,8 @@ type (
 		Revision, At                                           int64
 		Actor, Source, From, To, Code, Reference, Reason, Pair string
 		Note                                                   bool
+		Checklist                                              int64
+		Checked                                                string
 	}
 	walletReview struct {
 		ID, Kind, Status, By, Code, Reference, Decider, DecisionCode, DecisionReference string
@@ -223,8 +227,12 @@ func (f *Facts) walletDetail(ctx context.Context, entity string, d reviewDesk, a
 		out.Papers = append(out.Papers, opPaper(p))
 	}
 	for _, e := range events {
+		list, checked := "", []string{}
+		if e.Checklist > 0 {
+			list, checked = opNumber(e.Checklist), strings.Split(e.Checked, ",")
+		}
 		out.Events = append(out.Events, ops.WalletEvent{Revision: opNumber(e.Revision), At: opStamp(e.At), Actor: e.Actor, Source: e.Source, From: e.From, To: e.To, ReasonCode: e.Code, Reference: e.Reference,
-			CustomerReason: e.Reason, HasNote: e.Note, PairID: e.Pair})
+			CustomerReason: e.Reason, HasNote: e.Note, PairID: e.Pair, ChecklistVersion: list, Checklist: checked})
 	}
 	for _, r := range reviews {
 		out.Reviews = append(out.Reviews, ops.WalletReview{PairID: r.ID, Action: r.Kind, State: r.Status, Revision: opNumber(r.Revision), ProposedBy: r.By, ProposedAt: opStamp(r.At), DueAt: opStamp(r.Due), ReasonCode: r.Code,
@@ -232,6 +240,10 @@ func (f *Facts) walletDetail(ctx context.Context, entity string, d reviewDesk, a
 	}
 	for _, s := range steps {
 		out.Steps = append(out.Steps, ops.WalletStep{Step: s.Step, Status: s.Status, Attempts: opNumber(s.Attempts), Applicant: kyc.Remote(s.External), ErrorCode: s.Code, SentAt: opOptionalTime(s.Sent), NextAt: opOptionalTime(s.Next)})
+	}
+	out.Checklist = ops.WalletChecklist{Version: opNumber(d.guide.Version), Confirmed: d.guide.Confirmed, Items: []ops.WalletCheck{}}
+	for _, c := range d.guide.Checklist(at.ApplicantType) {
+		out.Checklist.Items = append(out.Checklist.Items, ops.WalletCheck{CheckID: c.ID, Text: c.Text})
 	}
 	out.Actions, err = f.walletActions(ctx, entity, d, at, steps)
 	return out, err
@@ -298,6 +310,9 @@ func (f *Facts) decideWallet(ctx context.Context, s ops.Operator, d reviewDesk, 
 			}
 			if needsContent(in.Action) && at.content != ops.ContentShown {
 				return opResult{}, opError(kyc.Unopened)
+			}
+			if in.Action == kyc.Approve && !d.guide.Complete(at.ApplicantType, in.Checklist, in.Checked) {
+				return opResult{}, opError(kyc.HalfReviewed)
 			}
 			out, _, refused, err := desk.review(ctx, f, in)
 			if err = reviewFailure(refused, err); err != nil {

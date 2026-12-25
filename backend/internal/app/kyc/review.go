@@ -39,16 +39,17 @@ const (
 
 // Codes for the staff, beside the shared ones.
 const (
-	Conflict    = "CONFLICT"
-	RequestOpen = "KYC_REQUEST_OPEN"      // Nobody knows yet what became of a request.
-	BankOpen    = "KYC_BANK_OPEN"         // The bank still has an account.
-	Disputed    = "KYC_DISPUTED"          // The provider contradicts itself about this customer.
-	Lost        = "REFERENCE_LOST"        // The provider does not know its own number any more.
-	Awaited     = "SECOND_REVIEW_PENDING" // Another review waits for its second person.
-	SamePerson  = "FORBIDDEN"             // Nobody agrees with himself.
-	Unopened    = "KYC_UNREADABLE"        // This process cannot open what has to be read or kept.
-	NotOpen     = "APPROVAL_NOT_OPEN"     // Nobody can look at the documents here yet.
-	Lapsed      = "FIRST_REVIEW_LAPSED"   // Whoever agreed first does not review any more.
+	Conflict     = "CONFLICT"
+	RequestOpen  = "KYC_REQUEST_OPEN"      // Nobody knows yet what became of a request.
+	BankOpen     = "KYC_BANK_OPEN"         // The bank still has an account.
+	Disputed     = "KYC_DISPUTED"          // The provider contradicts itself about this customer.
+	Lost         = "REFERENCE_LOST"        // The provider does not know its own number any more.
+	Awaited      = "SECOND_REVIEW_PENDING" // Another review waits for its second person.
+	SamePerson   = "FORBIDDEN"             // Nobody agrees with himself.
+	Unopened     = "KYC_UNREADABLE"        // This process cannot open what has to be read or kept.
+	NotOpen      = "APPROVAL_NOT_OPEN"     // Nobody can look at the documents here yet.
+	Lapsed       = "FIRST_REVIEW_LAPSED"   // Whoever agreed first does not review any more.
+	HalfReviewed = "KYC_REVIEW_INCOMPLETE" // Somebody approves before he has gone through everything.
 )
 
 // Unviewed is the word of every approval until the staff can look at the
@@ -89,6 +90,8 @@ type Order struct {
 	Note          string // Stays inside, and is sealed.
 	Pair          string // The review by two people that this decides. Without one it is opened.
 	Refuse        bool   // The second person, or the first one again, does not agree.
+	Checklist     int64  // The version of the list that was gone through before an approval.
+	Checked       string // Everything on it, as Items puts it.
 }
 
 // What has become of a review by two people. Without an outcome the action was carried out.
@@ -131,6 +134,7 @@ func (o Order) Check() error {
 		{"reason_code", word.MatchString(o.Code) || o.Code == "" && o.Action == Approve},
 		{"customer_reason", plain(o.Reason, 500) && (o.Action == Reject) == (strings.TrimSpace(o.Reason) != "") && (o.Action == Reject || o.Reason == "")},
 		{"note", plain(o.Note, 2000) && (!o.Action.Paired() || strings.TrimSpace(o.Note) != "")},
+		{"checklist", o.Action == Approve && o.Checklist > 0 && listed(o.Checked) || o.Action != Approve && o.Checklist == 0 && o.Checked == ""},
 		{"pair", o.Pair == "" && !o.Refuse || o.Action.Paired() && number.MatchString(o.Pair) && o.Pair != o.RequestID},
 	} {
 		if !field.good {

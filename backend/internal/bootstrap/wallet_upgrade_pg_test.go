@@ -280,6 +280,9 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	decide := func(action kyc.Action, want string) {
 		t.Helper()
 		order := kyc.Order{RequestID: fmt.Sprint("R", revision), By: "ops-1", Reference: "case-1", ID: "A1", Version: 1, Revision: revision, Action: action, Code: "TEST", Note: "seen"}
+		if action == kyc.Approve {
+			order.Checklist, order.Checked = 1, "nameMatches"
+		}
 		if action.Paired() {
 			first := order
 			first.RequestID, first.By, order.Pair = "P1", "ops-first", "P1"
@@ -503,7 +506,7 @@ func testWalletSecurity(t *testing.T, owner, worker *pgxpool.Pool, service walle
 	_, err = owner.Exec(ctx, strings.NewReplacer("$1", pass.Session.UID, "$2", passport).Replace(`BEGIN; SET LOCAL session_replication_role=replica;
 		INSERT INTO kyc_applications(entity_id,application_id,version,uid,applicant_type,schema_version,client_submission_id,content_hmac,content_hmac_key_version,draft_revision,payload_cipher,payload_key_version,owner_count,attachment_count,revision,status)
 		 VALUES ('issuer','A0',1,'$1','INDIVIDUAL',1,'S0',sha256('a'),3,1,decode(repeat('00',60),'hex'),3,0,1,2,'APPROVED_INTERNAL');
-		INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status,request_id,reference) VALUES ('issuer','A0',1,2,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','R0','case-0');
+		INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status,request_id,reference,checklist_version,checklist_items) VALUES ('issuer','A0',1,2,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','R0','case-0',1,'nameMatches');
 		INSERT INTO kyc_attachments(entity_id,uid,attachment_id,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version,scan_status,scan_report,scanned_at)
 		 VALUES ('issuer','$1','$2','passport','image/png',10,sha256('a'),'paper-0',decode(repeat('00',60),'hex'),1,'CLEAN','test',now());
 		INSERT INTO kyc_application_attachments(entity_id,application_id,version,uid,attachment_id) VALUES ('issuer','A0',1,'$1','$2'); COMMIT`))

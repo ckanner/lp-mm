@@ -67,7 +67,7 @@ MODELS = {
     "limitLowered": "Receipt",
     "endedCase": "ReviewCase", "hedgeResume": "HedgeResume", "resumed": "Receipt",
     "wallet.customers": "WalletCustomerPage", "wallet.application": "WalletApplication", "wallet.suspended": "WalletApplication",
-    "wallet.decision": "WalletDecision", "wallet.proposal": "WalletDecision", "wallet.consent": "WalletDecision",
+    "wallet.decision": "WalletDecision", "wallet.proposal": "WalletDecision", "wallet.consent": "WalletDecision", "wallet.approval": "WalletDecision",
     "wallet.decided": "Receipt", "wallet.proposed": "Receipt",
     "wallet.recoveries": "WalletRecoveryPage", "wallet.recovery": "WalletRecovery", "wallet.released": "WalletRecovery",
     "wallet.agreement": "RecoveryDecision", "wallet.refusal": "RecoveryDecision", "wallet.agreed": "Receipt", "wallet.expired": "Receipt",
@@ -419,6 +419,10 @@ def field_type(model, name, go):
         require(go == "[]string", "invalid fiat preview list")
         return {"type": "array", "items": {"type": "string", "enum": FIAT_CODES}, "uniqueItems": True,
                 "maxItems": len(FIAT_CODES), "description": "当前法人已配置且关闭的法币，按代码严格升序，允许为空。"}
+    if model in ("WalletDecision", "WalletEvent") and name == "checklist":
+        require(go == "[]string", "invalid checklist")
+        return {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-zA-Z0-9]{0,39}$"}, "uniqueItems": True, "maxItems": 30,
+                "description": "通过时逐项确认的编号，须与该版清单完全一致，否则答 KYC_REVIEW_INCOMPLETE。其余动作为空"}
     if go.startswith("[]"):
         return {"type": "array", "items": field_type(model, name, go[2:])}
     if go == "any":
@@ -446,6 +450,10 @@ def field_type(model, name, go):
         spec.update(format="date-time", pattern=STAMP)
     if model in ("WalletCustomer", "WalletApplication") and name in ("version", "latestVersion", "revision", "schemaVersion"):
         spec.update(pattern="^[1-9][0-9]*$" if model == "WalletApplication" else "^([1-9][0-9]*)?$")
+    if model == "WalletChecklist" and name == "version":
+        spec.update(pattern="^[1-9][0-9]*$", description="初审清单的版本。confirmed 为 false 时页面须标「待合规确认」")
+    if model == "WalletField" and name == "section":
+        spec.update(pattern="^[A-Z]{0,40}$", description="查看完整资料时按这一组打开。未打码的字段为空")
     if model == "WalletRecovery" and name == "version":
         spec.update(pattern="^([1-9][0-9]*)?$", description="enrolled 所属的开户申请版本。没有可比对的证件时为空")
     if model == "WalletRecovery" and name == "blocked":
@@ -517,6 +525,7 @@ def field_type(model, name, go):
                 "version": {"pattern": "^[1-9][0-9]*$"},
                 "pairId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "答复哪一张两人复核单。留空即发起新单"},
                 "reasonCode": {"pattern": "^([A-Z][A-Z0-9_]{0,47})?$", "description": "通过必须留空，由服务端记为 ATTACHMENTS_NOT_VIEWED。其余动作必填"},
+                "checklistVersion": {"pattern": "^([1-9][0-9]*)?$", "description": "只用于通过，填详情给出的清单版本。其余动作留空"},
                 "reference": {"pattern": ID, "description": "依据编号，不填自由文本"},
                 "customerReason": {"maxLength": 500, "description": "只用于拒绝，客户可见"},
                 "note": {"maxLength": 2000, "description": "内部备注，加密保存。两人复核的双方必填。不进回执与日志"},

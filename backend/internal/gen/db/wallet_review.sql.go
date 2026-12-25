@@ -54,29 +54,32 @@ func (q *Queries) AddKycPair(ctx context.Context, arg AddKycPairParams) (pgtype.
 
 const addKycReview = `-- name: AddKycReview :one
 INSERT INTO kyc_review_events (entity_id, application_id, version, revision, actor, source, from_status, to_status, reason_code, customer_reason, request_id, reference,
-    note_cipher, note_key_version, paired_review)
+    note_cipher, note_key_version, paired_review, checklist_version, checklist_items)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, nullif($11::text, ''), nullif($12::text, ''),
-    $13, CASE WHEN $13::bytea IS NOT NULL THEN $14::integer END, nullif($15::text, ''))
+    $13, CASE WHEN $13::bytea IS NOT NULL THEN $14::integer END, nullif($15::text, ''),
+    nullif($16::bigint, 0), nullif($17::text, ''))
 RETURNING created_at
 `
 
 type AddKycReviewParams struct {
-	EntityID       string
-	ApplicationID  string
-	Version        int64
-	Revision       int64
-	Actor          string
-	Source         string
-	FromStatus     string
-	ToStatus       string
-	ReasonCode     string
-	CustomerReason string
-	RequestID      string
-	Reference      string
-	NoteCipher     []byte
-	KeyVersion     int32
-	PairedReview   string
+	EntityID         string
+	ApplicationID    string
+	Version          int64
+	Revision         int64
+	Actor            string
+	Source           string
+	FromStatus       string
+	ToStatus         string
+	ReasonCode       string
+	CustomerReason   string
+	RequestID        string
+	Reference        string
+	NoteCipher       []byte
+	KeyVersion       int32
+	PairedReview     string
+	ChecklistVersion int64
+	ChecklistItems   string
 }
 
 func (q *Queries) AddKycReview(ctx context.Context, arg AddKycReviewParams) (pgtype.Timestamptz, error) {
@@ -96,6 +99,8 @@ func (q *Queries) AddKycReview(ctx context.Context, arg AddKycReviewParams) (pgt
 		arg.NoteCipher,
 		arg.KeyVersion,
 		arg.PairedReview,
+		arg.ChecklistVersion,
+		arg.ChecklistItems,
 	)
 	var created_at pgtype.Timestamptz
 	err := row.Scan(&created_at)
@@ -673,7 +678,8 @@ func (q *Queries) KycPairRequest(ctx context.Context, arg KycPairRequestParams) 
 
 const kycReviewRequest = `-- name: KycReviewRequest :one
 SELECT a.uid, e.application_id, e.version, e.revision, e.actor, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.reference::text AS reference, coalesce(e.paired_review, '')::text AS paired_review,
-    e.note_cipher, coalesce(e.note_key_version, 0)::integer AS note_key_version, e.created_at
+    e.note_cipher, coalesce(e.note_key_version, 0)::integer AS note_key_version, e.created_at,
+    coalesce(e.checklist_version, 0)::bigint AS checklist_version, coalesce(e.checklist_items, '')::text AS checklist_items
 FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE e.entity_id = $1 AND e.request_id = $2::text
 `
@@ -684,20 +690,22 @@ type KycReviewRequestParams struct {
 }
 
 type KycReviewRequestRow struct {
-	Uid            string
-	ApplicationID  string
-	Version        int64
-	Revision       int64
-	Actor          string
-	FromStatus     string
-	ToStatus       string
-	ReasonCode     string
-	CustomerReason string
-	Reference      string
-	PairedReview   string
-	NoteCipher     []byte
-	NoteKeyVersion int32
-	CreatedAt      pgtype.Timestamptz
+	Uid              string
+	ApplicationID    string
+	Version          int64
+	Revision         int64
+	Actor            string
+	FromStatus       string
+	ToStatus         string
+	ReasonCode       string
+	CustomerReason   string
+	Reference        string
+	PairedReview     string
+	NoteCipher       []byte
+	NoteKeyVersion   int32
+	CreatedAt        pgtype.Timestamptz
+	ChecklistVersion int64
+	ChecklistItems   string
 }
 
 // What an earlier request with this number has decided.
@@ -719,6 +727,8 @@ func (q *Queries) KycReviewRequest(ctx context.Context, arg KycReviewRequestPara
 		&i.NoteCipher,
 		&i.NoteKeyVersion,
 		&i.CreatedAt,
+		&i.ChecklistVersion,
+		&i.ChecklistItems,
 	)
 	return i, err
 }

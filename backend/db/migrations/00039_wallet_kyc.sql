@@ -461,7 +461,11 @@ CREATE TABLE kyc_review_events (
     note_key_version integer CHECK (note_key_version > 0),
     -- The agreement of two people, for what one alone may not do.
     paired_review text,
+    -- What somebody has confirmed before an approval, and by which list.
+    checklist_version bigint CHECK (checklist_version > 0),
+    checklist_items text CHECK (checklist_items ~ '^[a-z][a-zA-Z0-9]{0,39}(,[a-z][a-zA-Z0-9]{0,39}){0,29}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT kyc_review_checklist CHECK (num_nonnulls(checklist_version, checklist_items) = CASE to_status WHEN 'APPROVED_INTERNAL' THEN 2 ELSE 0 END),
     FOREIGN KEY (entity_id, application_id, version) REFERENCES kyc_applications (entity_id, application_id, version),
     FOREIGN KEY (entity_id, paired_review) REFERENCES kyc_paired_reviews (entity_id, review_id),
     CONSTRAINT kyc_review_paired CHECK ((paired_review IS NOT NULL) = (source = 'OPERATOR'

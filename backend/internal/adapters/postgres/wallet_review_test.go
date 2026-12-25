@@ -34,6 +34,9 @@ func asked(status, owner, reference, code string, attempts, forgiven int32) sqlS
 
 func staffOrder(action kyc.Action) kyc.Order {
 	o := kyc.Order{RequestID: "R1", By: "ops-1", Reference: "case-1", ID: "A1", Version: 2, Revision: 3, Action: action, Code: "TEST"}
+	if action == kyc.Approve {
+		o.Checklist, o.Checked = 1, "documentValid,nameMatches"
+	}
 	if action == kyc.Reject {
 		o.Reason, o.Note = "Send it again.", "Blurred."
 	}
@@ -130,7 +133,7 @@ func TestWalletReviewAgain(t *testing.T) {
 	event := db.AddKycReviewParams{ApplicationID: "A1", Version: 2, Revision: 4, Actor: "ops-1", Source: "OPERATOR", FromStatus: "PENDING_INTERNAL", ToStatus: "REJECTED_INTERNAL", ReasonCode: "TEST",
 		CustomerReason: "Send it again.", RequestID: "R1", Reference: "case-1"}
 	stored := func(note []byte, version int32) sqlStep {
-		return rowOf("KycReviewRequest", "U1", "A1", int64(2), int64(4), "ops-1", "PENDING_INTERNAL", "REJECTED_INTERNAL", "TEST", "Send it again.", "case-1", "", note, version, stamp(walletAt))
+		return rowOf("KycReviewRequest", "U1", "A1", int64(2), int64(4), "ops-1", "PENDING_INTERNAL", "REJECTED_INTERNAL", "TEST", "Send it again.", "case-1", "", note, version, stamp(walletAt), int64(0), "")
 	}
 	var got kyc.Verdict
 	in := staffOrder(kyc.Reject)
@@ -155,12 +158,25 @@ func TestWalletReviewAgain(t *testing.T) {
 	same := in
 	for name, change := range map[string]func(*kyc.Order){
 		"person": func(o *kyc.Order) { o.By = "ops-2" }, "case": func(o *kyc.Order) { o.Reference = "case-2" }, "application": func(o *kyc.Order) { o.ID = "A2" }, "version": func(o *kyc.Order) { o.Version = 1 },
-		"revision": func(o *kyc.Order) { o.Revision = 4 }, "action": func(o *kyc.Order) { o.Action, o.Reason = kyc.Approve, "" }, "word": func(o *kyc.Order) { o.Code = "OTHER" },
+		"revision": func(o *kyc.Order) { o.Revision = 4 }, "action": func(o *kyc.Order) { o.Action, o.Reason, o.Checklist, o.Checked = kyc.Approve, "", 1, "a" }, "word": func(o *kyc.Order) { o.Code = "OTHER" },
 		"reason": func(o *kyc.Order) { o.Reason = "No." }, "note": func(o *kyc.Order) { o.Note = "Fine." },
 	} {
 		in = same
 		change(&in)
 		if err := walletRun(t, []sqlStep{held, now, sealed}, nil, review); err != walletauth.ErrConflict {
+			t.Error("another", name, err)
+		}
+	}
+	// An approval is another one with another list, and without its items.
+	in = staffOrder(kyc.Approve)
+	for name, k := range map[string]struct {
+		version int64
+		items   string
+		want    error
+	}{"the same": {1, in.Checked, nil}, "list": {2, in.Checked, walletauth.ErrConflict}, "items": {1, "nameMatches", walletauth.ErrConflict}} {
+		row := stored(nil, 0)
+		row.values[6], row.values[8], row.values[14], row.values[15] = "APPROVED_INTERNAL", "", k.version, k.items
+		if err := walletRun(t, []sqlStep{held, now, row}, nil, review); err != k.want {
 			t.Error("another", name, err)
 		}
 	}
@@ -315,7 +331,7 @@ func TestWalletPairAgain(t *testing.T) {
 		return rowOf("KycPairRequest", "U1", "P1", "A1", int64(2), "RESUME", int64(3), status, "ops-2", "TEST", "case-1", reason, int32(1), stamp(walletAt), by, "R1", "TEST", "case-1",
 			v.kyc.seal(kycDecisionPlace("issuer", "U1", k), []byte("Heard the customer.")), int32(1), stamp(walletAt.Add(time.Second)))
 	}
-	event := rowOf("KycReviewRequest", "U1", "A1", int64(2), int64(4), "ops-1", "SUSPENDED", "ACTIVE", "TEST", "", "case-1", "P1", []byte(nil), int32(0), stamp(walletAt.Add(time.Minute)))
+	event := rowOf("KycReviewRequest", "U1", "A1", int64(2), int64(4), "ops-1", "SUSPENDED", "ACTIVE", "TEST", "", "case-1", "P1", []byte(nil), int32(0), stamp(walletAt.Add(time.Minute)), int64(0), "")
 	none := sqlError("KycReviewRequest", pgx.ErrNoRows)
 	now := []sqlStep{held, reviewed("ACTIVE", 9, false, false)}
 	var got kyc.Verdict
