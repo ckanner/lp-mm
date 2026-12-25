@@ -137,10 +137,10 @@ func (x *localScenario) seedPersistent(ctx context.Context, f localFacts) error 
 		return err
 	}
 	at := time.UnixMicro(us).UTC()
-	if err := x.rehearse(ctx, f, at); err != nil {
-		return err
+	if err = x.rehearse(ctx, f, at); err == nil {
+		err = observeLocal(ctx, f, x.opening, at, 0)
 	}
-	return observeLocal(ctx, f, x.opening, at, 0)
+	return err
 }
 
 type persistentService struct {

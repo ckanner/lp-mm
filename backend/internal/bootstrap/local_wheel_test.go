@@ -121,12 +121,6 @@ func TestWheelIsolation(t *testing.T) {
 	if _, _, ok := limit.Control(issuer, 1); !ok {
 		t.Fatal("invalid risk policy")
 	}
-	active := localStore{postgres.New(&fakeDatabase{t: t})}
-	called := false
-	checkLocal(t, active.decide(t.Context(), func(f wheelFacts) error { called = f != nil; return nil }))
-	if !called {
-		t.Fatal("transaction")
-	}
 	jobs := r.jobs(func(ctx context.Context, _ time.Time) error { return d.w.gate.Sync(ctx, d) })
 	if len(jobs) != 3 || jobs[0].period != 250*time.Millisecond || !jobs[0].monitor || jobs[1].period != 250*time.Millisecond || !jobs[1].monitor || jobs[2].period != time.Minute || !jobs[2].monitor {
 		t.Fatal("ticker")

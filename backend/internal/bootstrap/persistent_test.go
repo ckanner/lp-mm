@@ -75,6 +75,32 @@ func TestPersistentSeedIsExplicit(t *testing.T) {
 	}
 }
 
+// Nothing is kept of a seed that stops halfway, so every fault must come back.
+func TestPersistentSeedFailures(t *testing.T) {
+	cfg := persistentExample(t)
+	cfg.Market, cfg.Testnet.FeeRate, cfg.Testnet.UntilUS = "testnet", "0.0007", time.Now().Add(time.Hour).UnixMicro()
+	cfg.Testnet.opening = balances()
+	cfg.Testnet.opening[0].Available, cfg.Testnet.opening[1].Available = fixed("1.5"), fixed("100000")
+	x, err := persistentImport(cfg)
+	checkLocal(t, err)
+	seed := func(failAt int) (*seedTrace, error) {
+		s := &seedTrace{t: t, failAt: failAt, ttl: x.approval.Sources[0].Market().TTL}
+		return s, x.seedPersistent(t.Context(), s)
+	}
+	s, err := seed(0)
+	checkLocal(t, err)
+	n := len(s.order)
+	if !slices.Equal(s.order[n-4:], []string{"control", "clock", "stock", "stock"}) || s.stocks[1].Available.String() != "100000" ||
+		s.stocks[0].Observed.UnixMicro() != s.authority.FromUS+70000123 {
+		t.Fatal("inventory without a database time", s.order, s.stocks)
+	}
+	for at := n - 3; at <= n; at++ {
+		if s, err = seed(at); !errors.Is(err, errStep) || len(s.order) != at {
+			t.Fatal("continued after seed failure", at, err, s.order)
+		}
+	}
+}
+
 // Outside the harness no payment proof, recipient or balance is made up. Public
 // prices open empty books. The testnet opens with what its account reported.
 func TestPersistentSeedWithoutMaterials(t *testing.T) {

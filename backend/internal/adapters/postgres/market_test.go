@@ -120,7 +120,7 @@ func TestMarketOrigin(t *testing.T) {
 	at := b.At.UnixMicro()
 	for _, linked := range linkable {
 		linkOrigin(t, linked)
-		if strings.Contains(LeasedMarketHeads(), "fixture") != (linked != "") {
+		if !strings.HasSuffix(LeasedMarketHeads(), "=nullif('"+linked+"',''))") {
 			t.Fatal("lease reads the synthetic origin", linked)
 		}
 		for origin, known := range map[string]bool{"": false, "local": false, "multi": false, "Binance": false, "simvenue": false, "fixture": linked != "",

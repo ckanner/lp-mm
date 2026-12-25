@@ -118,13 +118,13 @@ def listing(root, tags=""):
 
 
 def inventory(root):
-    """Both programs together, and the packages in which the test program differs."""
+    """What both programs are made of, what the release is, and the packages in which the test program differs."""
     require(go(root, "list", "-m") == MODULE, "wrong module")
     require(list(root.rglob("go.mod")) == [root / "go.mod"], "unexpected nested module")
     packages, other = listing(root), listing(root, SIMULATION)
     release = {p["ImportPath"]: p for p in packages}
     differs = sorted(p["ImportPath"] for p in other if p != release.get(p["ImportPath"]))
-    sources, tested, generated = {}, set(), set()
+    sources, released, tested, generated = {}, {}, set(), set()
     for manifest in (root / "internal/gen.sha256", root / "internal/sqlc.sha256"):
         if not manifest.is_file():
             continue
@@ -150,6 +150,8 @@ def inventory(root):
                 continue
             require(p.get("TestGoFiles") or p.get("XTestGoFiles"), "no unit tests " + name)
             sources[name] = pkg
+            if not simulation:
+                released[name] = pkg
             tested.add(pkg)
     disk = set()
     for file in root.rglob("*.go"):
@@ -160,10 +162,10 @@ def inventory(root):
         disk.add(name)
     require(sources and disk == set(sources) | generated,
             "source inventory mismatch " + str(sorted(disk ^ (set(sources) | generated))))
-    return packages, sources, sorted(tested), differs
+    return packages, sources, released, sorted(tested), differs
 
 
-def counts(profile, sources):
+def counts(profile, sources, program="both programs"):
     lines = profile.splitlines()
     require(lines and lines[0] == "mode: atomic", "invalid coverage header")
     blocks = {}
@@ -185,7 +187,7 @@ def counts(profile, sources):
         totals[sources[path]] += weight
         if not hit and weight:
             gaps.append(f"{path}:{span} ({weight})")
-    require(not gaps, "uncovered statements\n" + "\n".join(gaps))
+    require(not gaps, "uncovered statements in " + program + "\n" + "\n".join(gaps))
     require(totals and all(totals.values()), "empty coverage")
     return dict(sorted(totals.items()))
 
@@ -210,13 +212,15 @@ def suite(root, out, name, tags, packages, covered):
 
 
 def run(root, out):
-    packages, sources, tested, differs = inventory(root)
+    packages, sources, released, tested, differs = inventory(root)
     (out / "packages.json").write_text(json.dumps(packages, indent=2))
     (out / "sources.json").write_text(json.dumps(sources, indent=2, sort_keys=True))
     profile = out / "go.out"
-    # The whole suite tests what is released. The test program follows where it
-    # differs. A statement counts as covered when either of them ran it.
+    # The whole suite tests what is released, and has to reach every statement of
+    # it. What only the test program reached would hide what nobody has tried in a
+    # release. The test program follows where it differs, for its own files.
     lines = suite(root, out, "release", "", tested, tested)
+    shipped = sum(counts("\n".join(lines), released, "the release").values())
     if differs:
         lines += suite(root, out, SIMULATION, SIMULATION, differs, tested)[1:]
     profile.write_text("\n".join(lines) + "\n")
@@ -227,6 +231,7 @@ def run(root, out):
     for package, num in by_package.items():
         print(f"{local_path(package)} {num}/{num}")
     total = sum(by_package.values())
+    print(f"Go release alone | {len(released)} files | {shipped}/{shipped} statements")
     print(f"Go unit | {len(sources)} files | {total}/{total} statements")
 
 

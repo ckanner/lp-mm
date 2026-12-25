@@ -15,8 +15,6 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/common/hlog"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 )
 
 func privateFolder(t *testing.T) string {
@@ -185,18 +183,5 @@ func TestLocalAssemblyNoPersistenceOnFailure(t *testing.T) {
 	}
 	if err := startSites(ctx, localSetup{root: root}, localCluster{trading: db}); !errors.Is(err, os.ErrExist) {
 		t.Fatal("overwrote enrollment file")
-	}
-	db.start = nil
-	s := localStore{postgres.New(db)}
-	received := false
-	checkLocal(t, s.change(ctx, func(c context.Context, f localFacts) error {
-		_, received = f.(*postgres.Facts)
-		if c != ctx {
-			t.Fatal("lost transaction context")
-		}
-		return nil
-	}))
-	if !received {
-		t.Fatal("transaction not started")
 	}
 }

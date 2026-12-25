@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -123,4 +124,61 @@ func (s *handoffSource) AckHalt(_ context.Context, c hedge.Control, node, writer
 	}
 	s.acks = append(s.acks, fmt.Sprintf("%d/%s/%s", c.Revision, c.ID, writer))
 	return nil
+}
+
+// One cut and one comparison per minute, under the same key however often it is asked.
+func TestScheduledReconciliation(t *testing.T) {
+	at := time.Date(2026, 12, 9, 8, 0, 17, 0, time.FixedZone("local", 8*3600))
+	for _, stage := range []int{0, 1, 2} {
+		s := &seedTrace{t: t, failAt: stage}
+		r := testSites(t, s)
+		read := func(at time.Time) error {
+			got, err := r.readReconciliation(t.Context(), at)
+			if (err == nil) != (got.State == "ONLINE") || !got.At.Equal(at) || got.Until.Sub(got.At) != 90*time.Second {
+				t.Fatal("false state", got, err)
+			}
+			return err
+		}
+		err := read(at)
+		steps := []string{"cut/demo-20261209T0000Z", "run/demo-20261209T0000Z"}
+		if stage > 0 {
+			if !errors.Is(err, errStep) || !slices.Equal(s.order, steps[:stage]) {
+				t.Fatalf("reconciliation failure %v %v", err, s.order)
+			}
+			continue
+		}
+		checkLocal(t, err)
+		checkLocal(t, read(at.Add(5*time.Second)))
+		checkLocal(t, read(at.Add(time.Minute)))
+		expected := append(append(steps, steps...), "cut/demo-20261209T0001Z", "run/demo-20261209T0001Z")
+		if !slices.Equal(s.order, expected) {
+			t.Fatalf("unstable run keys %v", s.order)
+		}
+	}
+}
+
+func TestLocalStoreTransactions(t *testing.T) {
+	ctx, db := t.Context(), &fakeDatabase{t: t}
+	s, calls := localStore{postgres.New(db)}, 0
+	change := func(c context.Context, f localFacts) error {
+		calls++
+		if _, ok := f.(*postgres.Facts); !ok || c != ctx {
+			t.Fatal("lost transaction or context")
+		}
+		return errStep
+	}
+	decide := func(f wheelFacts) error {
+		calls++
+		if _, ok := f.(*postgres.Facts); !ok {
+			t.Fatal("lost transaction")
+		}
+		return errStep
+	}
+	if s.change(ctx, change) != errStep || s.decide(ctx, decide) != errStep || calls != 2 {
+		t.Fatal("lost the answer of the transaction", calls)
+	}
+	db.start = errIsolation
+	if !errors.Is(s.change(ctx, change), errIsolation) || !errors.Is(s.decide(ctx, decide), errIsolation) || calls != 2 {
+		t.Fatal("ran without a transaction", calls)
+	}
 }

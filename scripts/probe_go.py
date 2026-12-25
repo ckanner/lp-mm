@@ -84,9 +84,14 @@ def main():
             "internal/adapters/simvenue/sim.go": "package simvenue\nfunc Sim() int { return 3 }\n",
             "internal/adapters/simvenue/sim_test.go": 'package simvenue\nimport "testing"\nfunc TestSim(t *testing.T) { Sim() }\n'}
     probe(both)
-    for file, expected in (("local.go", "uncovered statements"), ("release.go", "uncovered statements")):
+    for file, expected in (("local.go", "uncovered statements in both programs"), ("release.go", "uncovered statements in the release")):
         name = "internal/bootstrap/" + file
         probe({**both, name: both[name] + "func Lost() int { return 9 }\n"}, expected)
+    # A released statement that only a test of the test program reaches. Together both look complete.
+    shared = {**both, "internal/bootstrap/shared.go": "package use\nfunc Shared() int { return 4 }\n"}
+    reach = 'package use\nimport "testing"\nfunc TestShared(t *testing.T) { Shared() }\n'
+    probe({**shared, "internal/bootstrap/shared_test.go": reach})
+    probe({**shared, "internal/bootstrap/shared_test.go": "//go:build simulation\n\n" + reach}, "uncovered statements in the release")
     # A tag that nobody builds hides a file from both.
     probe({**both, "internal/bootstrap/local.go": use.replace("simulation", "simulated", 1)}, "source inventory mismatch")
     # Nobody has decided yet whether these may ship.

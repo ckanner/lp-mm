@@ -15,16 +15,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 )
 
-type workerReady struct {
-	cancel context.CancelFunc
-	strings.Builder
-}
-
-func (w *workerReady) WriteString(line string) (int, error) {
-	defer w.cancel()
-	return w.Builder.WriteString(line)
-}
-
 func TestPersistentWorkerReady(t *testing.T) {
 	for _, action := range []string{"worker", "serve"} {
 		for _, stage := range []string{"job", "pin", "ok"} {

@@ -22,29 +22,6 @@ import (
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
 
-func TestDemoReconciliation(t *testing.T) {
-	at := time.Date(2026, 12, 9, 8, 0, 17, 0, time.FixedZone("local", 8*3600))
-	for _, stage := range []int{0, 1, 2} {
-		s := &seedTrace{t: t, failAt: stage}
-		r := demoSites(t, s)
-		err := r.reconcile(t.Context(), at)
-		steps := []string{"cut/demo-20261209T0000Z", "run/demo-20261209T0000Z"}
-		if stage > 0 {
-			if !errors.Is(err, errStep) || !slices.Equal(s.order, steps[:stage]) {
-				t.Fatalf("reconciliation failure %v %v", err, s.order)
-			}
-			continue
-		}
-		checkLocal(t, err)
-		checkLocal(t, r.reconcile(t.Context(), at.Add(5*time.Second)))
-		checkLocal(t, r.reconcile(t.Context(), at.Add(time.Minute)))
-		expected := append(append(steps, steps...), "cut/demo-20261209T0001Z", "run/demo-20261209T0001Z")
-		if !slices.Equal(s.order, expected) {
-			t.Fatalf("unstable run keys %v", s.order)
-		}
-	}
-}
-
 // demoSites adds what only the simulated venue has, its health board.
 func demoSites(t *testing.T, s *seedTrace) *localSites {
 	t.Helper()
