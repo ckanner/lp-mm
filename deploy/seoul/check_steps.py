@@ -23,8 +23,9 @@ import time
 
 SEOUL = Path(__file__).resolve().parent
 ROOT = SEOUL.parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "deploy")]
 from local_demo import LocalError, require  # noqa: E402
+import release  # noqa: E402
 
 POSTGRES = re.search(r"^image=(\S+)$", (SEOUL / "access/ci.sh").read_text(), re.M)[1]
 BLOCK = re.compile(r"^\*\*([UNW]\d) [^\n]*?（(root|lpmm|隔离端)[^\n]*\n\n(?:[^\n]+\n\n)*?```sh\n(.*?)^```$", re.M | re.S)
@@ -167,12 +168,16 @@ chown lpmm:lpmm /srv/lpmm
 chmod 0700 /srv/lpmm
 """
 
-# The testnet as far as the first data needs it. It answers signed requests for one key only.
+# The testnet as far as the first data and a worker without orders need it. It answers
+# signed requests for one key only, and pushes one book twice a second.
 STUB = r"""package main
 
 import (
 	"crypto/hmac"
+	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -188,23 +193,48 @@ var replies = map[string]string{
 	"/account": `{"uid":7,"accountType":"SPOT","canTrade":true,"requireSelfTradePrevention":false,"permissions":["SPOT"],"balances":[{"asset":"BTC","free":"1","locked":"0"},{"asset":"USDT","free":"10000","locked":"0"}]}`,
 	"/exchangeInfo": `{"exchangeFilters":[],"symbols":[{"symbol":"BTCUSDT","baseAsset":"BTC","quoteAsset":"USDT","status":"TRADING","isSpotTradingAllowed":true,"orderTypes":["LIMIT"],"permissionSets":[["SPOT"]],"baseCommissionPrecision":8,"quoteCommissionPrecision":8,"filters":[{"filterType":"PRICE_FILTER","minPrice":"0.01","maxPrice":"1000000","tickSize":"0.01"},{"filterType":"LOT_SIZE","minQty":"0.00001","maxQty":"100","stepSize":"0.00001"},{"filterType":"MIN_NOTIONAL","minNotional":"5"}]}]}`,
 	"/account/commission": `{"symbol":"BTCUSDT","standardCommission":{"maker":"0.0004","taker":"0.0009","buyer":"0.0001","seller":"0.0001"},"specialCommission":` + none + `,"taxCommission":` + none + `,` + discount + `}`,
+	// The first look at the account validates one order per side. Nothing here takes a real one.
+	"/order/test": `{"standardCommissionForOrder":{"maker":"0.0005","taker":"0.001"},"specialCommissionForOrder":{"maker":"0","taker":"0"},"taxCommissionForOrder":{"maker":"0","taker":"0"},` + discount + `}`,
+}
+
+// Five levels on both sides, always the same prices and a new number.
+func push(w http.ResponseWriter, r *http.Request) {
+	accept := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	conn, _, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		panic(err)
+	}
+	defer conn.Close()
+	_, err = fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+		base64.StdEncoding.EncodeToString(accept[:]))
+	for n := time.Now().UnixMilli(); err == nil; n++ {
+		text := fmt.Sprintf(`{"stream":"btcusdt@depth5","data":{"lastUpdateId":%d,"bids":[["100","1"],["99","1"],["98","1"],["97","1"],["96","1"]],"asks":[["101","1"],["102","1"],["103","1"],["104","1"],["105","1"]]}}`, n)
+		_, err = conn.Write(append(binary.BigEndian.AppendUint16([]byte{0x81, 126}, uint16(len(text))), text...))
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 func main() {
+	http.HandleFunc("stream.testnet.binance.vision/stream", push)
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/api/v3")
 		reply, status := replies[path], 200
 		if path == "/time" {
 			reply = fmt.Sprintf(`{"serverTime":%d}`, time.Now().UnixMilli())
-		} else if strings.HasPrefix(path, "/account") {
-			query, given, _ := strings.Cut(r.URL.RawQuery, "&signature=")
+		} else if strings.HasPrefix(path, "/account") || path == "/order/test" {
+			signed := r.URL.RawQuery
+			if r.Method == "POST" {
+				body, _ := io.ReadAll(r.Body)
+				signed = string(body)
+			}
+			query, given, _ := strings.Cut(signed, "&signature=")
 			mac := hmac.New(sha256.New, []byte(strings.Repeat("b", 32)))
 			_, _ = io.WriteString(mac, query)
 			if r.Header.Get("X-MBX-APIKEY") != strings.Repeat("a", 32) || given != hex.EncodeToString(mac.Sum(nil)) {
 				reply, status = "{}", 401
 			}
 		}
-		if reply == "" || r.Method != "GET" {
+		if reply == "" || (r.Method == "POST") != (path == "/order/test") {
 			reply, status = "{}", 404
 		}
 		fmt.Println(r.Method, path, status)
@@ -300,11 +330,13 @@ def binary(work):
     source = ROOT / "backend"
     arch = docker("version", "--format", "{{.Server.Arch}}").stdout.strip()
     env = {**os.environ, "CGO_ENABLED": "0", "GOOS": "linux", "GOARCH": arch}
-    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", work / "lpmm", "./cmd/lpmm"], cwd=source, env=env, check=True)
+    # The same program that deploy/release.py packs, and nothing that serves tests.
+    subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-o", work / "lpmm", "./cmd/lpmm"], cwd=source, env=env, check=True)
+    release.program((work / "lpmm").read_bytes())
     (work / "stub.go").write_text(STUB)
     subprocess.run(["go", "build", "-o", work / "venue", work / "stub.go"], cwd=work, env=env, check=True)
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=stand-in", "-addext",
-                    "subjectAltName=DNS:testnet.binance.vision", "-keyout", work / "key", "-out", work / "crt"], check=True, capture_output=True)
+                    "subjectAltName=DNS:testnet.binance.vision,DNS:stream.testnet.binance.vision", "-keyout", work / "key", "-out", work / "crt"], check=True, capture_output=True)
     # The released image has time zones and authorities of its own. This one gets those of Go and of the stand-in.
     zones = Path(subprocess.run(["go", "env", "GOROOT"], check=True, capture_output=True, text=True).stdout.strip()) / "lib/time/zoneinfo.zip"
     (work / "zones.zip").write_bytes(zones.read_bytes())
@@ -780,20 +812,25 @@ def spent(steps, given, count):
 
 
 def trades(label, allowed):
-    """The worker as the job runs it. Its directory is mounted read-only and the program checks the file itself."""
+    """The worker as the job runs it. Its directory is mounted read-only and the program checks the file itself.
+
+    It is ready once it holds the lease and has stored a book of the testnet. The three
+    sources of USDT/USD stay out of reach, which stops quotes and hedges but not the worker."""
     docker("run", "-d", "--name", CLIENT, "--network", "lpmm-steps-22", "--ip", "172.28.22.23", "--user", "65532:65532", "--read-only", "--cap-drop=ALL",
            "--security-opt=no-new-privileges", "--mount", f"type=volume,src={VOLUME},dst=/srv/lpmm,volume-subpath=worker,readonly",
-           "--add-host", "testnet.binance.vision:172.28.22.50", "--entrypoint", "/lpmm", BACKEND, "--runtime", "/srv/lpmm",
+           "--add-host", "testnet.binance.vision:172.28.22.50", "--add-host", "stream.testnet.binance.vision:172.28.22.50", "--entrypoint", "/lpmm", BACKEND, "--runtime", "/srv/lpmm",
            "--database-file", "/srv/lpmm/db", "--action", "worker", "--market", "testnet", "--testnet-file", "/srv/lpmm/spot-testnet.json")
     try:
         state = ""
-        for _ in range(16):
+        for _ in range(60):
             time.sleep(0.5)
             state = docker("inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", CLIENT).stdout.strip()
-            if not state.startswith("true"):
+            logs = docker("logs", CLIENT, check=False)
+            ready = "LPMM_WORKER_READY\n" in logs.stdout
+            if ready or not state.startswith("true"):
                 break
-        require(state == ("true 0" if allowed else "false 1"), f"授权文件{label}时 worker 的结果不符 {state} " + docker("logs", CLIENT, check=False).stderr[-300:])
-        print(f"worker {'接受' if allowed else '拒绝启动'}，授权文件{label}", flush=True)
+        require((state, ready) == (("true 0", True) if allowed else ("false 1", False)), f"授权文件{label}时 worker 的结果不符 {state} " + logs.stderr[-300:])
+        print(f"worker {'报告就绪' if allowed else '拒绝启动'}，授权文件{label}", flush=True)
     finally:
         docker("rm", "--force", "--volumes", CLIENT, check=False)
 

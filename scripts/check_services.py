@@ -20,12 +20,14 @@ import threading
 import time
 from urllib.parse import urlencode
 
-import document_stubs as stubs
-import film
-import local_demo as local
-from local_demo import LocalError, require, environment, request, run
-import services as svc
-from services import sql_command
+sys.path.append(str(Path(__file__).resolve().parents[1] / "deploy"))
+import document_stubs as stubs  # noqa: E402
+import film  # noqa: E402
+import local_demo as local  # noqa: E402
+from local_demo import LocalError, require, environment, request, run  # noqa: E402
+import release  # noqa: E402
+import services as svc  # noqa: E402
+from services import sql_command  # noqa: E402
 
 # Separate from both a running developer installation and check_split below.
 PORTS = {"platform": (5573, 8580), "ops": (5574, 8581)}
@@ -34,6 +36,26 @@ PLATFORM_PORT = PORTS["platform"][0]
 OPS_PORT = PORTS["ops"][0]
 PLATFORM_HOST = f"platform.localhost:{PLATFORM_PORT}"
 SIGNED_IN = set()
+
+
+# The synthetic market needs the test program for the worker, the seed and the
+# platform that quotes from it. The other processes run the released program.
+RELEASED = "lpmm-release"
+
+
+def programs(root):
+    """Build both. The released one has to pass the check of a release and refuse the synthetic market."""
+    svc.backend(root).replace(root / RELEASED)
+    release.program((root / RELEASED).read_bytes())
+    svc.backend(root, fixture=True)
+    for command in (["--local-demo"], ["--runtime", root, "--action", "worker", "--market", "synthetic"]):
+        outcome = subprocess.run([root / RELEASED, *command], env=environment(root), cwd=root, timeout=10,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        require(outcome.returncode == 1 and "不含模拟场所" in outcome.stderr.decode(), "发布程序没有拒绝模拟场所")
+
+
+def released(command):
+    return [command[0].with_name(RELEASED), *command[1:]]
 
 
 def check_service(root, role):
@@ -289,8 +311,10 @@ ssl_min_protocol_version = 'TLSv1.3'
 def deploy_copy(root, role, port):
     node = root / role
     node.mkdir(mode=0o700)
-    for name in ("lpmm", "keys.json", "ca", "client.crt", "client.key"):
+    for name in ("keys.json", "ca", "client.crt", "client.key"):
         shutil.copy(root / name, node)
+    # What is deployed is the released program.
+    shutil.copy(root / ("lpmm" if role == "worker" else RELEASED), node / "lpmm")
     if role != "worker":
         for name in ("key", "crt"):
             shutil.copy(root / name, node)
@@ -530,7 +554,7 @@ def documents_process(root, settings, output):
     path.write_text(json.dumps(settings))
     path.chmod(0o600)
     with output.open("ab") as log, subprocess.Popen(
-            [*svc.go_command(root, "wallet-documents"), "--wallet-file", path], cwd=root, env=environment(root),
+            [*released(svc.go_command(root, "wallet-documents")), "--wallet-file", path], cwd=root, env=environment(root),
             start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
         try:
             yield
@@ -696,7 +720,7 @@ def wallet_process(root, settings, output):
     port, api = WALLET_PORTS
     host = f"wallet.localhost:{port}"
     with output.open("ab") as log, subprocess.Popen(
-            [*svc.go_command(root, "wallet"), "--wallet", f"127.0.0.1:{api}", "--wallet-origin", f"https://{host}", "--wallet-file", settings],
+            [*released(svc.go_command(root, "wallet")), "--wallet", f"127.0.0.1:{api}", "--wallet-origin", f"https://{host}", "--wallet-file", settings],
             cwd=root, env=environment(root), start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as proc:
         try:
             local.wait_for(root, [proc], api, host, "/wallet/healthz")
@@ -917,7 +941,7 @@ def check_split(root, order, after):
                     auth = sign_in(root, "ops-reader", site_port)
                     require(ledger(root, auth, site_port) == after, "独立运营余额不符")
         local.healthy([worker])
-    print("独立应用目录、单站部署包、非默认来源、双向 TLS 数据库与重启查证通过", flush=True)
+    print("独立应用目录、单站部署包、非默认来源、双向 TLS 数据库与重启查证通过，平台与运营 API 为发布版程序", flush=True)
 
 
 def main():
@@ -925,7 +949,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lpmm-services-", dir="/tmp") as workspace:
         base = Path(workspace).resolve()
         root = svc.home(base / "host", True)
-        svc.backend(root, fixture=True)
+        programs(root)
         svc.build_web()
         order, after, customer, ops = check_local(root)
         check_surfaces(root, order, after, customer, ops)
