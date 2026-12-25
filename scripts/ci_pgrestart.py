@@ -17,7 +17,7 @@ IMAGE = "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe4
 BIN = "/usr/lib/postgresql/19/bin"
 TESTNET = "TestSpotTestnetPostgres"
 TRIALS = ("upgrade_00036", "upgrade_00037", "upgrade_00041", "upgrade_00043",
-          "unknown_inventory", "public_seed", "buy", "sell", "partial_cancel", "reject", "split", "split_sell")
+          "unknown_inventory", "public_seed", "buy", "sell", "partial_cancel", "reject", "evidence", "split", "split_sell")
 TESTS = (
     "TestPostgresCrashAndReplay",
     "TestVenueWindowCrash",
@@ -64,6 +64,10 @@ def payload(directory):
         target.chmod(0o444)
     if not any(migrations.iterdir()):
         raise ValueError("no migrations")
+    # The evidence trial asks for the alert value with the exporter's own query.
+    (directory / "scripts").mkdir()
+    shutil.copyfile(ROOT / "scripts/metrics.py", directory / "scripts/metrics.py")
+    (directory / "scripts/metrics.py").chmod(0o444)
     for path in [directory, *directory.rglob("*")]:
         if path.is_dir():
             path.chmod(0o755)

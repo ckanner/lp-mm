@@ -9,6 +9,19 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical}
             exp_annotations: {summary: 采集链路中断，状态未知}
+  - name: reconciliation-clears-by-itself
+    interval: 5s
+    input_series:
+      - {series: lpmm_reconciliation_differences, values: "15+0x5 0+0x6"}
+    alert_rule_test:
+      - eval_time: 25s
+        alertname: LPReconciliationMismatch
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 对账有差异，保留原始证据并复核}
+      - {eval_time: 30s, alertname: LPReconciliationMismatch, exp_alerts: []}
+      - {eval_time: 60s, alertname: LPReconciliationMismatch, exp_alerts: []}
+      - {eval_time: 60s, alertname: LPReconciliationMissing, exp_alerts: []}
   - name: unknown-is-not-clear
     interval: 5s
     input_series:

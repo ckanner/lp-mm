@@ -127,7 +127,7 @@ class TestIsolatedPostgres(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify([{**r, "Output": r.get("Output", "").replace("reopened=cc", "reopened=bb")} for r in rows])
 
-    def test_payload_only_contains_the_binaries_and_migrations(self):
+    def test_payload_only_contains_what_the_tests_read(self):
         def compile_test(command, **options):
             self.assertTrue(options["check"])
             self.assertIn("-race", command)
@@ -144,7 +144,8 @@ class TestIsolatedPostgres(unittest.TestCase):
             source = (ci.ROOT / "backend/db/migrations").glob("*.sql")
             expected = {f.relative_to(ci.ROOT) for f in source}
             self.assertEqual(len(expected), 44)
-            self.assertEqual(actual, expected | {Path("integration.test"), Path("bootstrap.test")})
+            self.assertEqual(actual, expected | {Path("integration.test"), Path("bootstrap.test"), Path("scripts/metrics.py")})
+            self.assertEqual((folder / "scripts/metrics.py").read_bytes(), (ci.ROOT / "scripts/metrics.py").read_bytes())
             for name in ("00034_recon_exchange.sql", "00035_venue_windows.sql", "00036_position_lots.sql", "00037_wallet_ledger.sql",
                          "00038_wallet_auth.sql",
                          "00039_wallet_kyc.sql", "00040_wallet_channels.sql", "00041_wallet_cashflows.sql", "00042_wallet_convert.sql", "00043_wallet_recon.sql", "00044_hedge_endings.sql"):
@@ -163,7 +164,7 @@ class TestIsolatedPostgres(unittest.TestCase):
                  {"Action": "pass", "Test": ci.TESTNET}, {"Action": "pass"}]
         original = check.copy()
         for name in ("upgrade_00036", "upgrade_00037", "upgrade_00041", "upgrade_00043",
-                     "unknown_inventory", "public_seed", "buy", "sell", "partial_cancel", "reject", "split", "split_sell"):
+                     "unknown_inventory", "public_seed", "buy", "sell", "partial_cancel", "reject", "evidence", "split", "split_sell"):
             check[-2:-2] = [{"Action": action, "Test": f"{ci.TESTNET}/{name}"} for action in ("run", "pass")]
         for start in range(3, 3 + 2 * len(ci.TRIALS), 2):
             with self.subTest(omitted=check[start]["Test"]), self.assertRaises(ValueError):
