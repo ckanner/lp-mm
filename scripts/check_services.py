@@ -404,7 +404,7 @@ def check_wallet_slots(root, port, host, auth):
 def check_documents(root, target, host, auth, bucket, scanner, settings, output, sql):
     """Documents wait in quarantine until the scanner has judged them."""
     good, bad = (b"%PDF-1.7 " + word for word in (b"good sample", stubs.HARMFUL))
-    names = {word: f"00000000-0000-4000-8000-0000000000{word}" for word in ("a1", "a2", "a3")}
+    names = {word: f"00000000-0000-4000-8000-0000000000{word}" for word in ("a0", "a1", "a2", "a3")}
 
     def send(word, slot, body, status=200, method="PUT", media="application/pdf"):
         conn = {**auth, "Content-Type": media}
@@ -445,9 +445,81 @@ def check_documents(root, target, host, auth, bucket, scanner, settings, output,
         time.sleep(1)
         settled("QUARANTINED,QUARANTINED", ["quarantine", "quarantine"])
     require("未配置病毒扫描器" in output.read_text() and not scanner.seen, "没有扫描器时未提示")
+    # The first in line has lost its object. It holds up none of the others.
+    before = set(bucket.names())
+    send("a0", "selfieWithNote", good)
+    lost, = set(bucket.names()) - before
+    with bucket.guard:
+        del bucket.objects[lost]
     with documents_process(root, settings, output):
-        settled("CLEAN,REJECTED", ["clean", "quarantine"])
+        settled("QUARANTINED,CLEAN,REJECTED", ["clean", "quarantine"])
+    require("DOCUMENT_STORE_DENIED" in output.read_text(), "缺失的对象没有告警")
     require(sorted(scanner.seen) == sorted((good, bad)), "扫描器收到的内容不符")
+    send("a0", "", None, 204, "DELETE")
+
+
+def check_application(root, target, host, auth, settings, output, sql, secrets):
+    """The draft becomes a version once every document has passed, and a refused
+    one is followed by the next. The same request always has the same answer."""
+    form = json.loads((svc.PROJECT / "contracts/examples/kyc.json").read_text())["forms"]["america"]
+    typed = [form["fields"][name] for name in ("passportNumber", "ssn", "phone", "email", "street", "profile", "wealthSource", "birthDate")]
+    secrets += typed
+
+    def call(method, path, payload=None, status=200, code=None):
+        got, _, reply = request(root, target, host, "/wallet/v1" + path, payload, auth, method)
+        require(got == status and (code is None or problem(reply) == code), f"{method} {path} HTTP {got} {problem(reply)}，预期 {status} {code or ''}")
+        return json.loads(reply)
+
+    def attach(number, slot):
+        path = f"/wallet/v1/kyc/attachments/00000000-0000-4000-8000-0000000000{number}?slot={slot}"
+        got, _, reply = raw_request(root, target, host, "PUT", path, b"%PDF-1.7 sample " + number.encode(), {**auth, "Content-Type": "application/pdf"})
+        require(got == 200, f"附件 {slot} HTTP {got} {problem(reply)}")
+
+    def checked():
+        with documents_process(root, settings, output):
+            until = time.monotonic() + 15
+            while sql("SELECT count(*) FROM kyc_attachments WHERE scan_status='QUARANTINED' AND deleted_at IS NULL;") != b"0":
+                require(time.monotonic() < until, "附件未在时限内检测完")
+                time.sleep(0.1)
+
+    empty = call("GET", "/kyc")
+    require(empty == {"applicationId": "", "version": 0, "applicantType": "", "status": "UNSUBMITTED", "stages": []}, "未提交时的进度不符")
+    draft = call("GET", "/kyc/draft")
+    schema = json.loads((svc.PROJECT / "contracts/kyc-fields.json").read_text())["version"]
+    saved = call("PUT", "/kyc/draft", {"baseRevision": draft["revision"], "applicantType": form["applicantType"], "schemaVersion": schema,
+                                       "fields": form["fields"], "owners": []})
+    ask = {"clientSubmissionId": "submit-1", "applicationId": saved["applicationId"], "revision": saved["revision"]}
+    call("POST", "/kyc/submissions", {**ask, "revision": draft["revision"]}, 409, "KYC_STALE")
+    # The proof of wealth was found harmful before. Two more were never sent.
+    lacking = call("POST", "/kyc/submissions", ask, 422, "KYC_INCOMPLETE")["fields"]
+    require(lacking == ["attachments.addressProof", "attachments.selfieWithNote", "attachments.wealthProof"], f"缺少的附件不符 {lacking}")
+    for number, slot in (("b1", "wealthProof"), ("b2", "addressProof"), ("b3", "selfieWithNote")):
+        attach(number, slot)
+    waiting = call("POST", "/kyc/submissions", ask, 409, "ATTACHMENT_PENDING")["fields"]
+    require(waiting == ["attachments.addressProof", "attachments.selfieWithNote", "attachments.wealthProof"], f"待检测的附件不符 {waiting}")
+    checked()
+    first = call("POST", "/kyc/submissions", ask)
+    require((first["version"], first["status"], [s["status"] for s in first["stages"]]) == (1, "PENDING_INTERNAL", ["IN_PROGRESS", *["WAITING"] * 3]), "提交结果不符")
+    require(call("POST", "/kyc/submissions", ask) == first == call("GET", "/kyc"), "重发的提交答复不同")
+    call("POST", "/kyc/submissions", {**ask, "clientSubmissionId": "submit-2"}, 409, "CONFLICT")
+    call("PUT", "/kyc/draft", {"baseRevision": saved["revision"], "applicantType": form["applicantType"], "schemaVersion": schema, "fields": {}, "owners": []}, 409, "CONFLICT")
+    require(call("GET", "/session")["kycStatus"] == "PENDING_INTERNAL", "提交后会话中的开户状态不符")
+    # Nobody can review yet, so the owner of the database refuses this version.
+    sql(f"""BEGIN; UPDATE kyc_applications SET status='REJECTED_INTERNAL' WHERE application_id='{ask["applicationId"]}';
+ INSERT INTO kyc_review_events(entity_id,application_id,version,actor,source,from_status,to_status,customer_reason)
+ SELECT entity_id,application_id,version,'check','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','Send the passport again.' FROM kyc_applications; COMMIT;""")
+    refused = call("GET", "/kyc")
+    require((refused["status"], refused["rejectionReason"], refused["stages"][0]["status"]) == ("REJECTED_INTERNAL", "Send the passport again.", "REJECTED"), "被拒原因未送达客户")
+    attach("b4", "passport")
+    checked()
+    second = call("POST", "/kyc/submissions", {**ask, "clientSubmissionId": "submit-3"})
+    require((second["version"], second["status"]) == (2, "PENDING_INTERNAL") and "rejectionReason" not in second, "重提没有产生新版本")
+    require(call("POST", "/kyc/submissions", ask) == first and call("GET", "/kyc") == second, "重提改变了首次提交的答复")
+    require(sql("""SELECT string_agg(version || right(attachment_id, 2), ',' ORDER BY version, attachment_id) FROM kyc_application_attachments;""") == b"1a1,1b1,1b2,1b3,2b1,2b2,2b3,2b4",
+            "两个版本的附件不符")
+    kept = sql("""SELECT concat((SELECT jsonb_agg(d) FROM kyc_drafts d), (SELECT jsonb_agg(a) FROM kyc_applications a),
+ (SELECT jsonb_agg(t) FROM kyc_attachments t), (SELECT jsonb_agg(e) FROM kyc_review_events e));""").decode()
+    require(ask["applicationId"] in kept and not any(value in kept for value in typed), "库中有明文开户资料")
 
 
 @contextlib.contextmanager
@@ -750,6 +822,7 @@ def check_wallet_accounts(root, target):
             auth, session = enter(auth, "/totp/confirm", {"enrollmentId": seed["enrollmentId"], "otp": before_now})
             require(session["totpEnabled"], "动态码未绑定")
             check_documents(root, target, host, auth, bucket, scanner, checker, output, sql)
+            check_application(root, target, host, auth, checker, output, sql, secrets)
             for place in WALLET_PORTS:
                 check_wallet_slots(root, place, host, auth)
             change = {"loginPassword": password, "currentFundPassword": fund, "newFundPassword": stranger}
@@ -800,7 +873,7 @@ def check_wallet_accounts(root, target):
     said = output.read_text()
     require(not any(secret in said for secret in [*secrets, first[1], "sample", "synthetic", *(b.split(";")[0].split("=")[1] for b in browsers)]), "钱包日志含客户信息")
     settings.unlink()
-    print("钱包注册、同一封邮件重发、验证、登录、续期、退出、资金密码、动态码、附件隔离与检测、附件名额、找回密码、恢复申请与账本不变通过", flush=True)
+    print("钱包注册、同一封邮件重发、验证、登录、续期、退出、资金密码、动态码、附件隔离与检测、开户提交与重提、附件名额、找回密码、恢复申请与账本不变通过", flush=True)
 
 
 def check_split(root, order, after):

@@ -237,3 +237,43 @@ test("开户草稿的答复按自身上限接收，拒绝带上需更正的项�
     fields: ["city", "attachments.passport"],
   });
 });
+
+test("上传名额已满时按 Retry-After 给出可重试时刻，站点没有正文也认得出确定没有收下", async () => {
+  const mock = vi.spyOn(globalThis, "fetch");
+  const file = new File(["sample"], "a.png", { type: "image/png" });
+  const purpose = { attachmentId: "3f1c2b6e-8a4d-4c1b-9e5f-0a1b2c3d4e5f", slot: "passport" };
+  const busy = (body: string | null, wait: string | null, type?: string) =>
+    new Response(body, {
+      status: 503,
+      headers: {
+        ...(type ? { "Content-Type": type } : {}),
+        ...(wait ? { "Retry-After": wait } : {}),
+      },
+    });
+  const refused = JSON.stringify(problem("UNAVAILABLE"));
+  for (const reply of [busy(null, "10"), busy(refused, "10", "application/json")]) {
+    mock.mockResolvedValueOnce(reply);
+    const error = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+    expect(error).toMatchObject({ code: "UNAVAILABLE" });
+    const left = Date.parse(error.retryAt) - gateway.now();
+    expect(left).toBeGreaterThan(9000);
+    expect(left).toBeLessThanOrEqual(10000);
+  }
+  // Without the header, or with nonsense in it, nothing is certain.
+  for (const reply of [busy(null, null), busy(null, "soon"), busy(null, "0")]) {
+    mock.mockResolvedValueOnce(reply);
+    const error = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(WalletFailure);
+  }
+  // Another request is never refused that way.
+  mock.mockResolvedValueOnce(busy(null, "10"));
+  const other = await gateway.call("readKyc", {}, account).catch((reason) => reason);
+  expect(other).not.toBeInstanceOf(WalletFailure);
+  const closed = { ...problem("UPLOADS_CLOSED") };
+  mock.mockResolvedValueOnce(answer(422, closed));
+  await expect(gateway.upload(purpose, file, account, never)).rejects.toMatchObject({
+    code: "UPLOADS_CLOSED",
+    retryAt: undefined,
+  });
+});

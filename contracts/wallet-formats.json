@@ -240,6 +240,9 @@
     "EmailChange": [
       {"if":{"field":"status","in":["COMPLETED"]},"then":{"all":[{"field":"new_confirmed","in":[true]},{"any":[{"field":"old_required","in":[false]},{"field":"old_confirmed","in":[true]}]}]}}
     ],
+    "KycProgress": [
+      {"if":{"field":"can_resubmit","in":[true]},"then":{"field":"status","in":["REJECTED_INTERNAL","REJECTED_KYC_VENDOR","REJECTED_VA_PROVIDER","CLOSED"]}}
+    ],
     "WithdrawalPreviewRequest": [
       {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
     ],

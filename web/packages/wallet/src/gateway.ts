@@ -5,6 +5,7 @@ import {
   NothingSchema,
   type ProblemCode,
   problemStatus,
+  queries,
   WalletProblemSchema,
   type WalletRoute,
   WalletSessionSchema,
@@ -26,9 +27,8 @@ type Options = Readonly<{
   signal?: AbortSignal | undefined;
   body?: string | File | undefined;
   session?: Session | undefined;
-  /** Fills the parameters of the path. */
+  /** Fills the parameters of the path, and those that the contract puts behind it. */
   params?: Readonly<Record<string, unknown>> | undefined;
-  query?: string | undefined;
   /** The largest reply. */
   most?: number | undefined;
 }>;
@@ -49,11 +49,21 @@ function calibrate(response: Response) {
   since = clockStart();
 }
 
+/** From when a document may be sent again, which the server says in seconds. */
+function resumesAt(response: Response): string | undefined {
+  const seconds = response.headers.get("retry-after") ?? "";
+  if (response.status !== 503 || !/^[1-9]\d{0,4}$/.test(seconds)) return undefined;
+  return new Date(gateway.now() + Number(seconds) * 1000).toISOString();
+}
+
 /** Sends one request, once. Resolves to the JSON text of a successful reply. */
 export async function send(route: WalletRoute, options: Options): Promise<string> {
-  const { signal, body, session, params = {}, query = "" } = options;
+  const { signal, body, session, params = {} } = options;
   const [method, path] = route.split(" ") as [string, string];
   const target = path.replace(/:(\w+)/g, (_, name) => encodeURIComponent(`${params[name]}`));
+  const asked = (queries as Partial<Record<WalletRoute, readonly string[]>>)[route] ?? [];
+  const given = asked.flatMap((name) => (params[name] ? [[name, `${params[name]}`]] : []));
+  const query = given.length ? `?${new URLSearchParams(given)}` : "";
   const file = body instanceof File;
   const deadline = AbortSignal.timeout(file ? patience.file : patience.json);
   const response = await fetch(target + query, {
@@ -75,13 +85,17 @@ export async function send(route: WalletRoute, options: Options): Promise<string
   });
   calibrate(response);
   if (response.status === 204) return "";
+  const resumes = resumesAt(response);
+  // The site refuses a document without reading it, and has no body to say so.
+  if (file && resumes && !response.headers.has("content-type"))
+    throw new WalletFailure("UNAVAILABLE", resumes);
   const reply = await bounded(response, options.most ?? messageBytes(WalletSessionSchema));
   if (reply.type !== "application/json") throw new TypeError("unexpected reply type");
   if (response.status === 200) return reply.body;
   const problem = decodeWallet(WalletProblemSchema, reply.body);
   const code = problem.code as ProblemCode;
   if (problemStatus(code) !== response.status) throw new TypeError("unexpected reply status");
-  throw new WalletFailure(code, problem.retryAt, problem.fields);
+  throw new WalletFailure(code, problem.retryAt ?? resumes, problem.fields);
 }
 
 /** Writes a message, or refuses it on this side, so that it is certainly not sent. */
@@ -121,9 +135,7 @@ export const gateway: Gateway = {
   call,
   async upload(purpose, file, session, signal) {
     written(upload.input, purpose);
-    const { slot, ownerId } = purpose;
-    const query = `?${new URLSearchParams({ slot, ...(ownerId ? { ownerId } : {}) })}`;
-    const reply = await send(upload.route, { signal, body: file, session, params: purpose, query });
+    const reply = await send(upload.route, { signal, body: file, session, params: purpose });
     return decodeWallet(upload.output, reply);
   },
 };

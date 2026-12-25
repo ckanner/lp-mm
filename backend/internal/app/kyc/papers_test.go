@@ -50,7 +50,7 @@ func (c *cabinet) DropPaper(_ context.Context, who Customer, id string) error {
 // shelf keeps objects. The first failures are given in advance.
 type shelf struct {
 	objects map[string][]byte
-	fail    map[string]error // By operation and area, or by operation alone.
+	fail    map[string]error // By operation, and maybe area and object.
 	calls   []string
 	entries func(area docstore.Area, after string) []docstore.Entry
 }
@@ -59,7 +59,8 @@ func newShelf() *shelf { return &shelf{objects: map[string][]byte{}, fail: map[s
 
 func (s *shelf) note(op string, area docstore.Area, name string) (string, error) {
 	s.calls = append(s.calls, op+" "+string(area))
-	return string(area) + "/" + name, errors.Join(s.fail[op], s.fail[op+" "+string(area)])
+	at := string(area) + "/" + name
+	return at, errors.Join(s.fail[op], s.fail[op+" "+string(area)], s.fail[op+" "+at])
 }
 
 func (s *shelf) Put(_ context.Context, area docstore.Area, name string, sealed []byte) error {
@@ -144,7 +145,7 @@ func TestExpects(t *testing.T) {
 		}
 	}
 	s.Files = nil
-	refused(t, "no document store", s.Expects(writer, Upload{Document: Document{Slot: "passport"}, ID: paperNo, MediaType: image}), Unavailable)
+	refused(t, "no document store", s.Expects(writer, Upload{Document: Document{Slot: "passport"}, ID: paperNo, MediaType: image}), Shut)
 }
 
 func TestUpload(t *testing.T) {

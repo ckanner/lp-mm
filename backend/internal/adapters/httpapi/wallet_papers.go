@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -90,7 +91,7 @@ func (w Wallet) upload(ctx context.Context, c *app.RequestContext, r id.Request,
 		return nil, err
 	}
 	who, in := applicant(session), kyc.Upload{ID: c.Param("attachmentId"), MediaType: string(c.Request.Header.ContentType()), Proof: route == uploadProofRoute}
-	if in.Document, err = purpose(string(c.URI().QueryString())); err != nil {
+	if in.Document, err = purpose(string(c.URI().QueryString()), routes.Queries[route]); err != nil {
 		return nil, err
 	}
 	if err = w.Applications.Expects(who, in); err != nil {
@@ -121,18 +122,16 @@ func (w Wallet) upload(ctx context.Context, c *app.RequestContext, r id.Request,
 
 // purpose reads what the document is for. The body is the file alone, so the
 // address has to say it.
-func purpose(query string) (d kyc.Document, _ error) {
+func purpose(query string, names []string) (d kyc.Document, _ error) {
 	all, err := url.ParseQuery(query)
 	for name, values := range all {
 		switch {
-		case len(values) != 1 || values[0] == "":
+		case !slices.Contains(names, name) || len(values) != 1 || values[0] == "":
 			return d, auth.ErrInvalid
 		case name == "slot":
 			d.Slot = values[0]
-		case name == "ownerId":
-			d.Owner = values[0]
 		default:
-			return d, auth.ErrInvalid
+			d.Owner = values[0]
 		}
 	}
 	if err != nil {

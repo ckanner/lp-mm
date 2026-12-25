@@ -62,7 +62,7 @@ function waitOf({ work }: Visit, until?: string): number | undefined {
   return given ? Math.max(given, refused ?? 0) : refused;
 }
 
-function Wait({ left }: { left: number }) {
+export function Wait({ left }: { left: number }) {
   const { t } = useText();
   return (
     <p className="wallet-wait">

@@ -1717,8 +1717,14 @@ type KycProgress struct {
 	// Text approved for the customer. Provider diagnostics stay internal.
 	RejectionReason *string `protobuf:"bytes,6,opt,name=rejection_reason,json=rejectionReason,proto3,oneof" json:"rejection_reason,omitempty"`
 	SubmittedAt     *string `protobuf:"bytes,7,opt,name=submitted_at,json=submittedAt,proto3,oneof" json:"submitted_at,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// After a refusal: the customer may correct the draft and submit it again. False if
+	// somebody has to release the application first, and in every other state.
+	CanResubmit bool `protobuf:"varint,8,opt,name=can_resubmit,json=canResubmit,proto3" json:"can_resubmit,omitempty"`
+	// Whether this installation can open bank accounts at all. While it cannot, an
+	// application rests at APPROVED_KYC_VENDOR.
+	BankingOpen   bool `protobuf:"varint,9,opt,name=banking_open,json=bankingOpen,proto3" json:"banking_open,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *KycProgress) Reset() {
@@ -1800,7 +1806,24 @@ func (x *KycProgress) GetSubmittedAt() string {
 	return ""
 }
 
-// The body of the upload is the raw file. It is not part of any JSON message.
+func (x *KycProgress) GetCanResubmit() bool {
+	if x != nil {
+		return x.CanResubmit
+	}
+	return false
+}
+
+func (x *KycProgress) GetBankingOpen() bool {
+	if x != nil {
+		return x.BankingOpen
+	}
+	return false
+}
+
+// The body of the upload is the raw file. It is not part of any JSON message, so slot
+// and ownerId are query parameters, each at most once and never empty. ownerId only
+// goes with a document of one owner. UPLOADS_CLOSED: no document is taken here, and a
+// retry does not help. UNAVAILABLE: send the same document again after Retry-After.
 type UploadRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AttachmentId  string                 `protobuf:"bytes,1,opt,name=attachment_id,json=attachmentId,proto3" json:"attachment_id,omitempty"`
@@ -1905,7 +1928,8 @@ func (x *AttachmentLookup) GetAttachmentId() string {
 	return ""
 }
 
-// The identity document of an account recovery. Its slot is always recoveryIdentity.
+// The identity document of an account recovery. Its slot, again a query parameter, is
+// always recoveryIdentity.
 type RecoveryUploadRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AttachmentId  string                 `protobuf:"bytes,1,opt,name=attachment_id,json=attachmentId,proto3" json:"attachment_id,omitempty"`
@@ -4394,7 +4418,7 @@ const file_wallet_proto_rawDesc = "" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\"\n" +
 	"\n" +
 	"decided_at\x18\x03 \x01(\tH\x00R\tdecidedAt\x88\x01\x01B\r\n" +
-	"\v_decided_at\"\xc1\x02\n" +
+	"\v_decided_at\"\x87\x03\n" +
 	"\vKycProgress\x12%\n" +
 	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\rR\aversion\x12%\n" +
@@ -4402,7 +4426,9 @@ const file_wallet_proto_rawDesc = "" +
 	"\x06status\x18\x04 \x01(\tR\x06status\x124\n" +
 	"\x06stages\x18\x05 \x03(\v2\x1c.octoport.wallet.v1.KycStageR\x06stages\x12.\n" +
 	"\x10rejection_reason\x18\x06 \x01(\tH\x00R\x0frejectionReason\x88\x01\x01\x12&\n" +
-	"\fsubmitted_at\x18\a \x01(\tH\x01R\vsubmittedAt\x88\x01\x01B\x13\n" +
+	"\fsubmitted_at\x18\a \x01(\tH\x01R\vsubmittedAt\x88\x01\x01\x12!\n" +
+	"\fcan_resubmit\x18\b \x01(\bR\vcanResubmit\x12!\n" +
+	"\fbanking_open\x18\t \x01(\bR\vbankingOpenB\x13\n" +
 	"\x11_rejection_reasonB\x0f\n" +
 	"\r_submitted_at\"u\n" +
 	"\rUploadRequest\x12#\n" +

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { KycForm } from "@lpmm/contracts/kyc";
 import { kycFields } from "@lpmm/contracts/wallet";
 import type { Attachment, Input, Output } from "../src/api";
-import type { Draft } from "../src/application";
+import { type Draft, paperName } from "../src/application";
 import { WalletFailure } from "../src/session";
 import { gatewayOf } from "./sample";
 
@@ -53,6 +53,8 @@ export function kycServer(draft?: Draft, progress: Partial<Output<"readKyc">> = 
       applicantType: draft?.applicantType ?? "INDIVIDUAL",
       status: "UNSUBMITTED",
       stages: [],
+      canResubmit: false,
+      bankingOpen: false,
       ...progress,
     } as Output<"readKyc">,
     submitted: [] as Input<"submitKyc">[],
@@ -82,9 +84,14 @@ export function kycServer(draft?: Draft, progress: Partial<Output<"readKyc">> = 
       return server.draft;
     },
     submitKyc(input) {
-      if (input.revision !== saved().revision) throw stale();
+      const { revision, attachments } = saved();
+      if (input.revision !== revision) throw stale();
+      const waiting = attachments
+        .filter((paper) => paper.scanStatus === "QUARANTINED")
+        .map((paper) => paperName(paper.slot, paper.ownerId));
+      if (waiting.length) throw new WalletFailure("ATTACHMENT_PENDING", undefined, waiting);
       server.submitted.push(input);
-      server.progress = { ...server.progress, status: "PENDING_INTERNAL" };
+      server.progress = { ...server.progress, status: "PENDING_INTERNAL", canResubmit: false };
       return server.progress;
     },
     deleteAttachment({ attachmentId }) {

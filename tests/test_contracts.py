@@ -117,17 +117,25 @@ class Router(unittest.TestCase):
         self.assertEqual(routes, {"ChangePassword": ("PUT", "/wallet/v1/password"),
                                   "Drop": ("DELETE", "/wallet/v1/item/:id")})
         marks = {"upload": {"ChangePassword"}, "recovery": {"Drop"}, "csv": set()}
-        wallet = ({"ChangePassword": "A", "Drop": "Big"}, marks, {"default": 64, "upload": 5, "Big": 256})
+        requests, shapes = {"ChangePassword": "A", "Drop": "Big"}, {"A": {"slot": True, "ownerId": True}, "Big": {"id": True}}
+        queries = contracts.query_names(routes, requests, shapes, marks)
+        self.assertEqual(queries, {"ChangePassword": ["slot", "ownerId"]})
+        # A JSON body says all of it, and a callback is not of the wallet.
+        self.assertEqual(contracts.query_names(routes, requests, shapes, {"upload": set()}), {})
+        self.assertEqual(contracts.query_names({"Hook": ("GET", "/webhooks/v1/a")}, {"Hook": "A"}, shapes, marks), {})
+        wallet = (requests, marks, {"default": 64, "upload": 5, "Big": 256}, queries)
         source = contracts.route_source("walletroutes", routes, routes, wallet)
         self.assertIn('DropMethod = "DELETE"', source)
         self.assertIn('ChangePasswordMethod + " " + ChangePasswordPath: 5,', source)
         self.assertIn('DropMethod + " " + DropPath: 256,', source)
         self.assertIn('var UploadRoutes = []string{\nChangePasswordMethod + " " + ChangePasswordPath,\n}', source)
+        self.assertIn('var Queries = map[string][]string{\nChangePasswordMethod + " " + ChangePasswordPath: {"slot", "ownerId"},\n}', source)
         self.assertNotIn("BodyLimits", contracts.route_source("routes", routes, routes))
         # The site reads the same rows. Provider callbacks never reach it.
         table = contracts.limit_table({**routes, "Hook": ("POST", "/webhooks/v1/kyc")}, wallet)
-        self.assertEqual(json.loads(table.removeprefix("export const bodyLimits = ").removesuffix(" as const;\n")),
-                         {"PUT /wallet/v1/password": 5, "DELETE /wallet/v1/item/:id": 256})
+        bodies, asked = table.removeprefix("export const bodyLimits = ").removesuffix(" as const;\n").split(" as const;\nexport const queries = ")
+        self.assertEqual(json.loads(bodies), {"PUT /wallet/v1/password": 5, "DELETE /wallet/v1/item/:id": 256})
+        self.assertEqual(json.loads(asked), {"PUT /wallet/v1/password": ["slot", "ownerId"]})
 
     def test_upload_limit_never_reaches_delete(self):
         source = (ROOT / "backend/internal/gen/walletroutes/wallet.go").read_text()

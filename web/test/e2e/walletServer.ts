@@ -76,6 +76,9 @@ export class WalletServer {
     submissions: [] as Input<"submitKyc">[],
     /** What the scanner says of a new document. */
     scan: "CLEAN",
+    /** Whether a refused application may come back, and bank accounts be opened. */
+    again: false,
+    banking: false,
   };
   /** Answers the next upload instead of storing it. */
   storing: (() => Promise<void> | void) | undefined;
@@ -143,6 +146,8 @@ export class WalletServer {
       applicantType: this.kyc.draft?.applicantType ?? "INDIVIDUAL",
       status,
       stages,
+      canResubmit: this.kyc.again,
+      bankingOpen: this.kyc.banking,
       ...(reason ? { rejectionReason: reason } : {}),
       ...(submissions.length ? { submittedAt: "2026-12-24T01:00:00.000Z" } : {}),
     };
@@ -152,11 +157,12 @@ export class WalletServer {
     return this.kyc.draft;
   }
   /** The decision of a stage, made elsewhere. */
-  decide(status: string, stages: [string, string][], reason?: string) {
+  decide(status: string, stages: [string, string][], reason?: string, again = false) {
     const decidedAt = "2026-12-24T02:00:00.000Z";
     Object.assign(this.kyc, {
       status,
       reason,
+      again,
       stages: stages.map(([stage, status]) => ({
         stage,
         status,
@@ -275,6 +281,13 @@ export class WalletServer {
     },
     submitKyc: (input) => {
       if (input.revision !== this.draft().revision) throw new Refusal("KYC_STALE");
+      const waiting = this.draft().attachments.filter((row) => row.scanStatus === "QUARANTINED");
+      if (waiting.length)
+        throw new Refusal(
+          "ATTACHMENT_PENDING",
+          undefined,
+          waiting.map((row) => `attachments.${row.slot}`),
+        );
       this.kyc.submissions.push(input);
       this.decide("PENDING_INTERNAL", [["INTERNAL", "IN_PROGRESS"]]);
       return this.progress();

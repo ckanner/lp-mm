@@ -11,6 +11,131 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addKycApplication = `-- name: AddKycApplication :one
+INSERT INTO kyc_applications (entity_id, application_id, version, uid, applicant_type, schema_version, client_submission_id, content_hmac, content_hmac_key_version,
+    draft_revision, payload_cipher, payload_key_version, owner_count, attachment_count)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+    $8, $9, $10, $11, $9, $12, $13)
+RETURNING submitted_at
+`
+
+type AddKycApplicationParams struct {
+	EntityID           string
+	ApplicationID      string
+	Version            int64
+	Uid                string
+	ApplicantType      string
+	SchemaVersion      int32
+	ClientSubmissionID string
+	ContentHmac        []byte
+	KeyVersion         int32
+	DraftRevision      int64
+	PayloadCipher      []byte
+	OwnerCount         int32
+	AttachmentCount    int32
+}
+
+func (q *Queries) AddKycApplication(ctx context.Context, arg AddKycApplicationParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, addKycApplication,
+		arg.EntityID,
+		arg.ApplicationID,
+		arg.Version,
+		arg.Uid,
+		arg.ApplicantType,
+		arg.SchemaVersion,
+		arg.ClientSubmissionID,
+		arg.ContentHmac,
+		arg.KeyVersion,
+		arg.DraftRevision,
+		arg.PayloadCipher,
+		arg.OwnerCount,
+		arg.AttachmentCount,
+	)
+	var submitted_at pgtype.Timestamptz
+	err := row.Scan(&submitted_at)
+	return submitted_at, err
+}
+
+const addKycOwner = `-- name: AddKycOwner :exec
+INSERT INTO kyc_beneficial_owners (entity_id, application_id, version, owner_id, details_cipher, details_key_version, principal, ownership_percent, controls)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+    nullif($8::text, '')::numeric, $9)
+`
+
+type AddKycOwnerParams struct {
+	EntityID      string
+	ApplicationID string
+	Version       int64
+	OwnerID       string
+	DetailsCipher []byte
+	KeyVersion    int32
+	Principal     bool
+	Percent       string
+	Controls      bool
+}
+
+func (q *Queries) AddKycOwner(ctx context.Context, arg AddKycOwnerParams) error {
+	_, err := q.db.Exec(ctx, addKycOwner,
+		arg.EntityID,
+		arg.ApplicationID,
+		arg.Version,
+		arg.OwnerID,
+		arg.DetailsCipher,
+		arg.KeyVersion,
+		arg.Principal,
+		arg.Percent,
+		arg.Controls,
+	)
+	return err
+}
+
+const addKycSubmitted = `-- name: AddKycSubmitted :exec
+INSERT INTO kyc_review_events (entity_id, application_id, version, actor, source, from_status, to_status)
+VALUES ($1, $2, $3, $4, 'CUSTOMER', 'UNSUBMITTED', 'PENDING_INTERNAL')
+`
+
+type AddKycSubmittedParams struct {
+	EntityID      string
+	ApplicationID string
+	Version       int64
+	Uid           string
+}
+
+// The first event of a version. All later ones belong to the review.
+func (q *Queries) AddKycSubmitted(ctx context.Context, arg AddKycSubmittedParams) error {
+	_, err := q.db.Exec(ctx, addKycSubmitted,
+		arg.EntityID,
+		arg.ApplicationID,
+		arg.Version,
+		arg.Uid,
+	)
+	return err
+}
+
+const bindKycPapers = `-- name: BindKycPapers :exec
+INSERT INTO kyc_application_attachments (entity_id, application_id, version, uid, attachment_id)
+SELECT $1, $2, $3, $4, unnest($5::text[])
+`
+
+type BindKycPapersParams struct {
+	EntityID      string
+	ApplicationID string
+	Version       int64
+	Uid           string
+	Attachments   []string
+}
+
+func (q *Queries) BindKycPapers(ctx context.Context, arg BindKycPapersParams) error {
+	_, err := q.db.Exec(ctx, bindKycPapers,
+		arg.EntityID,
+		arg.ApplicationID,
+		arg.Version,
+		arg.Uid,
+		arg.Attachments,
+	)
+	return err
+}
+
 const kycDraft = `-- name: KycDraft :one
 SELECT application_id, revision, applicant_type, schema_version, payload_cipher, payload_key_version, updated_at FROM kyc_drafts
 WHERE entity_id = $1 AND uid = $2
@@ -95,6 +220,108 @@ func (q *Queries) KycPapers(ctx context.Context, arg KycPapersParams) ([]KycPape
 		return nil, err
 	}
 	return items, nil
+}
+
+const kycReviews = `-- name: KycReviews :many
+SELECT to_status, customer_reason, created_at FROM kyc_review_events
+WHERE entity_id = $1 AND application_id = $2 AND version = $3 ORDER BY event_id
+`
+
+type KycReviewsParams struct {
+	EntityID      string
+	ApplicationID string
+	Version       int64
+}
+
+type KycReviewsRow struct {
+	ToStatus       string
+	CustomerReason string
+	CreatedAt      pgtype.Timestamptz
+}
+
+// Only what the customer may read. The note and who decided stay inside.
+func (q *Queries) KycReviews(ctx context.Context, arg KycReviewsParams) ([]KycReviewsRow, error) {
+	rows, err := q.db.Query(ctx, kycReviews, arg.EntityID, arg.ApplicationID, arg.Version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KycReviewsRow
+	for rows.Next() {
+		var i KycReviewsRow
+		if err := rows.Scan(&i.ToStatus, &i.CustomerReason, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const kycStanding = `-- name: KycStanding :one
+SELECT application_id, version, applicant_type, status, submitted_at FROM kyc_applications
+WHERE entity_id = $1 AND uid = $2 ORDER BY version DESC LIMIT 1
+`
+
+type KycStandingParams struct {
+	EntityID string
+	Uid      string
+}
+
+type KycStandingRow struct {
+	ApplicationID string
+	Version       int64
+	ApplicantType string
+	Status        string
+	SubmittedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) KycStanding(ctx context.Context, arg KycStandingParams) (KycStandingRow, error) {
+	row := q.db.QueryRow(ctx, kycStanding, arg.EntityID, arg.Uid)
+	var i KycStandingRow
+	err := row.Scan(
+		&i.ApplicationID,
+		&i.Version,
+		&i.ApplicantType,
+		&i.Status,
+		&i.SubmittedAt,
+	)
+	return i, err
+}
+
+const kycSubmission = `-- name: KycSubmission :one
+SELECT application_id, version, applicant_type, draft_revision, submitted_at FROM kyc_applications
+WHERE entity_id = $1 AND uid = $2 AND client_submission_id = $3
+`
+
+type KycSubmissionParams struct {
+	EntityID           string
+	Uid                string
+	ClientSubmissionID string
+}
+
+type KycSubmissionRow struct {
+	ApplicationID string
+	Version       int64
+	ApplicantType string
+	DraftRevision int64
+	SubmittedAt   pgtype.Timestamptz
+}
+
+// What an earlier request with this number has submitted.
+func (q *Queries) KycSubmission(ctx context.Context, arg KycSubmissionParams) (KycSubmissionRow, error) {
+	row := q.db.QueryRow(ctx, kycSubmission, arg.EntityID, arg.Uid, arg.ClientSubmissionID)
+	var i KycSubmissionRow
+	err := row.Scan(
+		&i.ApplicationID,
+		&i.Version,
+		&i.ApplicantType,
+		&i.DraftRevision,
+		&i.SubmittedAt,
+	)
+	return i, err
 }
 
 const kycUnderWay = `-- name: KycUnderWay :one

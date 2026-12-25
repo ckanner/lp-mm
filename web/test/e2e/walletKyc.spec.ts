@@ -210,13 +210,21 @@ for (const width of [375, 1440])
       await on.press("kyc.submit");
       await on.see("kyc.locked");
 
-      server.decide(
-        "REJECTED_INTERNAL",
-        [["INTERNAL", "REJECTED"]],
-        "Synthetic reason: the chart is out of date.",
-      );
+      // Refused for good, until somebody releases it.
+      const refuse = (again: boolean) =>
+        server.decide(
+          "REJECTED_INTERNAL",
+          [["INTERNAL", "REJECTED"]],
+          "Synthetic reason: the chart is out of date.",
+          again,
+        );
+      refuse(false);
       await on.press("kyc.refresh");
       await expect(page.getByText(/^Synthetic reason/)).toBeVisible();
+      await expect(page.locator("form")).toHaveCount(0);
+      await on.inspect("refused");
+      refuse(true);
+      await on.press("kyc.refresh");
       await on.see("kyc.again");
       await expect(on.field("business", "companyName")).toHaveValue("Sample Inc");
       await expect(on.field("business", "declaration")).not.toBeChecked();
@@ -311,13 +319,23 @@ test("开户 · 附件上传缓慢、未配置存储、断线重传、类型不�
   await expect(page.getByText(on.t("kyc.uploading"))).toHaveCount(0);
 
   server.storing = () => {
-    throw new Refusal("UNAVAILABLE");
+    throw new Refusal("UPLOADS_CLOSED");
   };
   await on.attach("passport");
-  await on.see("kyc.paper.closed");
+  await expect(page.getByText(/^目前不能上传附件/)).toBeVisible();
+  const again = on.button(`${on.t("kyc.paper.retry")} ${slot}`);
+  await expect(again).toHaveCount(0);
   await expect(on.field("individual", "city")).toHaveValue("Sample City");
   await on.inspect("storage-closed");
-  await on.button(`${on.t("kyc.paper.retry")} ${slot}`).click();
+  // Too many at once: this one can be sent again when the wait is over.
+  server.storing = () => {
+    throw new Refusal("UNAVAILABLE", 2);
+  };
+  await on.attach("passport");
+  await on.see("kyc.paper.busy");
+  await expect(again).toHaveAttribute("aria-disabled", "true");
+  await expect(again).toHaveAttribute("aria-disabled", "false");
+  await again.click();
   await expect.poll(() => server.stored.length).toBe(2);
 
   await context.setOffline(true);

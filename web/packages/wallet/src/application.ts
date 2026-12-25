@@ -11,7 +11,6 @@ import { type ApplicantType, kycFields } from "@lpmm/contracts/wallet";
 import type { Attachment, Gateway, Input, Output, Session } from "./api";
 import { refusalOf, WalletFailure } from "./api";
 import { type Issue, issueOf } from "./issue";
-import { isHarmful, isWaiting } from "./standing";
 
 type Values = Readonly<Record<string, string>>;
 export type Owner = Readonly<{ ownerId: string; fields: Values }>;
@@ -96,6 +95,8 @@ const textOf = ({ applicantType, fields, owners }: Content) =>
 const hasAnswers = ({ fields, owners }: Answers) =>
   [fields, ...owners.map((owner) => owner.fields)].some((all) => Object.keys(all).length > 0);
 
+export const isWaiting = ({ scanStatus }: Attachment) => scanStatus === "QUARANTINED";
+export const isHarmful = ({ scanStatus }: Attachment) => scanStatus === "REJECTED";
 const samePlace = (a: Readonly<{ slot: string; ownerId: string }>) => (b: typeof a) =>
   a.slot === b.slot && a.ownerId === b.ownerId;
 export const paperName = (slot: string, ownerId: string) =>
@@ -216,7 +217,9 @@ export function createApplication(gateway: Gateway, check: () => void) {
     publish({ conflict: found });
   }
   async function read(session: Session) {
-    accept(await gateway.call("readKycDraft", {}, session));
+    const turn = life;
+    const found = await gateway.call("readKycDraft", {}, session);
+    if (turn === life) accept(found);
   }
   /** Another revision, or another version of the questions. */
   async function catchUp(session: Session) {
@@ -405,14 +408,12 @@ export function createApplication(gateway: Gateway, check: () => void) {
     },
     async submit(session: Session) {
       publish({ scanning: false });
+      const turn = life;
       if (!(await push(session, true))) return "same" as const;
-      // The scanner may have finished since this page has looked.
-      if (state.papers.some(isWaiting)) await read(session);
+      // What came in from elsewhere may lack something, first of all the declaration.
       const wrong = review();
-      const scanning = state.papers.some(isWaiting);
-      if (wrong.length || scanning || !settled() || edited()) {
+      if (wrong.length) {
         flag(wrong);
-        publish({ scanning: scanning && !wrong.length });
         return "same" as const;
       }
       const { applicationId, revision } = state.draft as Draft;
@@ -422,10 +423,23 @@ export function createApplication(gateway: Gateway, check: () => void) {
         await gateway.call("submitKyc", submission, session);
       } catch (error) {
         const refusal = refusalOf(error);
-        if (refusal?.fields.length) flag(refusal.fields);
-        if (refusal?.code !== "KYC_STALE") throw error;
-        await catchUp(session);
-        return "same" as const;
+        if (turn !== life || !refusal) throw error;
+        const { code, fields } = refusal;
+        const scanning = code === "ATTACHMENT_PENDING";
+        if (code === "KYC_STALE") {
+          await catchUp(session);
+          if (settled()) flag(review());
+        }
+        // It judged the documents. Whether this page can read them again or not,
+        // the refusal stands.
+        else if (fields.length) await Promise.allSettled([read(session)]);
+        // A document that is still being checked is nothing to correct.
+        if (scanning) publish({ scanning });
+        else if (fields.length) flag(fields);
+        // Otherwise the page has to say why nothing happened.
+        const said = scanning || !settled() || (code === "KYC_STALE" && state.flaws.length);
+        if (said) return "same" as const;
+        throw error;
       }
       // Nothing of it is needed here any more. Every tab reads the progress anew.
       clear();

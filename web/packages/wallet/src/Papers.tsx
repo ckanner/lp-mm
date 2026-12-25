@@ -1,11 +1,10 @@
 import type { KycPaper } from "@lpmm/contracts/kyc";
-import { kycFields, type ScanStatus } from "@lpmm/contracts/wallet";
+import { kycFields, type MessageKey, type ScanStatus } from "@lpmm/contracts/wallet";
 import type { Session } from "./api";
-import { type ApplicationState, paperName } from "./application";
-import { Press, Problem, type Visit } from "./Form";
+import { type ApplicationState, isHarmful, isWaiting, paperName } from "./application";
+import { Press, Problem, useLeft, type Visit, Wait } from "./Form";
 import { formatTime } from "./format";
 import { hintOf, textAt } from "./labels";
-import { isClosed, isHarmful, isWaiting } from "./standing";
 import { useText } from "./text";
 
 const mega = 1 << 20;
@@ -20,8 +19,17 @@ export type Desk = Readonly<{
   blocked: boolean;
 }>;
 
-/** Sending the same file once more cannot help. Another one can. */
-const final = new Set<string>(["ATTACHMENT_INVALID", "ATTACHMENT_TOO_LARGE", "CONFLICT"]);
+/** Sending the same file once more cannot help. */
+const final = new Set<string>([
+  "ATTACHMENT_INVALID",
+  "ATTACHMENT_TOO_LARGE",
+  "CONFLICT",
+  "UPLOADS_CLOSED",
+]);
+const special: Readonly<Record<string, MessageKey>> = {
+  UPLOADS_CLOSED: "kyc.paper.closed",
+  UNAVAILABLE: "kyc.paper.busy",
+};
 
 /** One document: what it is for, where it is, and what can be done about it. */
 function Paper({ visit, session, state, blocked, slot, ownerId, must, extra }: PaperProps) {
@@ -36,7 +44,10 @@ function Paper({ visit, session, state, blocked, slot, ownerId, must, extra }: P
   const label = textAt(t, `kyc.slot.${slot}`);
   const hint = hintOf(t, `kyc.slot.${slot}`, must);
   const issue = upload?.issue;
-  const again = issue?.kind !== "refused" || !final.has(issue.code);
+  const refused = issue?.kind === "refused" ? issue : undefined;
+  const again = !refused || !final.has(refused.code);
+  const said = refused && special[refused.code];
+  const left = useLeft(visit.desk, refused?.until);
   let now = t("kyc.paper.missing");
   if (upload) now = t(`kyc.paper.${upload.state}`);
   else if (paper) now = t(`scanStatus.${paper.scanStatus as ScanStatus}`);
@@ -59,24 +70,25 @@ function Paper({ visit, session, state, blocked, slot, ownerId, must, extra }: P
           <p className="wallet-wrong">{t("kyc.paper.required")}</p>
         )}
         {issue &&
-          (isClosed(issue) ? (
-            <p role="alert">{t("kyc.paper.closed")}</p>
+          (said ? (
+            <p role="alert">{t(said)}</p>
           ) : (
             <Problem
               visit={{ ...visit, work: { view: visit.work.view, issue } }}
               unknown="kyc.paper.unknown"
             />
           ))}
+        {refused?.until !== undefined && <Wait left={left} />}
       </div>
       <div className="kyc-actions">
         {upload?.state === "failed" && again && (
           <Press
             type="button"
             className="wallet-plain"
-            blocked={frozen}
+            blocked={frozen || left > 0}
             aria-label={`${t("kyc.paper.retry")} ${label}`}
             onClick={() => {
-              if (!frozen) application.retry(upload);
+              if (!frozen && left === 0) application.retry(upload);
             }}
           >
             {t("kyc.paper.retry")}

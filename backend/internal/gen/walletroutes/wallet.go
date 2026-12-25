@@ -149,6 +149,15 @@ var BodyLimits = map[string]int{
 	VerifyEmailMethod + " " + VerifyEmailPath:                           65536,
 }
 
+// Queries are the only query parameters of each route. The others take none.
+var Queries = map[string][]string{
+	ExportTransactionsMethod + " " + ExportTransactionsPath:             {"type", "status", "currency", "from", "to", "cursor", "limit"},
+	ListBeneficiariesMethod + " " + ListBeneficiariesPath:               {"cursor", "limit"},
+	ListTransactionsMethod + " " + ListTransactionsPath:                 {"type", "status", "currency", "from", "to", "cursor", "limit"},
+	UploadAttachmentMethod + " " + UploadAttachmentPath:                 {"slot", "ownerId"},
+	UploadRecoveryAttachmentMethod + " " + UploadRecoveryAttachmentPath: {"slot"},
+}
+
 // UploadRoutes are the only routes that read a raw file body.
 var UploadRoutes = []string{
 	UploadAttachmentMethod + " " + UploadAttachmentPath,

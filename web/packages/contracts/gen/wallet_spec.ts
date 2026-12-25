@@ -63,7 +63,8 @@ export const walletValues = {
     "ALLOCATING_ADDRESSES",
     "PROVISIONING_REVIEW",
     "ACTIVE",
-    "SUSPENDED"
+    "SUSPENDED",
+    "CLOSED"
   ],
   "sessionScopes": [
     "FULL",
@@ -174,6 +175,8 @@ export const walletValues = {
     "ACCOUNT_SUSPENDED": 403,
     "ATTACHMENT_INVALID": 422,
     "ATTACHMENT_TOO_LARGE": 413,
+    "ATTACHMENT_PENDING": 409,
+    "UPLOADS_CLOSED": 422,
     "TARGET_INVALID": 422,
     "AMOUNT_BELOW_MINIMUM": 422,
     "AMOUNT_ABOVE_MAXIMUM": 422,
@@ -1252,6 +1255,9 @@ export const walletFormats = {
     "EmailChange": [
       {"if":{"field":"status","in":["COMPLETED"]},"then":{"all":[{"field":"new_confirmed","in":[true]},{"any":[{"field":"old_required","in":[false]},{"field":"old_confirmed","in":[true]}]}]}}
     ],
+    "KycProgress": [
+      {"if":{"field":"can_resubmit","in":[true]},"then":{"field":"status","in":["REJECTED_INTERNAL","REJECTED_KYC_VENDOR","REJECTED_VA_PROVIDER","CLOSED"]}}
+    ],
     "WithdrawalPreviewRequest": [
       {"iff":[{"field":"charge_bearer","present":true},{"field":"rail","in":["USD_SWIFT"]}]}
     ],
@@ -1323,6 +1329,8 @@ export const zhCN = {
   "problem.ACCOUNT_SUSPENDED": "账户已暂停，请联系客服",
   "problem.ATTACHMENT_INVALID": "文件无法识别，请上传 JPEG、PNG 或 PDF",
   "problem.ATTACHMENT_TOO_LARGE": "文件超过大小上限",
+  "problem.ATTACHMENT_PENDING": "附件仍在安全检测中，请稍后再提交",
+  "problem.UPLOADS_CLOSED": "附件上传尚未开放，请联系客服",
   "problem.TARGET_INVALID": "收款账户或钱包地址不正确",
   "problem.AMOUNT_BELOW_MINIMUM": "金额低于最小限额",
   "problem.AMOUNT_ABOVE_MAXIMUM": "金额超过最大限额",
@@ -1347,6 +1355,7 @@ export const zhCN = {
   "kycStatus.PROVISIONING_REVIEW": "账户开通处理中",
   "kycStatus.ACTIVE": "已开通",
   "kycStatus.SUSPENDED": "已暂停",
+  "kycStatus.CLOSED": "开户已终止",
   "stage.INTERNAL": "平台初审",
   "stage.KYC_VENDOR": "身份核验",
   "stage.VA_PROVIDER": "开户机构审核",
@@ -1792,7 +1801,8 @@ export const zhCN = {
   "kyc.paper.retry": "重新上传",
   "kyc.paper.discard": "放弃此文件",
   "kyc.paper.unknown": "上传中断，结果尚未确认。重新上传会核对同一份文件，不会重复登记。",
-  "kyc.paper.closed": "暂时无法上传附件。已填写的内容仍在本页。",
+  "kyc.paper.closed": "目前不能上传附件，重新上传也不会成功。已填写的内容仍在本页。如有疑问，请联系 {supportEmail}。",
+  "kyc.paper.busy": "目前上传的附件较多，这份文件没有收下，可以稍后重新上传。已填写的内容仍在本页。",
   "kyc.confirm": "声明与提交",
   "kyc.save": "保存草稿",
   "kyc.savedAt": "已保存于 {time}",
@@ -1819,11 +1829,13 @@ export const zhCN = {
   "kyc.progress": "审核进度",
   "kyc.submittedAt": "提交时间",
   "kyc.reason": "未通过原因",
-  "kyc.reason.none": "未能通过审核。如有疑问，请联系 {supportEmail}。",
+  "kyc.reason.none": "未能通过审核。",
   "kyc.again": "您填写的资料已保留，修改后可重新提交。",
   "kyc.locked": "审核期间不能修改资料。",
   "kyc.next.APPROVED_INTERNAL": "初审通过，等待身份核验。",
   "kyc.next.APPROVED_KYC_VENDOR": "身份核验通过，银行账户开通尚未开放。在此之前不能使用资产与兑换。",
+  "kyc.next.banking": "身份核验通过，等待开户机构审核。",
+  "kyc.final": "目前不能重新提交。如需继续，请联系 {supportEmail}。",
   "kyc.refresh": "刷新进度",
   "notice.kycUnsaved": "开户资料有未保存的修改。刷新或关闭本网站前，请返回“{page}”保存。",
   "shell.signOutUnsaved": "开户资料有未保存的修改。再次点击“退出登录”将放弃这些修改。"
@@ -1855,6 +1867,8 @@ export const enUS = {
   "problem.ACCOUNT_SUSPENDED": "Your account is suspended. Please contact support.",
   "problem.ATTACHMENT_INVALID": "The file cannot be accepted. Upload a JPEG, PNG or PDF.",
   "problem.ATTACHMENT_TOO_LARGE": "The file exceeds the size limit.",
+  "problem.ATTACHMENT_PENDING": "Your documents are still being checked. Please submit again later.",
+  "problem.UPLOADS_CLOSED": "Document upload is not open yet. Please contact support.",
   "problem.TARGET_INVALID": "The receiving account or wallet address is not valid.",
   "problem.AMOUNT_BELOW_MINIMUM": "The amount is below the minimum.",
   "problem.AMOUNT_ABOVE_MAXIMUM": "The amount is above the maximum.",
@@ -1879,6 +1893,7 @@ export const enUS = {
   "kycStatus.PROVISIONING_REVIEW": "Account setup is being completed",
   "kycStatus.ACTIVE": "Active",
   "kycStatus.SUSPENDED": "Suspended",
+  "kycStatus.CLOSED": "Application closed",
   "stage.INTERNAL": "Initial review",
   "stage.KYC_VENDOR": "Identity verification",
   "stage.VA_PROVIDER": "Banking partner review",
@@ -2324,7 +2339,8 @@ export const enUS = {
   "kyc.paper.retry": "Try again",
   "kyc.paper.discard": "Discard this file",
   "kyc.paper.unknown": "The upload was interrupted and the result is not confirmed. Trying again sends the same file and will not register it twice.",
-  "kyc.paper.closed": "Documents cannot be uploaded at the moment. What you have entered is still on this page.",
+  "kyc.paper.closed": "Documents cannot be uploaded at the moment, and trying again will not help. What you have entered is still on this page. Contact {supportEmail} with any questions.",
+  "kyc.paper.busy": "Too many documents are being uploaded, so this file was not accepted. You can try again shortly. What you have entered is still on this page.",
   "kyc.confirm": "Declaration and submission",
   "kyc.save": "Save draft",
   "kyc.savedAt": "Saved {time}",
@@ -2351,11 +2367,13 @@ export const enUS = {
   "kyc.progress": "Progress",
   "kyc.submittedAt": "Submitted",
   "kyc.reason": "Reason",
-  "kyc.reason.none": "Your application was not approved. Contact {supportEmail} with any questions.",
+  "kyc.reason.none": "Your application was not approved.",
   "kyc.again": "Your details have been kept. You can change them and submit again.",
   "kyc.locked": "You cannot change your details during the review.",
   "kyc.next.APPROVED_INTERNAL": "The initial review has passed. Identity verification is next.",
   "kyc.next.APPROVED_KYC_VENDOR": "Identity verification has passed. Opening bank accounts is not available yet, so assets and conversion stay locked.",
+  "kyc.next.banking": "Identity verification has passed. The banking partner review is next.",
+  "kyc.final": "You cannot submit again at the moment. Contact {supportEmail} if you want to continue.",
   "kyc.refresh": "Refresh progress",
   "notice.kycUnsaved": "Your application has unsaved changes. Go back to “{page}” to save them before you refresh or close this site.",
   "shell.signOutUnsaved": "Your application has unsaved changes. Press “Sign out” again to discard them."
@@ -2405,4 +2423,35 @@ export const bodyLimits = {
   "PUT /wallet/v1/kyc/attachments/:attachmentId": 5242880,
   "PUT /wallet/v1/recovery/attachments/:attachmentId": 5242880,
   "POST /wallet/v1/email/verify": 65536
+} as const;
+export const queries = {
+  "GET /wallet/v1/transactions/export": [
+    "type",
+    "status",
+    "currency",
+    "from",
+    "to",
+    "cursor",
+    "limit"
+  ],
+  "GET /wallet/v1/beneficiaries": [
+    "cursor",
+    "limit"
+  ],
+  "GET /wallet/v1/transactions": [
+    "type",
+    "status",
+    "currency",
+    "from",
+    "to",
+    "cursor",
+    "limit"
+  ],
+  "PUT /wallet/v1/kyc/attachments/:attachmentId": [
+    "slot",
+    "ownerId"
+  ],
+  "PUT /wallet/v1/recovery/attachments/:attachmentId": [
+    "slot"
+  ]
 } as const;

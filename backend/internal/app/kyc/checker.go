@@ -3,6 +3,7 @@ package kyc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -20,6 +21,10 @@ const (
 	// A document that brings no verdict waits longer each time.
 	firstRetry = time.Minute
 	mostTries  = 9 // From here on about every eight hours.
+	// The store fails for one object, or for all. Nobody should wait for long once
+	// it is back, and it is not asked for each document while it is away.
+	mostAway = 4 // From here on every 16 minutes.
+	mostLost = 3 // In a row.
 	// An upload ends long before its object is this old.
 	orphanAge  = 24 * time.Hour
 	sweepEvery = time.Hour
@@ -30,6 +35,7 @@ const (
 var (
 	errDamaged = errors.New("the object does not open for its document")
 	errOrphans = errors.New("too many objects are unknown to the database")
+	errStore   = errors.New("the document store failed")
 )
 
 // Held is a document together with what opens its object. The key is missing if
@@ -64,6 +70,13 @@ type retry struct {
 	until time.Time
 }
 
+// line is what one task remembers of its documents. A round that the store has
+// ended goes on behind the last document, so that nothing holds up the rest.
+type line struct {
+	from  Held
+	later map[string]retry
+}
+
 // Checker is the only one that reads documents before a person does. Without a
 // scanner every document stays in quarantine, and there is no way around that.
 // Any step may be repeated: a crash leaves a document that is checked again, or
@@ -79,8 +92,8 @@ type Checker struct {
 	Wait    func(context.Context, time.Duration)
 	Report  func(code string) // Receives codes only.
 
-	later map[string]retry
-	swept time.Time
+	unchecked, useless line
+	swept              time.Time
 }
 
 // Run ends with ctx. After a failure it rests longer each time.
@@ -121,40 +134,70 @@ func failure(err error) string {
 	return storeCode(err)
 }
 
-// check stops at a failure that the next document would meet as well.
 func (c *Checker) check(ctx context.Context) error {
 	if c.Scanner == nil {
 		return nil
 	}
-	if c.later == nil {
-		c.later = map[string]retry{}
+	return c.walk(ctx, &c.unchecked, c.Desk.NextUnchecked, c.examine)
+}
+
+// walk puts off a document that fails alone, and stops at a failure that the next
+// one would meet as well.
+func (c *Checker) walk(ctx context.Context, l *line, find func(context.Context, Held) (Held, bool, error), work func(context.Context, Held) error) error {
+	if l.later == nil {
+		l.later = map[string]retry{}
 	}
-	seen := map[string]bool{}
-	var next Held
-	for {
+	seen, whole, lost := map[string]bool{}, l.from.ID == "", 0
+	for next := l.from; ; {
 		var found bool
 		var err error
-		if next, found, err = c.Desk.NextUnchecked(ctx, next); err != nil {
+		if next, found, err = find(ctx, next); err != nil {
 			return err
 		}
 		if !found {
-			maps.DeleteFunc(c.later, func(name string, _ retry) bool { return !seen[name] })
+			if whole {
+				maps.DeleteFunc(l.later, func(name string, _ retry) bool { return !seen[name] })
+			}
+			l.from = Held{}
 			return nil
 		}
 		name := next.UID + "/" + next.ID
-		last := c.later[name]
+		last := l.later[name]
 		seen[name] = true
 		if c.Now().Before(last.until) {
 			continue
 		}
-		switch err = c.examine(ctx, next); {
-		case errors.Is(err, scan.ErrUndecided), errors.Is(err, errDamaged), errors.Is(err, docstore.ErrMissing):
-			c.later[name] = retry{min(last.tries+1, mostTries), c.Now().Add(firstRetry << last.tries)}
-			c.Report(failure(err))
-		case err != nil:
+		most := mostTries
+		switch err = work(ctx, next); {
+		case err == nil:
+			lost = 0
+			continue
+		case ctx.Err() != nil:
+			return err
+		case errors.Is(err, errStore):
+			most = mostAway
+			lost++
+		case errors.Is(err, scan.ErrUndecided), errors.Is(err, errDamaged):
+			lost = 0
+		default:
 			return err
 		}
+		tries := min(last.tries, most)
+		l.later[name] = retry{tries + 1, c.Now().Add(firstRetry << tries)}
+		if lost == mostLost {
+			l.from = next
+			return err
+		}
+		c.Report(failure(err))
 	}
+}
+
+// stored marks what the store itself has answered.
+func stored(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errStore, err)
 }
 
 // examine writes the very bytes that were scanned to the clean area. Nobody can
@@ -164,7 +207,7 @@ func (c *Checker) examine(ctx context.Context, h Held) error {
 	defer cancel()
 	sealed, err := c.Files.Get(ctx, docstore.Quarantine, h.Object)
 	if err != nil {
-		return err
+		return stored(err)
 	}
 	plain, ok := unseal(h.Key, place(c.Entity, h.UID, h.Paper), sealed)
 	if !ok {
@@ -180,13 +223,13 @@ func (c *Checker) examine(ctx context.Context, h Held) error {
 		return err
 	}
 	if err = c.Files.Put(ctx, docstore.Clean, h.Object, sealed); err != nil {
-		return err
+		return stored(err)
 	}
 	decided, err := c.Desk.Decide(ctx, h, Passed, report.By)
 	if err != nil || !decided {
 		return err // What was taken back meanwhile is cleared next, in both areas.
 	}
-	return c.Files.Delete(ctx, docstore.Quarantine, h.Object)
+	return stored(c.Files.Delete(ctx, docstore.Quarantine, h.Object))
 }
 
 // clear removes the objects of documents that nobody needs any more.
@@ -197,20 +240,12 @@ func (c *Checker) clear(ctx context.Context) error {
 			return err
 		}
 	}
-	var next Held
-	for {
-		var found bool
-		var err error
-		if next, found, err = c.Desk.NextUseless(ctx, next); err != nil || !found {
-			return err
+	return c.walk(ctx, &c.useless, c.Desk.NextUseless, func(ctx context.Context, h Held) error {
+		if err := c.discard(ctx, h.Object, docstore.Quarantine, docstore.Clean); err != nil {
+			return stored(err)
 		}
-		if err = c.discard(ctx, next.Object, docstore.Quarantine, docstore.Clean); err != nil {
-			return err
-		}
-		if err = c.Desk.Purged(ctx, next); err != nil {
-			return err
-		}
-	}
+		return c.Desk.Purged(ctx, h)
+	})
 }
 
 func (c *Checker) discard(ctx context.Context, object string, from ...docstore.Area) error {

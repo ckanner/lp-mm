@@ -288,7 +288,7 @@ CREATE TRIGGER channel_facts_state BEFORE INSERT OR UPDATE ON channel_facts
 CREATE TRIGGER channel_fact_seals_clock BEFORE INSERT ON channel_fact_seals
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('recorded_at');
 CREATE TRIGGER channel_fact_seals_columns BEFORE UPDATE OR DELETE ON channel_fact_seals
-    -- No column is called ''. Without any argument everything could change.
+    -- No column is called ''. Nothing but the key of a seal may change.
     FOR EACH ROW EXECUTE FUNCTION wallet_columns('');
 
 -- Names in these functions mean the tables here, never a temporary one of the

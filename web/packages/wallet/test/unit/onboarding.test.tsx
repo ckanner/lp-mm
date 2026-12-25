@@ -335,13 +335,19 @@ test("附件各态：上传中、未配置存储、中断重传、放弃、未�
   await press(`${t("kyc.paper.choose")} ${t("kyc.slot.addressProof")}`);
   expect(await screen.findByText(t("kyc.paper.waiting"))).toBeVisible();
   expect(gateway.upload).toHaveBeenCalledTimes(1);
-  await act(async () => refuse(new WalletFailure("UNAVAILABLE")));
-  expect(await screen.findByText(t("kyc.paper.closed"))).toBeVisible();
-  expect(t("kyc.paper.closed")).not.toMatch(/稍后|分钟|小时/);
+  const soon = new Date(Date.now() + 1500).toISOString();
+  await act(async () => refuse(new WalletFailure("UNAVAILABLE", soon)));
+  expect(await screen.findByText(t("kyc.paper.busy"))).toBeVisible();
   await waitFor(() => expect(gateway.upload).toHaveBeenCalledTimes(2));
 
   gateway.upload.mockRejectedValueOnce(new TypeError("lost"));
   const again = `${t("kyc.paper.retry")} ${slot}`;
+  expect(button(again)).toHaveAttribute("aria-disabled", "true");
+  await press(again);
+  expect(gateway.upload.mock.calls.filter(([p]) => p.slot === "wealthProof")).toHaveLength(1);
+  await waitFor(() => expect(button(again)).toHaveAttribute("aria-disabled", "false"), {
+    timeout: 4000,
+  });
   await press(again);
   expect(await screen.findByText(t("kyc.paper.unknown"))).toBeVisible();
   const ids = () =>
@@ -357,7 +363,13 @@ test("附件各态：上传中、未配置存储、中断重传、放弃、未�
   await press(choose);
   expect(await screen.findByText(t("problem.ATTACHMENT_INVALID"))).toBeVisible();
   expect(screen.queryByRole("button", { name: again })).toBeNull();
-  // The question which version to keep comes first.
+  // No document store: another try is not offered, and the page says so plainly.
+  picked = image();
+  gateway.upload.mockRejectedValueOnce(new WalletFailure("UPLOADS_CLOSED"));
+  await press(choose);
+  expect(await screen.findByText(t("kyc.paper.closed"))).toBeVisible();
+  expect(t("kyc.paper.closed")).not.toMatch(/稍后|分钟|小时/);
+  expect(screen.queryByRole("button", { name: again })).toBeNull();
 });
 
 test("冲突未解决时不能重传", async () => {
@@ -386,13 +398,18 @@ test("各审核状态只读展示进度，停留处按实说明，不能修改",
     ["PENDING_INTERNAL", undefined],
     ["APPROVED_INTERNAL", "kyc.next.APPROVED_INTERNAL"],
     ["APPROVED_KYC_VENDOR", "kyc.next.APPROVED_KYC_VENDOR"],
+    ["APPROVED_KYC_VENDOR", "kyc.next.banking"],
   ] as const) {
+    const bankingOpen = note === "kyc.next.banking";
     const decidedAt = "2026-12-24T04:00:00.000Z";
     const stages = [
       { stage: "INTERNAL", status: "APPROVED", decidedAt },
       { stage: "KYC_VENDOR", status: "WAITING" },
     ];
-    const { view, gateway } = open([undefined, { status, stages, submittedAt: decidedAt }]);
+    const { view, gateway } = open([
+      undefined,
+      { status, stages, submittedAt: decidedAt, bankingOpen },
+    ]);
     expect(await screen.findByText(t("kyc.locked"))).toBeVisible();
     expect(screen.getByText(t(`kycStatus.${status}`))).toBeVisible();
     expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toContain(
@@ -420,7 +437,7 @@ test("被拒时显示原因与已保留的资料，修改后重新提交", async
   const rejectionReason = "Synthetic reason.";
   const { server } = open([
     draftOf("elsewhere"),
-    { status: "REJECTED_KYC_VENDOR", rejectionReason, version: 1 },
+    { status: "REJECTED_KYC_VENDOR", rejectionReason, version: 1, canResubmit: true },
   ]);
   expect(await screen.findByText(rejectionReason)).toBeVisible();
   await form();
@@ -432,15 +449,28 @@ test("被拒时显示原因与已保留的资料，修改后重新提交", async
   expect(server.submitted).toHaveLength(1);
 });
 
-test("被拒但没有可告知的原因时给出联系方式，没有进度记录时按会话状态处理", async () => {
-  const { gateway, server } = open([draftOf("elsewhere"), { status: "REJECTED_INTERNAL" }]);
-  const call = gateway.call.getMockImplementation() as (...args: unknown[]) => Promise<unknown>;
-  gateway.call.mockImplementation(async (name, ...rest) => {
-    if (name === "readKyc") throw new WalletFailure("NOT_FOUND");
-    return call(name, ...rest);
-  });
-  expect(await screen.findByText(/^未能通过审核/)).toBeVisible();
-  expect(server.progress.status).toBe("REJECTED_INTERNAL");
+test("能否重提只看服务端答复：被拒或终止但未放行时只说明，放行后才出现表单", async () => {
+  for (const status of ["REJECTED_INTERNAL", "CLOSED"]) {
+    const { server, view, gateway } = open([draftOf("elsewhere"), { status }]);
+    expect(await screen.findByText(/^目前不能重新提交/)).toBeVisible();
+    expect(screen.getByText(t(`kycStatus.${status}`))).toBeVisible();
+    expect(screen.queryAllByText(t("kyc.reason.none"))).toHaveLength(status === "CLOSED" ? 0 : 1);
+    expect(screen.queryByText(t("kyc.locked"))).toBeNull();
+    expect(screen.queryByText(t("kyc.again"))).toBeNull();
+    expect(gateway.call.mock.calls.map(([name]) => name)).toEqual(["readKyc"]);
+    server.progress = { ...server.progress, canResubmit: true };
+    await press(t("kyc.refresh"));
+    await form();
+    expect(screen.getByText(t("kyc.again"))).toBeVisible();
+    view.unmount();
+  }
+});
+
+test("没有进度记录时按会话状态处理，不猜测能否重提", async () => {
+  const { gateway } = open([draftOf("elsewhere"), { status: "REJECTED_INTERNAL" }]);
+  gateway.call.mockRejectedValue(new WalletFailure("NOT_FOUND"));
+  expect(await screen.findByText(t("kyc.reason.none"))).toBeVisible();
+  expect(screen.queryByRole("heading", { name: t("kyc.details") })).toBeNull();
 });
 
 test("另一标签页已提交时，本页留下的修改随之作废", async () => {
