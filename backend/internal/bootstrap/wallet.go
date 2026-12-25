@@ -35,12 +35,9 @@ const (
 // walletFile is the private file named by --wallet-file. Nothing in it has a
 // default, and nothing of it is ever printed.
 type walletFile struct {
-	CurrentKey int32 `json:"currentKey"`
-	Keys       []struct {
-		Version int32  `json:"version"`
-		Secret  []byte `json:"secret"`
-	} `json:"keys"`
-	SupportEmail string `json:"supportEmail"`
+	CurrentKey   int32           `json:"currentKey"`
+	Keys         []walletFileKey `json:"keys"`
+	SupportEmail string          `json:"supportEmail"`
 	SMTP         *struct {
 		Host          string `json:"host"`
 		Port          int    `json:"port"`
@@ -64,6 +61,26 @@ type walletFile struct {
 		Address       string `json:"address"`
 		AuthorityFile string `json:"authorityFile"`
 	} `json:"scanner"`
+	// Facts are the keys that compare what the providers have reported. They are
+	// never those of the customers.
+	Facts *struct {
+		CurrentKey int32           `json:"currentKey"`
+		Keys       []walletFileKey `json:"keys"`
+	} `json:"facts"`
+	// KYC is the account at the provider of identity reviews. The environment is
+	// named, and a token of another one is refused.
+	KYC *struct {
+		Environment string   `json:"environment"`
+		Token       string   `json:"token"`
+		Secret      string   `json:"secret"`
+		Level       string   `json:"level"`
+		Webhooks    []string `json:"webhooks"`
+	} `json:"kyc"`
+}
+
+type walletFileKey struct {
+	Version int32  `json:"version"`
+	Secret  []byte `json:"secret"`
 }
 
 // walletSetup is what the file provides. Letters and sender are missing together.
@@ -75,6 +92,7 @@ type walletSetup struct {
 	sender  mail.Sender
 	files   docstore.Keeper
 	scanner scan.Scanner
+	channel *walletChannel // Only for the process that speaks to the providers.
 }
 
 // readWallet refuses a file that is incomplete. Without any file the wallet
@@ -107,7 +125,7 @@ func readWallet(path, origin string) (*walletSetup, error) {
 	if out.vault, err = postgres.NewWalletVault(current, others...); err != nil {
 		return nil, errConfig
 	}
-	if err = out.documents(in); err != nil {
+	if err = errors.Join(out.documents(in), out.channels(in)); err != nil {
 		return nil, errConfig
 	}
 	if in.SMTP == nil {

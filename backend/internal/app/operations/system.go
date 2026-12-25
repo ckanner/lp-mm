@@ -201,6 +201,81 @@ func (r *Signals) Observe(entity, key string, x Signal) bool {
 	return false
 }
 
+// ChannelCheck is the last look that a process of the wallet has taken at its
+// provider. Unlike a Signal it lies in the database. Code is one word. Success is
+// zero if there was none. Hidden and Lost count the applications that wait and
+// that the provider does not show, or does not know any more.
+type ChannelCheck struct {
+	Status  string    `json:"-"`
+	Code    string    `json:"-"`
+	At      time.Time `json:"-"`
+	Success time.Time `json:"-"`
+	Hidden  int64     `json:"-"`
+	Lost    int64     `json:"-"`
+}
+
+// kycStale is longer than that process ever waits between two looks, with one
+// application in between.
+const kycStale = 12 * time.Minute
+
+var kycReasons = map[string]string{
+	"NOT_CONFIGURED": "未配置渠道凭据，已停止送审", "CREDENTIALS": "渠道凭据被拒绝，已停止送审", "ACCESS_DENIED": "渠道账号没有权限，已停止送审",
+	"CLOCK_SKEW": "本机时钟与渠道相差过大，已停止送审", "LEVEL_MISSING": "渠道账号没有所配置的核验级别，已停止送审", "LEVEL_UNSUITABLE": "核验级别与所需资料不符，已停止送审",
+	"DOCUMENT_STORE_DENIED": "附件存储拒绝读取，已暂停送审，结论照常查询", "DOCUMENT_STORE_TIMEOUT": "附件存储没有应答，已暂停送审，结论照常查询",
+	"DOCUMENT_STORE_FAILED": "附件存储发生故障，已暂停送审，结论照常查询", "BUSY": "渠道限制了请求频率，稍后自动继续", "TIMEOUT": "渠道没有应答，稍后自动重试", "UNANSWERED": "渠道没有给出有效应答，稍后自动重试",
+}
+
+// Kyc adds the card of the identity reviews. A process that has stopped cannot say
+// so, therefore an old look counts as a timeout, whatever it had found.
+func (p HealthSnapshot) Kyc(at time.Time, x ChannelCheck, detail bool) HealthSnapshot {
+	stamp := func(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+	card := HealthCard{ID: "kyc-vendor", Name: "身份核验通道", Kind: "KYC", State: "UNKNOWN", Summary: "送审进程没有运行过", Impact: "初审通过的申请不能送审，客户不能完成开户", Diagnostics: []Diagnostic{}}
+	code := card.State
+	if !x.At.IsZero() {
+		// A look during this very request is not from the future.
+		if x.At.After(at) {
+			x.At = at
+		}
+		if x.Success.After(at) {
+			x.Success = at
+		}
+		code = map[string]string{"ONLINE": "ONLINE", "UNKNOWN": "UNKNOWN"}[x.Status]
+		if code == "" {
+			code = "DISCONNECTED"
+		}
+		card.State, card.Summary = code, states[code]
+		if text := kycReasons[x.Code]; text != "" {
+			card.Summary = text
+		}
+		if !x.Success.IsZero() {
+			card.LastHealthyAt = stamp(x.Success)
+		}
+	}
+	late := at.Sub(x.At) - kycStale
+	stale := !x.At.IsZero() && late >= 0
+	if stale {
+		card.State, card.Summary = "TIMEOUT", "送审进程没有按时报告，可能已停止"
+	}
+	// Two different troubles of single applications. Neither is one of the channel.
+	if x.Hidden > 0 {
+		card.Summary += "。渠道不显示 " + strconv.FormatInt(x.Hidden, 10) + " 份已送审的申请，只继续查询、不会重送，请核对令牌的查看权限"
+	}
+	if x.Lost > 0 {
+		card.Summary += "。渠道已查无 " + strconv.FormatInt(x.Lost, 10) + " 份已送审的申请，不会重送，须人工核实后终止"
+	}
+	if detail {
+		card.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})
+		if !x.At.IsZero() {
+			card.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "ageMs", Value: strconv.FormatInt(at.Sub(x.At).Milliseconds(), 10)})
+		}
+		if stale {
+			card.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "lagMs", Value: strconv.FormatInt(late.Milliseconds(), 10)})
+		}
+	}
+	p.Items = append(p.Items, card)
+	return p
+}
+
 // Snapshot is called only after a successful authenticated primary read.
 // The two self checks refer to that read. A DB outage fails the entire
 // request instead of returning an old, misleading green snapshot.

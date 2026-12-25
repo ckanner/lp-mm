@@ -148,6 +148,7 @@ func TestOpsStaffAudit(t *testing.T) {
 func TestOpsHealth(t *testing.T) {
 	d, _ := opsSchema(t)
 	extendSchema(t, d, "00011_identity")
+	laterMigrations(t, d, "00026_ops_system", "00043_wallet_recon")
 	configureOrders(t, d)
 	p := id.Profile{Role: id.OpsReader, Organization: "issuer", Principal: "monitor", Grants: []string{"OPS_CONTEXT", "HEALTH_READ", "AUDIT_READ", "STAFF_READ"}}
 	u := consoleSubject(t, d, p, true)
@@ -164,7 +165,7 @@ func TestOpsHealth(t *testing.T) {
 		v, e := store.RunOperations(t.Context(), u.request, u.Rules, ticket, q)
 		requireOK(t, e)
 		m := v.(ops.HealthSnapshot)
-		if len(m.Items) != 12 || m.Items[3].State != want || len(m.Items[3].Diagnostics) != 0 || m.Items[3].ID != "binance-trade" || m.Items[0].State != "ONLINE" || m.Items[1].State != "ONLINE" {
+		if len(m.Items) != 13 || m.Items[3].State != want || len(m.Items[3].Diagnostics) != 0 || m.Items[3].ID != "binance-trade" || m.Items[0].State != "ONLINE" || m.Items[1].State != "ONLINE" {
 			t.Fatal(m)
 		}
 		return m.Items[3]
@@ -177,6 +178,29 @@ func TestOpsHealth(t *testing.T) {
 		}
 	}
 	health("UNKNOWN")
+	// The provider of identity reviews tells the operators why nothing leaves. Another
+	// channel of a provider, or another entity, is not what they asked about.
+	vendor := func(state, summary string) {
+		t.Helper()
+		v, e := store.RunOperations(t.Context(), u.request, u.Rules, ticket, q)
+		requireOK(t, e)
+		if card := v.(ops.HealthSnapshot).Items[12]; card.ID != "kyc-vendor" || card.State != state || card.Summary != summary {
+			t.Fatal(card)
+		}
+	}
+	mark := func(sql string) {
+		t.Helper()
+		_, e := d.a.Exec(t.Context(), sql)
+		requireOK(t, e)
+	}
+	mark("INSERT INTO channel_health(entity_id,provider,channel,status) VALUES('issuer','other','KYT','ONLINE'),('other','sumsub','KYC','ONLINE')")
+	vendor("UNKNOWN", "送审进程没有运行过")
+	mark("INSERT INTO channel_health(entity_id,provider,channel,status) VALUES('issuer','before','KYC','ONLINE')")
+	vendor("ONLINE", "已响应")
+	mark("INSERT INTO channel_health(entity_id,provider,channel,status,error_code) VALUES('issuer','sumsub','KYC','UNKNOWN','NOT_CONFIGURED')")
+	vendor("UNKNOWN", "未配置渠道凭据，已停止送审")
+	mark("UPDATE channel_health SET status='ONLINE',error_code=NULL WHERE entity_id='issuer' AND channel='KYC'")
+	vendor("ONLINE", "已响应")
 	emit("ONLINE", 0, 60)
 	last := health("ONLINE").LastHealthyAt
 	emit("DISCONNECTED", 1, 60)

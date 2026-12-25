@@ -71,21 +71,19 @@ for (const width of [375, 1280]) {
         await title(page, say(names));
         await expect(page).toHaveURL(new RegExp(`#/${hash}$`));
         await expect(link).toHaveAttribute("aria-current", "page");
-        const closed = say(["尚未开放", "Not available yet"]);
         // The sample has no server, so nothing is found. It never makes up an amount.
         await expect(
           hash === "account"
             ? page.getByText(translate(locale, "account.recipientsHint"), { exact: true })
-            : ["assets", "deposit"].includes(hash)
-              ? page.getByText(translate(locale, "problem.NOT_FOUND"), { exact: true })
-              : hash === "withdraw"
-                ? page.getByText(translate(locale, "problem.FUND_PASSWORD_REQUIRED"), {
-                    exact: true,
-                  })
-                : page.getByRole("heading", { name: closed }),
+            : hash === "convert"
+              ? page.getByText(translate(locale, "convert.termsFailed"), { exact: true })
+              : page.getByText(translate(locale, "problem.NOT_FOUND"), { exact: true }),
         ).toBeVisible();
         if (hash !== "account")
-          expect(await page.getByRole("main").textContent()).not.toMatch(/\d|USDT?|0x/);
+          expect(await page.getByRole("main").textContent()).not.toMatch(
+            // The filter and the two directions name both currencies.
+            ["transactions", "convert"].includes(hash) ? /\d/ : /\d|USDT?|0x/,
+          );
         for (const box of await nav.getByRole("link").all())
           expect((await box.boundingBox())?.height).toBeGreaterThanOrEqual(44);
         await fits(page);

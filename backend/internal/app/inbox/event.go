@@ -49,7 +49,8 @@ func content(pairs ...string) map[string]ports.Secret {
 
 // reasons are the causes that may be stored and shown in the clear. An adapter turns
 // the words of its provider into one of them.
-var reasons = []string{"", "BANK_REJECTED", "DOCUMENT_UNREADABLE", "INSUFFICIENT_FUNDS", "NETWORK_REJECTED"}
+var reasons = []string{"", "ADDRESS_PROOF_INVALID", "BANK_REJECTED", "COMPLIANCE", "DATA_MISMATCH", "DOCUMENT_EXPIRED", "DOCUMENT_INCOMPLETE", "DOCUMENT_UNREADABLE",
+	"INSUFFICIENT_FUNDS", "NETWORK_REJECTED", "SELFIE_MISMATCH"}
 
 // reason hides anything else, however much it looks like a code: a provider may put
 // a name or an account number there. The original stays in the encrypted message.
@@ -70,7 +71,7 @@ func Decision(provider string, d kyc.Decision) Evidence {
 	return Evidence{
 		Fact:    Fact{Subject: subject("kyc", provider, id), Stage: stage(d.State != kyc.Unknown, d.State.Final()), Outcome: string(d.State), At: d.At},
 		Content: content("vendor_ref", d.VendorRef),
-		Detail:  map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "reason": reason(d.Reason)},
+		Detail:  map[string]string{"vendor_ref": d.VendorRef, "application_id": d.ApplicationID, "version": fmt.Sprint(d.Version), "level": d.Level, "reason": reason(d.Reason)},
 	}
 }
 

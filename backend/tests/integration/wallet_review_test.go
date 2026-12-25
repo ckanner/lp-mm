@@ -19,7 +19,7 @@ func TestWalletReviewRules(t *testing.T) {
 	}
 	const asked = "UPDATE wallet_provisioning_steps SET "
 	claim := func(app string, attempt int) string {
-		return fmt.Sprintf("%sstatus='SENDING',attempts=%d,provider='sim',environment='sandbox',error_code='',lease_owner='w1',lease_until={600} WHERE step='KYC_SUBMIT' AND application_id='%s'", asked, attempt, app)
+		return fmt.Sprintf("%sstatus='SENDING',attempts=%d,level=(SELECT 'L1' WHERE step LIKE 'KYC%%'),provider='sim',environment='sandbox',error_code='',lease_owner='w1',lease_until={600} WHERE step='KYC_SUBMIT' AND application_id='%s'", asked, attempt, app)
 	}
 	ended := func(app, set string) string {
 		return asked + "lease_owner=NULL,lease_until=NULL," + set + " WHERE step='KYC_SUBMIT' AND application_id='" + app + "'"
@@ -98,6 +98,12 @@ func TestWalletReviewRules(t *testing.T) {
 		{"request to an unnamed place", "23514 wallet_step_sent", strings.Replace(claim("app2", 1), "environment='sandbox',", "", 1)},
 		{"request to another provider", "LP013 was already decided", ended("app6", "provider='other'")},
 		{"request to another place", "LP013 was already decided", ended("app6", "environment='production'")},
+		{"request for no level", "23514 wallet_step_level", strings.Replace(claim("app2", 1), "level=(SELECT 'L1' WHERE step LIKE 'KYC%'),", "", 1)},
+		{"request for a level of any size", "23514 wallet_provisioning_steps_level_check", strings.Replace(claim("app2", 1), "'L1'", "repeat('x',513)", 1)},
+		{"request for a level of two lines", "23514 wallet_provisioning_steps_level_check", strings.Replace(claim("app2", 1), "'L1'", "E'a\\nb'", 1)},
+		{"request moved to another level", "LP013 was already decided", ended("app6", "level='L2'")},
+		{"request without its level afterwards", "LP013 was already decided", ended("app6", "level=NULL")},
+		{"bank asked for a level", "23514 wallet_step_level", kycStep + "'app2',1,'VA_OPEN','q1');UPDATE wallet_provisioning_steps SET level='L1' WHERE step='VA_OPEN'"},
 		{"more forgiven than tried", "23514 wallet_step_sent", ended("app6", "forgiven=2")},
 		{"open request that nobody looks at", "23514 wallet_step_due", ended("app6", "due_at=NULL")},
 		{"failure without a reason", "23514 wallet_step_failure", ended("app6", "status='FAILED',error_code=''")},

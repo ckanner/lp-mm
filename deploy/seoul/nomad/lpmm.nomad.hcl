@@ -64,6 +64,14 @@ variable "wallet_documents_enabled" {
   default = false
 }
 
+# A fourth change, once there is an account at the provider of identity reviews. Its
+# group needs the same three things and a way out to that provider, see
+# deploy/README.md. It does nothing without wallet_enabled.
+variable "wallet_channels_enabled" {
+  type    = bool
+  default = false
+}
+
 # Permit an ops-only patch without restarting the trading API or worker. Every
 # backend checks the exact schema, so never keep it across a migration.
 variable "ops_backend" {
@@ -132,7 +140,7 @@ locals {
       # The binary keeps both institution switches off unless set by name. A password hash takes
       # 19 MiB beside four attachments, so the wallet collects garbage before it reaches its limit.
       env = merge({ for name in ["LPMM_ENABLE_OTC_DESK", "LPMM_ENABLE_INSTITUTION_CREDIT"] : name => "true" if k == "platform" },
-      { for name in ["GOMEMLIMIT"] : name => "64MiB" if k == "wallet" && var.wallet_file })
+      { for name in ["GOMEMLIMIT"] : name => "56MiB" if k == "wallet" && var.wallet_file })
       memory = k == "wallet" && var.wallet_file ? var.wallet_api_memory : try(s.memory.api, 768)
       hosts  = k == "wallet" && var.wallet_file && var.wallet_smtp_host != "" ? ["${var.wallet_smtp_host}:172.28.24.1"] : null
     } },
@@ -145,6 +153,18 @@ locals {
       env    = {}
       memory = 112
     } if var.wallet_enabled && var.wallet_documents_enabled },
+    # Takes approved applications to the provider of identity reviews and asks for
+    # its decisions. It listens nowhere.
+    { for name in ["wallet-channels"] : name => {
+      image = var.images.backend
+      ip    = "172.28.24.23"
+      net   = "wallet"
+      args  = ["--action", name, "--wallet-file", "/srv/lpmm/wallet.json"]
+      # Two copies of a document of 5 MiB and the request are held at a time. TestMemory
+      # of the adapter reads both numbers and sends as much under this limit.
+      env    = { GOMEMLIMIT = "64MiB" }
+      memory = 112
+    } if var.wallet_enabled && var.wallet_channels_enabled },
     {
       worker = {
         image  = var.images.backend

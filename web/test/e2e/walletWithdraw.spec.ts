@@ -408,3 +408,42 @@ test("提现 · 只用键盘完成两步确认与再办一笔，焦点不丢失"
   await focused("withdraw.choose");
   expect(server.sent("submitWithdrawal")).toBe(1);
 });
+
+test("提现 · 两个标签页各填一笔同时确认，只受理一笔，后到的看到原单且没有再用动态码", async ({
+  context,
+  page,
+}) => {
+  const server = await start(context);
+  const { funds } = server.bank;
+  funds.keep("Cold wallet", target);
+  const other = await context.newPage();
+  const on = await open(page, "withdraw");
+  const beside = await open(other, "withdraw");
+  for (const [one, amount] of [
+    [on, "100"],
+    [beside, "60"],
+  ] as const) {
+    await pick(one);
+    await preview(one, amount);
+    await one.field("page.fundPassword").fill(fundPassword);
+    await one.field("form.code").fill(code);
+  }
+  // Closer together than two hands could do it. This server would take the code twice, so
+  // nothing but the shared number keeps the second one out.
+  const buttons = await Promise.all(
+    [on, beside].map((one) =>
+      one.button(on.t("withdraw.submit")).evaluateHandle((node) => node as HTMLElement),
+    ),
+  );
+  await Promise.all(buttons.map((button) => button.evaluate((node) => node.click())));
+  for (const one of [on, beside]) await one.step("withdraw.order");
+  expect(funds.orders).toHaveLength(1);
+  expect(server.sent("submitWithdrawal")).toBe(1);
+  const paid = `${funds.orders[0]?.requestedAmount} USDT`;
+  for (const one of [on, beside])
+    await expect(one.main.getByText(paid, { exact: true })).toBeVisible();
+  // One of them says that this is not what was filled in there.
+  const told = [page, other].map((one) => one.getByText(on.t("withdraw.earlier"), { exact: true }));
+  const counts = await Promise.all(told.map((one) => one.count()));
+  expect(counts.toSorted()).toEqual([0, 1]);
+});
