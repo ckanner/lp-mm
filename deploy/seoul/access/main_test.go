@@ -129,6 +129,29 @@ func TestAccess(t *testing.T) {
 	expect(send(id.Operations, "/access/users", "action=CREATE", admin.token, operations), 403, "")
 	expect(manage("action=CREATE&username=x&role=operator"), 403, "")
 	expect(manage("action=STATUS&username=finance&version=1"), 403, "")
+	// One administrator does nothing to another one, or a single person could be both
+	// of the two that a decision needs.
+	second, err := json.Marshal(id.Profile{Organization: org, Principal: "compliance-a", Role: id.Operator, Grants: []string{"WALLET_COMPLIANCE"}})
+	must(err)
+	cred, err := svc.vault.Enroll(org, "compliance-a", pass, seed)
+	must(err)
+	_, err = root.Exec(ctx, "INSERT INTO access_users(entity_id,principal,revision,profile,salt,password_hash,encrypted_factor,enabled) VALUES('issuer','compliance-a',1,$1,$2,$3,$4,true)", second, cred.Salt, cred.Hash, cred.Box)
+	must(err)
+	_, err = root.Exec(ctx, "INSERT INTO seoul_login.accounts(entity_id,principal,mode) VALUES('issuer','compliance-a','legacy')")
+	must(err)
+	const whole = "SELECT concat(u::text,a::text) FROM access_users u JOIN seoul_login.accounts a USING(entity_id,principal) WHERE principal='compliance-a'"
+	var was, is string
+	must(root.QueryRow(ctx, whole).Scan(&was))
+	for _, action := range []string{"PASSWORD_RESET", "MFA_RESET", "STATUS", "ROLE&role=customer", "CREATE&role=trader"} {
+		if r := manage("action=" + action + "&username=compliance-a&version=1"); r.status != 403 || strings.Contains(r.body, "<code>") {
+			t.Error("another administrator:", action, r.status)
+		}
+	}
+	must(root.QueryRow(ctx, whole).Scan(&is))
+	if is != was {
+		t.Error("another administrator was changed")
+	}
+	resetLimit()
 	temp := func(form string) string {
 		t.Helper()
 		r := expect(manage(form), 200, "临时密码")
@@ -252,7 +275,7 @@ func TestAccess(t *testing.T) {
 	inject(8, func() reply { return login("novice", pass, "") })
 	inject(7, func() reply { return login("viewer", "wrong", "") })
 	inject(9, func() reply { return manage("action=CREATE&username=bob&role=dealer") })
-	inject(11, func() reply { return manage("") })
+	inject(12, func() reply { return manage("") })
 	inject(8, func() reply { return manage("action=PASSWORD_RESET&username=novice&version=2") })
 	resetLimit()
 	sql("update access_users set encrypted_factor=decode(repeat('00',60),'hex') where principal='viewer'")
