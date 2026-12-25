@@ -281,7 +281,7 @@ func (r Runtime) prepareIdentity(ctx context.Context, tx pgx.Tx, cfg *persistent
 	err := tx.QueryRow(ctx, "SELECT keys_hash,users_hash FROM public.lpmm_runtime_seed WHERE singleton").Scan(&keyHash, &userHash)
 	keyPath, userPath := filepath.Join(r.Root, "keys.json"), filepath.Join(r.Root, "users.json")
 	if errors.Is(err, pgx.ErrNoRows) && r.Action == "seed" {
-		return createRuntimeSeed(ctx, tx, cfg, keyPath, userPath, seed)
+		return createRuntimeSeed(ctx, tx, cfg, r.Root, seed)
 	}
 	data, readErr := readPrivate(keyPath)
 	var keys diskKeys
@@ -309,7 +309,7 @@ func (r Runtime) prepareIdentity(ctx context.Context, tx pgx.Tx, cfg *persistent
 
 // Stage files privately until the business callback has completed. Never
 // replace either final file, including after a crash or an ambiguous COMMIT.
-func createRuntimeSeed(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, keyPath, userPath string, seed runtimeImport) error {
+func createRuntimeSeed(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, root string, seed runtimeImport) error {
 	dir, err := os.MkdirTemp(cfg.Root, ".seed-")
 	if err != nil {
 		return err
@@ -323,27 +323,31 @@ func createRuntimeSeed(ctx context.Context, tx pgx.Tx, cfg *persistentConfig, ke
 	}
 	// The import has filled in what the venue account reported.
 	body, _ := json.Marshal(k)
-	source := filepath.Join(dir, "users.json")
-	users, err := readPrivate(source)
+	users, err := readPrivate(filepath.Join(dir, "users.json"))
 	if err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO public.lpmm_runtime_seed(singleton,keys_hash,users_hash) VALUES(true,$1,$2)", keyDigest(body), keyDigest(users)); err != nil {
 		return err
 	}
-	return publishSeed(dir, body, keyPath, source, userPath)
+	return publishSeed(dir, body, root)
 }
 
-func publishSeed(dir string, body []byte, keyPath, source, userPath string) error {
-	prepared := filepath.Join(dir, "keys.json")
-	if err := os.WriteFile(prepared, body, 0600); err != nil {
+// publishSeed puts all files in place or none of them.
+func publishSeed(dir string, body []byte, root string) error {
+	if err := os.WriteFile(filepath.Join(dir, "keys.json"), body, 0600); err != nil {
 		return err
 	}
-	if err := os.Link(prepared, keyPath); err != nil {
-		return err
-	}
-	if err := os.Link(source, userPath); err != nil {
-		return errors.Join(err, os.Remove(keyPath))
+	var placed []string
+	for _, name := range []string{"keys.json", "users.json", walletStaff} {
+		target := filepath.Join(root, name)
+		if err := os.Link(filepath.Join(dir, name), target); err != nil {
+			for _, path := range placed {
+				err = errors.Join(err, os.Remove(path))
+			}
+			return err
+		}
+		placed = append(placed, target)
 	}
 	return nil
 }

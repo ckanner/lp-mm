@@ -101,7 +101,7 @@ func persistentSeed(ctx context.Context, cfg persistentConfig, db postgres.Begin
 	if err != nil {
 		return err
 	}
-	if err = x.enroll(cfg.Root, persistentProfiles(cfg.Market != "testnet" && cfg.Sandbox == nil)); err != nil {
+	if err = errors.Join(x.enroll(cfg.Root, persistentProfiles(cfg.Market != "testnet" && cfg.Sandbox == nil)), x.enrollStaff(cfg.Root)); err != nil {
 		return err
 	}
 	return (localStore{postgres.New(db)}).change(ctx, x.seedPersistent)
@@ -201,6 +201,9 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 	trading, control, console := postgres.NewTrading(db.trading), postgres.New(db.control), postgres.NewProtected(db.ops, x.protector)
 	if cfg.Market == "testnet" {
 		console.LabelTestnet()
+	}
+	if cfg.Action == "ops" || cfg.Action == "serve" {
+		openReview(console, cfg.reviewer)
 	}
 	var accounts httpapi.Accounts
 	var papers httpapi.Applications

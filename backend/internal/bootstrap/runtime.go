@@ -35,10 +35,12 @@ type Runtime struct {
 	PlatformProxy, OpsProxy               string
 	WalletAddr, WalletOrigin, WalletProxy string
 	WalletFile, Operator, Reference       string
+	ReviewFile                            string
 }
 
 type persistentConfig struct {
 	customers                                        *walletSetup
+	reviewer                                         *postgres.ReviewKeys
 	notices                                          riskListener
 	Market                                           string
 	Sandbox                                          testnetVenue
@@ -78,6 +80,9 @@ func (r Runtime) Start(ctx context.Context) error {
 	if strings.HasPrefix(r.Action, "receipt-") {
 		return r.receipt(ctx, os.Environ(), os.Stdin, os.Stdout, localPool)
 	}
+	if r.Action == walletReviewKeys {
+		return r.deriveReview(os.Environ())
+	}
 	if r.Action == walletRekey {
 		return r.rekey(ctx, os.Environ(), os.Stdout, localPool)
 	}
@@ -98,6 +103,12 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 	customers, err := readWallet(r.WalletFile, r.WalletOrigin)
 	if err != nil || !customers.fits(r.Action) {
 		return errConfig
+	}
+	var reviewer *postgres.ReviewKeys
+	if r.console() {
+		if reviewer, err = readReview(r.ReviewFile); err != nil {
+			return errConfig
+		}
 	}
 	var fingerprint string
 	if !r.admin() {
@@ -127,7 +138,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return nil
 	}
 	run.notices = riskListener{config: cfg.ConnConfig, runtime: r, fingerprint: fingerprint}
-	run.customers = customers
+	run.customers, run.reviewer = customers, reviewer
 	run.ready = workerSignal(os.Stdout)
 	start := func(ctx context.Context, pin pinGeneration) error {
 		run.Pin = pin
@@ -142,6 +153,9 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 func (r Runtime) admin() bool {
 	return r.Action == "migrate" || r.Action == "seed" || r.Action == "onboard"
 }
+
+// console says whether the action serves the operator site.
+func (r Runtime) console() bool { return r.Action == "ops" || r.Action == "serve" }
 
 // background processes of the wallet listen nowhere.
 func (r Runtime) background() bool {
@@ -179,8 +193,8 @@ func (r Runtime) valid(env []string) bool {
 	}
 	// Only these hold the keys of the customers: the wallet process, those that check
 	// and hand on the documents, and the command that replaces the keys.
-	rekey := r.Action == walletRekey
-	if r.WalletFile != "" && r.Action != "wallet" && !r.background() && !rekey || r.Operator+r.Reference != "" && !rekey {
+	rekey, derive := r.Action == walletRekey, r.Action == walletReviewKeys
+	if r.ReviewFile != "" && !r.console() && !derive || r.WalletFile != "" && r.Action != "wallet" && !r.background() && !rekey && !derive || r.Operator+r.Reference != "" && !rekey {
 		return false
 	}
 	dir, err := os.Lstat(r.Root)
@@ -198,6 +212,9 @@ func (r Runtime) valid(env []string) bool {
 	}
 	if rekey {
 		return r.DatabaseFile == "" && r.WalletFile != ""
+	}
+	if derive {
+		return r.DatabaseFile == "" && r.WalletFile != "" && filepath.IsAbs(r.ReviewFile)
 	}
 	if r.background() {
 		return r.WalletFile != ""

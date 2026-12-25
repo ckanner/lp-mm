@@ -95,32 +95,45 @@ type walletSetup struct {
 	channel *walletChannel // Only for the process that speaks to the providers.
 }
 
+// readSettings takes one value from a private file, and nothing it does not know.
+func readSettings(path string, out any) error {
+	body, err := readPrivate(path)
+	if err != nil {
+		return err
+	}
+	strict := json.NewDecoder(bytes.NewReader(body))
+	strict.DisallowUnknownFields()
+	if strict.Decode(out) != nil || strict.Decode(&struct{}{}) != io.EOF {
+		return errConfig
+	}
+	return nil
+}
+
+// vaultKeys puts the current key first. The vaults refuse a missing or a second one.
+func vaultKeys(version int32, all []walletFileKey) (current postgres.VaultKey, others []postgres.VaultKey) {
+	for _, k := range all {
+		key := postgres.VaultKey{Version: k.Version, Secret: ports.NewSecret(string(k.Secret))}
+		if k.Version == version && current.Version == 0 {
+			current = key
+		} else {
+			others = append(others, key)
+		}
+	}
+	return current, others
+}
+
 // readWallet refuses a file that is incomplete. Without any file the wallet
 // serves no customer, and without a mail server nobody can register.
 func readWallet(path, origin string) (*walletSetup, error) {
 	if path == "" {
 		return nil, nil
 	}
-	body, err := readPrivate(path)
+	var in walletFile
+	err := readSettings(path, &in)
 	if err != nil {
 		return nil, err
 	}
-	var in walletFile
-	strict := json.NewDecoder(bytes.NewReader(body))
-	strict.DisallowUnknownFields()
-	if strict.Decode(&in) != nil || strict.Decode(&struct{}{}) != io.EOF {
-		return nil, errConfig
-	}
-	var current postgres.VaultKey
-	var others []postgres.VaultKey
-	for _, k := range in.Keys {
-		key := postgres.VaultKey{Version: k.Version, Secret: ports.NewSecret(string(k.Secret))}
-		if k.Version == in.CurrentKey && current.Version == 0 {
-			current = key
-		} else {
-			others = append(others, key)
-		}
-	}
+	current, others := vaultKeys(in.CurrentKey, in.Keys)
 	out := &walletSetup{}
 	if out.vault, err = postgres.NewWalletVault(current, others...); err != nil {
 		return nil, errConfig
