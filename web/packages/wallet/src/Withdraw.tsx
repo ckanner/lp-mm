@@ -11,6 +11,7 @@ import { Form, Press, Problem, useHeading, type Visit } from "./Form";
 import { Fact, only } from "./Funds";
 import { code, type Field, fundProof } from "./fields";
 import { formatMoney, formatTime } from "./format";
+import { queues } from "./intent";
 import { Mail } from "./Mail";
 import { Facts, Needs, Rows } from "./Recipients";
 import { fieldsOf, railField, wantedOf } from "./recipient";
@@ -562,7 +563,7 @@ export function Withdraw({ visit, session }: Own) {
       )}
       {step !== "order" && step !== "before" && (
         <Needs visit={visit} session={session}>
-          {!keeps && <p className="notice">{t("withdraw.storage")}</p>}
+          {!keeps && <p className="notice">{t(queues() ? "withdraw.storage" : "form.locks")}</p>}
           {keeps && step === "choose" && <Choose visit={visit} session={session} />}
           {step === "fill" && to && <Fill visit={visit} session={session} to={to} />}
           {step === "confirm" && offer && <Terms offer={offer} />}

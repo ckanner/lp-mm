@@ -673,3 +673,90 @@ test("浏览器不能保存编号时不给填写，更不能提交", async () =>
   expect(within(screen.getByRole("main")).queryByRole("radio")).toBeNull();
   expect(screen.queryByRole("button", { name: zh("action.getQuote") })).toBeNull();
 });
+
+test("浏览器没有锁时同样不给填写；上次的兑换仍可查", async () => {
+  Reflect.deleteProperty(navigator, "locks");
+  const first = open();
+  expect(await see("form.locks")).toBeVisible();
+  gone("convert.storage");
+  expect(within(screen.getByRole("main")).queryByRole("radio")).toBeNull();
+  first.unmount();
+  localStorage.setItem(key, "1".repeat(36));
+  open();
+  await step("convert.before");
+  await alarm("convert.notFound", { supportEmail: brand.supportEmail });
+  await press("convert.resume");
+  expect(await see("form.locks")).toBeVisible();
+});
+
+test("确认时编号存不下来：写明没有提交与原因，不写结果未知，报价还在", async () => {
+  const { inputs } = open();
+  await quote();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("denied", "SecurityError");
+  });
+  await press("convert.submit");
+  expect(await see("form.unsent")).toBeVisible();
+  expect(await see("convert.storage")).toBeVisible();
+  gone("convert.unknown");
+  await step("convert.confirm");
+  expect(inputs()).toHaveLength(0);
+  visit("assets");
+  await screen.findByRole("heading", { level: 1, name: zh("page.assets") });
+  gone("notice.conversionUnknown");
+});
+
+test("询价在途时离开：答复丢失什么都不提示，明确被拒照常提示，都不说兑换结果未知", async () => {
+  for (const [error, text] of [
+    [lost, undefined],
+    [new WalletFailure("UNAVAILABLE"), "notice.refused"],
+  ] as const) {
+    const { next, unmount } = open();
+    await step("convert.fill");
+    await fill("convert.amountUsd", "100");
+    const late = hold();
+    next("quoteConversion", async () => {
+      await late.wait;
+      throw error;
+    });
+    await press("action.getQuote");
+    visit("assets");
+    await screen.findByRole("heading", { level: 1, name: zh("page.assets") });
+    await late.release();
+    gone("notice.conversionUnknown");
+    gone("form.unknown");
+    if (text) expect(await see(text, { page: zh("page.convert") })).toBeVisible();
+    else expect(screen.queryByText(zh("notice.refused", { page: zh("page.convert") }))).toBeNull();
+    unmount();
+  }
+});
+
+test("排队时离开：别的页面写明没有完成，不说兑换结果未知", async () => {
+  const { inputs } = open();
+  await quote();
+  const other = hold();
+  navigator.locks.request(key, { signal: new AbortController().signal }, () => other.wait);
+  await press("convert.submit");
+  visit("assets");
+  await screen.findByRole("heading", { level: 1, name: zh("page.assets") });
+  await other.release();
+  expect(await see("notice.refused", { page: zh("page.convert") })).toBeVisible();
+  gone("notice.conversionUnknown");
+  expect(inputs()).toHaveLength(0);
+});
+
+test("结果不明时又遇待追偿：说的是不能兑换，收起重新询价，仍可查原单", async () => {
+  const { fail, refuse } = open();
+  await quote();
+  fail("submitConversion", lost);
+  await press("convert.submit");
+  await step("convert.unclear");
+  refuse("submitConversion", "OUTSTANDING_DUE");
+  await press("convert.sendAgain");
+  await alarm("convert.due");
+  await step("convert.unclear");
+  gone("problem.OUTSTANDING_DUE");
+  expect(screen.getByRole("link", { name: zh("withdraw.support") })).toBeVisible();
+  expect(screen.queryByRole("button", { name: zh("convert.again") })).toBeNull();
+  expect(button("recipients.lookup")).toBeVisible();
+});

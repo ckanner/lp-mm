@@ -218,3 +218,20 @@ test("兑换 · 停兑、数量不足与待核对款项各有说明，另一个�
   await on.inspect("wallet-convert-due");
   expect(server.outside).toEqual([]);
 });
+
+test("兑换与提现 · 浏览器没有锁时都不提供，写明原因，什么都没有发出", async ({ context, page }) => {
+  await context.addInitScript(() => {
+    Reflect.deleteProperty(Navigator.prototype, "locks");
+  });
+  const server = await start(context);
+  const on = await open(page, "convert", "zh-CN", 375);
+  await on.see("form.locks");
+  await expect(on.main.getByRole("radio")).toHaveCount(0);
+  await expect(on.button(on.t("action.getQuote"))).toHaveCount(0);
+  await on.inspect("wallet-convert-locks");
+  const beside = await open(await context.newPage(), "withdraw", "zh-CN", 375);
+  await beside.see("form.locks");
+  await expect(beside.button(on.t("withdraw.new"))).toHaveCount(0);
+  for (const name of ["quoteConversion", "submitConversion", "submitWithdrawal"] as const)
+    expect(server.sent(name)).toBe(0);
+});

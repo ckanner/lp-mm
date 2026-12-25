@@ -17,6 +17,7 @@ import type { Task } from "./desk";
 import { Act, Form, Press, Problem, useHeading, type Visit } from "./Form";
 import { Fact } from "./Funds";
 import { formatMoney, formatTime } from "./format";
+import { queues } from "./intent";
 import { hrefOf } from "./route";
 import type { Own } from "./Settings";
 import { useText } from "./text";
@@ -248,6 +249,20 @@ function useSearch({ desk, busy }: Visit, session: Own["session"]) {
   return { news, asked: round > 0, look };
 }
 
+const due = "OUTSTANDING_DUE";
+/** No other quote or confirmation would be accepted either. */
+function Due() {
+  const { t } = useText();
+  return (
+    <>
+      <p role="alert">{t("convert.due")}</p>
+      <a className="wallet-plain" href={support}>
+        {t("withdraw.support")}
+      </a>
+    </>
+  );
+}
+
 function Doubt({
   visit,
   session,
@@ -268,6 +283,7 @@ function Doubt({
   const [quoting, start] = useState(false);
   const { news, asked, look } = useSearch(visit, session);
   const unclear = offer ? "convert.unclearHint" : "convert.unclearLate";
+  const owes = codeOf(work) === due;
   const missed = asked && (news ? "withdraw.missed" : "form.loading");
   return (
     <>
@@ -278,7 +294,8 @@ function Doubt({
       <Press type="button" className="wallet-plain" blocked={busy} onClick={look}>
         {t("recipients.lookup")}
       </Press>
-      {(quoting || work.issue?.kind !== "unknown") && (
+      {owes && <Due />}
+      {!owes && (quoting || work.issue?.kind !== "unknown") && (
         <Problem visit={visit} unknown="convert.quoteUnknown" />
       )}
       {offer && (
@@ -290,7 +307,7 @@ function Doubt({
           <Confirm visit={visit} session={session} action="convert.sendAgain" />
         </>
       )}
-      {!offer && doubt === "unclear" && (
+      {!offer && !owes && doubt === "unclear" && (
         <div className="kyc-actions">
           <Again visit={visit} session={session} plan={plan} asking={() => start(true)} />
           <Change visit={visit} />
@@ -388,15 +405,7 @@ function New({ visit, session, seconds, state }: Own & { seconds: number; state:
   const { t } = useText();
   const { offer, ended, plan, open } = state;
   const code = codeOf(visit.work);
-  if (code === "OUTSTANDING_DUE")
-    return (
-      <>
-        <p role="alert">{t("convert.due")}</p>
-        <a className="wallet-plain" href={support}>
-          {t("withdraw.support")}
-        </a>
-      </>
-    );
+  if (code === due) return <Due />;
   return (
     <>
       {open && <p className="notice">{t("convert.open")}</p>}
@@ -474,7 +483,7 @@ export function Convert({ visit, session }: Own) {
         (keeps ? (
           <New visit={visit} session={session} seconds={seconds} state={state} />
         ) : (
-          <p className="notice">{t("convert.storage")}</p>
+          <p className="notice">{t(queues() ? "convert.storage" : "form.locks")}</p>
         ))}
     </>
   );

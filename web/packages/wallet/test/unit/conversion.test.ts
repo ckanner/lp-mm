@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type Input, refusalOf } from "../../src/api";
 import { createConversion, type Offer, type Plan, placeOf, termsOf } from "../../src/conversion";
+import { issueOf } from "../../src/issue";
 import { WalletFailure } from "../../src/session";
 import { fundsServer } from "../funds";
 import { account, gatewayOf } from "../sample";
@@ -809,49 +810,61 @@ test("两个标签页共用编号同时确认，最多成交一笔，后到的�
   expect(two.conversion.read()).toMatchObject({ verdict: "earlier" });
 });
 
-test("两个标签页的确认排队发送：后一个等前一个有了结果，再核对剩余时间与是否还在本页", async () => {
-  const names: string[] = [];
-  let last: Promise<unknown> = Promise.resolve();
-  const request = (name: string, run: () => Promise<unknown>) => {
-    names.push(name);
-    const mine = last.then(run);
-    last = mine.catch(() => {});
-    return mine;
-  };
-  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
-  try {
-    for (const [spent, leaves, outcome] of [
-      [1000, false, "earlier"],
-      [15000, false, "late"],
-      [1000, true, "late"],
-    ] as const) {
-      localStorage.clear();
-      const one = start();
-      const two = start(one.server);
-      await one.conversion.quote(plan, account);
-      await two.conversion.quote(sell, account);
-      const late = hold();
-      one.gateway.call.mockImplementationOnce(async (_, input) => {
-        const order = one.handlers.submitConversion(input as Input<"submitConversion">);
-        await late.wait;
-        return order;
-      });
-      const first = one.conversion.submit(account);
-      const second = two.conversion.submit(account);
-      await vi.advanceTimersByTimeAsync(spent);
-      expect(two.inputs()).toHaveLength(0);
-      if (leaves) two.conversion.clear();
-      late.settle();
-      expect(await first).toBe("done");
-      expect(await second).toBe(outcome);
-      expect(two.inputs()).toHaveLength(outcome === "late" ? 0 : 1);
-      expect(two.conversion.read().ended).toBe(outcome === "late" && !leaves ? "late" : undefined);
-      expect(one.funds.conversions).toHaveLength(1);
+test("两个标签页的确认排队发送：后一个等前一个有了结果，再核对剩余时间与是否还在本页，等太久就不发", async () => {
+  const lock = vi.spyOn(navigator.locks, "request");
+  for (const [before, spent, leaves, outcome] of [
+    [0, 1000, false, "earlier"],
+    [5000, 11000, false, "late"],
+    [0, 1000, true, "form.queued"],
+    [0, 14900, false, "earlier"],
+    [0, 15000, false, "form.queued"],
+  ] as const) {
+    localStorage.clear();
+    const one = start();
+    const two = start(one.server);
+    await one.conversion.quote(plan, account);
+    await two.conversion.quote(sell, account);
+    await vi.advanceTimersByTimeAsync(before);
+    const late = hold();
+    one.gateway.call.mockImplementationOnce(async (_, input) => {
+      const order = one.handlers.submitConversion(input as Input<"submitConversion">);
+      await late.wait;
+      return order;
+    });
+    const first = one.conversion.submit(account);
+    const second = two.conversion.submit(account).catch((error) => {
+      expect(issueOf(error)).toEqual({ kind: "unsent", text: "form.queued" });
+      return error.text;
+    });
+    await vi.advanceTimersByTimeAsync(spent);
+    expect(two.inputs()).toHaveLength(0);
+    if (spent === 15000) expect(await second).toBe(outcome);
+    else {
+      // The page does not turn to the other order with a confirmation still in line.
+      window.dispatchEvent(new StorageEvent("storage", { key }));
+      expect(two.conversion.read().before).toBeUndefined();
     }
-    expect(new Set(names)).toEqual(new Set([key]));
-  } finally {
-    Reflect.deleteProperty(navigator, "locks");
+    if (leaves) two.conversion.clear();
+    late.settle();
+    expect(await first).toBe("done");
+    expect(await second).toBe(outcome);
+    expect(two.inputs()).toHaveLength(outcome === "earlier" ? 1 : 0);
+    expect(two.conversion.read().ended).toBe(outcome === "late" ? "late" : undefined);
+    expect(one.funds.conversions).toHaveLength(1);
   }
+  expect(new Set(lock.mock.calls.map(([name]) => name))).toEqual(new Set([key]));
+});
+
+test("浏览器没有锁就与存不了编号一样：不提供兑换，也什么都不发送", async () => {
+  const { conversion, inputs } = start();
+  await conversion.quote(plan, account);
+  expect(conversion.keeps()).toBe(true);
+  Reflect.deleteProperty(navigator, "locks");
+  expect(conversion.keeps()).toBe(false);
+  const error = await conversion.submit(account).catch((failure) => failure);
+  expect(issueOf(error)).toEqual({ kind: "unsent", text: "form.locks" });
+  expect(inputs()).toHaveLength(0);
+  expect(localStorage).toHaveLength(0);
 });
 
 test("另一标签页已查到并开始下一笔时，先查自己的编号，不把本报价用新编号再提一次", async () => {
@@ -884,7 +897,8 @@ test("浏览器不能保存编号时什么都不发送；存着的不是编号�
     throw new DOMException("denied", "SecurityError");
   });
   expect(conversion.keeps()).toBe(false);
-  await expect(conversion.submit(account)).rejects.toThrow("denied");
+  const error = await conversion.submit(account).catch((failure) => failure);
+  expect(issueOf(error)).toEqual({ kind: "unsent", text: "convert.storage" });
   expect(inputs()).toHaveLength(0);
   // It was never sent, so a number of another tab is still news.
   denied.mockRestore();

@@ -1,7 +1,8 @@
 import { type Currency, compareAmounts, converts, type ProblemCode } from "@lpmm/contracts/wallet";
 import { type Clock, calibrate, clockStart, secondsLeft } from "@lpmm/ui/Clock";
 import { type Gateway, type Output, refusalOf, type Session, WalletFailure } from "./api";
-import { alone, createIntent, type Entry, keeps, placeOf as place } from "./intent";
+import { createIntent, type Entry, keeps, placeOf as place } from "./intent";
+import { QuoteLost, Unsent } from "./issue";
 
 export type Quote = Output<"quoteConversion">;
 export type Order = Output<"submitConversion">;
@@ -129,7 +130,7 @@ export function createConversion(gateway: Gateway): Conversion {
     for (const listener of listeners) listener();
   }
   const keyOf = () => placeOf(`${customer}`);
-  const { kept, claim } = createIntent<Quote>(keyOf);
+  const { kept, claim, alone, queued } = createIntent<Quote>(keyOf, "convert.storage");
   function clear() {
     life = {};
     asking = {};
@@ -175,6 +176,41 @@ export function createConversion(gateway: Gateway): Conversion {
   /** Not before the server allows it. */
   const waitOf = (error: unknown, least: number) =>
     Math.max(Date.parse(refusalOf(error)?.retryAt ?? "") - gateway.now() || 0, least);
+  async function ask(plan: Plan, session: Session) {
+    const turn = {};
+    asking = turn;
+    publish({ plan, offer: undefined });
+    const { from, amount } = plan;
+    if (isOpen()) {
+      const found = await find(session).then(
+        () => true,
+        (error) => {
+          if (refusalOf(error)?.code !== "NOT_FOUND") throw error;
+          return false;
+        },
+      );
+      if (found || turn !== asking) return;
+    }
+    const started = clockStart();
+    const request = { fromCurrency: from, toCurrency: other[from], fromAmount: amount };
+    const quote = await gateway.call("quoteConversion", request, session).catch(fitting(from));
+    if (turn !== asking) return;
+    // The customer agrees to what is shown. It has to be about what was asked, and to add up.
+    if (
+      quote.fromCurrency !== from ||
+      compareAmounts(quote.fromAmount, amount, from) !== 0 ||
+      !converts(quote)
+    )
+      throw new TypeError("unexpected quote");
+    const clock = calibrate(started, quote);
+    const seconds = secondsLeft(clock);
+    publish({
+      doubt: undefined,
+      ...(seconds > 0
+        ? { offer: { quote, clock, seconds }, ended: undefined }
+        : { offer: undefined, ended: "late" }),
+    });
+  }
   return {
     read: () => state,
     subscribe(listener) {
@@ -184,7 +220,7 @@ export function createConversion(gateway: Gateway): Conversion {
     listen() {
       const hear = ({ key }: StorageEvent) => {
         // What this tab has sent itself, or shows already, it does not look up anew.
-        if (key === keyOf() && !entry && !state.order) publish({ before: kept() });
+        if (!queued() && key === keyOf() && !entry && !state.order) publish({ before: kept() });
       };
       window.addEventListener("storage", hear);
       return () => window.removeEventListener("storage", hear);
@@ -206,41 +242,10 @@ export function createConversion(gateway: Gateway): Conversion {
       asking = {};
       publish({ offer: undefined, ended: undefined, doubt: undefined });
     },
-    async quote(plan, session) {
-      const turn = {};
-      asking = turn;
-      publish({ plan, offer: undefined });
-      const { from, amount } = plan;
-      if (isOpen()) {
-        const found = await find(session).then(
-          () => true,
-          (error) => {
-            if (refusalOf(error)?.code !== "NOT_FOUND") throw error;
-            return false;
-          },
-        );
-        if (found || turn !== asking) return;
-      }
-      const started = clockStart();
-      const request = { fromCurrency: from, toCurrency: other[from], fromAmount: amount };
-      const quote = await gateway.call("quoteConversion", request, session).catch(fitting(from));
-      if (turn !== asking) return;
-      // The customer agrees to what is shown. It has to be about what was asked, and to add up.
-      if (
-        quote.fromCurrency !== from ||
-        compareAmounts(quote.fromAmount, amount, from) !== 0 ||
-        !converts(quote)
-      )
-        throw new TypeError("unexpected quote");
-      const clock = calibrate(started, quote);
-      const seconds = secondsLeft(clock);
-      publish({
-        doubt: undefined,
-        ...(seconds > 0
-          ? { offer: { quote, clock, seconds }, ended: undefined }
-          : { offer: undefined, ended: "late" }),
-      });
-    },
+    quote: (plan, session) =>
+      ask(plan, session).catch((error) => {
+        throw refusalOf(error) ? error : new QuoteLost((error as Error).message, { cause: error });
+      }),
     expire: () => publish({ offer: undefined, ended: "late" }),
     watch(session, offer, tell) {
       let live = true;
@@ -270,9 +275,9 @@ export function createConversion(gateway: Gateway): Conversion {
       const turn = life;
       const { quote, clock } = state.offer as Offer;
       budget = { left: patience };
-      return alone(keyOf(), async () => {
+      return alone(async () => {
         // The customer has left while another tab was sending. Nothing went out here.
-        if (turn !== life) return "late";
+        if (turn !== life) throw new Unsent("form.queued");
         const held = kept();
         if (entry && held && held !== entry.id) {
           // Another tab has found the order of this number, and has gone on to the next. This

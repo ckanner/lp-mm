@@ -2,7 +2,7 @@ import type { MessageKey } from "@lpmm/contracts/wallet";
 import type { CallName, Gateway, Input, Output, Session } from "./api";
 import { type Application, createApplication } from "./application";
 import { type Conversion, createConversion } from "./conversion";
-import { type Issue, issueOf } from "./issue";
+import { type Issue, issueOf, QuoteLost } from "./issue";
 import type { Links } from "./links";
 import { createRecipient, type Recipient } from "./recipient";
 import { type Page, replacePage } from "./route";
@@ -188,11 +188,14 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
             ...(otp ? { otp } : {}),
             ...(again ? { rest: gateway.now() + 30000 } : {}),
           });
-        if (view !== state.work.view) {
+        // Nothing depends on a quote that nobody waits for any more.
+        if (view !== state.work.view && !(error instanceof QuoteLost)) {
           // The same page again, for another letter: there is nowhere to go back to.
           const refused = of === current ? "notice.notDone" : "notice.refused";
           const unknown = of === "convert" ? "notice.conversionUnknown" : "form.unknown";
-          publish({ notice: { text: code ? refused : unknown, of, on: current } });
+          publish({
+            notice: { text: issue.kind === "unknown" ? unknown : refused, of, on: current },
+          });
         }
       } finally {
         publish({ busy: false });

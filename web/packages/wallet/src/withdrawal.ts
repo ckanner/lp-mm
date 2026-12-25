@@ -8,6 +8,7 @@ import {
   WalletFailure,
 } from "./api";
 import { createIntent, type Entry, keeps, placeOf as place } from "./intent";
+import { Unsent } from "./issue";
 import { endsWith, numberOf, type Wanted } from "./recipient";
 
 export type Order = Output<"submitWithdrawal">;
@@ -127,6 +128,8 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
   let entry: Entry<Offer> | undefined;
   // The number of the order that the server has accepted otherwise than agreed to.
   let odd: string | undefined;
+  // The number that was there when the page began. Any other one comes from another tab.
+  let known: string | undefined;
   // How much longer the page may ask by itself. Only something that the customer does
   // brings a new one.
   let budget = { left: patience };
@@ -136,12 +139,13 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
     for (const listener of listeners) listener();
   }
   const keyOf = () => placeOf(`${customer}`);
-  const { kept, claim } = createIntent<Offer>(keyOf);
+  const { kept, claim, alone, queued } = createIntent<Offer>(keyOf, "withdraw.storage");
   function clear() {
     life = {};
     budget = { left: patience };
     state = {};
     const before = customer && kept();
+    known = before;
     publish({ before, unlike: (before && before === odd) || undefined });
   }
   function checked(order: Order, id: string) {
@@ -191,7 +195,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
       publish({ doubt: undefined });
     }
   }
-  return {
+  const single: Withdrawal = {
     read: () => state,
     subscribe(listener) {
       listeners.add(listener);
@@ -200,7 +204,7 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
     listen() {
       const hear = ({ key }: StorageEvent) => {
         // What this tab has sent itself, or shows already, it does not look up anew.
-        if (key === keyOf() && !entry && !state.order) publish({ before: kept() });
+        if (!queued() && key === keyOf() && !entry && !state.order) publish({ before: kept() });
       };
       window.addEventListener("storage", hear);
       return () => window.removeEventListener("storage", hear);
@@ -349,6 +353,36 @@ export function createWithdrawal(gateway: Gateway): Withdrawal {
         clearTimeout(timer);
         mine.left = end - performance.now();
       };
+    },
+  };
+  return {
+    ...single,
+    submit(secrets, session) {
+      const turn = life;
+      /** Nothing has been sent from here. A customer who has left is told just that. */
+      const stay = () => {
+        if (turn !== life) throw new Unsent("form.queued");
+      };
+      return alone(async () => {
+        stay();
+        const held = kept();
+        if (!entry && held && held !== known) {
+          // The number is that of another tab, which was first. Its order is looked for before
+          // anything is sent, and that spends no code.
+          const order = await lookup(held, session).catch((error) => {
+            const code = refusalOf(error)?.code;
+            // Whatever became of the other one, this one has not left.
+            if (code !== "NOT_FOUND") throw code ? error : new Unsent("form.queued", error);
+            return undefined;
+          });
+          if (!order) stay();
+          else {
+            if (turn === life) publish({ order });
+            return "earlier";
+          }
+        }
+        return single.submit(secrets, session);
+      });
     },
   };
 }

@@ -87,6 +87,7 @@ export function Wait({ left }: { left: number }) {
 const stale: readonly string[] = ["FORBIDDEN", "CONFLICT", "UNAUTHENTICATED"];
 
 function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKey): MessageKey {
+  if (issue.kind === "unsent") return issue.text;
   if (issue.kind !== "refused") return issue.kind === "offline" ? "form.offline" : unknown;
   if (issue.code === "INVALID_CREDENTIALS" && session) return "security.passwordWrong";
   // It may last a day. Then "later" is not an answer, so name the time.
@@ -119,6 +120,7 @@ export function Problem({ visit, unknown }: { visit: Visit; unknown?: MessageKey
     <div className="wallet-problem">
       <p role="alert">{t(reasonOf(issue, session, unknown ?? "form.unknown"), { time, limit })}</p>
       {issue.kind === "refused" && issue.offline && <p role="alert">{t("form.offline")}</p>}
+      {issue.kind === "unsent" && <p role="alert">{t("form.unsent")}</p>}
       {(doubt || (issue.kind === "refused" && stale.includes(issue.code))) && (
         <button type="button" className="wallet-plain" onClick={desk.check}>
           {t(doubt ? "form.check" : "shell.checkSession")}
