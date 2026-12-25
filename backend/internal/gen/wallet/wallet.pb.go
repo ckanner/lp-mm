@@ -3114,8 +3114,9 @@ type WithdrawalPreview struct {
 	RequestedAmount string                 `protobuf:"bytes,3,opt,name=requested_amount,json=requestedAmount,proto3" json:"requested_amount,omitempty"`
 	FeeAmount       string                 `protobuf:"bytes,4,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
 	NetAmount       string                 `protobuf:"bytes,5,opt,name=net_amount,json=netAmount,proto3" json:"net_amount,omitempty"`
-	Minimum         string                 `protobuf:"bytes,6,opt,name=minimum,proto3" json:"minimum,omitempty"`
-	Maximum         string                 `protobuf:"bytes,7,opt,name=maximum,proto3" json:"maximum,omitempty"`
+	// Both limits apply to requested_amount.
+	Minimum string `protobuf:"bytes,6,opt,name=minimum,proto3" json:"minimum,omitempty"`
+	Maximum string `protobuf:"bytes,7,opt,name=maximum,proto3" json:"maximum,omitempty"`
 	// The submission must repeat this revision. A changed fee needs a new consent.
 	FeeRevision string `protobuf:"bytes,8,opt,name=fee_revision,json=feeRevision,proto3" json:"fee_revision,omitempty"`
 	// Present for USD_SWIFT only.
@@ -3224,6 +3225,13 @@ func (x *WithdrawalPreview) GetChargeBearer() string {
 // is found, in whatever state, does the next withdrawal take a new number.
 // The replay digest leaves out fund_password, otp and mail_token. The same content sent
 // again brings the first order. Replay is judged before any secret, under the same lock.
+// Once there is an order under the number, only these answers are possible: that order,
+// CONFLICT, RESULT_UNKNOWN, or RATE_LIMITED after too many conflicts, also for the same
+// content. So after a submission whose outcome is unknown, no refusal under the same number
+// says that there is no withdrawal: look it up first, and only then report the refusal.
+// OUTSTANDING_DUE, here and for a preview: the account owes something that is still being
+// checked. A retry does not help, support does. SECURITY_COOLDOWN also refuses to add a
+// payout method.
 // A new destination always gets a record of its own, with the holder and bank typed for
 // this withdrawal, and the payout uses that record only. "Saved" is a mark on a record: a
 // list shows saved ones that are not deleted, and one destination has one of them at most.
@@ -3427,10 +3435,11 @@ type Withdrawal struct {
 	// requested_amount - fee_amount.
 	NetAmount string `protobuf:"bytes,8,opt,name=net_amount,json=netAmount,proto3" json:"net_amount,omitempty"`
 	// Confirmed as paid to the receiver, without any fee.
-	SettledAmount     string  `protobuf:"bytes,9,opt,name=settled_amount,json=settledAmount,proto3" json:"settled_amount,omitempty"`
-	DisplayStatus     string  `protobuf:"bytes,10,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
-	DetailStatus      string  `protobuf:"bytes,11,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
-	CreatedAt         string  `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	SettledAmount string `protobuf:"bytes,9,opt,name=settled_amount,json=settledAmount,proto3" json:"settled_amount,omitempty"`
+	DisplayStatus string `protobuf:"bytes,10,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
+	DetailStatus  string `protobuf:"bytes,11,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
+	CreatedAt     string `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Present exactly when the withdrawal has ended: display_status is not PROCESSING.
 	CompletedAt       *string `protobuf:"bytes,13,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
 	FailureReasonCode *string `protobuf:"bytes,14,opt,name=failure_reason_code,json=failureReasonCode,proto3,oneof" json:"failure_reason_code,omitempty"`
 	// Never paid out and returned to the balance.
@@ -4280,10 +4289,11 @@ type Transaction struct {
 	ActualAmount   *string `protobuf:"bytes,5,opt,name=actual_amount,json=actualAmount,proto3,oneof" json:"actual_amount,omitempty"`
 	ActualCurrency *string `protobuf:"bytes,6,opt,name=actual_currency,json=actualCurrency,proto3,oneof" json:"actual_currency,omitempty"`
 	// Withdrawal: the consented fee, not the collected one. Deposit and conversion:
-	// the fee taken from the amount.
-	FeeAmount         string  `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
-	FeeCurrency       string  `protobuf:"bytes,8,opt,name=fee_currency,json=feeCurrency,proto3" json:"fee_currency,omitempty"`
-	CreatedAt         string  `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// the fee taken from the amount. A withdrawal has a fee below requested_amount.
+	FeeAmount   string `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
+	FeeCurrency string `protobuf:"bytes,8,opt,name=fee_currency,json=feeCurrency,proto3" json:"fee_currency,omitempty"`
+	CreatedAt   string `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Withdrawal: present exactly when it has ended, that is, not PROCESSING.
 	CompletedAt       *string `protobuf:"bytes,10,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
 	DisplayStatus     string  `protobuf:"bytes,11,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
 	DetailStatus      string  `protobuf:"bytes,12,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`

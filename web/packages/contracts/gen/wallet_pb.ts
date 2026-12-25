@@ -1568,6 +1568,8 @@ export type WithdrawalPreview = Message<"octoport.wallet.v1.WithdrawalPreview"> 
   netAmount: string;
 
   /**
+   * Both limits apply to requested_amount.
+   *
    * @generated from field: string minimum = 6;
    */
   minimum: string;
@@ -1607,6 +1609,13 @@ export const WithdrawalPreviewSchema: GenMessage<WithdrawalPreview> = /*@__PURE_
  * is found, in whatever state, does the next withdrawal take a new number.
  * The replay digest leaves out fund_password, otp and mail_token. The same content sent
  * again brings the first order. Replay is judged before any secret, under the same lock.
+ * Once there is an order under the number, only these answers are possible: that order,
+ * CONFLICT, RESULT_UNKNOWN, or RATE_LIMITED after too many conflicts, also for the same
+ * content. So after a submission whose outcome is unknown, no refusal under the same number
+ * says that there is no withdrawal: look it up first, and only then report the refusal.
+ * OUTSTANDING_DUE, here and for a preview: the account owes something that is still being
+ * checked. A retry does not help, support does. SECURITY_COOLDOWN also refuses to add a
+ * payout method.
  * A new destination always gets a record of its own, with the holder and bank typed for
  * this withdrawal, and the payout uses that record only. "Saved" is a mark on a record: a
  * list shows saved ones that are not deleted, and one destination has one of them at most.
@@ -1780,6 +1789,8 @@ export type Withdrawal = Message<"octoport.wallet.v1.Withdrawal"> & {
   createdAt: string;
 
   /**
+   * Present exactly when the withdrawal has ended: display_status is not PROCESSING.
+   *
    * @generated from field: optional string completed_at = 13;
    */
   completedAt?: string | undefined;
@@ -2185,7 +2196,7 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
 
   /**
    * Withdrawal: the consented fee, not the collected one. Deposit and conversion:
-   * the fee taken from the amount.
+   * the fee taken from the amount. A withdrawal has a fee below requested_amount.
    *
    * @generated from field: string fee_amount = 7;
    */
@@ -2202,6 +2213,8 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   createdAt: string;
 
   /**
+   * Withdrawal: present exactly when it has ended, that is, not PROCESSING.
+   *
    * @generated from field: optional string completed_at = 10;
    */
   completedAt?: string | undefined;
