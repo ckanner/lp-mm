@@ -514,7 +514,8 @@ CREATE INDEX wallet_payouts_action ON wallet_payouts (entity_id, hold_action_id)
 CREATE INDEX wallet_hold_actions_late ON wallet_hold_actions (entity_id, late_payout_id) WHERE late_payout_id IS NOT NULL;
 ALTER TABLE wallet_hold_actions ADD CONSTRAINT wallet_hold_late_payout
     FOREIGN KEY (entity_id, late_payout_id) REFERENCES wallet_payouts (entity_id, payout_id);
--- Every observation of a payment, from whichever channel. Never overwritten.
+-- Every observation of a payment, from whichever channel. Never overwritten. A
+-- message is none, see channel_lookups.
 CREATE TABLE wallet_payout_facts (
     entity_id text NOT NULL,
     payout_id text NOT NULL,
@@ -527,7 +528,7 @@ CREATE TABLE wallet_payout_facts (
     cost_asset text,
     cost_amount numeric CONSTRAINT wallet_payout_facts_cost_amount_amount CHECK (valid_wallet_amount(cost_asset, cost_amount) OR cost_amount IS NULL),
     external_reference text CHECK (external_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
-    channel text NOT NULL CHECK (channel IN ('RESPONSE', 'WEBHOOK', 'QUERY', 'STATEMENT')),
+    channel text NOT NULL CHECK (channel IN ('RESPONSE', 'QUERY', 'STATEMENT')),
     source_reference text CHECK (source_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     observed_at timestamptz NOT NULL,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -535,8 +536,6 @@ CREATE TABLE wallet_payout_facts (
     CONSTRAINT wallet_payout_fact_once UNIQUE (entity_id, payout_id, channel, source_reference),
     CONSTRAINT wallet_payout_fact_amount FOREIGN KEY (entity_id, payout_id, currency, requested)
         REFERENCES wallet_payouts (entity_id, payout_id, currency, amount),
-    -- A message has its number. An answer, a query or a statement may have none.
-    CONSTRAINT wallet_payout_fact_source CHECK (channel <> 'WEBHOOK' OR source_reference IS NOT NULL),
     CONSTRAINT wallet_payout_fact_cost CHECK ((cost_asset IS NULL) = (cost_amount IS NULL)),
     CONSTRAINT wallet_payout_fact_split CHECK (settled + failed <= requested AND CASE outcome
         WHEN 'SUCCEEDED' THEN settled = requested WHEN 'FAILED_UNPAID' THEN failed = requested

@@ -58,11 +58,18 @@ func walletRun(t *testing.T, steps []sqlStep, commit error, call func(*WalletAut
 // learns only that nothing was accepted.
 func walletPath(t *testing.T, name string, steps []sqlStep, want error, call func(*WalletAuth) error) {
 	t.Helper()
+	numberedPath(t, name, 0, steps, want, call)
+}
+
+// numberedPath is for a request with a number. The first statements do not tell
+// yet whether it was accepted before, so after them the caller has to ask again.
+func numberedPath(t *testing.T, name string, unsure int, steps []sqlStep, want error, call func(*WalletAuth) error) {
+	t.Helper()
 	if err := walletRun(t, steps, nil, call); !errors.Is(err, want) || (err == nil) != (want == nil) {
 		t.Errorf("%s: want %v, got %v", name, want, err)
 	}
 	for i, k := range steps {
-		if err := walletRun(t, append(slices.Clone(steps[:i]), sqlError(k.name, io.EOF)), nil, call); err != walletauth.ErrUnavailable {
+		if err := walletRun(t, append(slices.Clone(steps[:i]), sqlError(k.name, io.EOF)), nil, call); err != walletauth.ErrUnavailable && i >= unsure || err != walletauth.ErrUnknown && i < unsure {
 			t.Errorf("%s: %d %s: %v", name, i, k.name, err)
 		}
 	}

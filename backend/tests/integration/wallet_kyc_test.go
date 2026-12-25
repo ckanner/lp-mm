@@ -35,8 +35,18 @@ func kycMove(app string, version int, source, from, to string) string {
 	if strings.HasPrefix(to, "REJECTED") {
 		reason = "The document is unreadable."
 	}
-	return "UPDATE kyc_applications SET revision=revision+1,status='" + to + "'" + row + ";" + strings.Replace(kycReview, "VALUES('issuer',", "SELECT 'issuer',", 1) +
+	answer := ""
+	if source == "KYC_VENDOR" {
+		answer = "DO $a$ BEGIN IF to_regclass('channel_facts') IS NOT NULL THEN " + kycAnswer(app, version, "QUERY", strings.TrimSuffix(to, "_KYC_VENDOR")) + "; END IF; END $a$;"
+	}
+	return answer + "UPDATE kyc_applications SET revision=revision+1,status='" + to + "'" + row + ";" + strings.Replace(kycReview, "VALUES('issuer',", "SELECT 'issuer',", 1) +
 		fmt.Sprintf("application_id,version,'ops-1','%s','%s','%s','%s',revision,%s FROM kyc_applications", source, from, to, reason, basis) + row
+}
+
+// kycAnswer is what the provider of the request has said at last.
+func kycAnswer(app string, version int, channel, outcome string) string {
+	return fmt.Sprintf("INSERT INTO channel_facts(entity_id,subject) SELECT entity_id,'kyc:'||provider||':%s:%d' FROM wallet_provisioning_steps WHERE application_id='%[1]s' AND version=%[2]d AND step='KYC_SUBMIT'"+
+		";UPDATE channel_facts SET stage='FINAL',outcome='%[3]s',source_channel='%[4]s' WHERE stage='NONE'", app, version, outcome, channel)
 }
 
 func kycRefuse(app string, version int) string {
@@ -216,7 +226,8 @@ func TestWalletKYCTables(t *testing.T) {
 		{"expired step passed on", "LP013 another worker", "UPDATE wallet_provisioning_steps SET attempts=2,lease_owner='w2',lease_until={600} WHERE step='ADDRESS:ERC20'"},
 		{"step with a new number", "LP003", "UPDATE wallet_provisioning_steps SET request_id='q9' WHERE step='VA_OPEN'"},
 		{"two steps with one number", "23505 wallet_step_request", kycStep + "'app4',1,'ADDRESS:TRC20','q3')"},
-		{"step done without a result", "23514 wallet_step_result", "UPDATE wallet_provisioning_steps SET status='DONE' WHERE step='VA_OPEN'"},
+		{"step done without a result", "23514 wallet_step_result", "UPDATE wallet_provisioning_steps SET status='DONE',due_at=NULL WHERE step='VA_OPEN'"},
+		{"step done and still due", "23514 wallet_step_due", "UPDATE wallet_provisioning_steps SET status='DONE',external_reference='x9' WHERE step='VA_OPEN'"},
 		{"step result replaced", "LP013 was already decided", "UPDATE wallet_provisioning_steps SET external_reference='case2' WHERE step='KYC_SUBMIT'"},
 		{"step claimed without a lease", "23514 wallet_step_lease", "UPDATE wallet_provisioning_steps SET status='FAILED',error_code='REFUSED' WHERE step='ADDRESS:ERC20'"},
 		{"step without an address chain", "23514 wallet_provisioning_steps_step_check", kycStep + "'app1',1,'ADDRESS:BTC','q9')"},
