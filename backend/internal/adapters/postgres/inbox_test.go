@@ -155,7 +155,7 @@ const (
 )
 
 func processed(row []any) {
-	row[atState], row[atAttempts], row[atDisposition], row[atReference], row[atUnverified], row[atConflict] = "PROCESSED", int32(1), "APPLIED", "J1", true, "c1"
+	row[atState], row[atAttempts], row[atDisposition], row[atReference], row[atUnverified], row[atConflict] = "PROCESSED", int32(1), "TRIGGERED", "J1", true, "c1"
 }
 func suspended(row []any) { row[atState], row[atAttempts] = "SUSPENDED", int32(1) }
 
@@ -270,7 +270,7 @@ func TestInboxReceive(t *testing.T) {
 			if errors.As(err, &missing) && (missing.Subject != "payout:sim:P1" || !slices.Equal(missing.Missing, []int32{7})) {
 				t.Error(missing)
 			}
-			if name == "repeated" && r.Result != (inbox.Result{Disposition: inbox.Applied, Reference: "J1", Unverified: true, CostConflict: "c1"}) {
+			if name == "repeated" && r.Result != (inbox.Result{Disposition: inbox.Triggered, Reference: "J1", Unverified: true, CostConflict: "c1"}) {
 				t.Error(r.Result)
 			}
 			for _, args := range source.args {
@@ -409,7 +409,7 @@ func TestInboxConsume(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, source := scriptInbox(t, tc.runs...)
 			s.vault = parentVault(t)
-			result := inbox.Result{Disposition: inbox.Applied, Reference: "J2"}
+			result := inbox.Result{Disposition: inbox.Triggered, Reference: "J2"}
 			r, err := s.Consume(t.Context(), inboxKey, func(_ context.Context, _ *InboxTx, e inbox.Event) (inbox.Result, error) {
 				want := inboxEvent(t)
 				if e.Key != want.Key || e.Digest != want.Digest || e.Kind != want.Kind || !e.OccurredAt.Equal(want.OccurredAt) || e.Counterparty != want.Counterparty ||
@@ -424,7 +424,7 @@ func TestInboxConsume(t *testing.T) {
 			source.done(tc.commits...)
 			switch {
 			case tc.replay:
-				result = inbox.Result{Disposition: inbox.Applied, Reference: "J1", Unverified: true, CostConflict: "c1"}
+				result = inbox.Result{Disposition: inbox.Triggered, Reference: "J1", Unverified: true, CostConflict: "c1"}
 			case tc.state != finished:
 				result = inbox.Result{}
 			}
@@ -534,14 +534,14 @@ func TestInboxQueue(t *testing.T) {
 func TestInboxFact(t *testing.T) {
 	at := time.Date(2026, 12, 24, 1, 2, 3, 4000, time.UTC)
 	sum := strings.Repeat("ab", 32)
-	row := []any{"FINAL", "SUCCEEDED", "1000", true, true, stamp(at), "TRX", "1.5", stamp(at.Add(time.Second)), "OPEN", "600", []string{"c1"}, "WEBHOOK", "e1"}
+	row := []any{"FINAL", "SUCCEEDED", "1000", true, true, stamp(at), "TRX", "1.5", stamp(at.Add(time.Second)), "OPEN", "600", []string{"c1"}, "QUERY", "e1"}
 	raw, err := hex.DecodeString(sum)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fact := inbox.Fact{Subject: "payout:sim:P1", Stage: inbox.Final, Outcome: "SUCCEEDED", Progress: decimalValue(t, "1000"), Registered: true, Unverified: true, At: at,
 		Content: map[string]inbox.Seal{"target": {Version: 2, Sum: ports.NewSecret(sum)}}, Cost: ports.Money{Asset: "TRX", Value: decimalValue(t, "1.5")}, CostAt: at.Add(time.Second),
-		CostStage: inbox.Open, CostProgress: decimalValue(t, "600"), CostConflicts: []string{"c1"}, Source: inbox.Source{Channel: inbox.Webhook, Reference: "e1"}}
+		CostStage: inbox.Open, CostProgress: decimalValue(t, "600"), CostConflicts: []string{"c1"}, Source: inbox.Source{Channel: inbox.Query, Reference: "e1"}}
 	steps := []sqlStep{countOf("OpenChannelFact", 1), rowOf("LockChannelFact", row...), rowOf("ChannelFactSeals", []any{"target", raw, int32(2)}),
 		countOf("SaveChannelFact", 1), countOf("SaveChannelSeal", 1)}
 	both := func(ctx context.Context, x *InboxTx) error {
@@ -593,4 +593,46 @@ func TestInboxFact(t *testing.T) {
 		}
 	}
 	source.done(true)
+}
+
+// A message registers its question behind the guard. The answer to it is the last
+// write, and whoever has lost the question loses the whole answer.
+func TestInboxQuestions(t *testing.T) {
+	about := inbox.Lookup{Provider: "sim", Environment: "sandbox", Kind: ports.EventTransfer, Reference: "T1", Recorded: true}
+	for _, c := range []struct {
+		rows int64
+		want bool
+	}{{1, true}, {0, false}} {
+		s, source := scriptInbox(t, run(countOf("GuardChannel", 1), countOf("AskChannelLookup", c.rows)))
+		if err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error {
+			if err := x.Guard(ctx, "deposit/T1"); err != nil {
+				return err
+			}
+			noted, err := x.Trigger(ctx, about, 1<<40)
+			if noted != c.want {
+				t.Error(c.rows, noted)
+			}
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+		source.done(true)
+		if got := source.args["GuardChannel"]; !slices.Equal(got, []any{"issuer", "deposit/T1"}) {
+			t.Error(got)
+		}
+		if got := source.args["AskChannelLookup"]; !slices.Equal(got, []any{"issuer", "sim", "sandbox", "TRANSFER", "T1", true, int32(1), int64(0), inbox.Gap.Microseconds(), int32(1 << 30)}) {
+			t.Error(got)
+		}
+	}
+	for name, do := range map[string]func(context.Context, *InboxTx) error{
+		"GuardChannel":     func(ctx context.Context, x *InboxTx) error { return x.Guard(ctx, "deposit/T1") },
+		"AskChannelLookup": func(ctx context.Context, x *InboxTx) error { _, err := x.Trigger(ctx, about, 1); return err },
+	} {
+		s, source := scriptInbox(t, run(sqlError(name, io.EOF)))
+		// A listener that ignores the failure still commits nothing.
+		if err := s.Within(t.Context(), func(ctx context.Context, x *InboxTx) error { _ = do(ctx, x); return nil }); !errors.Is(err, io.EOF) {
+			t.Error(name, err)
+		}
+		source.done(false)
+	}
 }

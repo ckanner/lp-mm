@@ -582,7 +582,7 @@ func withdrawalRefusals(quota string) []refusal {
 		{"report on another amount", "23503 wallet_payout_fact_amount", walletFact("p-x6", "1", "999", "ACCEPTED", "0", "0")},
 		{"report does not add up", "23514 wallet_payout_fact_split", walletFact("p-x6", "1", "998", "SUCCEEDED", "600", "0")},
 		{"report exceeds the payment", "23514 wallet_payout_fact_split", walletFact("p-x6", "1", "998", "PARTIAL", "600", "399")},
-		{"message report without its number", "23514 wallet_payout_fact_source", strings.Replace(walletFact("p-x6", "1", "998", "ACCEPTED", "0", "0"), "'QUERY','q1'", "'WEBHOOK',NULL", 1)},
+		{"report by a message", "23514 wallet_payout_facts_channel_check", strings.Replace(walletFact("p-x6", "1", "998", "ACCEPTED", "0", "0"), "'QUERY'", "'WEBHOOK'", 1)},
 		{"report of an unknown kind", "23514 wallet_payout_facts_outcome_check", walletFact("p-x6", "1", "998", "LOST", "0", "0")},
 		{"report cost without an asset", "23514 wallet_payout_fact_cost", strings.NewReplacer("observed_at)", "observed_at,cost_amount)", "now())", "now(),1)").Replace(fact)},
 		{"report cost too precise", "23514 wallet_payout_facts_cost_amount_amount", strings.NewReplacer("observed_at)", "observed_at,cost_asset,cost_amount)", "now())", "now(),'TRX',1.0000001)").Replace(fact)},

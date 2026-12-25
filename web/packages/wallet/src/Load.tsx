@@ -21,6 +21,7 @@ export function Load<N extends Reads>({
   visit,
   name,
   by,
+  fits,
   meanwhile,
   children,
 }: {
@@ -28,6 +29,8 @@ export function Load<N extends Reads>({
   name: N;
   /** Which one, or which page of a list. */
   by?: Input<N> | undefined;
+  /** Whether it is the one asked for. Any other counts as none read. */
+  fits?: (value: Output<N>) => boolean;
   /** What is known without it. */
   meanwhile?: ReactNode;
   children: (value: Output<N> | undefined, show: (value?: Output<N>) => void) => ReactNode;
@@ -42,7 +45,7 @@ export function Load<N extends Reads>({
     let live = true;
     desk.call(name, JSON.parse(asked) as Input<N>, session).then(
       (value) => {
-        if (live) find({ value });
+        if (live) find(fits?.(value) === false ? { issue: { kind: "unknown" } } : { value });
       },
       (error) => {
         if (!live) return;

@@ -3,6 +3,7 @@ import {
   type Currency,
   compareAmounts,
   formatUnits,
+  type Locale,
   type ProblemCode,
   type Rail,
   walletValues,
@@ -177,7 +178,7 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
   function history({ zone, locale, ...asked }: HistoryRequest) {
     const rows = matching(asked);
     if (rows.length > walletValues.transactionExport.rows) throw refuse("EXPORT_TOO_LARGE");
-    return fileOf(rows, `${zone} ${locale}`);
+    return fileOf(rows, zone, locale as Locale);
   }
   const handlers = {
     readAssets: () => funds.overview,

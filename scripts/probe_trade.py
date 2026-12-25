@@ -1767,8 +1767,6 @@ CASES = [
     ("packages/wallet/src/gateway.ts", "file || type ? patience", "file ? patience", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
     ("packages/wallet/src/gateway.ts", "(done && type) || \"application/json\"", "type || \"application/json\"", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
     ("packages/wallet/src/gateway.ts", "(done && type) || \"application/json\"", "reply.type", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
-    ("packages/wallet/src/gateway.ts", "!text.startsWith(\"\\u{feff}\") || ", "", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
-    ("packages/wallet/src/gateway.ts", " || !text.endsWith(\"\\r\\n\")", "", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
     ("packages/wallet/src/gateway.ts", "    const most = walletValues.transactionExport.bytes;", "    const most = Number.POSITIVE_INFINITY;", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
     ("packages/wallet/src/gateway.ts", "    written(history.input, request);\n", "", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
     ("packages/wallet/src/Load.tsx", "        {meanwhile}\n        <p role=\"status\">", "        <p role=\"status\">", "packages/wallet/test/unit/transactions.test.tsx", "详情读不到时仍显示"),
@@ -1795,10 +1793,7 @@ CASES = [
     ("packages/wallet/src/Transactions.tsx", "    if (found) return (", "    if (false) return (", "packages/wallet/test/unit/transactions.test.tsx", "筛选：点了才请求"),
     ("packages/wallet/src/Transactions.tsx", "chosen.status === \"COMPLETED\" && ", "false && ", "packages/wallet/test/unit/transactions.test.tsx", "筛选：点了才请求"),
     ("packages/wallet/src/DateField.tsx", "input.validity.badInput ? \"?\" : input.value", "input.value", "packages/wallet/test/unit/transactions.test.tsx", "日期只填了一半时"),
-    ("packages/wallet/src/Export.tsx", "useLayoutEffect(() => () => request.current?.abort(), []);", "", "packages/wallet/test/unit/transactions.test.tsx", "导出途中切走"),
     ("packages/wallet/src/Export.tsx", "      if (signal.aborted) return;\n      save", "      save", "packages/wallet/test/unit/transactions.test.tsx", "导出途中切走"),
-    ("packages/wallet/src/Export.tsx", "    desk.type(view, running, \"1\", true);\n", "", "packages/wallet/test/unit/transactions.test.tsx", "导出途中切走"),
-    ("packages/wallet/src/Export.tsx", "    desk.type(view, running, \"\");\n    wait", "    wait", "packages/wallet/test/unit/transactions.test.tsx", "导出：默认近 90 天"),
     ("packages/wallet/src/Export.tsx", "    if (blocked) return;\n", "", "packages/wallet/test/unit/transactions.test.tsx", "导出：默认近 90 天"),
     ("packages/wallet/src/Export.tsx", "busy || left > 0", "busy", "packages/wallet/test/unit/transactions.test.tsx", "导出：失败、超限与受限"),
     ("packages/wallet/src/Export.tsx", "if (lapsed && desk.doubt(session.csrf)) return;", "", "packages/wallet/test/unit/transactions.test.tsx", "导出：会话失效时"),
@@ -1807,12 +1802,41 @@ CASES = [
     ("packages/wallet/src/Export.tsx", "chosen.from || shift(today, 1 - usual)", "shift(today, 1 - usual)", "packages/wallet/test/unit/transactions.test.tsx", "导出：没有筛选时只带日期"),
     ("packages/wallet/src/Export.tsx", "shift(today, 1 - usual)", "shift(today, -usual)", "packages/wallet/test/unit/transactions.test.tsx", "导出：默认近 90 天"),
     ("packages/wallet/src/Export.tsx", "    blame(undefined);\n", "", "packages/wallet/test/unit/transactions.test.tsx", "导出：失败、超限与受限"),
+    ("packages/wallet/src/gateway.ts", "  if (done && type && response.headers.get(\"content-digest\") !== (await digestOf(reply.body)))\n    throw new TypeError(\"broken file\");\n", "", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
+    ("packages/wallet/src/gateway.ts", "response.headers.get(\"content-digest\") !== (await digestOf(reply.body))", "(response.headers.get(\"content-digest\") ?? (await digestOf(reply.body))) !==\n      (await digestOf(reply.body))", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
+    ("packages/wallet/src/gateway.ts", "    if (!isTable(text, request.locale as Locale)) throw new TypeError(\"unexpected table\");\n", "", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
+    ("packages/wallet/src/gateway.ts", "isTable(text, request.locale as Locale)", "isTable(text, \"zh-CN\")", "packages/wallet/test/unit/gateway.test.ts", "导出：绑定会话"),
+    ("packages/wallet/src/history.ts", "  if (!text.startsWith(\"\\u{feff}\")) return false;\n", "", "packages/wallet/test/unit/history.test.ts", "只认整份表格"),
+    ("packages/wallet/src/history.ts", "    if (heading && value !==", "    if (false && value !==", "packages/wallet/test/unit/history.test.ts", "只认整份表格"),
+    ("packages/wallet/src/history.ts", "    if ((end === \"\\r\\n\") !== (place === columns.length)) return false;\n", "", "packages/wallet/test/unit/history.test.ts", "只认整份表格"),
+    ("packages/wallet/src/history.ts", "(end === \"\\r\\n\") !== (place === columns.length)", "end === \"\\r\\n\" && place < columns.length", "packages/wallet/test/unit/history.test.ts", "只认整份表格"),
+    ("packages/wallet/src/history.ts", "  return !heading && place === 0;", "  return !heading;", "packages/wallet/test/unit/history.test.ts", "只认整份表格"),
+    ("packages/wallet/src/history.ts", "  return !heading && place === 0;", "  return place === 0;", "packages/wallet/test/unit/history.test.ts", "只认整份表格"),
+    ("packages/wallet/src/history.ts", "\"([^\"]*(?:\"\"[^\"]*)*)\"(,|\\r\\n)", "\"([^\",\\r\\n]*)\"(,|\\r\\n)", "packages/wallet/test/unit/history.test.ts", "只认整份表格"),
+    ("packages/wallet/src/history.ts", "    return row.detailStatus === \"PARTIAL_REFUNDED\"", "    return row.detailStatus === \"PARTIAL_SETTLED\"", "packages/wallet/test/unit/history.test.ts", "每种状态各写什么"),
+    ("packages/wallet/src/history.ts", "    return row.detailStatus === \"PARTIAL_REFUNDED\"", "    return !row.detailStatus", "packages/wallet/test/unit/history.test.ts", "每种状态各写什么"),
+    ("scripts/site-server.mjs", "      \"content-digest\",\n", "", "test/uploads.test.mjs", "导出的表格原样转发"),
+    ("scripts/site-server.mjs", "      \"content-length\",\n", "", "test/uploads.test.mjs", "导出的表格原样转发"),
+    ("packages/wallet/src/Load.tsx", "fits?.(value) === false ? { issue: { kind: \"unknown\" } } : { value }", "{ value }", "packages/wallet/test/unit/transactions.test.tsx", "详情答复的编号不符"),
+    ("packages/wallet/src/Transactions.tsx", "          fits={(order) => order.withdrawalId === transactionId}\n", "", "packages/wallet/test/unit/transactions.test.tsx", "详情答复的编号不符"),
+    ("packages/wallet/src/Transactions.tsx", "          fits={(latest) => latest.transactionId === transactionId}\n", "", "packages/wallet/test/unit/transactions.test.tsx", "详情答复的编号不符"),
+    ("packages/wallet/src/Transactions.tsx", "      {filtered && (\n", "      {false && (\n", "packages/wallet/test/unit/transactions.test.tsx", "筛选生效后写出全部条件"),
+    ("packages/wallet/src/Transactions.tsx", "[...pickedOf(chosen, t), ...days]", "pickedOf(chosen, t)", "packages/wallet/test/unit/transactions.test.tsx", "筛选生效后写出全部条件"),
+    ("packages/wallet/src/Export.tsx", "  useLayoutEffect(() => () => once.stop(document.hidden ? \"away\" : \"checked\"), []);\n", "", "packages/wallet/test/unit/transactions.test.tsx", "导出途中切走"),
+    ("packages/wallet/src/Export.tsx", "document.hidden ? \"away\" : \"checked\"", "\"away\"", "packages/wallet/test/unit/transactions.test.tsx", "导出：会话失效时"),
+    ("packages/wallet/src/Export.tsx", "document.hidden ? \"away\" : \"checked\"", "\"checked\"", "packages/wallet/test/unit/transactions.test.tsx", "导出途中切走"),
+    ("packages/wallet/src/Export.tsx", "    request.current.abort();\n", "", "packages/wallet/test/unit/transactions.test.tsx", "导出途中切走"),
+    ("packages/wallet/src/Export.tsx", "    desk.type(view, halted, why, true);\n", "", "packages/wallet/test/unit/transactions.test.tsx", "导出途中切走"),
+    ("packages/wallet/src/Export.tsx", "    desk.type(view, halted, \"\");\n    tell(\"\");\n", "    desk.type(view, halted, \"\");\n", "packages/wallet/test/unit/transactions.test.tsx", "导出途中切走"),
+    ("packages/wallet/src/Export.tsx", "          once.stop(\"folded\");\n", "", "packages/wallet/test/unit/transactions.test.tsx", "收起导出后不再展开"),
+    ("packages/wallet/src/Export.tsx", "    if (before.current !== filter) once.stop(\"filtered\");\n", "", "packages/wallet/test/unit/transactions.test.tsx", "导出途中改了筛选"),
+    ("packages/wallet/src/Export.tsx", "    if (before.current !== filter) once.stop(\"filtered\");", "    if (before.current) once.stop(\"filtered\");", "packages/wallet/test/unit/transactions.test.tsx", "导出途中改了筛选"),
 ]
 
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1726
+EXPECTED = 1750
 
 
 def plan(part):

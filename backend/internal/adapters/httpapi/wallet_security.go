@@ -29,7 +29,7 @@ type Security interface {
 	SendRecoveryMail(context.Context, auth.Origin, auth.Session) (time.Time, error)
 	StartRecovery(context.Context, auth.Origin, auth.Session, auth.RecoveryRequest) (auth.Recovery, error)
 	ReadRecovery(context.Context, auth.Session) (auth.Recovery, error)
-	SetLocale(ctx context.Context, t authn.Ticket, who auth.Session, locale string) (auth.Session, error)
+	SetLocale(ctx context.Context, who auth.Session, locale string) (auth.Session, error)
 }
 
 const (
@@ -191,7 +191,7 @@ func (w Wallet) setLocale(ctx context.Context, c *app.RequestContext, _ auth.Ori
 	if err := w.decode(c, &in); err != nil {
 		return nil, err
 	}
-	s, err := w.Accounts.SetLocale(ctx, t, who, in.Locale)
+	s, err := w.Accounts.SetLocale(ctx, who, in.Locale)
 	if err != nil {
 		return nil, err
 	}

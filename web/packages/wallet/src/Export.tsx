@@ -1,7 +1,7 @@
-import { walletValues } from "@lpmm/contracts/wallet";
+import { type MessageKey, walletValues } from "@lpmm/contracts/wallet";
 import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { DateField, dateIn } from "./DateField";
-import { Press, Problem, useLeft, Wait } from "./Form";
+import { Press, Problem, useLeft, type Visit, Wait } from "./Form";
 import {
   type Chosen,
   dayOf,
@@ -9,6 +9,7 @@ import {
   filterOf,
   flawOf,
   nameOf,
+  pickedOf,
   save,
   shift,
   startOf,
@@ -19,42 +20,70 @@ import type { Own } from "./Settings";
 import { useText } from "./text";
 
 const shown = "exportShown";
-const running = "exportRunning";
+const halted = "exportHalted";
 /** Days that are offered at first. */
 const usual = 90;
 
-function Ask({ visit, session, chosen }: Own & { chosen: Chosen }) {
+/** Why an export was given up. Nothing has been saved then. */
+const reasons = {
+  away: "transactions.exportStopped",
+  checked: "transactions.exportChecked",
+  folded: "transactions.exportFolded",
+  filtered: "transactions.exportFiltered",
+} as const satisfies Record<string, MessageKey>;
+type Reason = keyof typeof reasons;
+
+/** One export at a time. Whatever ends it early also says why. */
+function useOnce({ desk, work }: Visit) {
+  const { view } = work;
+  const request = useRef<AbortController>(undefined);
+  const [busy, wait] = useState(false);
+  const [reason, tell] = useState(() => desk.draft(view, halted) as Reason | "");
+  function stop(why: Reason) {
+    if (!request.current) return;
+    request.current.abort();
+    finish();
+    // The page may be gone for a moment only, and says it when it is back.
+    desk.type(view, halted, why, true);
+    tell(why);
+  }
+  function begin(): AbortSignal {
+    request.current = new AbortController();
+    desk.type(view, halted, "");
+    tell("");
+    wait(true);
+    return request.current.signal;
+  }
+  function finish() {
+    request.current = undefined;
+    wait(false);
+  }
+  return { busy, reason, begin, finish, stop };
+}
+
+function Ask({
+  visit,
+  session,
+  chosen,
+  once,
+}: Own & { chosen: Chosen; once: ReturnType<typeof useOnce> }) {
   const { locale, t } = useText();
   const { desk, work } = visit;
-  const { view } = work;
   const zone = zoneOf();
   const [flaw, tell] = useState<ReturnType<typeof flawOf>>();
-  const [busy, wait] = useState(false);
   const [issue, blame] = useState<Issue>();
   const [saved, name] = useState<string>();
-  // Covered or left while the file was on its way. Nothing has been saved then.
-  const [stopped, stop] = useState(() => desk.draft(view, running) !== "");
-  const request = useRef<AbortController>(undefined);
+  const { busy } = once;
   const until = issue?.kind === "refused" ? issue.until : undefined;
   const left = useLeft(desk, until);
   const blocked = busy || left > 0;
-  // The answer may only reach the customer who asked, on the page that asked.
-  useLayoutEffect(() => () => request.current?.abort(), []);
   const today = dayOf(desk.now(), zone);
   const days = `${walletValues.transactionExport.days}`;
   const wrong = (name: "from" | "to") => flaw?.[0] === name && t(flaw[1], { days });
-  const picked = [
-    chosen.type && t(`transactionType.${chosen.type as "DEPOSIT"}`),
-    chosen.status && t(`displayStatus.${chosen.status as "COMPLETED"}`),
-    chosen.currency,
-  ].filter(Boolean);
+  const picked = pickedOf(chosen, t);
 
   async function send(from: string, to: string) {
-    const controller = new AbortController();
-    const { signal } = controller;
-    request.current = controller;
-    desk.type(view, running, "1", true);
-    wait(true);
+    const signal = once.begin();
     try {
       const { type, status, currency } = chosen;
       const text = await desk.history(
@@ -78,8 +107,7 @@ function Ask({ visit, session, chosen }: Own & { chosen: Chosen }) {
       if (lapsed && desk.doubt(session.csrf)) return;
       blame(next);
     }
-    desk.type(view, running, "");
-    wait(false);
+    once.finish();
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,7 +119,6 @@ function Ask({ visit, session, chosen }: Own & { chosen: Chosen }) {
     tell(found);
     name(undefined);
     blame(undefined);
-    stop(false);
     const first = found?.[0] === "from" ? "exportFrom" : "exportTo";
     if (found) (currentTarget.elements.namedItem(first) as HTMLInputElement).focus();
     else send(from, to);
@@ -128,7 +155,6 @@ function Ask({ visit, session, chosen }: Own & { chosen: Chosen }) {
           unknown="transactions.exportFailed"
         />
         {until !== undefined && <Wait left={left} />}
-        {stopped && <p role="alert">{t("transactions.exportStopped")}</p>}
         <p role="status">{saved && t("transactions.exported", { name: saved })}</p>
       </div>
     </form>
@@ -138,9 +164,22 @@ function Ask({ visit, session, chosen }: Own & { chosen: Chosen }) {
 /** The history as a file, for the type, status and currency that the list shows. */
 export function Export(props: Own & { chosen: Chosen }) {
   const { t } = useText();
-  const { desk, work } = props.visit;
+  const { visit, chosen } = props;
+  const { desk, work } = visit;
   const id = useId();
   const [open, show] = useState(() => desk.draft(work.view, shown) !== "");
+  const once = useOnce(visit);
+  const filter = JSON.stringify(chosen);
+  const before = useRef(filter);
+  useLayoutEffect(() => {
+    // The file would not be what the page says it is.
+    if (before.current !== filter) once.stop("filtered");
+    before.current = filter;
+  });
+  // The answer may only reach the customer who asked, on the page that asked. A page in
+  // front is covered only while the session is looked at again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the page goes away.
+  useLayoutEffect(() => () => once.stop(document.hidden ? "away" : "checked"), []);
   return (
     <>
       <button
@@ -150,12 +189,14 @@ export function Export(props: Own & { chosen: Chosen }) {
         aria-controls={id}
         onClick={() => {
           desk.type(work.view, shown, open ? "" : "1", true);
+          once.stop("folded");
           show(!open);
         }}
       >
         {t("action.export")}
       </button>
-      <div id={id}>{open && <Ask {...props} />}</div>
+      <div id={id}>{open && <Ask {...props} once={once} />}</div>
+      {once.reason && <p role="alert">{t(reasons[once.reason])}</p>}
     </>
   );
 }

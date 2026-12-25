@@ -1,4 +1,4 @@
-import { walletValues } from "@lpmm/contracts/wallet";
+import { type Locale, type MessageKey, translate, walletValues } from "@lpmm/contracts/wallet";
 import type { Output } from "../src/api";
 
 export type Row = Output<"readTransactions">["items"][number];
@@ -144,6 +144,46 @@ export const everyRow: readonly Row[] = [
   ...conversions,
 ].reverse();
 
-/** What the export of the server would look like, with a heading in the language asked for. */
-export const fileOf = (rows: readonly Row[], heading: string) =>
-  `\u{feff}${[heading, ...rows.map((row) => row.transactionId)].map((text) => `"${text}"\r\n`).join("")}`;
+/**
+ * What the export of the server looks like: every column of the contract, quoted, with its
+ * heading in the language asked for. Times in the zone are left to the server.
+ */
+export function fileOf(rows: readonly Row[], zone: string, locale: Locale): string {
+  const say = (table: string, name: string | undefined) =>
+    name ? translate(locale, `${table}.${name}` as MessageKey) : "";
+  const cells = (row: Row): Readonly<Record<string, string | undefined>> => ({
+    ...row,
+    type: say("transactionType", row.transactionType),
+    rail: say("rail", row.rail),
+    status: say("displayStatus", row.displayStatus),
+    detail: say("detailStatus", row.detailStatus),
+    failureReason: say("failureReason", row.failureReasonCode),
+    createdUtc: row.createdAt,
+    completedUtc: row.completedAt,
+    createdLocal: `"${zone}", ${row.createdAt}`,
+    completedLocal: row.completedAt && `"${zone}", ${row.completedAt}`,
+    zone,
+    typeCode: row.transactionType,
+    railCode: row.rail,
+    statusCode: row.displayStatus,
+    detailCode: row.detailStatus,
+  });
+  const { columns } = walletValues.transactionExport;
+  const lines = [
+    columns.map((name) => say("csv", name)),
+    ...rows.map((row) => columns.map((name) => cells(row)[name] ?? "")),
+  ];
+  const quoted = (text: string) => `"${text.replaceAll('"', '""')}"`;
+  return `\u{feff}${lines.map((line) => `${line.map(quoted).join(",")}\r\n`).join("")}`;
+}
+/** Where the numbers of the records stand in such a file. */
+export const numbersIn = (text: string) =>
+  text
+    .split("\r\n")
+    .slice(1, -1)
+    .map((line) => line.split('"')[1]);
+/** What the server says of the bytes that it sends. */
+export const digestOf = async (text: string) => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return `sha-256=:${btoa(String.fromCharCode(...new Uint8Array(digest)))}:`;
+};

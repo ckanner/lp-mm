@@ -15,6 +15,7 @@ import {
   feeOf,
   filterOf,
   flawOf,
+  isTable,
   nameOf,
   none,
   paidOf,
@@ -26,7 +27,16 @@ import {
   stateOf,
   zoneOf,
 } from "../../src/history";
-import { conversions, deposits, everyRow, orders, type Row, recordOf } from "../history";
+import {
+  conversions,
+  deposits,
+  everyRow,
+  fileOf,
+  numbersIn,
+  orders,
+  type Row,
+  recordOf,
+} from "../history";
 
 const t = (key: MessageKey) => translate("zh-CN", key);
 afterEach(() => vi.useRealTimers());
@@ -133,7 +143,7 @@ test("每种状态各写什么：未知不是失败，没有实收不写零，�
     BOUNCED_RECORDED: "已被银行退回 | 8.00 USD | 2.00 USD",
     REJECTED_REFUNDED: "失败 | — | 未收取",
     FAILED_REFUNDED: "失败 | — | 未收取",
-    PARTIAL_REFUNDED: "成功 | 3.00 USD | 1.00 USD",
+    PARTIAL_REFUNDED: "部分到账 | 3.00 USD | 1.00 USD",
     OBSERVED: "处理中 | — | 0.00 USD",
     CONFIRMING: "处理中 | — | 0.00 USD",
     KYT_PENDING: "处理中 | — | 0.00 USD",
@@ -150,6 +160,7 @@ test("每种状态各写什么：未知不是失败，没有实收不写零，�
 test("银行退汇写在状态上，部分退回另有说法；只有充值才有退回汇款方", () => {
   const partial = recordOf(orders.at(-1) as (typeof orders)[number]);
   expect(partial.detailStatus).toBe("PARTIAL_REFUNDED");
+  expect(stateOf(partial)).toBe("transactions.partlyPaid");
   expect(stateOf({ ...partial, returnedAmount: "3.00" })).toBe("transactions.bounced");
   const part = { ...partial, returnedAmount: "2.99" };
   expect(stateOf(part)).toBe("transactions.partlyBounced");
@@ -162,6 +173,44 @@ test("提现单换算成记录，与契约写明的投影逐项相同", () => {
   for (const order of orders) expect(rowOf(order)).toEqual(recordOf(order));
   const usdt = { ...orders[7], currency: "USDT", rail: "TRC20" } as (typeof orders)[number];
   expect(rowOf(usdt)).toEqual(recordOf(usdt));
+});
+
+test("只认整份表格：表头逐列相符，每行列数齐全，引号里的逗号、换行与引号不算分隔", () => {
+  const file = fileOf(everyRow, "Asia/Shanghai", "zh-CN");
+  expect(isTable(file, "zh-CN")).toBe(true);
+  expect(isTable(fileOf(everyRow, "UTC", "en-US"), "en-US")).toBe(true);
+  // A heading alone: nothing matched, and that is an answer as well.
+  const heading = fileOf([], "UTC", "zh-CN");
+  expect(isTable(heading, "zh-CN")).toBe(true);
+  expect(numbersIn(file)).toEqual(everyRow.map((row) => row.transactionId));
+  const line = file.slice(heading.length, file.indexOf("\r\n", heading.length) + 2);
+  const { length } = walletValues.transactionExport.columns;
+  const hard = `${Array(length).fill('"a, ""b""\r\n""c"').join(",")}\r\n`;
+  expect(isTable(heading + hard, "zh-CN")).toBe(true);
+  for (const [name, text] of Object.entries({
+    空: "",
+    只有开头标记: "\u{feff}",
+    只有标记与换行: "\u{feff}\r\n",
+    没有开头标记: file.slice(1),
+    开头是别的字符: `x${file.slice(1)}`,
+    两行并成一行: heading + line.replace("\r\n", ",") + line,
+    缺的一格由下一行补上: heading + line.replace(/^"[^"]*",/, "") + line.replace("\r\n", ',""\r\n'),
+    网页: `\u{feff}<!doctype html><html></html>\r\n`,
+    没有表头: `\u{feff}${line}`,
+    另一种语言的表头: fileOf(everyRow, "UTC", "en-US"),
+    表头缺一列: file.replace(/^(\u{feff})"[^"]*",/u, "$1"),
+    表头多一列: heading.replace("\r\n", ',""\r\n') + line,
+    少了最后的换行: file.slice(0, -2),
+    只到一行的中间: file.slice(0, -40),
+    只到一格之后: `${file}"C9",`,
+    某行缺一列: heading + line.replace(/^"[^"]*",/, ""),
+    某行多一列: heading + line.replace("\r\n", ',""\r\n'),
+    没有加引号: heading + line.replaceAll('"', ""),
+    引号不成对: heading + line.replace('"', '""'),
+    中间夹着别的内容: `${heading}{"code":"UNAVAILABLE"}\r\n${line}`,
+    只用换行符: file.replaceAll("\r\n", "\n"),
+  }))
+    expect(isTable(text, "zh-CN"), name).toBe(false);
 });
 
 test("文件名只有日期；保存后稍等再收回地址", async () => {

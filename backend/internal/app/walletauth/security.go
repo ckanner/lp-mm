@@ -316,11 +316,14 @@ func (s Service) ConfirmTotp(ctx context.Context, from Origin, who Session, id s
 	return s.apply(ctx, from, c, Change{Kind: kind, Cooldown: "TOTP_CHANGED", Factor: id, Step: step}, true)
 }
 
-func (s Service) SetLocale(ctx context.Context, t authn.Ticket, who Session, locale string) (Session, error) {
+// SetLocale does not read the session again. It was read for this request, and once
+// the locale is stored nothing may answer that it is not.
+func (s Service) SetLocale(ctx context.Context, who Session, locale string) (Session, error) {
 	if err := s.Store.SetLocale(ctx, who.UID, locale); err != nil {
 		return Session{}, err
 	}
-	return s.Read(ctx, t)
+	who.Locale = locale
+	return who, nil
 }
 
 // MayMoveFunds is asked before any request that moves money. The fund password

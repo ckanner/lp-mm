@@ -24,6 +24,7 @@ type Store struct {
 	conflicts map[inbox.Key]int
 	facts     map[string]inbox.Fact
 	effects   []string
+	questions map[inbox.Lookup]int
 	plans     map[inbox.Key]*plan
 	retry     inbox.Retry
 	now       func() time.Time
@@ -39,15 +40,17 @@ type plan struct {
 
 // Tx stages writes until the handler has succeeded.
 type Tx struct {
-	facts   map[string]inbox.Fact
-	effects []string
+	facts     map[string]inbox.Fact
+	effects   []string
+	questions map[inbox.Lookup]int
 }
 
 // New tries failed events again at once and for ever.
 func New() *Store { return NewRetrying(inbox.Retry{}, time.Now) }
 
 func NewRetrying(retry inbox.Retry, now func() time.Time) *Store {
-	return &Store{retry: retry, now: now, plans: make(map[inbox.Key]*plan), records: make(map[inbox.Key]*inbox.Record), conflicts: make(map[inbox.Key]int), facts: make(map[string]inbox.Fact)}
+	return &Store{retry: retry, now: now, plans: make(map[inbox.Key]*plan), records: make(map[inbox.Key]*inbox.Record), conflicts: make(map[inbox.Key]int), facts: make(map[string]inbox.Fact),
+		questions: make(map[inbox.Lookup]int)}
 }
 
 func (t *Tx) Fact(_ context.Context, subject string) (inbox.Fact, error) {
@@ -59,6 +62,30 @@ func (t *Tx) Fact(_ context.Context, subject string) (inbox.Fact, error) {
 func (t *Tx) SetFact(_ context.Context, f inbox.Fact) error {
 	t.facts[f.Subject] = f
 	return nil
+}
+
+// Guard has nothing to do: one transaction at a time has the whole store.
+func (t *Tx) Guard(context.Context, string) error { return nil }
+
+// Trigger never forgets a question, because nobody asks here.
+func (t *Tx) Trigger(_ context.Context, about inbox.Lookup, room int) (bool, error) {
+	plain, recorded := about, about
+	plain.Recorded, recorded.Recorded = false, true
+	before, open := t.questions[plain]+t.questions[recorded], 0
+	for q := range t.questions {
+		if !q.Recorded && q.Provider == about.Provider && q.Environment == about.Environment && q.Kind == about.Kind {
+			open++
+		}
+	}
+	if before == 0 && !about.Recorded && open >= room {
+		return false, nil
+	}
+	if t.questions[recorded] > 0 {
+		about.Recorded = true
+	}
+	delete(t.questions, plain)
+	t.questions[about] = before + 1
+	return true, nil
 }
 
 // Post stands for a journal entry.
@@ -159,14 +186,14 @@ func (m *Store) Within(ctx context.Context, do func(context.Context, *Tx) error)
 }
 
 func (m *Store) transact(ctx context.Context, do func(context.Context, *Tx) error) error {
-	tx := &Tx{facts: maps.Clone(m.facts), effects: slices.Clone(m.effects)}
+	tx := &Tx{facts: maps.Clone(m.facts), effects: slices.Clone(m.effects), questions: maps.Clone(m.questions)}
 	if err := do(ctx, tx); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err // A canceled transaction does not commit.
 	}
-	m.facts, m.effects = tx.facts, tx.effects
+	m.facts, m.effects, m.questions = tx.facts, tx.effects, tx.questions
 	return nil
 }
 
@@ -220,6 +247,13 @@ func (m *Store) Effects() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.effects)
+}
+
+// Questions counts the reasons for each open question.
+func (m *Store) Questions() map[inbox.Lookup]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.questions)
 }
 
 // Conflicts counts the rejected deliveries under one event number.

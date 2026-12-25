@@ -24,6 +24,9 @@ const (
 	// Hertz sets no deadline before the second request of a connection. This
 	// one covers the handshake, the headers and a JSON body together.
 	walletRead = 5 * time.Second
+	// The site in front stops waiting for an answer after 10 seconds. A database
+	// that has fallen silent must not hold a request, or its connection, any longer.
+	walletTotal = 8 * time.Second
 )
 
 // CustomerWallet is the listener of the customer wallet. Hertz hands over a
@@ -93,6 +96,8 @@ func (w Wallet) pending(route string, taken *slots) app.HandlerFunc {
 			w.reply(c, r, out, err)
 			return
 		}
+		ctx, cancel := context.WithTimeout(ctx, walletTotal)
+		defer cancel()
 		if size <= limit {
 			if size, err = receive(c, limit, 0); err != nil {
 				c.AbortWithStatus(consts.StatusRequestTimeout)

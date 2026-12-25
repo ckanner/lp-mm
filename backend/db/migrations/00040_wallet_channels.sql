@@ -157,7 +157,7 @@ CREATE TABLE channel_webhook_events (
     released_by text CHECK (released_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     release_reference text CHECK (release_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     released_at timestamptz,
-    disposition text CHECK (disposition IN ('APPLIED', 'UNCHANGED', 'STALE', 'COST_ADJUSTED', 'COST_DIVERGENT', 'COMPLETED', 'DIVERGENT', 'UNREADABLE')),
+    disposition text CHECK (disposition IN ('TRIGGERED', 'UNKNOWN_REFERENCE', 'OVERLOADED', 'ENDED', 'UNREADABLE')),
     reference text CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     -- The rest of the first result, or a repeat could not return the same.
     unverified boolean,
@@ -225,6 +225,74 @@ CREATE TRIGGER channel_webhook_conflicts_differs BEFORE INSERT ON channel_webhoo
 CREATE TRIGGER channel_webhook_conflicts_facts BEFORE UPDATE OR DELETE ON channel_webhook_conflicts
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
+-- What a provider has to be asked about. A message only makes the question due,
+-- and the platform also asks by itself. Whoever forges messages gets no further.
+CREATE TABLE channel_lookups (
+    lookup_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    provider text NOT NULL CHECK (provider ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    environment text NOT NULL CHECK (environment ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    kind text NOT NULL CHECK (kind IN ('DECISION', 'ACCOUNT', 'PAYOUT', 'TRANSFER', 'SCREENING')),
+    -- The number of a request, a payout or an account, or the key of a transfer.
+    reference text NOT NULL CHECK (reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- There is a record of ours behind it. Those are asked about first, and only
+    -- the others are limited in number.
+    recorded boolean NOT NULL,
+    due_at timestamptz NOT NULL,
+    -- How many messages have asked for it, and how many of them the last question
+    -- knew of. One that arrives in between is asked about again.
+    triggers integer NOT NULL CHECK (triggers >= 0),
+    claimed_triggers integer CHECK (claimed_triggers >= 0),
+    -- Who is asking. The attempt tells two questions of one process apart.
+    claimed_by text CHECK (claimed_by ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    claimed_until timestamptz,
+    attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    -- When it was asked last. The next one keeps its distance, however many
+    -- messages arrive.
+    asked_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    ended_at timestamptz,
+    -- CLOSED means that nobody needs the answer any more.
+    result text CHECK (result IN ('FINAL', 'NOT_FOUND', 'MISMATCH', 'DIVERGENT', 'EXHAUSTED', 'CLOSED')),
+    CONSTRAINT channel_lookup_heard CHECK (claimed_triggers <= triggers),
+    CONSTRAINT channel_lookup_asked CHECK ((attempts = 0) = (asked_at IS NULL)),
+    CONSTRAINT channel_lookup_claim CHECK (num_nonnulls(claimed_by, claimed_until) = CASE WHEN claimed_by IS NULL THEN 0 ELSE 2 END
+        AND (claimed_by IS NULL OR claimed_triggers IS NOT NULL)),
+    CONSTRAINT channel_lookup_end CHECK ((ended_at IS NULL) = (result IS NULL)
+        AND (ended_at IS NULL OR claimed_by IS NULL AND claimed_triggers IS NOT DISTINCT FROM triggers))
+);
+CREATE UNIQUE INDEX channel_lookup_open ON channel_lookups (entity_id, provider, environment, kind, reference) WHERE ended_at IS NULL;
+CREATE INDEX channel_lookup_due ON channel_lookups (entity_id, provider, environment, kind, recorded DESC, due_at) WHERE ended_at IS NULL;
+CREATE INDEX channel_lookup_last ON channel_lookups (entity_id, provider, environment, kind, reference, asked_at);
+
+-- +goose StatementBegin
+CREATE FUNCTION channel_lookup_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.ended_at IS NOT NULL OR NEW.triggers < OLD.triggers OR OLD.recorded AND NOT NEW.recorded THEN
+        RAISE EXCEPTION 'a question cannot be taken back' USING ERRCODE = 'LP013';
+    END IF;
+    IF NEW.attempts <> OLD.attempts THEN
+        IF NEW.attempts <> OLD.attempts + 1 OR NEW.claimed_by IS NULL OR NEW.claimed_triggers <> NEW.triggers OR OLD.claimed_until > clock_timestamp() THEN
+            RAISE EXCEPTION 'somebody else is asking' USING ERRCODE = 'LP013';
+        END IF;
+        NEW.asked_at := clock_timestamp();
+    ELSIF NEW.claimed_by IS NOT NULL AND (NEW.claimed_by, NEW.claimed_triggers) IS DISTINCT FROM (OLD.claimed_by, OLD.claimed_triggers) THEN
+        RAISE EXCEPTION 'every question is an attempt' USING ERRCODE = 'LP013';
+    END IF;
+    IF NEW.result <> 'CLOSED' AND OLD.claimed_by IS NULL THEN
+        RAISE EXCEPTION 'nobody has asked' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER channel_lookups_guard BEFORE UPDATE ON channel_lookups
+    FOR EACH ROW EXECUTE FUNCTION channel_lookup_guard();
+CREATE TRIGGER channel_lookups_clock BEFORE INSERT OR UPDATE ON channel_lookups
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'ended_at');
+CREATE TRIGGER channel_lookups_columns BEFORE UPDATE OR DELETE ON channel_lookups
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('recorded', 'due_at', 'triggers', 'claimed_triggers', 'claimed_by', 'claimed_until', 'attempts', 'ended_at', 'result');
+
 -- The latest accepted knowledge about one payment, transfer, screening, account
 -- or application at one provider, whichever way it was reported. A row starts
 -- empty, because only a row that exists can be locked by the first two reports.
@@ -250,19 +318,38 @@ CREATE TABLE channel_facts (
     cost_progress numeric CHECK (valid_magnitude(cost_progress)),
     -- Contradicting costs that a person has been told about, oldest first.
     cost_conflicts text[] NOT NULL DEFAULT '{}' CHECK (array_position(cost_conflicts, NULL) IS NULL),
-    -- Only a message has a number. An intent, an answer, a query or a statement
-    -- may have none.
-    source_channel text CHECK (source_channel IN ('REQUEST', 'RESPONSE', 'WEBHOOK', 'QUERY', 'STATEMENT')),
+    -- A message is no source, whatever it is about. It only makes the platform
+    -- ask, see channel_lookups. The number is that of the message behind a question.
+    source_channel text CHECK (source_channel IN ('REQUEST', 'RESPONSE', 'QUERY', 'STATEMENT')),
     source_reference text CHECK (source_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, subject),
     CONSTRAINT channel_fact_empty CHECK ((stage = 'NONE') = (source_channel IS NULL)
         AND (stage <> 'NONE' OR outcome = '' AND progress = 0 AND NOT registered AND NOT unverified AND num_nonnulls(observed_at, cost_asset) = 0)),
-    CONSTRAINT channel_fact_source CHECK (CASE source_channel WHEN 'WEBHOOK' THEN source_reference IS NOT NULL ELSE source_channel IS NOT NULL OR source_reference IS NULL END),
+    CONSTRAINT channel_fact_source CHECK (source_channel IS NOT NULL OR source_reference IS NULL),
     CONSTRAINT channel_fact_cost CHECK (num_nonnulls(cost_asset, cost_amount, cost_stage, cost_progress) = CASE WHEN cost_asset IS NULL THEN 0 ELSE 4 END
         AND (cost_asset IS NOT NULL OR cost_at IS NULL))
 );
+
+-- The provider's own answer to our question decides, and nothing that somebody
+-- says about it. The fact is written in the same transaction.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_answered() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM wallet_provisioning_steps s JOIN channel_facts f ON f.entity_id = s.entity_id AND f.subject = format('kyc:%s:%s:%s', s.provider, s.application_id, s.version)
+    WHERE s.entity_id = NEW.entity_id AND s.application_id = NEW.application_id AND s.version = NEW.version AND s.step = 'KYC_SUBMIT'
+        AND f.stage = 'FINAL' AND f.source_channel = 'QUERY'
+        AND f.outcome = CASE WHEN NEW.status = 'APPROVED_KYC_VENDOR' THEN 'APPROVED' WHEN NEW.refusal_final THEN 'REJECTED_FINAL' ELSE 'REJECTED' END;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'the provider has not answered this' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER kyc_applications_answered BEFORE UPDATE OF status ON kyc_applications
+    FOR EACH ROW WHEN (OLD.status = 'PENDING_KYC_VENDOR' AND NEW.status IN ('APPROVED_KYC_VENDOR', 'REJECTED_KYC_VENDOR')) EXECUTE FUNCTION kyc_answered();
 
 -- Keyed digests of what can never change about a subject, by name. The key is
 -- used for nothing else. A seal is replaced only by one under a registered key.
@@ -327,7 +414,7 @@ $$;
 -- +goose Down
 -- The older schema has no place for these facts.
 LOCK TABLE wallet_virtual_accounts, wallet_crypto_addresses, wallet_beneficiaries,
-    channel_webhook_events, channel_webhook_conflicts, channel_facts, channel_fact_seals IN ACCESS EXCLUSIVE MODE;
+    channel_webhook_events, channel_webhook_conflicts, channel_lookups, channel_facts, channel_fact_seals IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -335,7 +422,7 @@ DECLARE
     live boolean;
 BEGIN
     FOREACH kept IN ARRAY ARRAY['wallet_virtual_accounts', 'wallet_crypto_addresses', 'wallet_beneficiaries',
-        'channel_webhook_events', 'channel_webhook_conflicts', 'channel_facts', 'channel_fact_seals'] LOOP
+        'channel_webhook_events', 'channel_webhook_conflicts', 'channel_lookups', 'channel_facts', 'channel_fact_seals'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
             RAISE EXCEPTION 'refusing to drop live channel facts in %', kept USING ERRCODE = 'LP007';
@@ -344,6 +431,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+DROP TRIGGER kyc_applications_answered ON kyc_applications;
 DROP TRIGGER kyc_applications_bank_closed ON kyc_applications;
-DROP TABLE channel_fact_seals, channel_facts, channel_webhook_conflicts, channel_webhook_events, wallet_beneficiaries, wallet_crypto_addresses, wallet_virtual_accounts;
-DROP FUNCTION channel_conflict_differs(), channel_fact_guard(), kyc_bank_closed();
+DROP TABLE channel_fact_seals, channel_facts, channel_lookups, channel_webhook_conflicts, channel_webhook_events, wallet_beneficiaries, wallet_crypto_addresses, wallet_virtual_accounts;
+DROP FUNCTION channel_conflict_differs(), channel_lookup_guard(), channel_fact_guard(), kyc_answered(), kyc_bank_closed();

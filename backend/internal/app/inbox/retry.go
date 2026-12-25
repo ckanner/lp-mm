@@ -44,7 +44,8 @@ const (
 	// KeyMissing repeats with every attempt until the old key is back. Nothing
 	// has been decided and the funds stay reserved.
 	KeyMissing IncidentKind = "KEY_MISSING"
-	// NeedsPerson means that an event has failed too often and waits for Release.
+	// NeedsPerson means that an event has failed too often and waits for Release, or
+	// that it is about something that has ended here without an answer.
 	NeedsPerson IncidentKind = "NEEDS_PERSON"
 	// Refused means that the store could not hold what a genuine event says. Its
 	// bytes are filed as unreadable, under the subject of the incident.
@@ -52,6 +53,11 @@ const (
 	// Unfiled means that a genuine event was not stored at all. Only the provider has
 	// it now. Subject is the digest of its bytes.
 	Unfiled IncidentKind = "UNFILED"
+	// Unheard means that a genuine event names something that nobody here has heard
+	// of, and Crowded that too many questions are open already. Nobody asks the
+	// provider about either.
+	Unheard IncidentKind = "UNKNOWN_REFERENCE"
+	Crowded IncidentKind = "OVERLOADED"
 )
 
 // Incident is safe to log and to count: it holds identifiers only.

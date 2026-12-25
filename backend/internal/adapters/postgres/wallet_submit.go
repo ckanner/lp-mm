@@ -19,7 +19,8 @@ import (
 func (s *WalletAuth) Submit(ctx context.Context, who kyc.Customer, in kyc.Request, judge func(kyc.Record) (kyc.Version, error)) (kyc.Standing, error) {
 	var out kyc.Standing
 	var wrong error
-	err := s.decide(ctx, "submit application", func(f *Facts) (walletauth.Refusal, error) {
+	first := false
+	err := s.conclude(ctx, "submit application", &first, func(f *Facts) (walletauth.Refusal, error) {
 		out, wrong = kyc.Standing{}, nil
 		user, err := f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.entity, Uid: who.UID})
 		if err != nil {
@@ -36,7 +37,7 @@ func (s *WalletAuth) Submit(ctx context.Context, who kyc.Customer, in kyc.Reques
 			out = kyc.Standing{ID: row.ApplicationID, Type: row.ApplicantType, Status: kyc.Submitted, Version: row.Version, SubmittedAt: moment(row.SubmittedAt)}
 			return granted, nil
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		if first = errors.Is(err, pgx.ErrNoRows); !first {
 			return granted, err
 		}
 		if !user.Verified {

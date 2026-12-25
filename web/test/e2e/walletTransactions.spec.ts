@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
-import { everyRow, orders } from "../../packages/wallet/test/history";
+import { everyRow, fileOf, orders, type Row } from "../../packages/wallet/test/history";
 import { buttonTab } from "./buttonTab";
 import { open, type Reader, readable, start } from "./walletPage";
-import { Refusal, type WalletServer } from "./walletServer";
+import { csvHeaders, Refusal, type WalletServer } from "./walletServer";
 
 test.use({ timezoneId: "America/New_York" });
 
@@ -13,6 +13,8 @@ function fill(server: WalletServer, size = 20) {
   funds.orders = [...orders];
   funds.size = size;
 }
+const isFailedDeposit = (row: Row) =>
+  row.transactionType === "DEPOSIT" && row.displayStatus === "FAILED";
 const lines = (on: Reader) => on.main.locator("tbody tr");
 const line = (on: Reader, id: string) =>
   lines(on).nth(everyRow.findIndex((row) => row.transactionId === id));
@@ -39,7 +41,8 @@ for (const width of [375, 1440])
       await expect(lines(on)).toHaveCount(20);
       await expect(line(on, "C1")).toContainText("998.003992 USDT");
       await expect(line(on, "D1")).toContainText("—");
-      await expect(line(on, "W12")).toContainText(on.t("displayStatus.COMPLETED"));
+      await expect(line(on, "W12")).toContainText(on.t("transactions.partlyPaid"));
+      await expect(line(on, "W12")).not.toContainText(on.t("displayStatus.COMPLETED"));
       await on.press("recipients.more");
       await expect(lines(on)).toHaveCount(everyRow.length);
       await expect(details(on, "W2")).toBeFocused();
@@ -73,6 +76,16 @@ for (const width of [375, 1440])
       await on.field("transactions.to").fill("2026-12-24");
       await on.press("transactions.apply");
       await expect(lines(on)).toHaveCount(2);
+      if (width === 375) await fold.click();
+      const picked = [
+        on.t("transactionType.DEPOSIT"),
+        on.t("displayStatus.FAILED"),
+        `${on.t("transactions.from")} 2026-12-23`,
+        `${on.t("transactions.to")} 2026-12-24`,
+      ].join(", ");
+      await on.see("transactions.applied", { picked });
+      if (width === 375) await expect(on.field("csv.type")).toBeHidden();
+      await on.inspect("wallet-history-applied");
 
       await on.press("action.export");
       await expect(on.main).toContainText(
@@ -83,7 +96,7 @@ for (const width of [375, 1440])
       const name = "transactions-2026-12-23-2026-12-24.csv";
       expect(file).toEqual({
         name,
-        text: `\u{feff}"America/New_York ${locale}"\r\n"D8"\r\n"D7"\r\n`,
+        text: fileOf(everyRow.filter(isFailedDeposit), "America/New_York", locale),
       });
       await on.see("transactions.exported", { name });
       expect(await readable(page)).not.toContain("blob:");
@@ -126,7 +139,10 @@ test("游标失效后从第一页重来并说明；读取失败不写成没有�
   await expect(lines(on)).toHaveCount(10);
 });
 
-test("导出中断、类型不符、超限与退出时都不留下文件", async ({ context, page }) => {
+test("导出中断、只到一半、摘要缺失、内容不符、超限与退出时都不留下文件", async ({
+  context,
+  page,
+}) => {
   const server = await start(context);
   fill(server);
   const on = await open(page, "transactions");
@@ -134,11 +150,26 @@ test("导出中断、类型不符、超限与退出时都不留下文件", async
   const downloads: string[] = [];
   page.on("download", (download) => downloads.push(download.suggestedFilename()));
   await on.press("action.export");
-  const csv = { "Content-Type": "text/csv; charset=utf-8" };
+  const html = "\u{feff}<!doctype html><html></html>\r\n";
   for (const answer of [
     (route) => route.abort("connectionreset"),
-    (route, file) => route.fulfill({ headers: csv, body: file.slice(0, -4) }),
-    (route, file) => route.fulfill({ headers: { "Content-Type": "text/html" }, body: file }),
+    // Whole lines, and still not all of them.
+    async (route, file) =>
+      route.fulfill({
+        headers: await csvHeaders(file),
+        body: file.slice(0, file.indexOf("\r\n", 2000) + 2),
+      }),
+    // A site or a proxy that drops the header.
+    async (route, file) => {
+      const { "Content-Digest": _, ...rest } = await csvHeaders(file);
+      await route.fulfill({ headers: rest, body: file });
+    },
+    async (route) => route.fulfill({ headers: await csvHeaders(html), body: html }),
+    async (route, file) =>
+      route.fulfill({
+        headers: { ...(await csvHeaders(file)), "Content-Type": "text/html" },
+        body: file,
+      }),
   ] as NonNullable<WalletServer["exporting"]>[]) {
     server.exporting = answer;
     await on.press("transactions.exportStart");
@@ -156,7 +187,7 @@ test("导出中断、类型不符、超限与退出时都不留下文件", async
   server.exporting = async (route, file) => {
     await held;
     // The page has given up on it by now.
-    await route.fulfill({ headers: csv, body: file }).catch(() => {});
+    await route.fulfill({ headers: await csvHeaders(file), body: file }).catch(() => {});
   };
   await on.press("transactions.exportStart");
   await expect(on.button(on.t("transactions.exporting"))).toBeVisible();

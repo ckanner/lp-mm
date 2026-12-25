@@ -8,7 +8,7 @@ import { dayOf, save, shift, zoneOf } from "../../src/history";
 import { type Session, WalletFailure } from "../../src/session";
 import { WalletApp } from "../../src/WalletApp";
 import { fundsServer } from "../funds";
-import { deposits, everyRow, orders, type Row } from "../history";
+import { deposits, everyRow, fileOf, orders, type Row } from "../history";
 import { account, gatewayOf, linksOf } from "../sample";
 
 vi.mock("../../src/history", async (load) => ({
@@ -191,6 +191,27 @@ test("筛选：点了才请求，日期按本地日换算，切走再回来仍�
   await settled(everyRow.length);
   expect(asked("readTransactions").at(-1)).toEqual({});
   expect(screen.getByLabelText(zh("transactions.from"))).toHaveValue("");
+});
+
+test("筛选生效后写出全部条件，没有应用的不写，清除后不再写", async () => {
+  await open();
+  await settled(everyRow.length);
+  const line = () => screen.queryByText(/^当前筛选/)?.textContent;
+  await pick("csv.type", "WITHDRAWAL");
+  await pick("csv.status", "COMPLETED");
+  await pick("transactions.currency", "USD");
+  date("transactions.from", "2026-12-23");
+  date("transactions.to", "2026-12-24");
+  expect(line()).toBeUndefined();
+  await press("transactions.apply");
+  await see("transactions.completedHint");
+  const all = "当前筛选：提现, 成功, USD, 起始日期 2026-12-23, 结束日期（含当天） 2026-12-24";
+  expect(line()).toBe(all);
+  await pick("csv.type", "DEPOSIT");
+  expect(line()).toBe(all);
+  await press("transactions.clear");
+  await settled(everyRow.length);
+  expect(line()).toBeUndefined();
 });
 
 test("日期只填了一半时不当作没有填", async () => {
@@ -388,6 +409,26 @@ test("详情读不到时仍显示列表已有的内容", async () => {
   }
 });
 
+test("详情答复的编号不符时按读取失败处理，不显示别人的内容，可重试", async () => {
+  const { gateway } = await open();
+  await settled(everyRow.length);
+  for (const [id, wrong] of [
+    ["W9", { ...orders[7], withdrawalId: "W8", displayTarget: "****0000" }],
+    ["D6", { ...deposits[6], transactionId: "D7" }],
+  ] as const) {
+    gateway.call.mockResolvedValueOnce(wrong as never);
+    const { dialog } = await details(id);
+    await alarm("problem.UNAVAILABLE");
+    expect(factsOf(dialog)[zh("csv.transactionId")]).toBe(`${id}${zh("action.copy")}`);
+    expect(dialog).not.toHaveTextContent("****0000");
+    await press("shell.retry");
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(within(dialog).queryByText(zh("form.loading"))).toBeNull());
+    expect(factsOf(dialog)[zh("csv.transactionId")]).toBe(`${id}${zh("action.copy")}`);
+    await press("transactions.close");
+  }
+});
+
 const today = () => dayOf(Date.now(), zoneOf());
 const start = () => press("transactions.exportStart");
 
@@ -429,13 +470,14 @@ test("导出：默认近 90 天，沿用列表筛选，文件名不带身份，�
   expect(dayOf(Date.parse(asked?.from ?? ""), zoneOf())).toBe(from);
   expect(dayOf(Date.parse(asked?.to ?? ""), zoneOf())).toBe(shift(to, 1));
   expect(by).toEqual(own);
-  expect(save).toHaveBeenCalledWith(`\u{feff}"${zoneOf()} zh-CN"\r\n"D6"\r\n`, name);
+  const row = deposits.filter(({ transactionId }) => transactionId === "D6");
+  expect(save).toHaveBeenCalledWith(fileOf(row, zoneOf(), "zh-CN"), name);
   // It has finished, so nothing was interrupted.
   await look(true);
   await look(false);
   await settled(1);
   expect(button("action.export")).toHaveAttribute("aria-expanded", "true");
-  expect(screen.queryByText(zh("transactions.exportStopped"))).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("导出：没有筛选时只带日期；列表筛过日期就以它为准", async () => {
@@ -507,10 +549,42 @@ test("导出：会话失效时先核对一次，仍然失效才说明", async ()
   await start();
   await waitFor(() => expect(gateway.read).toHaveBeenCalledTimes(2));
   await settled(everyRow.length);
+  // Nobody has left the page, so it does not say so.
+  await alarm("transactions.exportChecked");
   await start();
   await alarm("problem.UNAUTHENTICATED");
+  expect(screen.queryByText(zh("transactions.exportChecked"))).toBeNull();
   expect(gateway.read).toHaveBeenCalledTimes(2);
   expect(save).not.toHaveBeenCalled();
+});
+
+test("导出途中改了筛选：请求中止，答复再到也不保存，说明原因；条件没变时继续", async () => {
+  const { gateway } = await open();
+  await settled(everyRow.length);
+  await press("action.export");
+  const late = later<string>();
+  gateway.history.mockImplementationOnce(() => late.promise);
+  await start();
+  await press("transactions.apply");
+  await settled(everyRow.length);
+  expect(gateway.history.mock.lastCall?.[2].aborted).toBe(false);
+  expect(button("transactions.exporting")).toBeVisible();
+  await pick("csv.type", "DEPOSIT");
+  expect(gateway.history.mock.lastCall?.[2].aborted).toBe(false);
+  await press("transactions.apply");
+  await settled(deposits.length);
+  expect(gateway.history.mock.lastCall?.[2].aborted).toBe(true);
+  await alarm("transactions.exportFiltered");
+  await act(async () => late.resolve("late"));
+  expect(save).not.toHaveBeenCalled();
+  // The next one is for the new filter, and nothing is said any more.
+  await start();
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(gateway.history.mock.lastCall?.[0]).toMatchObject({ type: "DEPOSIT" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  await press("transactions.clear");
+  await settled(everyRow.length);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("导出途中切走、离开本页或退出：请求中止，答复再到也不保存，回来时说明", async () => {
@@ -556,7 +630,7 @@ test("导出途中切走、离开本页或退出：请求中止，答复再到�
   expect(save).not.toHaveBeenCalled();
 });
 
-test("收起导出后不再展开，收起时正在进行的导出也停止", async () => {
+test("收起导出后不再展开，收起时正在进行的导出也停止并说明", async () => {
   const { gateway } = await open();
   await settled(everyRow.length);
   await press("action.export");
@@ -565,6 +639,7 @@ test("收起导出后不再展开，收起时正在进行的导出也停止", as
   await press("action.export");
   expect(gateway.history.mock.lastCall?.[2].aborted).toBe(true);
   expect(screen.queryByText(zh("transactions.exporting"))).toBeNull();
+  await alarm("transactions.exportFolded");
   await look(true);
   await look(false);
   await settled(everyRow.length);
