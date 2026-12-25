@@ -210,6 +210,10 @@ class ReleaseTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "只供测试的包 .*" + name):
                     release.graph(clean + package)
         release.program(lpmm(release.MODULE + "/internal/adapters/simvenuex.New"))
+        for package in (release.MODULE + "/internal/adapters/pageimage/render", "github.com/klippa-app/go-pdfium/webassembly", "github.com/tetratelabs/wazero"):
+            with self.subTest(package=package), self.assertRaisesRegex(ValueError, "解析客户文件"):
+                release.graph(clean + package)
+        release.graph(clean + release.MODULE + "/internal/adapters/pageimage")
         with self.assertRaisesRegex(ValueError, "不是 lpmm"):
             release.graph("fmt\nnet/http\n")
 

@@ -39,6 +39,8 @@ MODULE = "github.com/ckanner/lp-mm/backend"
 STAND_INS = ("adapters/simvenue", "adapters/localdocstore", "adapters/simcobo", "adapters/simkyc", "adapters/simmail",
              "adapters/simva", "app/inbox/inboxmem", "app/inbox/inboxtest", "netguard", "ports/porttest", "ports/simkit")
 STAND_IN = re.compile(re.escape(MODULE) + "/internal/(?:" + "|".join(STAND_INS) + r")(?![\w-])")
+# Only lpmm-page opens the files of customers. The services never link that code.
+DOCUMENTS = re.compile(r"github\.com/(?:klippa-app|tetratelabs)/|" + re.escape(MODULE) + "/internal/adapters/pageimage/render")
 # What "go version -m" prints. The linker writes it into every program.
 BUILD_INFO = re.compile(rb"path\t([^\n]*)\n(?:mod\t[^\n]*\n)?(?:(?:dep|=>)\t[^\n]*\n)*((?:build\t[^\n]*\n)+)")
 PLAIN = {"-buildmode=exe", "-compiler=gc", "-trimpath=true"}
@@ -151,6 +153,8 @@ def graph(packages):
     require(MODULE + "/internal/bootstrap" in names, "依赖图不是 lpmm 的")
     found = [name for name in names if STAND_IN.match(name)]
     require(not found, "发布程序依赖只供测试的包 " + " ".join(found))
+    found = [name for name in names if DOCUMENTS.match(name)]
+    require(not found, "发布程序含有解析客户文件的代码 " + " ".join(found))
 
 
 def checksums(directory):
