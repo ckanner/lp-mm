@@ -136,15 +136,20 @@ func (f *Facts) decidePolicy(ctx context.Context, s ops.Operator, c ops.PolicyDe
 		}
 		decided := db.DecideWalletProposalParams{Entity: s.Entity, ProposalID: c.ProposalID, Status: ops.PolicyRejected, Actor: s.Actor, DecisionID: c.OperationID, Reason: c.Reason}
 		if c.Consent == ops.Refuse {
-			return policyReceipt(ops.PolicyRejected, intent.Action(), plan.Kind, plan.Key, plan.ExpectedVersion, ops.PolicyProposed, ops.PolicyRejected), f.q.DecideWalletProposal(ctx, decided)
+			_, err = f.q.DecideWalletProposal(ctx, decided) // It is never too late to clear one away.
+			return policyReceipt(ops.PolicyRejected, intent.Action(), plan.Kind, plan.Key, plan.ExpectedVersion, ops.PolicyProposed, ops.PolicyRejected), err
 		}
 		now, content, err := f.approvable(ctx, s, plan)
 		if err != nil {
 			return ops.Receipt{}, err
 		}
 		decided.Status = ops.PolicyProposed // Until its version is there.
-		if err = f.q.DecideWalletProposal(ctx, decided); err != nil {
+		intime, err := f.q.DecideWalletProposal(ctx, decided)
+		if err != nil {
 			return ops.Receipt{}, err
+		}
+		if !intime {
+			return ops.Receipt{}, opError(ops.PolicyLate)
 		}
 		version, err := f.publishPolicy(ctx, s.Entity, c.ProposalID, plan.Kind, now.version == 0)
 		return policyReceipt(ops.PolicyPublished, intent.Action(), plan.Kind, plan.Key, version, now.text(), content.Text()), err
@@ -164,16 +169,8 @@ func (f *Facts) approvable(ctx context.Context, s ops.Operator, plan db.LockWall
 	if err != nil {
 		return appliedPolicy{}, nil, err
 	}
-	// The wait is over, so this is the time of the decision.
-	at, err := f.ClockUS(ctx)
-	if err != nil {
-		return appliedPolicy{}, nil, err
-	}
 	if now.version != plan.ExpectedVersion {
 		return appliedPolicy{}, nil, opVersion(now.version)
-	}
-	if at >= plan.ExpiresUs {
-		return appliedPolicy{}, nil, opError(ops.PolicyLate)
 	}
 	content, err := policyColumns(plan.Content)
 	if err != nil {

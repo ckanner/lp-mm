@@ -181,6 +181,7 @@ func TestWalletKYCTables(t *testing.T) {
 		{"second draft", "23505 kyc_one_draft", kycDraft + "'app9','u1','INDIVIDUAL',~d~,1,3)"},
 		{"draft moved to another user", "LP003", "UPDATE kyc_drafts SET uid='u2',revision=3 WHERE application_id='app1'"},
 		{"submission changed", "LP003", "UPDATE kyc_applications SET payload_cipher=~evil~ WHERE application_id='app1'"},
+		{"submission number with a slash", "23514 kyc_applications_client_submission_id_check", again + "2,'u1','INDIVIDUAL','sub/2',1,#c#,2,~p~,1,0,1,3)"},
 		{"submission of an old draft", "LP013 draft has changed", again + "2,'u1','INDIVIDUAL','sub2',1,#c#,1,~p~,1,0,1,3);" + kycBind + "'app1',2,'u1',@a1@)"},
 		{"submission of another application's draft", "LP013 draft has changed", kycSubmit + "'app2',2,'u2','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1,3)"},
 		{"submission of another type", "LP013 draft has changed", again + "2,'u1','BUSINESS','sub2',1,#c#,2,~p~,1,1,1,3)"},

@@ -32,13 +32,15 @@ VALUES (sqlc.arg(entity), sqlc.arg(proposal_id), sqlc.arg(kind), sqlc.arg(key), 
     clock_timestamp() + sqlc.arg(life_us)::bigint * interval '1 microsecond', sqlc.arg(actor)::text, clock_timestamp(), sqlc.arg(proposal_id), sqlc.arg(reason)::text);
 
 -- name: LockWalletProposal :one
-SELECT kind, key, expected_version, content, status, requested_by, (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_us
+SELECT kind, key, expected_version, content, status, requested_by
 FROM wallet_policy_proposals WHERE entity_id = sqlc.arg(entity) AND proposal_id = sqlc.arg(proposal_id) FOR UPDATE;
 
--- name: DecideWalletProposal :exec
--- An approved one stays open until its version is written.
+-- name: DecideWalletProposal :one
+-- An approved one stays open until its version is written. Whether this was in time goes
+-- by the moment that is recorded with it, which is also what the version is checked by.
 UPDATE wallet_policy_proposals SET status = sqlc.arg(status), decided_by = sqlc.arg(actor)::text, decided_at = clock_timestamp(), decision_id = sqlc.arg(decision_id)::text, decision_reason = sqlc.arg(reason)::text
-WHERE entity_id = sqlc.arg(entity) AND proposal_id = sqlc.arg(proposal_id);
+WHERE entity_id = sqlc.arg(entity) AND proposal_id = sqlc.arg(proposal_id)
+RETURNING (expires_at > decided_at)::boolean AS in_time;
 
 -- name: PublishWithdrawLimits :one
 INSERT INTO withdraw_auto_policies (entity_id, currency, version, single_limit, client_day_limit, global_hour_limit, global_day_limit, target_cooldown_hours, review_single_limit,

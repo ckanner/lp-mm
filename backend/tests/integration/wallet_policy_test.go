@@ -452,7 +452,7 @@ func TestPolicyStale(t *testing.T) {
 	}
 
 	// The time ends before the decision, or while it waits.
-	d.run(t, "SELECT test_propose('policy-a','short','WITHDRAW_LIMITS','USD',"+limitsOf("400")+",'1 millisecond')", "SELECT test_propose('policy-a','ends','WITHDRAW_LIMITS','USD',"+limitsOf("400")+",'1 second')")
+	d.run(t, "SELECT test_propose('policy-a','short','WITHDRAW_LIMITS','USD',"+limitsOf("400")+",'1 millisecond')", "SELECT test_propose('policy-a','ends','WITHDRAW_LIMITS','USD',"+limitsOf("400")+",'1 second')", "SELECT pg_sleep(0.01)")
 	d.ben.does(t, answerTo("short", ops.Agree), ops.PolicyLate)
 	if err = d.overtakes(t, "SELECT wallet_policy_lock('WITHDRAW_LIMITS','issuer','USD',false)", "SELECT pg_sleep(1.2)", func() error {
 		_, err := d.ben.send(t, ops.Request{Command: answerTo("ends", ops.Agree)})

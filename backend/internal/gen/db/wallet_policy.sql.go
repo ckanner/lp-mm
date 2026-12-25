@@ -9,9 +9,10 @@ import (
 	"context"
 )
 
-const decideWalletProposal = `-- name: DecideWalletProposal :exec
+const decideWalletProposal = `-- name: DecideWalletProposal :one
 UPDATE wallet_policy_proposals SET status = $1, decided_by = $2::text, decided_at = clock_timestamp(), decision_id = $3::text, decision_reason = $4::text
 WHERE entity_id = $5 AND proposal_id = $6
+RETURNING (expires_at > decided_at)::boolean AS in_time
 `
 
 type DecideWalletProposalParams struct {
@@ -23,9 +24,10 @@ type DecideWalletProposalParams struct {
 	ProposalID string
 }
 
-// An approved one stays open until its version is written.
-func (q *Queries) DecideWalletProposal(ctx context.Context, arg DecideWalletProposalParams) error {
-	_, err := q.db.Exec(ctx, decideWalletProposal,
+// An approved one stays open until its version is written. Whether this was in time goes
+// by the moment that is recorded with it, which is also what the version is checked by.
+func (q *Queries) DecideWalletProposal(ctx context.Context, arg DecideWalletProposalParams) (bool, error) {
+	row := q.db.QueryRow(ctx, decideWalletProposal,
 		arg.Status,
 		arg.Actor,
 		arg.DecisionID,
@@ -33,11 +35,13 @@ func (q *Queries) DecideWalletProposal(ctx context.Context, arg DecideWalletProp
 		arg.Entity,
 		arg.ProposalID,
 	)
-	return err
+	var in_time bool
+	err := row.Scan(&in_time)
+	return in_time, err
 }
 
 const lockWalletProposal = `-- name: LockWalletProposal :one
-SELECT kind, key, expected_version, content, status, requested_by, (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_us
+SELECT kind, key, expected_version, content, status, requested_by
 FROM wallet_policy_proposals WHERE entity_id = $1 AND proposal_id = $2 FOR UPDATE
 `
 
@@ -53,7 +57,6 @@ type LockWalletProposalRow struct {
 	Content         []byte
 	Status          string
 	RequestedBy     string
-	ExpiresUs       int64
 }
 
 func (q *Queries) LockWalletProposal(ctx context.Context, arg LockWalletProposalParams) (LockWalletProposalRow, error) {
@@ -66,7 +69,6 @@ func (q *Queries) LockWalletProposal(ctx context.Context, arg LockWalletProposal
 		&i.Content,
 		&i.Status,
 		&i.RequestedBy,
-		&i.ExpiresUs,
 	)
 	return i, err
 }

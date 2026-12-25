@@ -681,7 +681,8 @@ BEGIN
        (TG_ARGV[0], wallet_policy_key(fact, series), NEW.requested_by, coalesce(NEW.approved_by, NEW.requested_by)) THEN
         RAISE EXCEPTION 'nobody has approved this version of %', TG_TABLE_NAME USING ERRCODE = 'LP013';
     END IF;
-    IF plan.expires_at <= clock_timestamp() THEN
+    -- The time of the decision is the database's own, and it was carried out at once.
+    IF plan.expires_at <= plan.decided_at THEN
         RAISE EXCEPTION 'the proposal has expired' USING ERRCODE = 'LP013';
     END IF;
     -- The numbers of a series need not follow each other: fees share one count.

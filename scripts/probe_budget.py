@@ -113,6 +113,8 @@ CASES = (
      "TestWalletKYCTables/unknown_step_sent_again", "want LP013 cannot move from UNKNOWN to PENDING"),
     ("00039_wallet_kyc", "        IF live THEN", "        IF false THEN",
      "TestWalletKYCTables/downgrade", "want LP007 and every row kept"),
+    ("00039_wallet_kyc", "client_submission_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'", "client_submission_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_/-]{0,63}$'",
+     "TestWalletKYCTables/submission_number_with_a_slash", "want 23514 kyc_applications_client_submission_id_check"),
     ("00040_wallet_channels", "client_beneficiary_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'", "client_beneficiary_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_/-]{0,63}$'",
      "TestWalletChannelTables/target_number_with_a_slash", "want 23514 wallet_beneficiaries_client_beneficiary_id_check"),
     ("00040_wallet_channels", "CREATE UNIQUE INDEX wallet_address_once", "CREATE INDEX wallet_address_once",
