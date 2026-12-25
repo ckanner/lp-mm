@@ -38,6 +38,12 @@ groups:
         for: 30s
         labels: {severity: critical}
         annotations: {summary: 主机防火墙没有加载，容器可以访问主机端口，核对 octo-firewall}
+      # Only reported once the wallet is open to the monitoring, see exporter.py.
+      - alert: LPWalletDown
+        expr: lpmm_wallet_up == 0
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: 钱包 API 没有应答，查 wallet-api 的分配状态与日志}
       - alert: LPHalted
         expr: lpmm_sending_halted == 1
         for: 10s

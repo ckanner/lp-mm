@@ -292,7 +292,11 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
 5. 先启动 `wallet-documents`。首尔用 `-var wallet_enabled=true -var wallet_documents_enabled=true`，计划只应新增 `wallet-documents`。
 6. 钱包 API 的文件加入 `documents` 后重启。用合成的 PDF 与 EICAR 测试文件各传一份，核对前者变为 `CLEAN`、后者变为 `REJECTED`。
 7. 更换访问密钥时，先发新密钥并重启对应进程，确认日志没有 `DOCUMENT_STORE_DENIED`，再停用旧密钥。
-8. 停用时从钱包 API 的文件移除 `documents` 并重启，已存附件不受影响。
+8. **数据库客户端证书按 90 天签发，到期前更换。** 首尔的 W1 与 W8 只管钱包 API 与站点，不含 `wallet-documents`，须单独更换：
+   - 在隔离端用签发主库客户端证书的同一套 CA 签发新的 `client.crt` 与 `client.key`，CN 仍为 `lpmm_app`，用途仅为客户端认证。先以该目录的 `ca` 核对新证书，并核对它与私钥配对。
+   - 在 `/etc/octoport/wallet-documents` 中各写成 `.new` 文件，属主 65532，权限 0600，再依次改名替换。`wallet.json`、`db` 与 `ca` 不动，不要移走或重建目录，里面有客户资料的密钥。
+   - 只重启 `wallet-documents`，确认它连上主库且没有报错。运行中的进程继续用旧证书，中断时先补齐两个文件再重启。更换期间新附件停在隔离区，不会放行。
+9. 停用时从钱包 API 的文件移除 `documents` 并重启，已存附件不受影响。
 
 ### 网页
 
