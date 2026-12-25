@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -50,17 +49,8 @@ func (d *walletTables) overtakes(t *testing.T, hold, change string, other func()
 			return err
 		}
 		go func() { result <- other() }()
-		for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-			var waits bool
-			if err := tx.QueryRow(t.Context(), "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))").Scan(&waits); err != nil {
-				return err
-			}
-			if waits {
-				break
-			}
-			if time.Now().After(end) {
-				return errors.New("nobody waits for this")
-			}
+		if err := waitsFor(t, tx, someoneWaits); err != nil {
+			return err
 		}
 		_, err := tx.Exec(t.Context(), change)
 		return err
@@ -80,8 +70,10 @@ func (d *walletTables) enrolled(t *testing.T, app, uid, status string) {
 	}
 }
 
-func verdict(number, consent, reason string) ops.RecoveryDecision {
-	return ops.RecoveryDecision{OperationID: "op-" + strings.ToLower(rand.Text()), RecoveryID: number, Consent: consent, Reason: reason}
+// verdict is a decision of somebody who has seen a request about which nobody has
+// said anything yet, or the state that is named.
+func verdict(number, consent, reason string, seen ...string) ops.RecoveryDecision {
+	return ops.RecoveryDecision{OperationID: "op-" + strings.ToLower(rand.Text()), RecoveryID: number, ExpectedVersion: append(seen, "1")[0], Consent: consent, Reason: reason}
 }
 
 func (s *staff) says(t *testing.T, c ops.RecoveryDecision, want string) ops.Receipt {
@@ -155,7 +147,7 @@ func TestWalletRecoveryConsole(t *testing.T) {
 	at := two.recovery(t, "r1")
 	expect(t, d.b, "EXISTS (SELECT FROM access_events WHERE resource='wallet-recovery:r1' AND outcome='OK' AND principal='compliance-b')")
 	if at.UID != "u1" || at.Email != "x***@mail.test" || at.Kind != "LOST_TOTP" || at.Status != "PENDING_REVIEW" || at.UserStatus != "ACTIVE" || len(at.Papers) != 1 || at.Papers[0].State != "CLEAN" || at.Papers[0].Slot != "recoveryIdentity" ||
-		at.ApplicationID != "app1" || at.Version != "1" || at.ApplicationStatus != "ACTIVE" || len(at.Enrolled) != 1 || at.Enrolled[0].Slot != "passport" || at.AgreedBy != "" || at.Blocked != "" || !slices.Equal(at.Actions, []string{"AGREE", "REFUSE"}) {
+		at.ApplicationID != "app1" || at.Version != "1" || at.ApplicationStatus != "ACTIVE" || len(at.Enrolled) != 1 || at.Enrolled[0].Slot != "passport" || at.AgreedBy != "" || at.Revision != "1" || at.Blocked != "" || !slices.Equal(at.Actions, []string{"AGREE", "REFUSE"}) {
 		t.Fatalf("%+v", at)
 	}
 	submitted, err := time.Parse(time.RFC3339, at.SubmittedAt)
@@ -178,7 +170,7 @@ func TestWalletRecoveryConsole(t *testing.T) {
 	one.says(t, verdict("r1", "AGREE", "Once more."), kyc.SamePerson)
 	// The second one learns who it was and not why. The list tells nobody even that.
 	at = two.recovery(t, "r1")
-	if at.AgreedBy != "compliance-a" || at.AgreedAt == nil || at.AgreedReason != "" || at.Blocked != "" {
+	if at.Revision != "2" || at.AgreedBy != "compliance-a" || at.AgreedAt == nil || at.AgreedReason != "" || at.Blocked != "" {
 		t.Fatalf("%+v", at)
 	}
 	if own := one.recovery(t, "r1"); own.Blocked != kyc.SamePerson || !slices.Equal(own.Actions, []string{"REFUSE"}) || own.AgreedReason != "" {
@@ -195,7 +187,13 @@ func TestWalletRecoveryConsole(t *testing.T) {
 	}
 	expect(t, d.b, "(SELECT identity_revision=1 FROM wallet_users) AND NOT EXISTS (SELECT FROM wallet_security_cooldowns)")
 
-	second := verdict("r1", "AGREE", "The second remark.")
+	// A page from before that does not say that the account would be released.
+	facts = d.facts(t)
+	two.says(t, verdict("r1", "AGREE", "The second remark."), ops.RecoveryStale)
+	if d.facts(t) != facts {
+		t.Error("a refusal left something behind")
+	}
+	second := verdict("r1", "AGREE", "The second remark.", "2")
 	done := two.says(t, second, "")
 	if a := done.Audit; done.Status != "APPLIED" || a.OldValue != "PENDING_REVIEW" || a.NewValue != "APPROVED" || a.Actor != "compliance-b" {
 		t.Fatalf("%s %+v", done.Status, done.Audit)
@@ -206,7 +204,7 @@ func TestWalletRecoveryConsole(t *testing.T) {
 		if again := who.says(t, c, ""); !reflect.DeepEqual(again, want) {
 			t.Errorf("another answer: %+v", again)
 		}
-		for name, change := range map[string]func(*ops.RecoveryDecision){"reason": func(c *ops.RecoveryDecision) { c.Reason += " " }, "consent": func(c *ops.RecoveryDecision) { c.Consent = "REFUSE" }, "request": func(c *ops.RecoveryDecision) { c.RecoveryID = "r2" }} {
+		for name, change := range map[string]func(*ops.RecoveryDecision){"reason": func(c *ops.RecoveryDecision) { c.Reason += " " }, "consent": func(c *ops.RecoveryDecision) { c.Consent = "REFUSE" }, "request": func(c *ops.RecoveryDecision) { c.RecoveryID = "r2" }, "state": func(c *ops.RecoveryDecision) { c.ExpectedVersion = "3" }} {
 			t.Log("another", name)
 			other := c
 			change(&other)
@@ -350,7 +348,7 @@ func TestWalletRecoveryGuards(t *testing.T) {
 		t.Errorf("%+v", at)
 	}
 	compares("u20", "2", "APPROVED_INTERNAL", "u20b")
-	if got := open.says(t, verdict("r20", "AGREE", "seen again"), ""); got.Status != kyc.SecondWaits {
+	if got := open.says(t, verdict("r20", "AGREE", "seen again", "3"), ""); got.Status != kyc.SecondWaits {
 		t.Errorf("%s %+v", got.Status, got.Audit)
 	}
 	expect(t, d.b, "(SELECT (reviewed_by,review_application,review_version,review_reason)=('compliance-a','app20',2,'seen again') FROM wallet_recoveries WHERE recovery_id='r20')"+
@@ -370,11 +368,11 @@ func TestWalletRecoveryGuards(t *testing.T) {
 	if at := second.recovery(t, "r23"); at.AgreedBy != "" || !at.AgreementLapsed || at.Blocked != "" {
 		t.Errorf("%+v", at)
 	}
-	if got := second.says(t, verdict("r23", "AGREE", "seen"), ""); got.Status != kyc.SecondWaits {
+	if got := second.says(t, verdict("r23", "AGREE", "seen", "3"), ""); got.Status != kyc.SecondWaits {
 		t.Errorf("%s %+v", got.Status, got.Audit)
 	}
 	expect(t, d.b, "(SELECT (status,reviewed_by,review_version,review_approvals)=('PENDING_REVIEW','compliance-b',1,2) FROM wallet_recoveries WHERE recovery_id='r23')")
-	if got := open.says(t, verdict("r23", "AGREE", "seen"), ""); got.Audit.NewValue != "APPROVED" {
+	if got := open.says(t, verdict("r23", "AGREE", "seen", "4"), ""); got.Audit.NewValue != "APPROVED" {
 		t.Errorf("%s %+v", got.Status, got.Audit)
 	}
 	// Nor does one count about which it contradicts itself.
@@ -430,15 +428,15 @@ func TestWalletReviewerLeaves(t *testing.T) {
 	d.opened(t)
 	const nothing = "(SELECT status='PENDING_REVIEW' AND decided_by IS NULL FROM wallet_recoveries) AND NOT EXISTS (SELECT FROM wallet_security_cooldowns)"
 	leaves, returns := changed("compliance-a", "enabled=false"), changed("compliance-a", "enabled=true")
-	alone := func(s *staff, by string) {
+	alone := func(s *staff, by, revision string) {
 		t.Helper()
-		if at := s.recovery(t, "f9"); at.AgreementLapsed != (by == "") || at.AgreedBy != by || (at.AgreedAt == nil) != (by == "") || at.Blocked != "" || !slices.Equal(at.Actions, []string{"AGREE", "REFUSE"}) {
+		if at := s.recovery(t, "f9"); at.Revision != revision || at.AgreementLapsed != (by == "") || at.AgreedBy != by || (at.AgreedAt == nil) != (by == "") || at.Blocked != "" || !slices.Equal(at.Actions, []string{"AGREE", "REFUSE"}) {
 			t.Errorf("%+v", at)
 		}
 	}
-	first := func(s *staff) {
+	first := func(s *staff, seen string) {
 		t.Helper()
-		if got := s.says(t, verdict("f9", "AGREE", "heard it too"), ""); got.Status != kyc.SecondWaits {
+		if got := s.says(t, verdict("f9", "AGREE", "heard it too", seen), ""); got.Status != kyc.SecondWaits {
 			t.Errorf("%s %+v", got.Status, got.Audit)
 		}
 		expect(t, d.b, nothing+" AND (SELECT reviewed_by=$1 FROM wallet_recoveries)", s.user.Principal)
@@ -448,13 +446,16 @@ func TestWalletReviewerLeaves(t *testing.T) {
 	d.forgets(t, "f9", "u9")
 	before := verdict("f9", "AGREE", "called back")
 	was := d.one.says(t, before, "")
-	alone(d.two, "compliance-a")
+	alone(d.two, "compliance-a", "2")
 	d.run(t, leaves)
-	alone(d.two, "")
+	alone(d.two, "", "3")
 	d.run(t, returns)
-	alone(d.two, "")
-	first(d.two)
-	alone(d.one, "compliance-b")
+	alone(d.two, "", "3")
+	// The page still names the first one. Whoever wants to be the second is not the first.
+	d.two.says(t, verdict("f9", "AGREE", "heard it too", "2"), ops.RecoveryStale)
+	first(d.two, "3")
+	alone(d.one, "compliance-b", "4")
+	d.one.says(t, verdict("f9", "AGREE", "heard it too", "2"), ops.RecoveryStale)
 	// The number of the first one still says what it said.
 	if again := d.one.says(t, before, ""); !reflect.DeepEqual(again, was) {
 		t.Errorf("%+v", again)
@@ -464,18 +465,22 @@ func TestWalletReviewerLeaves(t *testing.T) {
 	expect(t, d.b, "(SELECT (reviewed_by,review_reason,review_request)=('compliance-a','called back',$1) AND review_application IS NULL AND lapsed_at>reviewed_at FROM wallet_recovery_lapses)", before.OperationID)
 	// Another agreement that nobody has carried out, of somebody with other work for a while.
 	d.run(t, changed("compliance-b", `profile=jsonb_set(profile,'{Grants}','["WALLET_CUSTOMER_READ"]')`), changed("compliance-b", `profile=jsonb_set(profile,'{Grants}','["WALLET_COMPLIANCE"]')`))
-	first(three)
+	first(three, "5")
 	// One more grant takes nothing away.
 	d.run(t, changed("compliance-c", `profile=jsonb_set(profile,'{Grants}','["WALLET_COMPLIANCE","WALLET_CUSTOMER_READ"]')`))
-	alone(d.one, "compliance-c")
+	alone(d.one, "compliance-c", "6")
 
 	// He leaves while the second one agrees.
-	requireOK(t, d.overtakes(t, changed("compliance-c", "enabled=false"), "SELECT 1", func() error {
-		_, err := d.one.send(t, ops.Request{Command: verdict("f9", "AGREE", "heard it too")})
+	if err := d.overtakes(t, changed("compliance-c", "enabled=false"), "SELECT 1", func() error {
+		_, err := d.one.send(t, ops.Request{Command: verdict("f9", "AGREE", "heard it too", "6")})
 		return err
-	}))
+	}); consoleCode(err) != ops.RecoveryStale {
+		t.Fatal(err)
+	}
+	expect(t, d.b, nothing+" AND (SELECT reviewed_by='compliance-c' FROM wallet_recoveries) AND (SELECT count(*)=2 FROM wallet_recovery_lapses)")
+	first(d.one, "7")
 	expect(t, d.b, nothing+" AND (SELECT reviewed_by='compliance-a' FROM wallet_recoveries) AND (SELECT count(*)=3 FROM wallet_recovery_lapses)")
-	d.two.says(t, verdict("f9", "AGREE", "heard it too"), "")
+	d.two.says(t, verdict("f9", "AGREE", "heard it too", "8"), "")
 	expect(t, d.b, "(SELECT (status,reviewed_by,decided_by)=('APPROVED','compliance-a','compliance-b') FROM wallet_recoveries)")
 	d.run(t, changed("compliance-c", "enabled=true"))
 
@@ -516,7 +521,7 @@ func TestWalletRecoveryFund(t *testing.T) {
 	}
 	one.says(t, verdict("fu1", "AGREE", "called back"), "")
 	expect(t, d.b, "NOT EXISTS (SELECT FROM wallet_users WHERE fund_revision IS NOT NULL OR identity_revision<>1)")
-	two.says(t, verdict("fu1", "AGREE", "heard it too"), "")
+	two.says(t, verdict("fu1", "AGREE", "heard it too", "2"), "")
 	expect(t, d.b, "(SELECT (fund_revision,identity_revision)=(1,2) FROM wallet_users WHERE uid='u1') AND (SELECT fund_revision IS NULL FROM wallet_users WHERE uid='u2')")
 	// Whoever has agreed may think again, and is still one person.
 	one.says(t, verdict("fu2", "AGREE", "called back"), "")
@@ -554,7 +559,7 @@ func TestWalletRecoveryDeadline(t *testing.T) {
 		if left := two.recoveries(t, ops.Query{Status: "PENDING_REVIEW", Search: number}); (len(left.Items) == 0) != (x.state == "EXPIRED") {
 			t.Errorf("%+v", left)
 		}
-		c := verdict(number, x.consent, "heard it too")
+		c := verdict(number, x.consent, "heard it too", "2")
 		got := two.says(t, c, "")
 		if got.Status != x.want {
 			t.Fatalf("%s %+v", got.Status, got.Audit)
@@ -596,10 +601,17 @@ func TestWalletRecoveryRaces(t *testing.T) {
 		d.run(t, strings.ReplaceAll(walletAuthUser, "UID", uid))
 		d.forgets(t, "f"+uid, uid)
 		var a, b ops.Receipt
+		// Both have seen that nobody has agreed. Neither is the second one by chance.
 		won, lost := both(send(one, verdict("f"+uid, "AGREE", "called back"), &a), send(two, verdict("f"+uid, "AGREE", "heard it too"), &b))
-		if states := []string{a.Status, b.Status}; won != nil || lost != nil || !slices.Contains(states, "APPLIED") || !slices.Contains(states, kyc.SecondWaits) {
-			t.Fatal(won, lost, states)
+		if won != nil || consoleCode(lost) != ops.RecoveryStale || a.Status+b.Status != kyc.SecondWaits {
+			t.Fatal(won, lost, a.Status, b.Status)
 		}
+		expect(t, d.b, "(SELECT status='PENDING_REVIEW' AND reviewed_by IS NOT NULL FROM wallet_recoveries WHERE uid=$1) AND NOT EXISTS (SELECT FROM wallet_security_cooldowns WHERE uid=$1)", uid)
+		other := one
+		if b.Status == "" {
+			other = two
+		}
+		other.says(t, verdict("f"+uid, "AGREE", "now as the second one", "2"), "")
 		expect(t, d.b, "(SELECT status='APPROVED' AND reviewed_by<>decided_by FROM wallet_recoveries WHERE uid=$1) AND (SELECT count(*)=1 FROM wallet_security_cooldowns WHERE uid=$1)", uid)
 	}
 
@@ -609,7 +621,7 @@ func TestWalletRecoveryRaces(t *testing.T) {
 	d.forgets(t, "fu9", "u9")
 	one.says(t, verdict("fu9", "AGREE", "called back"), "")
 	err := d.overtakes(t, "SELECT 1 FROM wallet_users WHERE uid='u9' FOR NO KEY UPDATE", "UPDATE wallet_users SET identity_revision=2 WHERE uid='u9'", func() error {
-		_, err := two.send(t, ops.Request{Command: verdict("fu9", "AGREE", "heard it too")})
+		_, err := two.send(t, ops.Request{Command: verdict("fu9", "AGREE", "heard it too", "2")})
 		return err
 	})
 	if consoleCode(err) != kyc.Conflict {

@@ -5824,6 +5824,11 @@
             ],
             "type": "string"
           },
+          "expectedVersion": {
+            "description": "作决定时页面所见的 WalletRecovery.revision。驳回也要带，但不据此拒绝",
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
           "operationId": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
             "type": "string"
@@ -5837,6 +5842,7 @@
         },
         "required": [
           "operationId",
+          "expectedVersion",
           "consent",
           "reason"
         ],
@@ -8402,6 +8408,10 @@
             ],
             "type": "string"
           },
+          "disputed": {
+            "description": "身份核验机构对这位客户的结论互相矛盾，因此 actions 不含 RESUME。待决的恢复复核单仍可不同意或撤回。只在申请原本可以恢复时才核对",
+            "type": "boolean"
+          },
           "email": {
             "type": "string"
           },
@@ -8577,6 +8587,7 @@
           "steps",
           "channel",
           "actions",
+          "disputed",
           "checklist",
           "preview",
           "unseen"
@@ -9158,7 +9169,7 @@
             "enum": [
               "",
               "CONFLICT",
-              "FORBIDDEN",
+              "SAME_PERSON",
               "ATTACHMENT_NOT_READY",
               "NO_ENROLLED_DOCUMENT",
               "DOCUMENTS_NOT_VIEWED",
@@ -9221,6 +9232,11 @@
           "recoveryId": {
             "type": "string"
           },
+          "revision": {
+            "description": "同意状态的版本。有人同意、同意作废都会变大。偶数表示已有一人同意有效，再有一人同意即生效",
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "PENDING_REVIEW",
@@ -9266,6 +9282,7 @@
           "userStatus",
           "kind",
           "status",
+          "revision",
           "submittedAt",
           "dueAt",
           "papers",
@@ -14510,7 +14527,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。找回两步验证的申请，两人都须看完申请证件与比对证件，否则答 DOCUMENTS_NOT_VIEWED。本机不能预览附件时答 PREVIEW_UNAVAILABLE，只能驳回",
+        "summary": "恢复申请的复核。同意须两名不同人员，驳回一人即可。同意须带页面所见的 expectedVersion，与现状不符答 RECOVERY_STALE，本人再次同意答 SAME_PERSON。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。找回两步验证的申请，两人都须看完申请证件与比对证件，否则答 DOCUMENTS_NOT_VIEWED。本机不能预览附件时答 PREVIEW_UNAVAILABLE，只能驳回",
         "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     }

@@ -515,9 +515,9 @@ func testWalletSecurity(t *testing.T, owner, worker *pgxpool.Pool, service walle
 	checkLocal(t, err)
 	console := postgres.New(worker)
 	console.ReviewWallet(nil, postgres.Reviewing{Views: kyc.StandardViews, Preview: true})
-	for _, by := range []string{"ops-1", "ops-2"} {
+	for i, by := range []string{"ops-1", "ops-2"} {
 		decide := walletReviewer(t, owner, console, by)
-		in := operations.RecoveryDecision{OperationID: "recovery-" + by, RecoveryID: asked.ID, Consent: "AGREE", Reason: "documents checked"}
+		in := operations.RecoveryDecision{OperationID: "recovery-" + by, RecoveryID: asked.ID, ExpectedVersion: strconv.Itoa(i + 1), Consent: "AGREE", Reason: "documents checked"}
 		var closed *operations.Failure
 		if err := decide(in); !errors.As(err, &closed) || closed.Code != operations.RecoveryUnseen {
 			t.Fatal("open before anybody has seen a document", err)

@@ -80,13 +80,15 @@ ORDER BY submitted_us DESC, r.recovery_id DESC LIMIT sqlc.arg(max_rows)::integer
 -- by those documents of it that are left and that the provider has not refused or
 -- contradicted when it last decided about the same file of this customer, whatever
 -- its number and version. The number of versions that have ever passed the internal
--- review only grows, whatever the provider says of them afterwards.
+-- review only grows, whatever the provider says of them afterwards. So does the
+-- number of agreements, with those that do not hold any more.
 SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, r.uid, u.email_masked, u.status AS user_status, (u.identity_revision = r.identity_revision)::boolean AS current, r.kind, r.status, r.fund_revision,
     CASE WHEN r.decided_by = 'system:expired' OR r.status = 'PENDING_REVIEW' AND r.created_at + sqlc.arg(life_us)::bigint * interval '1 microsecond' <= clock_timestamp() THEN 'EXPIRED'
     WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS progress,
     (extract(epoch FROM r.created_at) * 1000000)::bigint AS submitted_us, ((extract(epoch FROM r.created_at) * 1000000)::bigint + sqlc.arg(life_us)::bigint)::bigint AS due_us,
     coalesce(r.reviewed_by, '')::text AS reviewed_by, coalesce(extract(epoch FROM r.reviewed_at) * 1000000, 0)::bigint AS reviewed_us, coalesce(r.review_request, '')::text AS review_request,
     coalesce(r.review_application, '')::text AS review_application, coalesce(r.review_version, 0)::bigint AS review_version, coalesce(r.review_approvals, 0)::bigint AS review_approvals,
+    ((SELECT count(*) FROM wallet_recovery_lapses l WHERE l.entity_id = r.entity_id AND l.recovery_id = r.recovery_id) + (r.reviewed_by IS NOT NULL)::integer)::bigint AS agreements,
     (SELECT count(*) FROM kyc_review_events e JOIN kyc_applications v USING (entity_id, application_id, version) WHERE v.entity_id = r.entity_id AND v.uid = r.uid AND e.to_status = 'APPROVED_INTERNAL')::bigint AS approvals, CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text AS review_reason,
     coalesce(r.decided_by, '')::text AS decided_by, coalesce(extract(epoch FROM r.decided_at) * 1000000, 0)::bigint AS decided_us, r.reason,
     coalesce(a.attachment_id, '')::text AS attachment_id, coalesce(a.slot, '')::text AS slot, coalesce(a.media_type, '')::text AS media_type, coalesce(a.size_bytes, 0)::integer AS size_bytes,

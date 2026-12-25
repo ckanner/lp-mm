@@ -64,7 +64,7 @@ func (f *Facts) walletRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 	if err != nil {
 		return nil, opPublicError(err)
 	}
-	out := ops.WalletRecovery{AsOf: opStamp(at.NowUs), RecoveryID: id, UID: at.Uid, Email: at.EmailMasked, UserStatus: at.UserStatus, Kind: at.Kind, Status: at.Progress, SubmittedAt: opStamp(at.SubmittedUs), DueAt: opStamp(at.DueUs),
+	out := ops.WalletRecovery{AsOf: opStamp(at.NowUs), RecoveryID: id, UID: at.Uid, Email: at.EmailMasked, UserStatus: at.UserStatus, Kind: at.Kind, Status: at.Progress, Revision: opNumber(agreement(at)), SubmittedAt: opStamp(at.SubmittedUs), DueAt: opStamp(at.DueUs),
 		Papers: []ops.WalletPaper{}, Enrolled: []ops.WalletPaper{}, AgreedBy: at.ReviewedBy, AgreedAt: opOptionalTime(at.ReviewedUs), AgreedReason: at.ReviewReason,
 		DecidedBy: at.DecidedBy, DecidedAt: opOptionalTime(at.DecidedUs), Reason: at.Reason, Actions: []string{}, Preview: d.preview(), Unseen: []string{}}
 	if at.AttachmentID != "" {
@@ -88,7 +88,7 @@ func (f *Facts) walletRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 	if out.AgreementLapsed, err = f.lapse(ctx, s.Entity, &at); err != nil {
 		return nil, err
 	}
-	out.AgreedBy, out.AgreedAt = at.ReviewedBy, opOptionalTime(at.ReviewedUs)
+	out.AgreedBy, out.AgreedAt, out.Revision = at.ReviewedBy, opOptionalTime(at.ReviewedUs), opNumber(agreement(at))
 	out.Actions = []string{ops.Agree, ops.Refuse}
 	var left []string
 	if out.Blocked, left, err = d.blocked(ctx, f, s, id, at); out.Blocked != "" {
@@ -113,6 +113,16 @@ func (f *Facts) lapse(ctx context.Context, entity string, at *db.WalletRecoveryC
 	}
 	at.ReviewedBy, at.ReviewedUs = "", 0
 	return true, nil
+}
+
+// agreement counts what has become of the agreements to a request. An even number
+// means that one of them holds, and the next one releases the account. It never
+// comes back to a number, because an agreement that has lapsed does not either.
+func agreement(at db.WalletRecoveryCaseRow) int64 {
+	if at.ReviewedBy != "" {
+		return 2 * at.Agreements
+	}
+	return 2*at.Agreements + 1
 }
 
 // blocked says why this person cannot agree, and which documents he has not seen in
@@ -219,6 +229,9 @@ func (f *Facts) settleRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 			err = opError(code)
 		}
 		return "", "", err
+	}
+	if c.Seen() != agreement(at) {
+		return "", "", opError(ops.RecoveryStale)
 	}
 	if at.ReviewedBy == "" {
 		first := db.ReviewWalletRecoveryParams{EntityID: s.Entity, RecoveryID: c.RecoveryID, Reviewer: by, Reason: c.Reason, Request: pgtype.Text{String: c.OperationID, Valid: true}}

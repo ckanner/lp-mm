@@ -682,9 +682,9 @@ func TestWalletRecovery(t *testing.T) {
 		t.Fatal("wrong request")
 	}
 	one, two := d.reviewers(t)
-	review := func(id string, by *staff, consent, want string) {
+	review := func(id string, by *staff, consent, want string, seen ...string) {
 		t.Helper()
-		by.says(t, verdict(id, consent, "checked by "+by.user.Principal), want)
+		by.says(t, verdict(id, consent, "checked by "+by.user.Principal, seen...), want)
 	}
 	review("nothing", one, "AGREE", "NOT_FOUND")
 	d.enrolled(t, "app1", uid, "APPROVED_INTERNAL")
@@ -699,10 +699,11 @@ func TestWalletRecovery(t *testing.T) {
 	review(seen.ID, one, "AGREE", "DOCUMENTS_NOT_VIEWED")
 	d.seen(t)
 	review(seen.ID, one, "AGREE", "")
-	review(seen.ID, one, "AGREE", "FORBIDDEN")
+	review(seen.ID, one, "AGREE", "SAME_PERSON")
 	p.read(t)
-	review(seen.ID, two, "AGREE", "")
-	review(seen.ID, two, "AGREE", "CONFLICT")
+	review(seen.ID, two, "AGREE", "RECOVERY_STALE")
+	review(seen.ID, two, "AGREE", "", "2")
+	review(seen.ID, two, "AGREE", "CONFLICT", "2")
 	expect(t, d.b, "(SELECT (reviewed_by,review_reason,decided_by,reason)=('compliance-a','checked by compliance-a','compliance-b','checked by compliance-b') FROM wallet_recoveries)")
 	// The customer has done none of this, and his log does not say where the staff are.
 	expect(t, d.b, "(SELECT array_agg(kind||':'||reason_code ORDER BY event_id)=ARRAY['RECOVERY_REVIEW:','RECOVERY:'] AND bool_and(num_nonnulls(ip_hmac,ip_hmac_key_version,email_hmac,email_hmac_key_version)=0) FROM wallet_security_events WHERE kind IN ('RECOVERY_REVIEW','RECOVERY'))")
@@ -773,7 +774,7 @@ func TestWalletRecovery(t *testing.T) {
 	ask() // The one before is no obstacle, though nobody has closed it.
 	d.past(t, "UPDATE wallet_login_guards SET failures=0 WHERE kind LIKE 'FUND%'")
 	old("20 seconds")
-	review(seen.ID, two, "AGREE", "")
+	review(seen.ID, two, "AGREE", "", "2")
 	p.gone(t)
 	p.signIn(t, customerPassword)
 	set.Current, set.Next = forgot.Fund, ports.NewSecret("the fourth secret for the money")

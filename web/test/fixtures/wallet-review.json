@@ -133,6 +133,7 @@
       "lastCheckAt": null
     },
     "actions": ["APPROVE", "REJECT"],
+    "disputed": false,
     "checklist": {
       "version": "1",
       "confirmed": false,
@@ -313,6 +314,7 @@
       "lastCheckAt": "2026-12-20T07:59:00.000Z"
     },
     "actions": ["RESUME"],
+    "disputed": false,
     "checklist": {
       "version": "1",
       "confirmed": false,
@@ -460,6 +462,7 @@
     "userStatus": "ACTIVE",
     "kind": "LOST_TOTP",
     "status": "PENDING_REVIEW",
+    "revision": "2",
     "submittedAt": "2026-12-20T03:00:00.000Z",
     "dueAt": "2026-12-27T03:00:00.000Z",
     "papers": [
@@ -511,6 +514,7 @@
     "userStatus": "ACTIVE",
     "kind": "LOST_FUND_PASSWORD",
     "status": "APPROVED",
+    "revision": "2",
     "submittedAt": "2026-12-19T03:00:00.000Z",
     "dueAt": "2026-12-26T03:00:00.000Z",
     "papers": [],
@@ -532,11 +536,13 @@
   },
   "agreement": {
     "operationId": "wallet-recovery-1",
+    "expectedVersion": "1",
     "consent": "AGREE",
     "reason": "证件与开户资料一致"
   },
   "refusal": {
     "operationId": "wallet-recovery-2",
+    "expectedVersion": "2",
     "consent": "REFUSE",
     "reason": "证件照片不清晰"
   },

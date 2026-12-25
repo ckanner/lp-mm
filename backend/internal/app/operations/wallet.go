@@ -132,6 +132,8 @@ type WalletCustomer struct {
 // WalletApplication is one version for the people who decide about it. All
 // personal values in it are masked. Checklist is what an approval has to confirm, and
 // Unseen are the documents that whoever reads this has to see in full before.
+// Disputed is why an account cannot be used again that otherwise could: the provider
+// contradicts itself. A review of that can still be refused.
 type WalletApplication struct {
 	AsOf          string          `json:"asOf"`
 	UID           string          `json:"uid"`
@@ -161,6 +163,7 @@ type WalletApplication struct {
 	Steps         []WalletStep    `json:"steps"`
 	Channel       WalletChannel   `json:"channel"`
 	Actions       []string        `json:"actions"`
+	Disputed      bool            `json:"disputed"`
 	Checklist     WalletChecklist `json:"checklist"`
 	Preview       string          `json:"preview"`
 	Unseen        []string        `json:"unseen"`

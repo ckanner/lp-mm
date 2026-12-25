@@ -142,7 +142,7 @@ WRITE = {
     "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
     "HedgeResume": ("确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单", "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"),
     "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。通过前本人须按当前版本看完全部附件并逐项确认清单，否则答 KYC_REVIEW_INCOMPLETE。本机不能预览附件时答 PREVIEW_UNAVAILABLE", "WALLET_COMPLIANCE，操作人编号须为小写"),
-    "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。找回两步验证的申请，两人都须看完申请证件与比对证件，否则答 DOCUMENTS_NOT_VIEWED。本机不能预览附件时答 PREVIEW_UNAVAILABLE，只能驳回", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。同意须带页面所见的 expectedVersion，与现状不符答 RECOVERY_STALE，本人再次同意答 SAME_PERSON。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。找回两步验证的申请，两人都须看完申请证件与比对证件，否则答 DOCUMENTS_NOT_VIEWED。本机不能预览附件时答 PREVIEW_UNAVAILABLE，只能驳回", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "FieldView": ("查看一组开户资料的完整内容，逐次记录", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "PaperView": ("查看开户或恢复附件的一页图像，逐次记录", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
@@ -217,7 +217,7 @@ ENUMS = {
     "WalletRecovery.userStatus": ["ACTIVE", "DISABLED"],
     "WalletRecovery.applicationStatus": ["", *WALLET["status"][1:]],
     "WalletRecovery.actions": ["AGREE", "REFUSE"], "RecoveryDecision.consent": ["AGREE", "REFUSE"],
-    "WalletRecovery.blocked": ["", "CONFLICT", "FORBIDDEN", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "PREVIEW_UNAVAILABLE"],
+    "WalletRecovery.blocked": ["", "CONFLICT", "SAME_PERSON", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "PREVIEW_UNAVAILABLE"],
     "WalletApplication.preview": ["READY", "UNAVAILABLE"], "WalletRecovery.preview": ["READY", "UNAVAILABLE"],
     "Receipt.notice": ["BAND_TIGHTENED"],
 }
@@ -438,6 +438,8 @@ def field_type(model, name, go):
     if model == "Alert" and name == "observedOnly":
         require(go == "bool", "invalid alert observation marker")
         return {"type": "boolean", "description": "为 true 时 since 必须等于本次风险快照 asOf，仅记录观察时点，不能推断告警起点或通知送达。"}
+    if model == "WalletApplication" and name == "disputed":
+        return {"type": "boolean", "description": "身份核验机构对这位客户的结论互相矛盾，因此 actions 不含 RESUME。待决的恢复复核单仍可不同意或撤回。只在申请原本可以恢复时才核对"}
     if go in ("int", "bool"):
         return {"type": "boolean"} if go == "bool" else {"type": "integer", "minimum": 0, "maximum": 18}
     if go != "string":
@@ -463,6 +465,8 @@ def field_type(model, name, go):
         spec.update(description="字段编号。备注为 EVENT:<事件 revision>，两人单为 REVIEW:<pairId>:REASON 或 REVIEW:<pairId>:DECISION")
     if model == "WalletRecovery" and name == "version":
         spec.update(pattern="^([1-9][0-9]*)?$", description="enrolled 所属的开户申请版本。没有可比对的证件时为空")
+    if model == "WalletRecovery" and name == "revision":
+        spec.update(pattern="^[1-9][0-9]*$", description="同意状态的版本。有人同意、同意作废都会变大。偶数表示已有一人同意有效，再有一人同意即生效")
     if model == "WalletRecovery" and name == "blocked":
         spec.update(description="当前人员不能同意的原因。留空即可以同意，或申请已经结束。提交时服务端重新核对。")
     if model == "WalletCustomer" and name == "balance":
@@ -525,6 +529,8 @@ def field_type(model, name, go):
             spec["pattern"] = "^(0|[1-9][0-9]*)$" if create else "^[1-9][0-9]*$"
         if name == "reason":
             spec.update(minLength=1, maxLength=120)
+        if model == "RecoveryDecision" and name == "expectedVersion":
+            spec["description"] = "作决定时页面所见的 WalletRecovery.revision。驳回也要带，但不据此拒绝"
         if model == "RecoveryDecision" and name == "reason":
             spec.update(maxLength=500, description="内部理由，两人都必填。不进回执与日志")
         if model == "WalletDecision":

@@ -278,8 +278,8 @@ func TestOpsWalletApplication(t *testing.T) {
 	silent := slices.Clone(path)
 	silent[3] = sqlError("OpsKycHealth", pgx.ErrNoRows)
 	silent[4] = rowOf("KycDisputed", true)
-	if runSQL(t, silent, read, nil); got.Channel != (ops.WalletChannel{Status: "UNKNOWN"}) || len(got.Actions) != 0 || got.Actions == nil {
-		t.Error(got.Channel, got.Actions)
+	if runSQL(t, silent, read, nil); got.Channel != (ops.WalletChannel{Status: "UNKNOWN"}) || len(got.Actions) != 0 || got.Actions == nil || !got.Disputed {
+		t.Error(got.Channel, got.Actions, got.Disputed)
 	}
 	desk.keys = nil
 	if runSQL(t, silent[:4], read, nil); got.Content != "LOCKED" || got.Fields == nil || len(got.Fields)+len(got.Actions) != 0 || got.Email == "" || len(got.Events) != 2 {
@@ -351,7 +351,7 @@ func TestOpsWalletActions(t *testing.T) {
 	step := func(status, code string) []walletStep {
 		return []walletStep{{Step: "OTHER"}, {Step: "KYC_SUBMIT", Status: status, Code: code}}
 	}
-	closed, err := (&Facts{}).walletActions(t.Context(), "issuer", reviewDesk{}, dossier{WalletApplicationRow: db.WalletApplicationRow{Status: "PENDING_INTERNAL"}, content: "SHOWN"}, nil)
+	closed, _, err := (&Facts{}).walletActions(t.Context(), "issuer", reviewDesk{}, dossier{WalletApplicationRow: db.WalletApplicationRow{Status: "PENDING_INTERNAL"}, content: "SHOWN"}, nil)
 	if err != nil || !slices.Equal(closed, []string{"REJECT"}) {
 		t.Error("approves what nobody has seen", closed, err)
 	}
@@ -376,9 +376,9 @@ func TestOpsWalletActions(t *testing.T) {
 		"divergent":        {db.WalletApplicationRow{Status: kyc.PendingVendor}, "SHOWN", step("FAILED", kyc.Divergent), []string{"CLOSE"}},
 		"queued":           {db.WalletApplicationRow{Status: kyc.PendingVendor}, "SHOWN", step("QUEUED", ""), []string{"CLOSE"}},
 	} {
-		got, err := (&Facts{}).walletActions(t.Context(), "issuer", reviewDesk{Reviewing: Reviewing{Preview: true}}, dossier{WalletApplicationRow: c.at, content: c.state}, c.steps)
-		if err != nil || !slices.Equal(got, c.want) {
-			t.Error(name, got, err)
+		got, disputed, err := (&Facts{}).walletActions(t.Context(), "issuer", reviewDesk{Reviewing: Reviewing{Preview: true}}, dossier{WalletApplicationRow: c.at, content: c.state}, c.steps)
+		if err != nil || disputed || !slices.Equal(got, c.want) {
+			t.Error(name, got, disputed, err)
 		}
 	}
 }

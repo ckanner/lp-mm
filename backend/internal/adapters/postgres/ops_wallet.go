@@ -257,7 +257,7 @@ func (f *Facts) walletDetail(ctx context.Context, s ops.Operator, d reviewDesk, 
 			return none, err
 		}
 	}
-	out.Actions, err = f.walletActions(ctx, s.Entity, d, at, steps)
+	out.Actions, out.Disputed, err = f.walletActions(ctx, s.Entity, d, at, steps)
 	if len(out.Unseen) > 0 {
 		out.Actions = slices.DeleteFunc(out.Actions, func(a string) bool { return a == string(kyc.Approve) })
 	}
@@ -274,31 +274,32 @@ func opPaper(p db.WalletPapersRow) ops.WalletPaper {
 func needsContent(a kyc.Action) bool { return a == kyc.Approve || a == kyc.Reject || a.Paired() }
 
 // walletActions leaves out what would be refused for certain. Whoever decides
-// is checked again under the locks.
-func (f *Facts) walletActions(ctx context.Context, entity string, d reviewDesk, at dossier, steps []walletStep) ([]string, error) {
+// is checked again under the locks. It also says whether a contradiction of the
+// provider is why nobody can resume.
+func (f *Facts) walletActions(ctx context.Context, entity string, d reviewDesk, at dossier, steps []walletStep) ([]string, bool, error) {
 	sent := walletStep{}
 	if i := slices.IndexFunc(steps, func(s walletStep) bool { return s.Step == "KYC_SUBMIT" }); i >= 0 {
 		sent = steps[i]
 	}
 	open := slices.ContainsFunc(steps, func(s walletStep) bool { return s.Status == "SENDING" || s.Status == "UNKNOWN" })
-	out := []string{}
+	out, contradicted := []string{}, false
 	for _, action := range []kyc.Action{kyc.Approve, kyc.Reject, kyc.Suspend, kyc.Resume, kyc.Close, kyc.Retry, kyc.Release} {
 		if action.From(at.Status) == "" || action == kyc.Approve && !d.Preview || needsContent(action) && at.content != ops.ContentShown || action == kyc.Release && (!at.RefusalFinal || at.Released) || action == kyc.Close && open ||
 			action == kyc.Retry && (sent.Status != "FAILED" || sent.Code == kyc.Lost || sent.Code == kyc.Divergent) {
 			continue
 		}
 		if action == kyc.Resume {
-			disputed, err := (kycDesk{entity, d.keys}).disputed(ctx, f, at.Uid)
-			if err != nil {
-				return nil, err
+			var err error
+			if contradicted, err = (kycDesk{entity, d.keys}).disputed(ctx, f, at.Uid); err != nil {
+				return nil, false, err
 			}
-			if disputed {
+			if contradicted {
 				continue
 			}
 		}
 		out = append(out, string(action))
 	}
-	return out, nil
+	return out, contradicted, nil
 }
 
 // decideWallet records the decision, its receipt and the application together.

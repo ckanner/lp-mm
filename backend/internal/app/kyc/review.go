@@ -45,7 +45,7 @@ const (
 	Disputed     = "KYC_DISPUTED"          // The provider contradicts itself about this customer.
 	Lost         = "REFERENCE_LOST"        // The provider does not know its own number any more.
 	Awaited      = "SECOND_REVIEW_PENDING" // Another review waits for its second person.
-	SamePerson   = "FORBIDDEN"             // Nobody agrees with himself.
+	SamePerson   = "SAME_PERSON"           // Nobody agrees with himself.
 	Unopened     = "KYC_UNREADABLE"        // This process cannot open what has to be read or kept.
 	NoPreview    = "PREVIEW_UNAVAILABLE"   // Nobody can look at the documents here.
 	ManyViews    = "VIEW_LIMITED"          // This person has looked too often within an hour or a day.

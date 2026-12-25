@@ -153,7 +153,7 @@ func TestOpsListener(t *testing.T) {
 			if c, ok := in.Command.(ops.WalletDecision); ok && (c.ApplicationID != "B-301" || c.Version != "2" || c.ExpectedVersion != "1" || c.Action != "REJECT" || c.ReasonCode != "DOCUMENT_BLURRED") {
 				t.Fatal(c)
 			}
-			if c, ok := in.Command.(ops.RecoveryDecision); ok && (c.RecoveryID != "B-301" || c.Consent != "AGREE" || c.Reason != "证件与开户资料一致") {
+			if c, ok := in.Command.(ops.RecoveryDecision); ok && (c.RecoveryID != "B-301" || c.ExpectedVersion != "1" || c.Consent != "AGREE" || c.Reason != "证件与开户资料一致") {
 				t.Fatal(c)
 			}
 			if c, ok := in.Command.(ops.FieldView); ok && (!c.Valid() || c.Section != "NAME") {
@@ -397,7 +397,7 @@ func TestOpsListener(t *testing.T) {
 	}
 	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "ALREADY_RESUMED": 409, "TERMINAL_UNCONFIRMED": 422, "INVALID_CONFIG": 422,
 		kyc.Stale: 409, kyc.RequestOpen: 409, kyc.BankOpen: 409, kyc.Disputed: 409, kyc.Lost: 409, kyc.Awaited: 409, kyc.Conflict: 409, kyc.NoPreview: 409, kyc.PreviewFailed: 409, kyc.DocumentAway: 409, kyc.ManyViews: 429, kyc.PreviewBusy: 429, kyc.DocumentLocked: 422, kyc.NoSuchPage: 422, kyc.Lapsed: 409, kyc.HalfReviewed: 409, kyc.Unopened: 422,
-		ops.RecoveryUnchecked: 409, ops.RecoveryUnmatched: 409, ops.RecoveryUnseen: 409} {
+		kyc.SamePerson: 409, ops.RecoveryStale: 409, ops.RecoveryUnchecked: 409, ops.RecoveryUnmatched: 409, ops.RecoveryUnseen: 409} {
 		fail = &ops.Failure{Code: code}
 		call("GET", "/ops/v1/risk", "", status)
 	}
