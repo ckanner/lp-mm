@@ -1,10 +1,15 @@
 package postgres
 
 import (
-	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
-	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"io"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
 
 func staffAdmin() ops.Operator {
@@ -49,10 +54,14 @@ func TestOpsSystemReads(t *testing.T) {
 	for _, resource := range []string{"context", "health", "staff", "audit-log"} {
 		q := ops.Query{Resource: resource}
 		opFail(t, nil, opRead(t, opAdmin(), q), "FORBIDDEN")
-		if resource == "health" || resource == "context" {
+		if resource == "context" {
 			opSuccess(t, []sqlStep{context}, opRead(t, s, q))
 		}
 	}
+	for _, look := range []sqlStep{sqlError("OpsKycHealth", pgx.ErrNoRows), rowOf("OpsKycHealth", "UNKNOWN", "NOT_CONFIGURED", stamp(time.UnixMicro(orderUS)), pgtype.Timestamptz{})} {
+		opSuccess(t, []sqlStep{context, look}, opRead(t, s, ops.Query{Resource: "health"}))
+	}
+	orderRun(t, []sqlStep{context, sqlError("OpsKycHealth", io.EOF)}, opRead(t, s, ops.Query{Resource: "health"}), io.EOF)
 	q := ops.Query{Resource: "context"}
 	orderRun(t, []sqlStep{rowOf("OpsContext", orderUS, int64(1), "Local")}, opRead(t, s, q), ErrInvalid)
 	c, _, _ := pageFor(s, q)

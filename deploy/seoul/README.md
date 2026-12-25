@@ -841,7 +841,7 @@ openssl x509 -in "$API/crt" -noout -enddate
 echo "证书已更换。依次重启 wallet-api 与 wallet-site"
 ```
 
-**容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。以后启用 `wallet-documents` 另加 112 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `timeout -k 5 30 nomad node status -namespace=default -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
+**容量限制**：钱包站点与 API 各 112 MiB，与机构端 3328 MiB、监控 1216 MiB 合计 4768 MiB。以后启用 `wallet-documents`、`wallet-channels` 各另加 112 MiB。Nomad 预留 3072 MiB，节点可见内存须不少于 7840 MiB，以 `timeout -k 5 30 nomad node status -namespace=default -self` 的实际值为准。不足时计划会报告无法放置，不要压缩机构端。
 
 附件须先登录，API 只凭请求头就拒绝未登录的请求。站点和 API 各自最多同时处理 4 个附件，每个来源（IPv4 单地址、IPv6 的 /64）最多 2 个，每个客户 1 个，超出立即返回 503 和 `Retry-After: 10`，不读正文并断开。其他请求不占名额。站点另设 `NODE_OPTIONS=--max-semi-space-size=1`，让转发过的数据尽早回收。
 

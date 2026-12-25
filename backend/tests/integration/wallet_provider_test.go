@@ -340,7 +340,11 @@ func TestWalletProviderDossier(t *testing.T) {
 	}
 	var document string
 	requireOK(t, d.b.QueryRow(t.Context(), "SELECT attachment_id FROM kyc_application_attachments WHERE application_id='app1'").Scan(&document))
-	d.past(t, "UPDATE kyc_attachments SET scan_status='CLEAN',scan_report='test',scanned_at=now() WHERE attachment_id='"+document+"' AND scan_status<>'CLEAN'")
+	d.past(t, "UPDATE kyc_attachments SET scan_status='REJECTED',scan_report='test',scanned_at=now() WHERE attachment_id='"+document+"'")
+	if _, err := r.Open(t.Context(), job, document); codeOf(err) != "NOT_FOUND" {
+		t.Fatal("a document that is not clean", err)
+	}
+	d.past(t, "UPDATE kyc_attachments SET scan_status='CLEAN' WHERE attachment_id='"+document+"'")
 	if held, err := r.Open(t.Context(), job, document); err != nil || held.ID != document || held.UID != "u1" {
 		t.Fatal(held, err)
 	}
@@ -929,6 +933,13 @@ func TestWalletProviderHeardResend(t *testing.T) {
 	if a := r.alarms[0]; a.Kind != inbox.NeedsPerson || a.Subject != "kyc:simkyc:app3:1" || a.Source.Reference != "ENDLESS_SEARCH" {
 		t.Fatal(a)
 	}
+	// It is not there after all, and waits to go out. The next message starts the same
+	// search again, and counts at once.
+	missing("app3")
+	endless(0, 2)
+	r.asks(t, "H1", "app3", 1, port.Approved)
+	endless(1, 2)
+	r.later(t, "61 seconds")
 	sent("app3", 1)
 	r.settle(t, r.take(t, kyc.Find, "app3", 1), kyc.Result{Answer: kyc.Filed, Reference: "V-app3"}, "DONE")
 	endless(0, 2)
@@ -1210,6 +1221,98 @@ func TestWalletFinalRefusal(t *testing.T) {
 		t.Fatal("does not open any more", err)
 	}
 	expect(t, d.b, "(SELECT note_key_version=2 FROM kyc_review_events WHERE request_id=$1)", order.RequestID)
+}
+
+// counted reads every document like a real provider, and loses answers on demand.
+type counted struct {
+	*simkyc.Simulator
+	read []string
+	sent int
+	lost bool
+}
+
+func (c *counted) SubmitApplication(ctx context.Context, in port.Submission) (port.VendorReceipt, error) {
+	if c.sent++; in.Fields["passportNumber"].Reveal() == "" {
+		return port.VendorReceipt{}, port.Trouble{Code: "NO_NUMBER"}
+	}
+	for _, d := range in.Documents {
+		body, err := in.Open(ctx, d.DocumentID)
+		if err != nil {
+			return port.VendorReceipt{}, err
+		}
+		if digest := sha256.Sum256(body); fmt.Sprintf("%x", digest) != d.SHA256 {
+			return port.VendorReceipt{}, port.Trouble{Code: "OTHER_BYTES"}
+		}
+		c.read = append(c.read, d.Slot)
+	}
+	got, err := c.Simulator.SubmitApplication(ctx, in)
+	if c.lost && err == nil {
+		return port.VendorReceipt{}, ports.ErrTimeout
+	}
+	return got, err
+}
+
+// An application from the customer to the decision of the provider, through the
+// process that speaks to it. An answer that got lost leads to a search, not to a
+// second request.
+func TestWalletHandoff(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings")
+	ctx, files := t.Context(), storeOf(t)
+	c := openCustomers(t, d.a, walletKey(1))
+	me := filler(c.client(t, d, 1, "one@example.test").pass.Session)
+	p, r := c.papers(t, files), c.reviews(t, d, newInboxKeys())
+	draft := p.applies(t, me, "elsewhere")
+	_, err := p.Submit(ctx, me, kyc.Request{Key: "S1", ID: draft.ID, Revision: 1})
+	requireOK(t, err)
+	r.decide(t, kyc.Approve, draft.ID, 1, "")
+
+	numbers := 0
+	sim, err := simkyc.New(simkyc.Config{Now: time.Now, Next: func(kind string) string { numbers++; return fmt.Sprintf("%s-%d", kind, numbers) },
+		Keys: []ports.WebhookKey{{Version: "k1", Secret: ports.NewSecret(strings.Repeat("k", 32))}}})
+	requireOK(t, err)
+	vendor := &counted{Simulator: sim, lost: true}
+	var said []string
+	works := func(provider port.Provider, health string, want ...string) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		said = nil
+		h := kyc.Handoff{Entity: "issuer", Worker: "worker-1", Registry: r.KycChannel, Files: files, Provider: provider, Timeout: time.Minute, Idle: time.Second, Now: time.Now,
+			Mark:   func(ctx context.Context, at kyc.Health) error { return c.store.MarkKyc(ctx, simkyc.Provider, at) },
+			Report: func(code string) { said = append(said, code) },
+			Wait: func(_ context.Context, wait time.Duration) {
+				if wait > 0 {
+					cancel()
+				}
+			}}
+		requireOK(t, h.Run(ctx))
+		if !slices.Equal(said, want) {
+			t.Fatal(said)
+		}
+		expect(t, d.b, "(SELECT concat_ws(' ',status,error_code)=$1 FROM channel_health WHERE channel='KYC')", health)
+	}
+	// Without a provider the application waits, and the desk can read why.
+	works(nil, "UNKNOWN NOT_CONFIGURED")
+	r.stands(t, draft.ID, 1, "APPROVED_INTERNAL")
+	works(vendor, "ONLINE", "TIMEOUT")
+	r.stands(t, draft.ID, 1, "PENDING_KYC_VENDOR")
+	if slices.Sort(vendor.read); vendor.sent != 1 || len(vendor.read) == 0 {
+		t.Fatal(vendor.sent, vendor.read)
+	}
+	expect(t, d.b, "(SELECT count(*)=$1 AND bool_and((viewer,purpose,request_id)=('worker-1','KYC_SUBMIT',$2)) FROM kyc_attachment_views)", len(vendor.read), draft.ID+":1")
+	vendor.lost = false
+	r.later(t, "10 minutes")
+	works(vendor, "ONLINE")
+	expect(t, d.b, "(SELECT (status,searches)=('DONE',1) FROM wallet_provisioning_steps)")
+	receipt, err := sim.FindReview(ctx, draft.ID+":1")
+	requireOK(t, err)
+	requireOK(t, sim.Decide(receipt.VendorRef, port.Approved, ""))
+	r.later(t, "1 day")
+	works(vendor, "ONLINE")
+	r.stands(t, draft.ID, 1, "APPROVED_KYC_VENDOR")
+	if vendor.sent != 1 {
+		t.Fatal("sent again", vendor.sent)
+	}
 }
 
 // The customer reads about the account and never about a renewal.

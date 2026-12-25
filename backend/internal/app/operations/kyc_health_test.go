@@ -1,0 +1,50 @@
+package operations
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+// The desk sees why nothing leaves for the provider, and also that the process
+// which would know has stopped.
+func TestKycHealth(t *testing.T) {
+	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	read := func(x ChannelCheck, detail bool) HealthCard {
+		page := (*Signals)(nil).Snapshot("desk", at, "1", detail).Kyc(at, x, detail)
+		if len(page.Items) != 13 {
+			t.Fatal(page.Items)
+		}
+		return page.Items[12]
+	}
+	const now, before = "2026-12-12T12:00:00.000Z", "2026-12-12T11:59:00.000Z"
+	minute := at.Add(-time.Minute)
+	said := func(code string, rest ...Diagnostic) []Diagnostic {
+		return append([]Diagnostic{{"code", code}}, rest...)
+	}
+	age := Diagnostic{"ageMs", "60000"}
+	for name, c := range map[string]struct {
+		in             ChannelCheck
+		state, summary string
+		last           string
+		said           []Diagnostic
+	}{
+		"never ran":      {ChannelCheck{}, "UNKNOWN", "送审进程没有运行过", "", said("UNKNOWN")},
+		"no credentials": {ChannelCheck{"UNKNOWN", "NOT_CONFIGURED", minute, time.Time{}}, "UNKNOWN", "未配置渠道凭据，已停止送审", "", said("UNKNOWN", age)},
+		"online":         {ChannelCheck{"ONLINE", "", minute, minute}, "ONLINE", "已响应", before, said("ONLINE", age)},
+		"at this moment": {ChannelCheck{"ONLINE", "", at.Add(time.Second), at.Add(time.Second)}, "ONLINE", "已响应", now, said("ONLINE", Diagnostic{"ageMs", "0"})},
+		"busy":           {ChannelCheck{"DEGRADED", "BUSY", minute, minute}, "DISCONNECTED", "渠道限制了请求频率，稍后自动继续", before, said("DISCONNECTED", age)},
+		"refused":        {ChannelCheck{"DISCONNECTED", "CREDENTIALS", minute, time.Time{}}, "DISCONNECTED", "渠道凭据被拒绝，已停止送审", "", said("DISCONNECTED", age)},
+		"something else": {ChannelCheck{"DISCONNECTED", "HTTP_500", minute, time.Time{}}, "DISCONNECTED", "连接已断开", "", said("DISCONNECTED", age)},
+		"nearly late":    {ChannelCheck{"ONLINE", "", at.Add(1 - kycStale), minute}, "ONLINE", "已响应", before, said("ONLINE", Diagnostic{"ageMs", "719999"})},
+		"late":           {ChannelCheck{"UNKNOWN", "NOT_CONFIGURED", at.Add(-kycStale - time.Second), time.Time{}}, "TIMEOUT", "送审进程没有按时报告，可能已停止", "", said("UNKNOWN", Diagnostic{"ageMs", "721000"}, Diagnostic{"lagMs", "1000"})},
+	} {
+		got := read(c.in, true)
+		if got.ID != "kyc-vendor" || got.Kind != "KYC" || got.Impact == "" || got.State != c.state || got.Summary != c.summary || got.LastHealthyAt != c.last || !slices.Equal(got.Diagnostics, c.said) {
+			t.Error(name, got)
+		}
+		if plain := read(c.in, false); plain.Diagnostics == nil || len(plain.Diagnostics) != 0 || plain.State != c.state {
+			t.Error("details without the right to them", name, plain)
+		}
+	}
+}

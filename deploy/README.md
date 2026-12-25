@@ -198,7 +198,7 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet --wallet 1
 - 启用新密钥分两步。先在每个钱包进程的 `keys` 里加入新版本，`currentKey` 不变，全部重启。确认没有遗漏后，再把 `currentKey` 改为新版本并逐个重启。跳过第一步时，读不到新版本的进程对注册答 `UNAVAILABLE`，用新密钥登记的客户在那里也登录不了。
 - `security` 只能是 `tls`（通常 465）或 `starttls`（通常 587），没有明文方式。`authorityFile` 为空时使用系统信任的证书机构。缺少整段 `smtp` 时，注册、重发、找回密码、换邮箱与恢复不可用，已有客户仍可登录和修改密码。
 - 钱包 API 需能访问发信服务器。它必须能取得真实的客户来源地址，否则按来源的限流会由全部客户共用。
-- 除钱包 API、`wallet-documents` 与换密钥命令外，其他进程带上这个参数会拒绝启动。
+- 除钱包 API、`wallet-documents`、`wallet-channels` 与换密钥命令外，其他进程带上这个参数会拒绝启动。
 
 ### 附件存储与病毒扫描
 
@@ -313,6 +313,49 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-documents 
    - 在 `/etc/octoport/wallet-documents` 中各写成 `.new` 文件，属主 65532，权限 0600，再依次改名替换。`wallet.json`、`db` 与 `ca` 不动，不要移走或重建目录，里面有客户资料的密钥。
    - 只重启 `wallet-documents`，确认它连上主库且没有报错。运行中的进程继续用旧证书，中断时先补齐两个文件再重启。更换期间新附件停在隔离区，不会放行。
 9. 停用时从钱包 API 的文件移除 `documents` 并重启，已存附件不受影响。
+
+### 身份核验送审
+
+**默认关闭，且没有连接过真实账号。** `--action wallet-channels` 是独立进程，不监听端口，把初审通过的个人申请送往 Sumsub 并查回结论，做法与未验证项见 [OC06](../docs/delivery/OC06.md#b-批)。没有凭据时它照常运行，但不送审，运营端健康页显示「未配置渠道凭据，已停止送审」。
+
+它另用一份 0600 文件，`keys` 与钱包 API 相同。均为占位：
+
+```json
+{
+  "currentKey": 1,
+  "keys": [{"version": 1, "secret": "<base64>"}],
+  "documents": {"endpoint": "https://<桶名>.s3.<区域>.amazonaws.com", "region": "<区域>",
+                "accessKey": "<本进程的访问标识>", "secretKey": "<本进程的访问密钥>", "authorityFile": ""},
+  "facts": {"currentKey": 1, "keys": [{"version": 1, "secret": "<另一个 base64>"}]},
+  "kyc": {"environment": "sandbox", "token": "<沙盒令牌，以 sbx: 开头>", "secret": "<令牌的密钥>",
+          "level": "<验证级别名称>", "webhooks": []}
+}
+```
+
+```sh
+lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-channels --wallet-file /srv/lpmm/wallet.json
+```
+
+- `facts` 与 `kyc` 须同时提供，并须有 `documents`。只给一部分、令牌与 `environment` 不符或字段写错时拒绝启动，不会当作没有配置。含 `kyc` 的文件，其他进程一律拒绝。
+- `facts` 的密钥用来比对厂商前后的结论，与 `keys` 分开，**须长期保留旧版本**，见 [OC03](../docs/delivery/OC03.md)。
+- `environment` 目前只用 `sandbox`，**只送合成资料与官方证件模板**。沙盒与生产是同一地址，由令牌决定去向，切换生产须另行授权。
+- 验证级别在 Sumsub 后台建立，类型为个人，须含护照、自拍与申请人资料，视频要求为关闭。要求活体、现场拍摄、电话或其他资料的级别会报 `LEVEL_UNSUITABLE`。
+- 存储身份与另两个进程分开，只给 `clean/*` 的 `s3:GetObject` 与 `kms:Decrypt`，来源限制同上。
+- 须能访问 `api.sumsub.com` 与桶域名的 TCP 443。首尔目前没有这两条出口。
+- `webhooks` 是通知的签名密钥。收件入口还没有开放，留空即可。
+
+首尔启用时另需：为 172.28.24.23 签发数据库客户端证书并加入 `pg_hba.conf` 与主机防火墙；先建 `/etc/octoport/wallet-channels`，再在 `agent.hcl` 加同名只读 `host_volume`；按 worker 的受控出网方式加出口；节点另留 112 MiB。发布加 `-var wallet_channels_enabled=true`，计划只应新增 `wallet-channels`。以上均须先取得用户授权。
+
+| 健康页或日志中的原因 | 处理 |
+|---|---|
+| `NOT_CONFIGURED` | 文件里没有 `kyc`，补上后重启 |
+| `CREDENTIALS`、`ACCESS_DENIED` | 核对令牌与密钥是否成对、是否已停用、权限是否足够 |
+| `CLOCK_SKEW` | 校准主机时钟 |
+| `LEVEL_MISSING`、`LEVEL_UNSUITABLE` | 核对级别名称与内容 |
+| `BUSY` | 自动恢复，持续出现时核对是否有其他程序共用令牌 |
+| `KYC_STEP_LOST` | 步骤已由另一进程接手，不需处理 |
+
+凭据修好后不必改动申请，进程最迟 5 分钟内自动继续。
 
 ### 网页
 

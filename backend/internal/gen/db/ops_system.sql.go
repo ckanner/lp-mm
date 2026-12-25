@@ -7,6 +7,8 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const lockOpsStaff = `-- name: LockOpsStaff :one
@@ -138,6 +140,31 @@ func (q *Queries) OpsContext(ctx context.Context, entityID string) (OpsContextRo
 	row := q.db.QueryRow(ctx, opsContext, entityID)
 	var i OpsContextRow
 	err := row.Scan(&i.NowUs, &i.Revision, &i.BusinessZone)
+	return i, err
+}
+
+const opsKycHealth = `-- name: OpsKycHealth :one
+SELECT status, coalesce(error_code, '')::text AS error_code, checked_at, last_success_at FROM channel_health
+WHERE entity_id = $1 AND channel = 'KYC' ORDER BY checked_at DESC LIMIT 1
+`
+
+type OpsKycHealthRow struct {
+	Status        string
+	ErrorCode     string
+	CheckedAt     pgtype.Timestamptz
+	LastSuccessAt pgtype.Timestamptz
+}
+
+// The last look at the provider of identity reviews, whichever it was.
+func (q *Queries) OpsKycHealth(ctx context.Context, entity string) (OpsKycHealthRow, error) {
+	row := q.db.QueryRow(ctx, opsKycHealth, entity)
+	var i OpsKycHealthRow
+	err := row.Scan(
+		&i.Status,
+		&i.ErrorCode,
+		&i.CheckedAt,
+		&i.LastSuccessAt,
+	)
 	return i, err
 }
 

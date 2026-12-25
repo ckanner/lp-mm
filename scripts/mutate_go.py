@@ -702,7 +702,7 @@ def wallet_signin():
     detect(mail, "smtp.go", "MinVersion: tls.VersionTLS12, ServerName: cfg.Host}", "MinVersion: tls.VersionTLS12, ServerName: cfg.Host, InsecureSkipVerify: true}", "TestNoPlainText")
     detect(mail, "smtp.go", "	if err = body.Close(); err != nil {\n		return permanent(err)", "	if err = body.Close(); err != nil {\n		return nil", "TestOutcomes")
     detect(mail, "smtp.go", "_ = conn.SetDeadline(until)", "_ = until", "TestOutcomes")
-    detect(boot, "runtime.go", "r.WalletFile != \"\" && r.Action != \"wallet\" && r.Action != walletDocuments && !rekey", "false", "TestWalletFileReachesTheService")
+    detect(boot, "runtime.go", "r.WalletFile != \"\" && r.Action != \"wallet\" && !r.background() && !rekey", "false", "TestWalletFileReachesTheService")
     detect(boot, "wallet.go", "strict.DisallowUnknownFields()", "_ = strict", "TestWalletFile")
     detect(boot, "persistent.go", "		if r.courier != nil {", "		if false {", "TestWalletCourierRuns")
     detect(store, "wallet_auth.go", "{within(64), within(56), within(48)}", "{within(64)}", "TestWalletSubjects")
@@ -1025,8 +1025,8 @@ def wallet_papers():
     detect(store, "wallet_papers.go", "err != nil || found || refusal != granted {", "err != nil || found && false || refusal != granted {", "TestWalletAddPaper")
     detect(store, "wallet_papers.go", "if err = s.takeBack(ctx, f, who.UID, in.Document); err != nil {", "if false {", "TestWalletAddPaper")
     detect(store, "wallet_papers.go", " || err == nil && row.Slot == \"recoveryIdentity\"", "", "TestWalletDropPaper")
-    detect(boot, "runtime.go", "r.Action == walletDocuments && customers.files == nil", "false", "TestWalletDocumentsProcess")
-    detect(boot, "runtime.go", "r.Action != \"wallet\" && r.Action != walletDocuments && !rekey", "r.Action != \"wallet\" && !rekey", "TestWalletDocumentsProcess")
+    detect(boot, "runtime.go", "!customers.fits(r.Action)", "false", "TestWalletDocumentsProcess")
+    detect(boot, "runtime.go", "r.Action != \"wallet\" && !r.background() && !rekey", "r.Action != \"wallet\" && r.Action != walletChannels && !rekey", "TestWalletDocumentsProcess")
     detect(bucket, "sign.go", "escape(req.URL.Path, true)", "req.URL.Path", "TestSignatureOfAWS")
     detect(bucket, "sign.go", "req.Header.Set(hashed, digest(body))", "req.Header.Set(hashed, digest(nil))", "TestSignatureOfAWS")
     detect(bucket, "store.go", "cfg.Endpoint != \"https://\"+u.Host", "false", "TestConfig")
@@ -1755,7 +1755,7 @@ def main():
         ('internal/app/operations', 'system.go', 'strings.HasSuffix(g, "_ADMIN")', 'strings.HasSuffix(g, "_ADMIN") && false', 'TestStaffScope'),
         ('internal/app/operations', 'system.go', '!x.At.After(old.At)', 'x.At.Before(old.At)', 'TestServiceSignals'),
         ('internal/app/operations', 'system.go', '!at.Before(v.Until)', 'at.After(v.Until)', 'TestServiceSignals'),
-        ('internal/app/operations', 'system.go', 'if detail {', 'if true {', 'TestServiceSignals'),
+        ('internal/app/operations', 'system.go', 'if detail {\n\t\t\t// Keep', 'if true {\n\t\t\t// Keep', 'TestServiceSignals'),
         ('internal/adapters/postgres', 'ops_system.go', 'scope.BusinessZone == "Local"', 'false', 'TestOpsSystemReads'),
         ('internal/adapters/postgres', 'ops_system.go', 'row.Revision != version', 'row.Revision > version', 'TestOpsStaffAdmin'),
         ('internal/adapters/postgres', 'ops_system.go', 'p.Surface() != (id.Profile{Role: role}).Surface()', 'false', 'TestOpsStaffAdmin'),
@@ -2727,6 +2727,82 @@ def testnet_book():
         ('internal/netguard', 'netguard.go', 'strings.Contains(goroutine, "/lp-mm/backend/")', 'strings.Contains(goroutine, "goroutine")', 'TestReport'),
         ('internal/netguard', 'netguard.go', 'strings.HasSuffix(found[1], ".TestMain")', 'strings.HasSuffix(found[1], ".TestOther")', 'TestReport'),
         ('internal/netguard', 'netguard.go', 'slices.Compact(tests)', 'tests', 'TestReport'),
+        # What leaves for the provider of identity reviews, what counts as its answer, and who may ask.
+        ('internal/adapters/sumsub', 'adapter.go', '!strings.HasPrefix(token, mark) || ', '', 'TestSettings'),
+        ('internal/adapters/sumsub', 'adapter.go', 'slices.Contains(cfg.Webhooks, ports.Secret{})', 'false', 'TestSettings'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case fresh && f.ref != "":', 'case false:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case f.ref != "" && at.ID != f.ref:', 'case false:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'case at.Inactive:', 'case false:', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'if out, err := at.receipt(); err != nil || out.Filed {', 'if out, err := at.receipt(); err != nil {', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'adapter.go', 'if out.Total > len(out.Items) {', 'if false {', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'if item.Off {', 'if false {', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'left = slices.DeleteFunc(left, func(p paper) bool { return p.name == item.File.Name })', '', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', 'hex.EncodeToString(sum[:]) != p.SHA256', 'false && hex.EncodeToString(sum[:]) != p.SHA256', 'TestResumed'),
+        ('internal/adapters/sumsub', 'adapter.go', '\tdefer clear(file)\n', '', 'TestCleared'),
+        ('internal/adapters/sumsub', 'adapter.go', '\tdefer func() { clear(body.Bytes()) }()\n', '', 'TestCleared'),
+        ('internal/adapters/sumsub', 'adapter.go', 'err = f.in.Hold(ctx, f.ref); err != nil {\n\t\treturn err\n', 'err = f.in.Hold(ctx, f.ref); false {\n\t\treturn err\n', 'TestHeld'),
+        ('internal/adapters/sumsub', 'adapter.go', 'if err == nil && at.Inactive {', 'if false {', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'adapter.go', '(at.ID != ref || at.Inactive)', 'at.Inactive', 'TestContract'),
+        ('internal/adapters/sumsub', 'adapter.go', 'v.Request != request || ', '', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'adapter.go', 'ok && no.code == sameImage', 'ok && false && no.code == sameImage', 'TestResumed'),
+        ('internal/adapters/sumsub', 'client.go', 'return http.ErrUseLastResponse', 'return nil', 'TestAnswers'),
+        ('internal/adapters/sumsub', 'client.go', 'c.now().Unix(), 10)', 'c.now().UnixMilli(), 10)', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'client.go', '\t_, _ = mac.Write(body)\n', '', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'client.go', 'c.until = c.now().Add(wait)', 'c.until = c.now()', 'TestBusy'),
+        ('internal/adapters/sumsub', 'client.go', 'min(time.Duration(seconds)*time.Second, mostQuiet)', 'time.Duration(seconds) * time.Second', 'TestAnswers'),
+        ('internal/adapters/sumsub', 'client.go', 'at.Add(gaps[method])', 'at', 'TestPace'),
+        ('internal/adapters/sumsub', 'client.go', 'len(text) > largest || ', '', 'TestAnswers'),
+        ('internal/adapters/sumsub', 'client.go', ' && status != http.StatusRequestTimeout:', ':', 'TestAnswers'),
+        ('internal/adapters/sumsub', 'client.go', '\treturn ports.ErrUnknown\n', '\treturn err\n', 'TestTransport'),
+        ('internal/adapters/sumsub', 'translate.go', 'if s.Video != "" && s.Video != "disabled" {', 'if false {', 'TestLevels'),
+        ('internal/adapters/sumsub', 'translate.go', 'f.Required && !at && !slices.Contains(person, f.Name)', 'false', 'TestLevels'),
+        ('internal/adapters/sumsub', 'translate.go', ' && seen["APPLICANT_DATA"]', '', 'TestLevels'),
+        ('internal/adapters/sumsub', 'translate.go', 'if want.address {', 'if true {', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'translate.go', 'if want.proof {', 'if true {', 'TestSubmission'),
+        ('internal/adapters/sumsub', 'translate.go', ' && d.OwnerID == ""', '', 'TestTranslate'),
+        ('internal/adapters/sumsub', 'verdict.go', 'case "completed":', 'case "completed", "init":', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'verdict.go', 'r.Answer == "RED" && r.Reject == "FINAL"', 'r.Answer == "RED"', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'verdict.go', '"SANCTIONS", ', '', 'TestDecisions'),
+        ('internal/adapters/sumsub', 'webhook.go', 'if len(a.webhooks) == 0 {', 'if false {', 'TestWebhook'),
+        ('internal/adapters/sumsub', 'webhook.go', 'if !a.genuine(p) {', 'if false {', 'TestWebhook'),
+        ('internal/adapters/sumsub', 'webhook.go', ' || in.Sandbox != a.sandbox', '', 'TestWebhook'),
+        ('internal/adapters/sumsub', 'webhook.go', 'in.Test || ', '', 'TestWebhook'),
+        ('internal/adapters/sumsub', 'webhook.go', '"HMAC_SHA256_HEX": sha256.New,', '"HMAC_SHA256_HEX": sha256.New, "HMAC_SHA1_HEX": sha256.New,', 'TestWebhook'),
+        ('internal/app/kyc', 'handoff.go', '\t\th.mark(ctx, Unconfigured)\n', '', 'TestHandoffWithoutProvider'),
+        ('internal/app/kyc', 'handoff.go', '\t\th.fresh = h.Now().Add(checkEvery)\n', '', 'TestHandoffPauses'),
+        ('internal/app/kyc', 'handoff.go', '\th.fresh = time.Time{}\n\twait :=', '\twait :=', 'TestHandoffPauses'),
+        ('internal/app/kyc', 'handoff.go', 'min(checkEvery<<min(h.paused, 3), mostPause)', 'checkEvery', 'TestHandoffPauses'),
+        ('internal/app/kyc', 'handoff.go', 'case gone != nil:', 'case false:', 'TestHandoffLetsGo'),
+        ('internal/app/kyc', 'handoff.go', 'if errors.Is(err, walletauth.ErrConflict) {', 'if errors.Is(err, walletauth.ErrConflict) && false {', 'TestHandoffSend'),
+        ('internal/app/kyc', 'handoff.go', 'case !receipt.Filed:\n\t\treturn Result{Answer: Unclear', 'case false:\n\t\treturn Result{Answer: Unclear', 'TestHandoffSend'),
+        ('internal/app/kyc', 'handoff.go', 'case stuck.Answer != "":', 'case false:', 'TestHandoffSend'),
+        ('internal/app/kyc', 'handoff.go', 'out.Answer = Unclear // Nothing was sent, but nothing is known either.', '_ = out', 'TestHandoffFind'),
+        ('internal/app/kyc', 'handoff.go', 'return Result{Answer: Unclear, Code: "UNANSWERED"}, halt{}\n\tcase t.Channel:', 'return Result{Answer: Postponed, Code: "UNANSWERED"}, halt{}\n\tcase t.Channel:', 'TestHandoffSend'),
+        ('internal/app/kyc', 'handoff.go', '\tif out.Answer == "" {\n\t\treturn stop\n\t}\n', '', 'TestHandoffLetsGo'),
+        ('internal/app/kyc', 'handoff.go', '\tctx, done := context.WithTimeout(context.WithoutCancel(ctx), reportTime)\n\tdefer done()\n\tif _, err := h.Registry.Settle', '\tctx, done := context.WithTimeout(ctx, reportTime)\n\tdefer done()\n\tif _, err := h.Registry.Settle', 'TestHandoffEnds'),
+        ('internal/adapters/postgres', 'kyc_dossier.go', ' || job.Task != kyc.Send', '', 'TestKycDossier'),
+        ('internal/adapters/postgres', 'kyc_dossier.go', 'err != nil || !mine ||', 'err != nil || !mine && false ||', 'TestKycDossier'),
+        ('internal/adapters/postgres', 'kyc_dossier.go', 'if p.AttachmentID == document {', 'if true {', 'TestKycDossier'),
+        ('internal/adapters/postgres', 'kyc_dossier.go', 'return f.q.ViewKycPaper(', '_ = f.q.ViewKycPaper; return nil; return f.q.ViewKycPaper(', 'TestKycDossier'),
+        ('internal/adapters/postgres', 'ops_system.go', '!errors.Is(err, pgx.ErrNoRows)', 'errors.Is(err, pgx.ErrNoRows)', 'TestOpsSystemReads'),
+        ('internal/bootstrap', 'wallet_channels.go', 'if in.KYC == nil && in.Facts == nil {', 'if in.KYC == nil {', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'return s.files != nil && s.channel == nil', 'return s.files != nil', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'return s.channel == nil || s.files != nil', 'return true', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', '\treturn s.channel == nil\n', '\treturn true\n', 'TestWalletChannelsFile'),
+        ('internal/bootstrap', 'wallet_channels.go', 'slog.Warn("未配置', 'slog.Debug("未配置', 'TestHandoff'),
+        ('internal/bootstrap', 'wallet_channels.go', '"subject", i.Subject)', '"subject", i.Subject, "source", i.Source)', 'TestHandoff'),
+        ('internal/bootstrap', 'runtime.go', 'r.Action != "wallet" && !r.background() && !rekey', 'r.Action != "wallet" && r.Action != walletDocuments && !rekey', 'TestWalletChannelsProcess'),
+        ('internal/adapters/httpapi', 'callback.go', 'case errors.Is(err, inbox.ErrUnfiled):\n\t\treturn http.StatusServiceUnavailable,', 'case errors.Is(err, inbox.ErrUnfiled):\n\t\treturn http.StatusOK,', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', '\tcase errors.Is(err, inbox.ErrUnfiled):\n\t\treturn http.StatusServiceUnavailable, "KYC_CALLBACK_UNFILED"\n', '', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'return http.StatusServiceUnavailable, "KYC_CALLBACK_FAILED"', 'return http.StatusOK, "KYC_CALLBACK_FAILED"', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'return http.StatusServiceUnavailable, "KYC_CALLBACK_UNKEYED"', 'return http.StatusUnauthorized, "KYC_CALLBACK_UNKEYED"', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'case errors.Is(err, ports.ErrSignature), errors.Is(err, ports.ErrWindow):', 'case errors.Is(err, ports.ErrSignature):', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'if len(signature) != 1 {', 'if len(signature) == 0 {', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', 'if len(values) != 1 {', 'if len(values) == 0 {', 'TestKycCallback'),
+        ('internal/adapters/httpapi', 'callback.go', '\tif size > ports.MaxWebhookBody {\n', '\tif size > ports.MaxWebhookBody && false {\n', 'TestKycCallback'),
+        ('internal/app/operations', 'system.go', 'stale := !x.At.IsZero() && late >= 0', 'stale := false', 'TestKycHealth'),
+        ('internal/app/operations', 'system.go', 'if text := kycReasons[x.Code]; text != "" {', 'if text := kycReasons[x.Code]; false {', 'TestKycHealth'),
+        ('internal/app/operations', 'system.go', '\tif detail {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', '\tif true {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', 'TestKycHealth'),
     ]:
         detect(package, file, old, new, test)
 

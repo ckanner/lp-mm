@@ -694,7 +694,8 @@ func TestReasonsAreCodes(t *testing.T) {
 	}
 	for name, evidence := range read {
 		for text, want := range map[string]string{"": "", "BANK_REJECTED": "BANK_REJECTED", "NETWORK_REJECTED": "NETWORK_REJECTED", "INSUFFICIENT_FUNDS": "INSUFFICIENT_FUNDS",
-			"DOCUMENT_UNREADABLE": "DOCUMENT_UNREADABLE", "holder Ada Example does not match": "OTHER", "EXAMPLE": "OTHER", "000123456789": "OTHER", "BANK_REJECTED 000123456789": "OTHER"} {
+			"DOCUMENT_UNREADABLE": "DOCUMENT_UNREADABLE", "COMPLIANCE": "COMPLIANCE", "DATA_MISMATCH": "DATA_MISMATCH", "DOCUMENT_EXPIRED": "DOCUMENT_EXPIRED",
+			"DOCUMENT_INCOMPLETE": "DOCUMENT_INCOMPLETE", "SELFIE_MISMATCH": "SELFIE_MISMATCH", "ADDRESS_PROOF_INVALID": "ADDRESS_PROOF_INVALID", "holder Ada Example does not match": "OTHER", "EXAMPLE": "OTHER", "000123456789": "OTHER", "BANK_REJECTED 000123456789": "OTHER"} {
 			if got := evidence(text).Detail["reason"]; got != want {
 				t.Errorf("%s: %q became %q", name, text, got)
 			}

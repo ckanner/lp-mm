@@ -68,3 +68,8 @@ FROM (
  WHERE (e.stamp,e.row_id)<(sqlc.arg(before_us)::bigint,sqlc.arg(before_id)::text)
  ORDER BY e.stamp DESC,e.row_id DESC LIMIT sqlc.arg(max_rows)::int
 ) page;
+
+-- name: OpsKycHealth :one
+-- The last look at the provider of identity reviews, whichever it was.
+SELECT status, coalesce(error_code, '')::text AS error_code, checked_at, last_success_at FROM channel_health
+WHERE entity_id = sqlc.arg(entity) AND channel = 'KYC' ORDER BY checked_at DESC LIMIT 1;

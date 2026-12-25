@@ -185,6 +185,6 @@ type Backlog struct {
 	Lost      int64
 	Divergent int64
 	Heard     int64     // The provider speaks of a request that nobody asks about any more.
-	Endless   int64     // Looked up more than MostSearches times, and still unknown.
+	Endless   int64     // Looked up more than MostSearches times, and still or again unknown.
 	Oldest    time.Time // Since when the oldest of all these has a step.
 }

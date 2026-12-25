@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"reflect"
 	"slices"
@@ -96,16 +97,33 @@ func TestSubmission(t *testing.T) {
 	}
 }
 
-// TestCleared keeps every buffer that Open has given away.
+// watched keeps the very bytes of each document that leaves.
+type watched struct{ sent *[][]byte }
+
+func (w watched) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/info/idDoc") {
+		body, _ := r.GetBody()
+		_, _ = body.(io.WriterTo).WriteTo(w)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func (w watched) Write(b []byte) (int, error) {
+	*w.sent = append(*w.sent, b)
+	return len(b), nil
+}
+
+// TestCleared keeps every buffer that Open has given away, and those that were sent.
 func TestCleared(t *testing.T) {
 	a, _ := open(t, nil)
 	in, given := submission(), [][]byte{}
+	a.http.Transport = watched{&given}
 	in.Open = func(_ context.Context, id string) ([]byte, error) {
 		b := slices.Clone(papers[id])
 		given = append(given, b)
 		return b, nil
 	}
-	if _, err := a.SubmitApplication(t.Context(), in); err != nil || len(given) != 3 {
+	if _, err := a.SubmitApplication(t.Context(), in); err != nil || len(given) != 6 {
 		t.Fatal(err, len(given))
 	}
 	for _, b := range given {
@@ -488,7 +506,7 @@ func TestDecisions(t *testing.T) {
 		"for good":    {"completed", `"reviewAnswer":"RED","reviewRejectType":"FINAL","rejectLabels":["LOW_QUALITY","SANCTIONS"]`, kyc.RejectedFinal, "COMPLIANCE"},
 		"unclear":     {"completed", `"reviewAnswer":"RED"`, kyc.Unknown, ""},
 		"no answer":   {"completed", "", kyc.Unknown, ""},
-		"not sent":    {"init", "", kyc.Unknown, ""},
+		"not sent":    {"init", `"reviewAnswer":"GREEN"`, kyc.Unknown, ""},
 		"new status":  {"paused", `"reviewAnswer":"GREEN"`, kyc.Unknown, ""},
 		"green again": {"completed", `"reviewAnswer":"green"`, kyc.Unknown, ""},
 	} {

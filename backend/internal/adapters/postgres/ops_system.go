@@ -3,9 +3,12 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"regexp"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/reportpage"
@@ -35,7 +38,13 @@ func (f *Facts) readSystem(ctx context.Context, s ops.Operator, q ops.Query, c o
 	case "context":
 		return ops.DeskContext{Entity: s.Entity, Zone: scope.BusinessZone, Revision: opNumber(scope.Revision), AsOf: opStamp(scope.NowUs)}, nil
 	case "health":
-		return f.signals.Snapshot(s.Entity, time.UnixMicro(scope.NowUs), opNumber(scope.NowUs), s.Has("HEALTH_DETAIL")), nil
+		at, detail := time.UnixMicro(scope.NowUs), s.Has("HEALTH_DETAIL")
+		look, err := f.q.OpsKycHealth(ctx, s.Entity)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		page := f.signals.Snapshot(s.Entity, at, opNumber(scope.NowUs), detail)
+		return page.Kyc(at, ops.ChannelCheck{Status: look.Status, Code: look.ErrorCode, At: moment(look.CheckedAt), Success: moment(look.LastSuccessAt)}, detail), nil
 	case "staff":
 		return f.staffList(ctx, s, c, limit)
 	default:

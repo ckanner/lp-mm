@@ -68,7 +68,7 @@ test("检查项拒绝错法人、重复、回退、未来时间和缺正常证�
   ])
     expect(() => checkHealth(data(patch), user)).toThrow();
 });
-test("仅接受十二个固定检查对象，缺项、串类和替代项不得形成局部绿灯", () => {
+test("仅接受十三个固定检查对象，缺项、串类和替代项不得形成局部绿灯", () => {
   const user = access();
   checkHealth({ ...base, items: [...base.items].reverse() }, user);
   for (const item of base.items) {
@@ -172,10 +172,14 @@ test("手动快照先撤下旧绿灯，失败重试与版本倒退不恢复旧�
     "账实是否相符请查看对账结果",
   );
   expect(live.getByText("在线")).toBeVisible();
-  expect(screen.getAllByRole("article")).toHaveLength(12);
-  expect(screen.getAllByText("暂无正常记录")).toHaveLength(8);
+  expect(screen.getAllByRole("article")).toHaveLength(13);
+  expect(screen.getAllByText("暂无正常记录")).toHaveLength(9);
+  // 送审停在哪里、为什么停，不打开诊断也能看到。
+  const vendor = within(screen.getByRole("article", { name: "身份核验通道" }));
+  expect(vendor.getByText("外部渠道")).toBeVisible();
+  expect(vendor.getByText("未配置渠道凭据，已停止送审")).toBeVisible();
   expect(screen.getByText("无法提交或查询币安委托")).toBeVisible();
-  expect(screen.getAllByText("未知")).toHaveLength(8);
+  expect(screen.getAllByText("未知")).toHaveLength(9);
   await user.click(live.getByText("查看诊断明细"));
   expect(live.getByText("ONLINE")).toBeVisible();
   expect(live.getByText("2026-12-12 20:30:00.000 Asia/Hong_Kong")).toBeVisible();
@@ -261,7 +265,7 @@ test("健康详情按最近采样解释超时，未接入卡显示未知，扫�
   expect(screen.getByRole("note")).toHaveTextContent("有待处理事项，请核查队列");
   const sweep = within(screen.getByRole("article", { name: "兜底扫描" }));
   expect(sweep.getByText(/有待处理事项/)).toBeVisible();
-  expect(screen.getAllByText("未知")).toHaveLength(8);
+  expect(screen.getAllByText("未知")).toHaveLength(9);
 });
 
 test("缺少扫描采样时只提示核实，断开和过期保留同一场所的最近正常时间，恢复时撤下提示", async () => {
