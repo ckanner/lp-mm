@@ -141,7 +141,9 @@ class BucketHandler(BaseHTTPRequestHandler):
             elif name in objects:
                 return self.reply(200, objects[name][0])
             else:
-                return self.reply(404)
+                # Who may list only below a prefix does not learn that an object is
+                # missing: a GetObject carries no prefix, so S3 answers 403.
+                return self.reply(403)
         return self.reply(204 if self.command == "DELETE" else 200)
 
     do_GET = do_PUT = do_DELETE = answer

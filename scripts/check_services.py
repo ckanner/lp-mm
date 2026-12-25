@@ -404,7 +404,7 @@ def check_wallet_slots(root, port, host, auth):
 def check_documents(root, target, host, auth, bucket, scanner, settings, output, sql):
     """Documents wait in quarantine until the scanner has judged them."""
     good, bad = (b"%PDF-1.7 " + word for word in (b"good sample", stubs.HARMFUL))
-    names = {word: f"00000000-0000-4000-8000-0000000000{word}" for word in ("a1", "a2", "a3")}
+    names = {word: f"00000000-0000-4000-8000-0000000000{word}" for word in ("a0", "a1", "a2", "a3")}
 
     def send(word, slot, body, status=200, method="PUT", media="application/pdf"):
         conn = {**auth, "Content-Type": media}
@@ -445,9 +445,17 @@ def check_documents(root, target, host, auth, bucket, scanner, settings, output,
         time.sleep(1)
         settled("QUARANTINED,QUARANTINED", ["quarantine", "quarantine"])
     require("未配置病毒扫描器" in output.read_text() and not scanner.seen, "没有扫描器时未提示")
+    # The first in line has lost its object. It holds up none of the others.
+    before = set(bucket.names())
+    send("a0", "selfieWithNote", good)
+    lost, = set(bucket.names()) - before
+    with bucket.guard:
+        del bucket.objects[lost]
     with documents_process(root, settings, output):
-        settled("CLEAN,REJECTED", ["clean", "quarantine"])
+        settled("QUARANTINED,CLEAN,REJECTED", ["clean", "quarantine"])
+    require("DOCUMENT_STORE_DENIED" in output.read_text(), "缺失的对象没有告警")
     require(sorted(scanner.seen) == sorted((good, bad)), "扫描器收到的内容不符")
+    send("a0", "", None, 204, "DELETE")
 
 
 def check_application(root, target, host, auth, settings, output, sql, secrets):

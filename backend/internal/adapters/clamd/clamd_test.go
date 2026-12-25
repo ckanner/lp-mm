@@ -32,6 +32,7 @@ type daemon struct {
 	verdict func(document []byte) string // An empty answer ends the connection.
 	hang    bool
 	early   bool // Answers before it has read the document.
+	some    int  // Answers after so many bytes, and leaves.
 	got     chan []byte
 }
 
@@ -49,6 +50,11 @@ func (d *daemon) serve(conn net.Conn) {
 		_, _ = io.WriteString(conn, d.version)
 	case "zINSTREAM\x00":
 		if d.early {
+			_, _ = io.WriteString(conn, d.verdict(nil))
+			return
+		}
+		if d.some > 0 {
+			_, _ = io.CopyN(io.Discard, conn, int64(d.some))
 			_, _ = io.WriteString(conn, d.verdict(nil))
 			return
 		}
@@ -138,6 +144,19 @@ func TestScan(t *testing.T) {
 	}
 	if got, err := s.Scan(t.Context(), []byte("something harmful")); err != nil || got != (scan.Report{By: engine + " Win.Test _EICAR_-1"}) {
 		t.Error(got, err)
+	}
+}
+
+// Nobody has seen the whole document. That is enough to refuse it, but not to
+// let it through.
+func TestHalfRead(t *testing.T) {
+	for verdict, want := range map[string]scan.Report{"stream: OK": {}, "INSTREAM size limit exceeded. ERROR": {}, "stream: Win.Test FOUND": {By: engine + " Win.Test"}} {
+		d := &daemon{version: engine + "\x00", verdict: always(verdict + "\x00"), some: 1000}
+		s := scanner(t, near(t, d))
+		got, err := s.Scan(t.Context(), make([]byte, 5<<20))
+		if got != want || (err == scan.ErrUndecided) != (want == scan.Report{}) {
+			t.Error(verdict, got, err)
+		}
 	}
 }
 

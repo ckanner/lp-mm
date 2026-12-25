@@ -71,7 +71,11 @@ func (d *desk) NextUseless(_ context.Context, after Held) (Held, bool, error) {
 
 func (d *desk) Purged(_ context.Context, h Held) error {
 	d.done = append(d.done, h.ID+" purged")
-	return d.fail["purged"]
+	if err := d.fail["purged"]; err != nil {
+		return err
+	}
+	d.useless = slices.DeleteFunc(slices.Clone(d.useless), func(u Held) bool { return u.ID == h.ID })
+	return nil
 }
 
 func (d *desk) Needed(_ context.Context, area docstore.Area, objects []string) ([]string, error) {
@@ -188,10 +192,10 @@ func TestNoVerdict(t *testing.T) {
 	}
 	s.eye.err = nil
 	s.expect(t, "decided", true, []string{"1 CLEAN engine/1"}, nil)
-	if len(s.later) != 1 {
+	if len(s.unchecked.later) != 1 {
 		t.Error("the last round knows it still")
 	}
-	if s.expect(t, "nothing", true, nil, nil); len(s.later) != 0 {
+	if s.expect(t, "nothing", true, nil, nil); len(s.unchecked.later) != 0 {
 		t.Error("remembers for ever")
 	}
 
@@ -210,14 +214,15 @@ func TestCheckRepeats(t *testing.T) {
 	for name, c := range map[string]struct {
 		at, code string
 		cause    error
+		well     bool     // The next document is worth a try.
 		left     []string // Also what a crash at this point leaves.
 	}{
-		"read":        {"get", "DOCUMENT_STORE_TIMEOUT", ports.ErrTimeout, []string{"quarantine/O1"}},
-		"clean copy":  {"put clean", "DOCUMENT_STORE_DENIED", docstore.ErrDenied, []string{"quarantine/O1"}},
-		"result":      {"decide", "DOCUMENT_STORE_FAILED", errors.New("no database"), []string{"quarantine/O1", "clean/O1"}},
-		"next":        {"next", "DOCUMENT_STORE_FAILED", errors.New("no database"), []string{"quarantine/O1"}},
-		"old copy":    {"delete quarantine", "DOCUMENT_STORE_FAILED", ports.ErrUpstream, []string{"quarantine/O1", "clean/O1"}},
-		"not decided": {"gone", "", nil, []string{"quarantine/O1", "clean/O1"}},
+		"read":        {"get", "DOCUMENT_STORE_TIMEOUT", ports.ErrTimeout, true, []string{"quarantine/O1"}},
+		"clean copy":  {"put clean", "DOCUMENT_STORE_DENIED", docstore.ErrDenied, true, []string{"quarantine/O1"}},
+		"result":      {"decide", "DOCUMENT_STORE_FAILED", errors.New("no database"), false, []string{"quarantine/O1", "clean/O1"}},
+		"next":        {"next", "DOCUMENT_STORE_FAILED", errors.New("no database"), false, []string{"quarantine/O1"}},
+		"old copy":    {"delete quarantine", "DOCUMENT_STORE_FAILED", ports.ErrUpstream, true, []string{"quarantine/O1", "clean/O1"}},
+		"not decided": {"gone", "", nil, true, []string{"quarantine/O1", "clean/O1"}},
 	} {
 		s := stationFor("fine")
 		var done []string
@@ -229,17 +234,81 @@ func TestCheckRepeats(t *testing.T) {
 		if c.code != "" {
 			said = []string{c.code}
 		}
-		s.expect(t, name, c.code == "", done, said)
+		s.expect(t, name, c.well, done, said)
 		if !s.has(c.left...) {
 			t.Error(name, len(s.files.objects))
 		}
-		s.files.fail, s.desk.fail, s.desk.gone = map[string]error{}, map[string]error{}, false
+		s.files.fail, s.desk.fail, s.desk.gone, s.now = map[string]error{}, map[string]error{}, false, s.now.Add(time.Minute)
 		if done == nil {
 			s.expect(t, name+" again", true, []string{"1 CLEAN engine/1"}, nil)
 			if !s.has("clean/O1") {
 				t.Error(name, "left something behind")
 			}
 		}
+	}
+}
+
+// The store fails for one object, or for all. The first holds up no other
+// document, and the second is not asked for each of them.
+func TestStoreTrouble(t *testing.T) {
+	bad := func(s *station, objects ...string) {
+		for _, name := range objects {
+			s.files.fail["get quarantine/"+name] = docstore.ErrDenied
+		}
+	}
+	reads := func(s *station) (n int) {
+		for _, call := range s.files.calls {
+			if call == "get quarantine" {
+				n++
+			}
+		}
+		return n
+	}
+	s := stationFor("a", "b", "c")
+	bad(s, "O1")
+	s.expect(t, "one object", true, []string{"2 CLEAN engine/1", "3 CLEAN engine/1"}, []string{"DOCUMENT_STORE_DENIED"})
+	for _, minutes := range []time.Duration{1, 2, 4, 8, 16, 16, 16} {
+		s.now = s.now.Add(minutes*time.Minute - time.Nanosecond)
+		s.expect(t, "too early", true, nil, nil)
+		s.now = s.now.Add(time.Nanosecond)
+		s.expect(t, "later", true, nil, []string{"DOCUMENT_STORE_DENIED"})
+	}
+
+	// Not in a row.
+	s = stationFor("a", "b", "c", "d", "e")
+	bad(s, "O1", "O2", "O4")
+	s.expect(t, "some", true, []string{"3 CLEAN engine/1", "5 CLEAN engine/1"}, []string{"DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED"})
+	// In a row. The next round comes to those behind them.
+	s = stationFor("a", "b", "c", "d")
+	bad(s, "O1", "O2", "O3")
+	s.expect(t, "in front", false, nil, []string{"DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED", "DOCUMENT_STORE_DENIED"})
+	s.now = s.now.Add(time.Hour)
+	s.expect(t, "behind", true, []string{"4 CLEAN engine/1"}, nil)
+
+	// The whole store is away.
+	s = stationFor("a", "b", "c", "d", "e", "f", "g")
+	s.files.fail["get"] = ports.ErrTimeout
+	three := []string{"DOCUMENT_STORE_TIMEOUT", "DOCUMENT_STORE_TIMEOUT", "DOCUMENT_STORE_TIMEOUT"}
+	s.expect(t, "away", false, nil, three)
+	s.expect(t, "still away", false, nil, three)
+	s.expect(t, "the last one", true, nil, three[:1])
+	if s.expect(t, "all of them wait", true, nil, nil); reads(s) != 7 {
+		t.Error("asked too often", reads(s))
+	}
+	delete(s.files.fail, "get")
+	s.now = s.now.Add(time.Minute)
+	s.round(t.Context())
+	if len(s.desk.done) != 7 {
+		t.Error("not all of them", s.desk.done)
+	}
+
+	// The end of the process is no failure of the store.
+	s = stationFor("a", "b")
+	s.files.fail["get"] = ports.ErrTimeout
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if s.round(ctx); len(s.said) != 0 || reads(s) != 1 {
+		t.Error("went on after the end", s.said, reads(s))
 	}
 }
 
@@ -258,10 +327,14 @@ func TestClear(t *testing.T) {
 		delete(s.desk.fail, at)
 	}
 	s.files.fail["delete clean"] = ports.ErrTimeout
-	s.expect(t, "store", false, nil, []string{"DOCUMENT_STORE_TIMEOUT"})
+	s.expect(t, "store", true, nil, []string{"DOCUMENT_STORE_TIMEOUT", "DOCUMENT_STORE_TIMEOUT"})
 	delete(s.files.fail, "delete clean")
+	s.files.fail["delete quarantine/O1"], s.now = docstore.ErrDenied, s.now.Add(time.Minute)
+	s.expect(t, "one object", true, []string{"2 purged"}, []string{"DOCUMENT_STORE_DENIED"})
+	delete(s.files.fail, "delete quarantine/O1")
+	s.now = s.now.Add(2 * time.Minute)
 	s.desk.proofs = 2
-	s.expect(t, "clear", true, []string{"1 purged", "2 purged"}, nil)
+	s.expect(t, "clear", true, []string{"1 purged"}, nil)
 	if !s.has("clean/O9") || s.desk.proofs != -1 {
 		t.Error("wrong objects", len(s.files.objects), s.desk.proofs)
 	}
