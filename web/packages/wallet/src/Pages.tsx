@@ -17,6 +17,7 @@ import {
   type Own,
   VerifyEmail,
 } from "./Settings";
+import { Transactions } from "./Transactions";
 import { useText } from "./text";
 import { Withdraw } from "./Withdraw";
 
@@ -154,6 +155,7 @@ const customers: Partial<Record<Page, FunctionComponent<Own>>> = {
   deposit: Deposit,
   recipients: Recipients,
   withdraw: Withdraw,
+  transactions: Transactions,
 };
 
 /** Why the visitor landed here instead of the page they asked for. */

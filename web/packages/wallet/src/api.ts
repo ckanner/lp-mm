@@ -36,6 +36,11 @@ import {
   TotpConfirmRequestSchema,
   TotpEnrollmentSchema,
   TotpEnrollRequestSchema,
+  TransactionExportRequestSchema,
+  TransactionFilterSchema,
+  TransactionLookupSchema,
+  TransactionPageSchema,
+  TransactionSchema,
   UploadRequestSchema,
   type WalletRoute,
   WalletSessionSchema,
@@ -239,6 +244,16 @@ export const calls = {
     input: ClientWithdrawalLookupSchema,
     output: WithdrawalSchema,
   },
+  readTransactions: {
+    route: "GET /wallet/v1/transactions",
+    input: TransactionFilterSchema,
+    output: TransactionPageSchema,
+  },
+  readTransaction: {
+    route: "GET /wallet/v1/transactions/:transactionId",
+    input: TransactionLookupSchema,
+    output: TransactionSchema,
+  },
 } as const satisfies Readonly<
   Record<string, Readonly<{ route: WalletRoute; input: DescMessage; output: DescMessage }>>
 >;
@@ -249,6 +264,12 @@ export const upload = {
   input: UploadRequestSchema,
   output: KycAttachmentSchema,
 } as const satisfies Readonly<{ route: WalletRoute; input: DescMessage; output: DescMessage }>;
+/** The answer is a file. */
+export const history = {
+  route: "GET /wallet/v1/transactions/export",
+  input: TransactionExportRequestSchema,
+} as const satisfies Readonly<{ route: WalletRoute; input: DescMessage }>;
+export type HistoryRequest = Body<typeof TransactionExportRequestSchema>;
 export type Attachment = Body<typeof KycAttachmentSchema>;
 export type Purpose = Body<typeof UploadRequestSchema>;
 
@@ -278,6 +299,8 @@ export type Gateway = Readonly<{
     session: Session,
     signal: AbortSignal,
   ) => Promise<Attachment>;
+  /** Resolves to the text of a whole file, or not at all. */
+  history: (request: HistoryRequest, session: Session, signal: AbortSignal) => Promise<string>;
 }>;
 
 // The contract alone decides what a field may hold. Ask it with a message that
@@ -298,5 +321,14 @@ export const isCode = (otp: string) =>
   fits(() => encodeWallet(TotpConfirmRequestSchema, { enrollmentId: "0", otp }));
 export const isSecret = (newPassword: string) =>
   fits(() => encodeWallet(ResetPasswordRequestSchema, { token: filler, newPassword }));
+export const isZone = (zone: string) =>
+  fits(() =>
+    encodeWallet(TransactionExportRequestSchema, {
+      from: "2026-01-01T00:00:00.000Z",
+      to: "2026-01-02T00:00:00.000Z",
+      zone,
+      locale: "en-US",
+    }),
+  );
 export const isDestination = (request: Input<"sendBeneficiaryMail">) =>
   fits(() => encodeWallet(BeneficiaryMailRequestSchema, request));

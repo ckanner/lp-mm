@@ -76,7 +76,7 @@ for (const width of [375, 1280]) {
         await expect(
           hash === "account"
             ? page.getByText(translate(locale, "account.recipientsHint"), { exact: true })
-            : ["assets", "deposit"].includes(hash)
+            : ["assets", "deposit", "transactions"].includes(hash)
               ? page.getByText(translate(locale, "problem.NOT_FOUND"), { exact: true })
               : hash === "withdraw"
                 ? page.getByText(translate(locale, "problem.FUND_PASSWORD_REQUIRED"), {
@@ -85,7 +85,10 @@ for (const width of [375, 1280]) {
                 : page.getByRole("heading", { name: closed }),
         ).toBeVisible();
         if (hash !== "account")
-          expect(await page.getByRole("main").textContent()).not.toMatch(/\d|USDT?|0x/);
+          expect(await page.getByRole("main").textContent()).not.toMatch(
+            // The filter names both currencies.
+            hash === "transactions" ? /\d/ : /\d|USDT?|0x/,
+          );
         for (const box of await nav.getByRole("link").all())
           expect((await box.boundingBox())?.height).toBeGreaterThanOrEqual(44);
         await fits(page);

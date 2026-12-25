@@ -12,6 +12,7 @@ import {
 import {
   type CallName,
   calls,
+  history,
   type Input,
   type Limit,
   type Output,
@@ -97,6 +98,8 @@ export class WalletServer {
   };
   /** Answers the next upload instead of storing it. */
   storing: (() => Promise<void> | void) | undefined;
+  /** Answers the next export instead of the whole file. */
+  exporting: ((route: Route, file: string) => Promise<void>) | undefined;
   readonly stored: Purpose[] = [];
   resend = 60;
   private signedIn = false;
@@ -383,6 +386,15 @@ export class WalletServer {
     }
     const place = /^(\w+) \/wallet\/v1\/kyc\/attachments\/([\w-]+)$/.exec(name);
     if (place?.[1] === "PUT") return this.store(route, request, place[2] ?? "");
+    if (name === history.route) {
+      const asked = Object.fromEntries(new URL(request.url()).searchParams);
+      const file = this.bank.history(decodeWallet(history.input, JSON.stringify(asked)));
+      const { exporting } = this;
+      this.exporting = undefined;
+      if (exporting) return exporting(route, file);
+      const type = { ...headers(), "Content-Type": "text/csv; charset=utf-8" };
+      return route.fulfill({ headers: type, body: file });
+    }
     const found = Object.entries(calls).find(([, call]) => pathOf(call.route, name));
     if (!found) throw new Error(`unexpected ${name}`);
     const [key, call] = found as [CallName, (typeof calls)[CallName]];

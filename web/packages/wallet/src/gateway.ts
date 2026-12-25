@@ -10,6 +10,7 @@ import {
   WalletProblemSchema,
   type WalletRoute,
   WalletSessionSchema,
+  walletValues,
 } from "@lpmm/contracts/wallet";
 import { bounded } from "@lpmm/session/reply";
 import { clockStart } from "@lpmm/ui/Clock";
@@ -17,6 +18,7 @@ import {
   type CallName,
   calls,
   type Gateway,
+  history,
   type Input,
   type Output,
   type Session,
@@ -32,6 +34,8 @@ type Options = Readonly<{
   params?: Readonly<Record<string, unknown>> | undefined;
   /** The largest reply. */
   most?: number | undefined;
+  /** What a successful reply is, when it is not a message. */
+  type?: "text/csv";
 }>;
 
 // A file may take as long as the site waits for it, and a little more.
@@ -59,18 +63,18 @@ function resumesAt(response: Response): string | undefined {
 
 /** Sends one request, once. Resolves to the JSON text of a successful reply. */
 export async function send(route: WalletRoute, options: Options): Promise<string> {
-  const { signal, body, session, params = {} } = options;
+  const { signal, body, session, params = {}, type } = options;
   const [method, path] = route.split(" ") as [string, string];
   const target = path.replace(/:(\w+)/g, (_, name) => encodeURIComponent(`${params[name]}`));
   const asked = (queries as Partial<Record<WalletRoute, readonly string[]>>)[route] ?? [];
   const given = asked.flatMap((name) => (params[name] ? [[name, `${params[name]}`]] : []));
   const query = given.length ? `?${new URLSearchParams(given)}` : "";
   const file = body instanceof File;
-  const deadline = AbortSignal.timeout(file ? patience.file : patience.json);
+  const deadline = AbortSignal.timeout(file || type ? patience.file : patience.json);
   const response = await fetch(target + query, {
     method,
     headers: {
-      Accept: "application/json",
+      Accept: type ? `${type}, application/json` : "application/json",
       ...(body === undefined ? {} : { "Content-Type": file ? body.type : "application/json" }),
       // Another tab can replace the shared cookie. Bind the request to the
       // session this view belongs to.
@@ -91,8 +95,11 @@ export async function send(route: WalletRoute, options: Options): Promise<string
   if (file && resumes && !response.headers.has("content-type"))
     throw new WalletFailure("UNAVAILABLE", resumes);
   const reply = await bounded(response, options.most ?? messageBytes(WalletSessionSchema));
-  if (reply.type !== "application/json") throw new TypeError("unexpected reply type");
-  if (response.status === 200) return reply.body;
+  const done = response.status === 200;
+  // A refusal is always a message.
+  if (reply.type !== ((done && type) || "application/json"))
+    throw new TypeError("unexpected reply type");
+  if (done) return reply.body;
   const problem = decodeWallet(WalletProblemSchema, reply.body);
   const code = problem.code as ProblemCode;
   if (problemStatus(code) !== response.status) throw new TypeError("unexpected reply status");
@@ -140,5 +147,14 @@ export const gateway: Gateway = {
     written(upload.input, purpose);
     const reply = await send(upload.route, { signal, body: file, session, params: purpose });
     return decodeWallet(upload.output, reply);
+  },
+  async history(request, session, signal) {
+    written(history.input, request);
+    const most = walletValues.transactionExport.bytes;
+    const options = { signal, session, params: request, most, type: "text/csv" } as const;
+    const text = await send(history.route, options);
+    // Every line ends in a line break, so a file that was cut off shows.
+    if (!text.startsWith("\u{feff}") || !text.endsWith("\r\n")) throw new TypeError("broken file");
+    return text;
   },
 };

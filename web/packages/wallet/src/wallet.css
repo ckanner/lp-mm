@@ -427,7 +427,124 @@
 .wallet-main .panel > section + section {
   margin-top: 24px;
 }
+.history-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+  align-items: start;
+  gap: 16px;
+  max-width: none;
+  margin: 0 0 16px;
+}
+.history-form :is(input, select) {
+  height: 48px;
+}
+.history-form > .kyc-actions,
+.history-wide {
+  grid-column: 1 / -1;
+}
+.history-news {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 24px;
+}
+.history {
+  width: 100%;
+  border-collapse: collapse;
+}
+.history :is(th, td) {
+  padding: 8px 16px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.history-rail {
+  display: block;
+  color: var(--text);
+  font-weight: 400;
+}
+.history thead {
+  color: var(--text);
+}
+.history-label {
+  display: none;
+}
+.history-fold {
+  margin-right: 24px;
+}
+.history-open {
+  white-space: nowrap;
+}
+.history-state {
+  font-weight: 600;
+}
+.history-more {
+  display: grid;
+}
+.history-detail {
+  width: min(600px, 100%);
+  max-height: 100%;
+  padding: 24px;
+  border: 0;
+  border-radius: 14px;
+  color: var(--ink);
+}
+.history-detail::backdrop {
+  background: #102b3e99;
+}
+.history-detail > .wallet-action {
+  margin-top: 24px;
+}
+@media (min-width: 741px) {
+  .history-fold {
+    display: none;
+  }
+}
 @media (max-width: 740px) {
+  .history-fold[aria-expanded="false"] + .history-form {
+    display: none;
+  }
+  .history,
+  .history tbody,
+  .history td,
+  .history th {
+    display: block;
+  }
+  .history thead {
+    display: none;
+  }
+  .history tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .history tbody :is(th, td) {
+    grid-column: 1 / -1;
+    padding: 0;
+    border: 0;
+  }
+  .history tbody th {
+    grid-column: 1;
+  }
+  .history tbody .history-state {
+    grid-area: 1 / 2;
+  }
+  .history-label {
+    display: inline;
+    margin-right: 8px;
+    color: var(--text);
+  }
+  .history-detail {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+  }
   .wallet-nav {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));

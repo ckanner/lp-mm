@@ -51,6 +51,7 @@ export type Desk = Readonly<{
   /** Another address was typed. What the server said about the last one is over. */
   forget: () => void;
   call: <N extends CallName>(name: N, input: Input<N>, session?: Session) => Promise<Output<N>>;
+  history: Gateway["history"];
   links: Links;
   application: Application;
   recipient: Recipient;
@@ -98,6 +99,7 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
   return {
     now: gateway.now,
     call: gateway.call,
+    history: gateway.history,
     links,
     application,
     recipient,

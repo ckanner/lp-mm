@@ -1,4 +1,4 @@
-import { problemStatus } from "@lpmm/contracts/wallet";
+import { problemStatus, walletValues } from "@lpmm/contracts/wallet";
 import { expect, test, vi } from "vitest";
 import { gateway, send } from "../../src/gateway";
 import { WalletFailure } from "../../src/session";
@@ -300,4 +300,55 @@ test("上传名额已满时按 Retry-After 给出可重试时刻，站点没有�
     code: "UPLOADS_CLOSED",
     retryAt: undefined,
   });
+});
+
+test("导出：绑定会话，条件进地址；只收下完整的表格，其余都算没有完成", async () => {
+  const mock = vi.spyOn(globalThis, "fetch");
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const asked = {
+    from: "2026-01-01T00:00:00.000Z",
+    to: "2026-01-02T00:00:00.000Z",
+    zone: "America/New_York",
+    locale: "zh-CN",
+    type: "DEPOSIT",
+  };
+  const file = '\u{feff}"交易编号"\r\n"D1"\r\n';
+  const csv = "text/csv; charset=utf-8";
+  mock.mockResolvedValueOnce(answer(200, file, csv));
+  expect(await gateway.history(asked, account, never)).toBe(file);
+  const [target, options] = mock.mock.calls[0] ?? [];
+  expect(target).toBe(`/wallet/v1/transactions/export?${new URLSearchParams(asked)}`);
+  expect(options).toMatchObject({
+    method: "GET",
+    headers: { Accept: "text/csv, application/json", "X-CSRF-Token": account.csrf },
+  });
+  expect(options).not.toHaveProperty("body");
+  expect(timeout).toHaveBeenCalledWith(35000);
+  const { bytes } = walletValues.transactionExport;
+  const whole = `\u{feff}${"a".repeat(bytes - 5)}\r\n`;
+  mock.mockResolvedValueOnce(answer(200, whole, csv));
+  expect(await gateway.history(asked, account, never)).toHaveLength(whole.length);
+  for (const reply of [
+    answer(200, file, "application/json"),
+    answer(200, file, "text/html"),
+    answer(200, file.slice(1), csv),
+    answer(200, file.slice(0, -1), csv),
+    answer(200, `${whole.slice(0, -2)}a\r\n`, csv),
+    answer(422, problem("EXPORT_TOO_LARGE"), csv),
+    new Response(null, { status: 204 }),
+  ]) {
+    mock.mockResolvedValueOnce(reply);
+    const error = await gateway.history(asked, account, never).catch((reason) => reason);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(WalletFailure);
+  }
+  mock.mockResolvedValueOnce(answer(422, problem("EXPORT_TOO_LARGE")));
+  await expect(gateway.history(asked, account, never)).rejects.toMatchObject({
+    code: "EXPORT_TOO_LARGE",
+  });
+  mock.mockClear();
+  await expect(gateway.history({ ...asked, zone: "Local" }, account, never)).rejects.toMatchObject({
+    code: "INVALID_REQUEST",
+  });
+  expect(mock).not.toHaveBeenCalled();
 });

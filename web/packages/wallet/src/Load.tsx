@@ -11,7 +11,9 @@ type Reads =
   | "readKycDraft"
   | "readAssets"
   | "readDepositInstructions"
-  | "readBeneficiaries";
+  | "readBeneficiaries"
+  | "readWithdrawal"
+  | "readTransaction";
 type Found<N extends Reads> = Readonly<{ value?: Output<N>; issue?: Issue }>;
 
 /** Reads one record of the customer, which may not exist, and then shows it. */
@@ -19,12 +21,15 @@ export function Load<N extends Reads>({
   visit,
   name,
   by,
+  meanwhile,
   children,
 }: {
   visit: Visit;
   name: N;
   /** Which one, or which page of a list. */
   by?: Input<N> | undefined;
+  /** What is known without it. */
+  meanwhile?: ReactNode;
   children: (value: Output<N> | undefined, show: (value?: Output<N>) => void) => ReactNode;
 }) {
   const { t } = useText();
@@ -53,24 +58,33 @@ export function Load<N extends Reads>({
     };
   }, [desk, name, asked, session, round]);
 
-  if (!found) return <p role="status">{t("form.loading")}</p>;
+  if (!found)
+    return (
+      <>
+        {meanwhile}
+        <p role="status">{t("form.loading")}</p>
+      </>
+    );
   if (!found.issue) return children(found.value, (value) => find(value ? { value } : {}));
   return (
-    <div className="empty">
-      <Problem
-        visit={{ ...visit, work: { ...visit.work, issue: found.issue } }}
-        unknown="problem.UNAVAILABLE"
-      />
-      <button
-        type="button"
-        className="wallet-action"
-        onClick={() => {
-          find(undefined);
-          again(round + 1);
-        }}
-      >
-        {t("shell.retry")}
-      </button>
-    </div>
+    <>
+      {meanwhile}
+      <div className="empty">
+        <Problem
+          visit={{ ...visit, work: { ...visit.work, issue: found.issue } }}
+          unknown="problem.UNAVAILABLE"
+        />
+        <button
+          type="button"
+          className="wallet-action"
+          onClick={() => {
+            find(undefined);
+            again(round + 1);
+          }}
+        >
+          {t("shell.retry")}
+        </button>
+      </div>
+    </>
   );
 }

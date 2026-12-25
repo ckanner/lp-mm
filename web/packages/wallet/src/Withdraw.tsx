@@ -325,7 +325,7 @@ const parts = [
 ] as const satisfies readonly (readonly [MessageKey, keyof Order])[];
 
 /** Every amount and state comes from the server. Nothing is added up here. */
-function Result({ order }: { order: Order }) {
+export function Result({ order }: { order: Order }) {
   const { t } = useText();
   const currency = currencyOf(order.rail);
   const some = (value: string) => amountUnits(value, currency, true) > 0n;

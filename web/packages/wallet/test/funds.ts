@@ -7,7 +7,8 @@ import {
   type Rail,
   walletValues,
 } from "@lpmm/contracts/wallet";
-import type { CallName, Input, Limit, Output } from "../src/api";
+import type { CallName, HistoryRequest, Input, Limit, Output } from "../src/api";
+import { fileOf, type Row } from "./history";
 
 type Saved = Output<"addBeneficiary">;
 type Target = Input<"sendBeneficiaryMail">;
@@ -88,6 +89,8 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
     /** The letter that was sent last. */
     token: "",
     orders: [] as Order[],
+    /** What the history shows, newest first. */
+    history: [] as readonly Row[],
     /** The end of a pause after a security change. */
     cooldown: undefined as string | undefined,
     /** Something is owed and still being checked. */
@@ -157,6 +160,24 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
       netAmount: formatUnits(whole - part, currency),
       ...(chargeBearer ? { chargeBearer } : {}),
     };
+  }
+  const matching = (asked: Input<"readTransactions">) =>
+    funds.history.filter((row) => {
+      const { type, status, currency, from = "", to = "9" } = asked;
+      const { createdAt, requestedCurrency, actualCurrency } = row;
+      return (
+        (!type || type === row.transactionType) &&
+        (!status || status === row.displayStatus) &&
+        (!currency || [requestedCurrency, actualCurrency].includes(currency)) &&
+        createdAt >= from &&
+        createdAt < to
+      );
+    });
+  /** The export of the server: all of it, or a refusal. */
+  function history({ zone, locale, ...asked }: HistoryRequest) {
+    const rows = matching(asked);
+    if (rows.length > walletValues.transactionExport.rows) throw refuse("EXPORT_TOO_LARGE");
+    return fileOf(rows, `${zone} ${locale}`);
   }
   const handlers = {
     readAssets: () => funds.overview,
@@ -291,6 +312,24 @@ export function fundsServer(refuse: (code: ProblemCode, until?: string, limit?: 
       if (!order) throw refuse("NOT_FOUND");
       return order;
     },
+    readTransactions({ cursor, ...asked }) {
+      // Good for the same filter only.
+      const key = btoa(JSON.stringify(asked)).replace(/\W/g, "");
+      const [from = "0", by] = cursor?.split("-") ?? [];
+      if (cursor && by !== key) throw refuse("INVALID_REQUEST");
+      const start = Number(from);
+      const end = start + funds.size;
+      const rows = matching(asked);
+      return {
+        items: rows.slice(start, end),
+        nextCursor: end < rows.length ? `${end}-${key}` : "",
+      };
+    },
+    readTransaction({ transactionId }) {
+      const row = funds.history.find((one) => one.transactionId === transactionId);
+      if (!row) throw refuse("NOT_FOUND");
+      return row;
+    },
   } satisfies Handlers;
-  return { funds, handlers };
+  return { funds, handlers, history };
 }
