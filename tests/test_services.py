@@ -67,6 +67,8 @@ class TestServices(unittest.TestCase):
             self.assertEqual(tasks[name]["run"], "python3 -B scripts/services.py " + action)
         self.assertEqual(tasks["dev:check"]["run"], "python3 -B scripts/check_services.py")
         self.assertIn("scripts/check_services.py", (ROOT / "scripts/ci_materials.sh").read_text())
+        # Read where the program states it, and still one number there.
+        self.assertGreater(checks.wallet_tables(), 0)
 
     def test_one_time_code_is_spent_once(self):
         (self.root / "users.json").write_text(json.dumps({"ops-reader": {"username": "reader"}}))
