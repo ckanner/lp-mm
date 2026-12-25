@@ -1522,12 +1522,13 @@ CASES = [
     ("packages/wallet/src/WalletApp.tsx", "  }, [page, hash]);", "  }, [page]);", "packages/wallet/test/unit/walletApp.test.tsx", "受限会话各自落点说明原因"),
     ("packages/wallet/src/desk.ts", "      application.clear();\n", "", "packages/wallet/test/unit/desk.test.ts", "退出先清除输入"),
     ("packages/wallet/src/desk.ts", "page !== left && application.unsaved()", "page !== left", "packages/wallet/test/unit/onboarding.test.tsx", "保存之后不再提醒"),
+    ("packages/wallet/src/Papers.tsx", "refused?.code === \"UNAVAILABLE\" && refused.until !== undefined", "refused?.code === \"UNAVAILABLE\"", "packages/wallet/test/unit/onboarding.test.tsx", "服务端故障不说成附件较多"),
 ]
 
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1441
+EXPECTED = 1442
 
 
 def plan(part):

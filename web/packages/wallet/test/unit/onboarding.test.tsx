@@ -377,6 +377,20 @@ test("附件各态：上传中、未配置存储、中断重传、放弃、未�
   expect(screen.queryByRole("button", { name: again })).toBeNull();
 });
 
+test("服务端故障不说成附件较多：没有给出时间的拒绝只说暂时不可用，断线与坏答复说结果未知", async () => {
+  const { gateway } = open([draftOf("elsewhere")]);
+  await form();
+  const slot = t("kyc.slot.passport");
+  gateway.upload.mockRejectedValueOnce(new WalletFailure("UNAVAILABLE"));
+  await press(`${t("kyc.paper.replace")} ${slot}`);
+  expect(await screen.findByText(t("problem.UNAVAILABLE"))).toBeVisible();
+  expect(screen.queryByText(t("kyc.paper.busy"))).toBeNull();
+  gateway.upload.mockRejectedValueOnce(new TypeError("unexpected reply type"));
+  await press(`${t("kyc.paper.retry")} ${slot}`);
+  expect(await screen.findByText(t("kyc.paper.unknown"))).toBeVisible();
+  expect(screen.queryByText(t("kyc.paper.busy"))).toBeNull();
+});
+
 test("冲突未解决时不能重传", async () => {
   const waiting = paperOf(9, "addressProof", { scanStatus: "QUARANTINED" });
   const { server, gateway } = open([draftOf("elsewhere", { attachments: [waiting] })]);

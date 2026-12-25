@@ -266,6 +266,15 @@ test("上传名额已满时按 Retry-After 给出可重试时刻，站点没有�
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(WalletFailure);
   }
+  // Nor is any other status, and a fault that the service itself names has no time.
+  for (const status of [413, 502, 500]) {
+    mock.mockResolvedValueOnce(new Response(null, { status, headers: { "Retry-After": "10" } }));
+    const error = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+    expect(error).not.toBeInstanceOf(WalletFailure);
+  }
+  mock.mockResolvedValueOnce(busy(refused, null, "application/json"));
+  const fault = await gateway.upload(purpose, file, account, never).catch((reason) => reason);
+  expect(fault).toMatchObject({ code: "UNAVAILABLE", retryAt: undefined });
   // Another request is never refused that way.
   mock.mockResolvedValueOnce(busy(null, "10"));
   const other = await gateway.call("readKyc", {}, account).catch((reason) => reason);

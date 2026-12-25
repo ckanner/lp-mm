@@ -1,5 +1,5 @@
 import type { KycPaper } from "@lpmm/contracts/kyc";
-import { kycFields, type MessageKey, type ScanStatus } from "@lpmm/contracts/wallet";
+import { kycFields, type ScanStatus } from "@lpmm/contracts/wallet";
 import type { Session } from "./api";
 import { type ApplicationState, isHarmful, isWaiting, paperName } from "./application";
 import { Press, Problem, useLeft, type Visit, Wait } from "./Form";
@@ -26,10 +26,6 @@ const final = new Set<string>([
   "CONFLICT",
   "UPLOADS_CLOSED",
 ]);
-const special: Readonly<Record<string, MessageKey>> = {
-  UPLOADS_CLOSED: "kyc.paper.closed",
-  UNAVAILABLE: "kyc.paper.busy",
-};
 
 /** One document: what it is for, where it is, and what can be done about it. */
 function Paper({ visit, session, state, blocked, slot, ownerId, must, extra }: PaperProps) {
@@ -46,7 +42,9 @@ function Paper({ visit, session, state, blocked, slot, ownerId, must, extra }: P
   const issue = upload?.issue;
   const refused = issue?.kind === "refused" ? issue : undefined;
   const again = !refused || !final.has(refused.code);
-  const said = refused && special[refused.code];
+  // Full only when the server names a time. Without one, something is broken there.
+  const full = refused?.code === "UNAVAILABLE" && refused.until !== undefined;
+  const said = full ? "kyc.paper.busy" : refused?.code === "UPLOADS_CLOSED" && "kyc.paper.closed";
   const left = useLeft(visit.desk, refused?.until);
   let now = t("kyc.paper.missing");
   if (upload) now = t(`kyc.paper.${upload.state}`);
