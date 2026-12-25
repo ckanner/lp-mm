@@ -36,6 +36,7 @@ type Store struct {
 	sessions  sessionSlots
 	signals   ops.Signals
 	protector *registry.Protector
+	reviews   reviewDesk
 }
 
 // ObserveSystem updates only the process-local read model. It never checks

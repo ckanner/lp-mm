@@ -164,6 +164,8 @@ func (s *Store) Session(ctx context.Context, r identity.Request, rules identity.
 // WithAccess charges rejected requests too. It revalidates the ticket inside
 // the business transaction, retaining shared locks until commit. Never call
 // the network from apply. Ignore provisional output when this returns error.
+// On the operations site a deadlock starts the whole transaction again, with
+// the grant as it is by then, so apply sets its output anew each time.
 func (s *Store) WithAccess(ctx context.Context, r identity.Request, rules identity.Rules, t authn.Ticket, x identity.Access, apply func(*Facts, Grant) error) error {
 	if sessionAction(x.Action) || apply == nil {
 		return identity.ErrDenied
@@ -175,7 +177,7 @@ func (s *Store) WithAccess(ctx context.Context, r identity.Request, rules identi
 	}
 	ev := a.event()
 	ev.Principal, ev.Revision = admitted.Principal, admitted.Revision
-	err = s.withDecisionSlot(ctx, x.Action, t, func(f *Facts) error {
+	business := func(f *Facts) error {
 		g, _, _, err := f.readGrant(ctx, a, false)
 		if err != nil {
 			return err
@@ -196,7 +198,13 @@ func (s *Store) WithAccess(ctx context.Context, r identity.Request, rules identi
 			return identity.ErrLogin
 		}
 		return nil
-	})
+	}
+	once := func() error { return s.withDecisionSlot(ctx, x.Action, t, business) }
+	if r.Surface == identity.Operations {
+		err = repeated(ctx, false, once)
+	} else {
+		err = once()
+	}
 	if err == nil || errors.Is(err, ErrCommitUnknown) {
 		return err
 	}

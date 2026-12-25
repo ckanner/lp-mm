@@ -46,8 +46,14 @@ func (s *Store) RunOperations(ctx context.Context, r id.Request, rules id.Rules,
 			data, err = f.writeBoard(ctx, actor, input.Command)
 		case registry.DictionaryChange, registry.AccountChange, registry.RecipientChange, registry.ExternalChange, registry.Reveal:
 			data, err = f.writeRegistry(ctx, actor, hex.EncodeToString(t.Digest()), s.protector, input.Command)
+		case ops.WalletDecision:
+			data, err = f.decideWallet(ctx, actor, s.reviews, input.Command.(ops.WalletDecision))
 		default:
-			data, err = f.operations(ctx, r, actor, input)
+			if opWalletResource(input.Query.Resource) {
+				data, err = f.readWallet(ctx, actor, s.reviews, input.Query)
+			} else {
+				data, err = f.operations(ctx, r, actor, input)
+			}
 		}
 		return err
 	})

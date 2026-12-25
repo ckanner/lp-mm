@@ -221,3 +221,49 @@ func TestBusinessScopeAndRevocation(t *testing.T) {
 	x.Action = identity.Renew
 	runAccess(t, nil, run, identity.ErrDenied, 0)
 }
+
+// What the database has rolled back for certain starts again on the operations
+// site, with the grant as it is by then. Only the last failure is recorded.
+func TestOperationsAfterDeadlock(t *testing.T) {
+	staff := accessProfile
+	staff.Role, staff.Account, staff.Accounts, staff.Grants = identity.Operator, "", nil, []string{"WALLET_COMPLIANCE"}
+	r, tk, calls := authReq, authn.Issue(), 0
+	r.Surface = identity.Operations
+	lost := func(tries int, how error) authCase {
+		return func(s *Store) error {
+			calls = 0
+			return s.WithAccess(t.Context(), r, authPolicy, tk, identity.Access{Action: identity.Configure, Resource: "WALLET_COMPLIANCE"}, func(*Facts, Grant) error {
+				if calls++; calls <= tries {
+					return how
+				}
+				return nil
+			})
+		}
+	}
+	admitted := []sqlStep{sessionSQL("LockSession", staff, 320000), meterSQL, auditSQL}
+	read := sessionSQL("ReadSession", staff, 320000)
+	demoted := staff
+	demoted.Grants = nil
+	for _, c := range []struct {
+		name           string
+		after          []sqlStep
+		do             authCase
+		want           error
+		commits, calls int
+	}{
+		{"twice", []sqlStep{read, read, read, activeSQL}, lost(2, deadlock), nil, 2, 3},
+		{"every time", []sqlStep{read, read, read, auditSQL}, lost(9, deadlock), deadlock, 2, 3},
+		{"no longer allowed", []sqlStep{read, sessionSQL("ReadSession", demoted, 320000), auditSQL}, lost(9, deadlock), identity.ErrDenied, 2, 1},
+		{"nobody knows", []sqlStep{read}, lost(9, errors.Join(ErrCommitUnknown, io.EOF)), ErrCommitUnknown, 1, 1},
+		{"refused", []sqlStep{read, auditSQL}, lost(9, ErrConflict), ErrConflict, 2, 1},
+	} {
+		if runAccess(t, slices.Concat(admitted, c.after), c.do, c.want, c.commits); calls != c.calls {
+			t.Fatalf("%s: tried %d times", c.name, calls)
+		}
+	}
+	// A customer may not wait behind his own request.
+	x := identity.Access{Action: identity.Trade}
+	runAccess(t, []sqlStep{sessionSQL("LockSession", accessProfile, 320000), meterSQL, auditSQL, sessionSQL("ReadSession", accessProfile, 320000), auditSQL}, func(s *Store) error {
+		return s.WithAccess(t.Context(), authReq, authPolicy, tk, x, func(*Facts, Grant) error { return deadlock })
+	}, deadlock, 2)
+}

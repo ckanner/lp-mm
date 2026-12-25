@@ -15,6 +15,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/movements"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/policyboard"
@@ -85,6 +86,9 @@ var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/obligations/:id", "obligations", "limit cursor", "", "Obligation"},
 	{"GET", "/ops/v1/external-orders/:id/review", "review", "cursor", "", "ReviewCase"},
 	{"GET", "/ops/v1/customer-users", "customer-users", "party! limit cursor", "", "CustomerPage"},
+	{"GET", "/ops/v1/wallet/customers", "wallet-customers", "status kind search from until limit cursor", "", "WalletCustomerPage"},
+	{"GET", "/ops/v1/wallet/applications/:id", "wallet-application", "version", "", "WalletApplication"},
+	{"POST", "/ops/v1/wallet/applications/:id/decisions", "", "", "WalletDecision", "Receipt"},
 	{"POST", "/ops/v1/customer-users", "", "", "UserChange", "Receipt"},
 	{"POST", "/ops/v1/configuration/changes", "", "", "Change", "Receipt"},
 	{"POST", "/ops/v1/cash-events", "", "", "CashEvent", "Receipt"},
@@ -164,7 +168,8 @@ func opsProblem(c *app.RequestContext, r id.Request, err error) {
 		status = 404
 	case "FORBIDDEN":
 		status = 403
-	case "VERSION_CONFLICT", "OPERATION_MISMATCH", "DUPLICATE_CASH_EVENT", "ALREADY_REVERSED", "ALREADY_RESUMED", "EXECUTION_MISMATCH":
+	case "VERSION_CONFLICT", "OPERATION_MISMATCH", "DUPLICATE_CASH_EVENT", "ALREADY_REVERSED", "ALREADY_RESUMED", "EXECUTION_MISMATCH",
+		kyc.Stale, kyc.RequestOpen, kyc.BankOpen, kyc.Disputed, kyc.Lost, kyc.Awaited, kyc.Conflict:
 		status = 409
 	}
 	body, _ := json.Marshal(struct {
@@ -242,6 +247,8 @@ func (route opsRoute) decode(c *app.RequestContext) (ops.Request, error) {
 			q.OwnerKind = v
 		case "status":
 			q.Status = v
+		case "version":
+			q.Version = v
 		case "channel":
 			q.Channel = v
 		case "currency":
@@ -384,6 +391,10 @@ func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) 
 	case "HedgeResume":
 		x, e := decodeOps[ops.HedgeResume](raw)
 		x.ExternalID = ref
+		return x, e
+	case "WalletDecision":
+		x, e := decodeOps[ops.WalletDecision](raw)
+		x.ApplicationID = ref
 		return x, e
 	}
 	return nil, id.ErrInvalid
