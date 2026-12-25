@@ -1,6 +1,7 @@
 package walletrecon
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ func TestResultOrder(t *testing.T) {
 			t.Error(n, got, want)
 		}
 	}
-	if out := conclude(Bank, noon, nil); out.Result != NoItems {
+	if out := round.conclude(Bank, nil); out.Result != NoItems {
 		t.Error(out)
 	}
 }
@@ -96,5 +97,17 @@ func TestNothingIsRounded(t *testing.T) {
 	first := m.err
 	if m.sub(num("1"), num("1")); m.err != first {
 		t.Error("forgotten")
+	}
+	// Nor is there any conclusion. One check of an earlier step may have such a sum.
+	bank := bankOnly("1", "1").run(t, round, Bank)
+	small := num("0.000000000000000001")
+	bank.Items[0].Book = &huge
+	bank.Items = append(bank.Items, bank.Items[0])
+	bank.Items[1].Book = &small
+	if out, err := Cover(round, bank, (&scene{}).run(t, round, Custody), nil, nil); err == nil || errors.Is(err, ErrBooks) || out.Result != "" || out.Items != nil {
+		t.Error(err, out)
+	}
+	if out, err := m.final(Outcome{Result: Equal}); err != first || out.Result != "" {
+		t.Error(err, out)
 	}
 }

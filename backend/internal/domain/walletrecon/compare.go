@@ -57,9 +57,10 @@ type Limits struct {
 	Pending   map[Reason]time.Duration
 }
 
-// Round is one snapshot of the books, which all three checks share. DayEnd is set only
-// for the closing of a business day.
+// Round is one snapshot of the books of one environment, which all three checks share.
+// DayEnd is set only for the closing of a business day.
 type Round struct {
+	Environment   string
 	CutAt, DayEnd time.Time
 	Limits        Limits
 }
@@ -74,6 +75,9 @@ type Book struct {
 	Pool
 	Balance amount.Decimal
 	Used    bool
+	// The part of the balance that two people have registered as held before the
+	// first line. No document stands for it.
+	Opening amount.Decimal
 }
 
 // Outside is the newest balance that a completely read cut confirmed. At a closing it
@@ -87,9 +91,12 @@ type Outside struct {
 	Completed       int64 // The last cut read to its end, which is newer at a closing.
 	Snapshot        int64
 	AsOf            time.Time
-	// What the account held before its first line, until two people have registered it.
+	// What the account held before its first line. It stays, also once it is booked.
 	Opening amount.Decimal
-	Step    *Step
+	// Without the step from the cut before, a balance that moved with no line would
+	// pass. Only the first cut of an account has none, and says so.
+	Step  *Step
+	First bool
 }
 
 // Step leads from the cut before to this one.
@@ -110,8 +117,9 @@ type Line struct {
 }
 
 // Document is what the books have for one source document in one pool, with the sign
-// it has in the balance. Documents whose lines and entries agree may be left out:
-// one that is left out wrongly shows up as a gap.
+// it has in the balance. Every document and every line is handed in, also those that
+// agree: two that are left out could make up for each other. Opening and lines have
+// to add up to the outside balance, and opening and documents to that of the books.
 type Document struct {
 	Pool
 	Kind    Kind
@@ -161,7 +169,7 @@ func unique[T any, K comparable](rows []T, key func(T) K) (map[K]T, error) {
 
 func (in Input) valid() bool {
 	for _, b := range in.Books {
-		if !exact(b.Currency, b.Balance) {
+		if !exact(b.Currency, b.Balance) || !exact(b.Currency, b.Opening) {
 			return false
 		}
 	}
@@ -171,7 +179,7 @@ func (in Input) valid() bool {
 				return false
 			}
 		}
-		if o.Cut < 1 || o.Completed < o.Cut || o.AsOf.IsZero() || o.Step != nil && (!exact(o.Currency, o.Step.Posted) || !exact(o.Currency, o.Step.Listed)) {
+		if o.Cut < 1 || o.Completed < o.Cut || o.AsOf.IsZero() || o.First != (o.Step == nil) || o.Step != nil && (!exact(o.Currency, o.Step.Posted) || !exact(o.Currency, o.Step.Listed)) {
 			return false
 		}
 	}
@@ -193,10 +201,10 @@ func (in Input) valid() bool {
 // Compare makes the bank or the custody check. It says NOT_CONFIGURED only if neither
 // the settings nor the books nor the outside know of any such pool.
 func Compare(r Round, check Check, in Input) (Outcome, error) {
-	if check != Bank && check != Custody || r.CutAt.IsZero() || r.CutAt.Before(r.DayEnd) || !in.valid() {
+	if check != Bank && check != Custody || r.Environment == "" || r.CutAt.IsZero() || r.CutAt.Before(r.DayEnd) || !in.valid() {
 		return Outcome{}, ErrInvalid
 	}
-	pools, err := in.expected(check)
+	pools, err := in.expected(r.Environment, check)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -227,10 +235,11 @@ func Compare(r Round, check Check, in Input) (Outcome, error) {
 
 	var m maths
 	var items []Item
-	known := false
 	for _, p := range pools {
 		book, out := books[p], outside[p]
-		known = known || configured[p] || book.Used || book.Balance.Sign() != 0 || out.Cut > 0 || len(groups[p]) > 0
+		if !configured[p] && !book.Used && book.Balance.Sign() == 0 && out.Cut == 0 && len(groups[p]) == 0 {
+			continue // Only opened. Nobody is expected to report it.
+		}
 		account := Item{Level: PoolLevel, Pool: p, Book: &book.Balance, Held: out.Held, InTransit: out.InTransit, State: Matched, Snapshot: out.Snapshot, Cut: out.Cut, AsOf: out.AsOf}
 		if account.Reason = r.unusable(p, out); account.Reason != "" {
 			account.State = Missing
@@ -239,22 +248,22 @@ func Compare(r Round, check Check, in Input) (Outcome, error) {
 		}
 		slices.SortFunc(groups[p], group.compare)
 		var found []Item
-		explained, moved := amount.Decimal{}, amount.Decimal{}
+		// What neither lines nor documents nor the opening explain, on either side.
+		unlisted, undocumented, moved := m.sub(out.Posted, out.Opening), m.sub(book.Balance, book.Opening), amount.Decimal{}
 		for _, key := range groups[p] {
-			rows, residual, later := r.residual(&m, key, lines[key], documents[key], out)
+			rows, listed, later := r.residual(&m, key, lines[key], documents[key], out)
 			found = append(found, rows...)
-			explained, moved = m.add(explained, residual), m.add(moved, later)
+			unlisted, undocumented, moved = m.sub(unlisted, listed), m.sub(undocumented, documents[key].Booked), m.add(moved, later)
 		}
 		// What belongs to the next day is neither in this balance nor in this book.
 		own := m.sub(book.Balance, moved)
 		difference := m.sub(out.Posted, own)
 		account.Book, account.Outside, account.Difference = &own, &out.Posted, &difference
-		gap := m.sub(difference, explained)
 		switch {
-		case gap.Sign() != 0 && gap == out.Opening:
-			account.State, account.Reason = Different, Opening
-		case gap.Sign() != 0 || out.Step != nil && m.sub(out.Posted, out.Step.Posted) != out.Step.Listed:
+		case unlisted.Sign() != 0 || undocumented.Sign() != 0 || out.Step != nil && m.sub(out.Posted, out.Step.Posted) != out.Step.Listed:
 			account.State, account.Reason = Different, BalanceGap
+		case out.Opening != book.Opening:
+			account.State, account.Reason = Different, Opening
 		default:
 			for _, i := range found {
 				if i.State == Different || i.State == Unbooked && account.State == Matched {
@@ -264,10 +273,11 @@ func Compare(r Round, check Check, in Input) (Outcome, error) {
 		}
 		items = append(append(items, account), found...)
 	}
-	if !known {
-		return Outcome{Check: check, CutAt: r.CutAt, Result: NotConfigured}, m.err
+	out := r.conclude(check, items)
+	if len(items) == 0 {
+		out.Result = NotConfigured
 	}
-	return conclude(check, r.CutAt, items), m.err
+	return m.final(out)
 }
 
 // unusable says why an outside balance does not count.
@@ -278,7 +288,8 @@ func (r Round) unusable(p Pool, out Outside) Reason {
 	case out.Cut == 0:
 		return NotListed
 	case r.closing():
-		if late := out.AsOf.Sub(r.DayEnd); late < 0 || r.Limits.Window <= 0 || late > r.Limits.Window {
+		// Books read after the window contain what nobody had booked in time.
+		if late, read := out.AsOf.Sub(r.DayEnd), r.CutAt.Sub(r.DayEnd); late < 0 || r.Limits.Window <= 0 || max(late, read) > r.Limits.Window || late-read > skew {
 			return LateCut
 		}
 	case !within(r.CutAt.Sub(out.AsOf), r.Limits.Statement):
@@ -288,9 +299,9 @@ func (r Round) unusable(p Pool, out Outside) Reason {
 }
 
 // residual compares one document, or one line without any, with the books. It returns
-// what is left open, and at a closing the part that belongs to the next day.
-func (r Round) residual(m *maths, key group, lines []Line, doc Document, out Outside) (items []Item, open, later amount.Decimal) {
-	var listed, after amount.Decimal
+// what the cut has listed, and at a closing the part that belongs to the next day.
+func (r Round) residual(m *maths, key group, lines []Line, doc Document, out Outside) (items []Item, listed, later amount.Decimal) {
+	var after amount.Decimal
 	var first, only Line
 	n := 0
 	for _, l := range lines {
@@ -311,8 +322,10 @@ func (r Round) residual(m *maths, key group, lines []Line, doc Document, out Out
 	}
 	item := Item{Level: LineLevel, Pool: key.Pool, Kind: key.kind, Subject: key.subject, Snapshot: out.Snapshot, Cut: out.Cut, AsOf: out.AsOf}
 	booked := doc.Booked
-	// Only an external line proves that an entry belongs to the next day.
-	if ahead := m.sub(booked, listed); after.Sign() != 0 && ahead.Sign() == after.Sign() {
+	// Only an external line proves that an entry belongs to the next day. What was
+	// overdue at the cut does not get another day.
+	overdue := doc.At.Before(out.AsOf) && !within(out.AsOf.Sub(doc.At), r.Limits.Pending[BookedAhead])
+	if ahead := m.sub(booked, listed); after.Sign() != 0 && ahead.Sign() == after.Sign() && !overdue {
 		later = after
 		if ahead.Abs().Cmp(after.Abs()) < 0 {
 			later = ahead
@@ -322,25 +335,28 @@ func (r Round) residual(m *maths, key group, lines []Line, doc Document, out Out
 		next.Book, next.Outside, next.Difference, next.State, next.Reason = &part, &part, &none, Matched, NextDay
 		items = append(items, next)
 	}
-	open = m.sub(listed, booked)
+	open := m.sub(listed, booked)
 	if open.Sign() == 0 {
-		return items, open, later
+		return items, listed, later
 	}
 	if n == 1 {
 		item.Transfer = only.ID
 	}
 	item.Reason = reason(key, first, doc, listed, booked)
-	since := first.At
+	since, now := first.At, r.CutAt
 	if item.Reason == BookedAhead {
 		since = doc.At
 	}
+	if out.AsOf.After(now) {
+		now = out.AsOf
+	}
 	item.State = Different
-	if slices.Contains(patient, item.Reason) && within(r.CutAt.Sub(since), r.Limits.Pending[item.Reason]) {
+	if slices.Contains(patient, item.Reason) && within(now.Sub(since), r.Limits.Pending[item.Reason]) {
 		item.State = Unbooked
 	}
-	rest := open
-	item.Outside, item.Book, item.Difference = &listed, &booked, &rest
-	return append(items, item), open, later
+	shown := listed
+	item.Outside, item.Book, item.Difference = &shown, &booked, &open
+	return append(items, item), listed, later
 }
 
 // reason is only asked for a residual that is not zero.

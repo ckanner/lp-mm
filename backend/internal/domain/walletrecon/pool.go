@@ -15,6 +15,8 @@ import (
 var (
 	ErrInvalid = errors.New("invalid wallet reconciliation input")
 	ErrCut     = errors.New("checks of different snapshots")
+	// ErrBooks means that an account or a pool has been left out on one side.
+	ErrBooks = errors.New("the ledger accounts are not those of the compared pools")
 )
 
 // Check is one of the three results of a round.
@@ -94,8 +96,8 @@ func (c Channel) pools() []Pool {
 }
 
 // expected lists every pool that anybody knows of, so that a side which says nothing
-// is noticed and not skipped.
-func (in Input) expected(check Check) ([]Pool, error) {
+// is noticed and not skipped. Money of a test network never meets that of another.
+func (in Input) expected(environment string, check Check) ([]Pool, error) {
 	var all []Pool
 	for _, c := range in.Channels {
 		all = append(all, c.pools()...)
@@ -118,7 +120,7 @@ func (in Input) expected(check Check) ([]Pool, error) {
 		all = append(all, l.Pool)
 	}
 	for _, p := range all {
-		if !p.known() {
+		if !p.known() || p.Environment != environment {
 			return nil, ErrInvalid
 		}
 	}

@@ -35,7 +35,7 @@ func Cover(r Round, bank, custody Outcome, accounts []LedgerAccount, debts []Deb
 	if bank.Check != Bank || custody.Check != Custody {
 		return Outcome{}, ErrInvalid
 	}
-	if !bank.CutAt.Equal(r.CutAt) || !custody.CutAt.Equal(r.CutAt) {
+	if !bank.CutAt.Equal(r.CutAt) || !custody.CutAt.Equal(r.CutAt) || bank.Environment != r.Environment || custody.Environment != r.Environment {
 		return Outcome{}, ErrCut
 	}
 	for _, d := range debts {
@@ -58,6 +58,7 @@ func Cover(r Round, bank, custody Outcome, accounts []LedgerAccount, debts []Deb
 	}
 
 	totals, owed := map[string]amount.Decimal{}, map[string]amount.Decimal{}
+	kept := map[[2]string]amount.Decimal{} // What the ledger has outside, by category and currency.
 	used := map[string]bool{}
 	accounts = slices.SortedFunc(slices.Values(accounts), func(a, b LedgerAccount) int { return cmp.Compare(a.Key, b.Key) })
 	for _, a := range accounts {
@@ -67,6 +68,9 @@ func Cover(r Round, bank, custody Outcome, accounts []LedgerAccount, debts []Deb
 		}
 		used[a.Currency] = used[a.Currency] || a.Balance.Sign() != 0 || a.Entries.Sign() != 0
 		totals[a.Currency] = m.add(totals[a.Currency], a.Balance)
+		if a.Category == "BANK" || a.Category == "CUSTODY" {
+			kept[[2]string{a.Category, a.Currency}] = m.add(kept[[2]string{a.Category, a.Currency}], a.Balance)
+		}
 		if counts {
 			owed[a.Currency] = m.sub(owed[a.Currency], a.Balance)
 		}
@@ -83,22 +87,31 @@ func Cover(r Round, bank, custody Outcome, accounts []LedgerAccount, debts []Deb
 	}
 
 	assets, barred, needed := map[string]amount.Decimal{}, map[string]bool{}, map[string]bool{}
+	apart := false
 	for _, o := range []Outcome{bank, custody} {
-		currency := "USD"
+		category, held := "BANK", []string{"USD"}
 		if o.Check == Custody {
-			currency = "USDT"
+			category, held = "CUSTODY", []string{"USDT", "ETH", "TRX", "SOL"}
 		}
-		switch o.Result {
-		case NotConfigured, Failed:
-			if used[currency] || o.Result == Failed {
-				items = append(items, Item{Level: IndicatorLevel, Kind: Existence, Subject: string(o.Check), State: Missing, Reason: PoolResult})
-				needed[currency] = true
+		if o.Result == NotConfigured || o.Result == Failed {
+			// Without any pool there is nothing to say about a currency in use. What
+			// has failed leaves at least the money of the customers open.
+			needed[held[0]] = needed[held[0]] || o.Result == Failed
+			open := needed[held[0]]
+			for _, currency := range held {
+				barred[currency] = true
+				needed[currency] = needed[currency] || used[currency]
+				open = open || used[currency]
 			}
-			barred[currency] = true
-		case Incomplete:
-			barred[currency] = true
+			if open {
+				items = append(items, Item{Level: IndicatorLevel, Kind: Existence, Subject: string(o.Check), State: Missing, Reason: PoolResult})
+			}
 		}
+		books := map[string]amount.Decimal{} // The same, as the pools have it.
 		for _, i := range o.Items {
+			if i.Level != LineLevel || i.Reason == NextDay {
+				books[i.Currency] = m.add(books[i.Currency], *i.Book)
+			}
 			if i.Level == LineLevel {
 				if i.Reason == NextDay { // The customers' balances contain it as well.
 					assets[i.Currency] = m.add(assets[i.Currency], *i.Book)
@@ -117,6 +130,19 @@ func Cover(r Round, bank, custody Outcome, accounts []LedgerAccount, debts []Deb
 			}
 			items = append(items, i)
 		}
+		for _, currency := range held {
+			if o.Result == Failed { // It has no pools to compare with, and no conclusion either.
+				books[currency] = kept[[2]string{category, currency}]
+			}
+			apart = apart || books[currency] != kept[[2]string{category, currency}]
+			delete(kept, [2]string{category, currency})
+		}
+	}
+	for _, balance := range kept { // Money in a place that has no pool.
+		apart = apart || balance.Sign() != 0
+	}
+	if apart {
+		return Outcome{}, cmp.Or(m.err, ErrBooks)
 	}
 	for currency := range owed {
 		needed[currency] = needed[currency] || used[currency]
@@ -139,9 +165,9 @@ func Cover(r Round, bank, custody Outcome, accounts []LedgerAccount, debts []Deb
 
 	idle := bank.Result == NotConfigured && custody.Result == NotConfigured && !slices.Contains(slices.Collect(maps.Values(used)), true)
 	if idle && len(debts) == 0 {
-		return Outcome{Check: Coverage, CutAt: r.CutAt, Result: NotConfigured}, m.err
+		return m.final(Outcome{Check: Coverage, Environment: r.Environment, CutAt: r.CutAt, Result: NotConfigured})
 	}
-	out := conclude(Coverage, r.CutAt, items)
+	out := r.conclude(Coverage, items)
 	out.Debts = slices.Clone(debts)
-	return out, m.err
+	return m.final(out)
 }

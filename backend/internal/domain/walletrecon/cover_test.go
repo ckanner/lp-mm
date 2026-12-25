@@ -102,15 +102,15 @@ func TestCoverageConvert(t *testing.T) {
 }
 
 func TestCoverageMissing(t *testing.T) {
-	accounts := ledger([5]string{"hot", "CUSTODY", "hot_vault", "USDT", "100"}, [5]string{"a", "CLIENT", "wallet_available", "USDT", "-100"})
+	client := [5]string{"a", "CLIENT", "wallet_available", "USDT", "-100"}
+	accounts := ledger([5]string{"hot", "CUSTODY", "hot_vault", "USDT", "100"}, client)
+	trx := Pool{"SIMULATED", "simcobo", "org-1", "TRC20", "TRX", Hot}
 	for name, change := range map[string]func(*scene){
 		"a token pool is missing": func(s *scene) { s.Outside = s.Outside[:len(s.Outside)-1] },
-		"a token pool differs":    func(s *scene) { s.Outside[len(s.Outside)-1].Posted = num("0.000001") },
-		"a coin pool is missing":  func(s *scene) { s.Outside = s.Outside[1:] },
-	} {
+		"a token pool differs":    func(s *scene) { s.Outside[len(s.Outside)-1].Posted = num("0.000001") }} {
 		s := custody(eth)
 		s.pool(erc, "100", "100")
-		s.pool(Pool{"SIMULATED", "simcobo", "org-1", "TRC20", "TRX", Hot}, "0", "0")
+		s.pool(trx, "0", "0")
 		s.pool(trc, "0", "0")
 		change(s)
 		out := s.cover(t, round, accounts)
@@ -119,32 +119,89 @@ func TestCoverageMissing(t *testing.T) {
 			t.Error(name, i, out.Result)
 		}
 	}
-	// Another coin that differs says nothing about the token.
-	s := custody(eth)
-	s.pool(erc, "100", "100")
-	s.Outside[0].Posted = num("3")
-	out := s.cover(t, round, accounts)
-	out.covered(t, "USDT").says(t, Matched, "100", "100", "0")
-	if out.covered(t, "ETH").State != Missing {
-		t.Error(out.Items)
-	}
-	for _, custodyResult := range []Result{Failed, NotConfigured} {
-		out, err := Cover(round, bankOnly("0", "0").run(t, round, Bank), Outcome{Check: Custody, CutAt: noon, Result: custodyResult}, accounts, nil)
-		if err != nil || out.covered(t, "USDT").State != Missing || out.Missing != 2 || out.covered(t, "USD").State != Matched {
-			t.Error(custodyResult, err, out)
+	// A coin that is missing or differs says nothing about the token, neither that it is
+	// covered nor that it is not. The check as a whole stays open.
+	for token, state := range map[string]State{"100": Matched, "99": Different} {
+		for name, change := range map[string]func(*scene){
+			"missing": func(s *scene) { s.Outside = s.Outside[1:] }, "differs": func(s *scene) { s.Outside[0].Posted = num("3") },
+		} {
+			s := custody(eth)
+			s.pool(erc, token, token)
+			change(s)
+			out := s.cover(t, round, ledger([5]string{"hot", "CUSTODY", "hot_vault", "USDT", token}, client))
+			if out.covered(t, "USDT").State != state || out.covered(t, "ETH").State != Missing || out.Result != Incomplete {
+				t.Error(token, name, out.Result, out.Items)
+			}
 		}
 	}
-	// Even without a balance a failed check leaves the question open.
-	out, err := Cover(round, bankOnly("0", "0").run(t, round, Bank), Outcome{Check: Custody, CutAt: noon, Result: Failed}, nil, nil)
-	if err != nil || out.Missing != 2 {
-		t.Error(err, out)
+	none := bankOnly("0", "0").run(t, round, Bank)
+	whole := func(result Result) Outcome {
+		return Outcome{Check: Custody, Environment: "SIMULATED", CutAt: noon, Result: result}
 	}
-	// A channel that nobody uses is no gap.
-	out, err = Cover(round, bankOnly("0", "0").run(t, round, Bank), Outcome{Check: Custody, CutAt: noon, Result: NotConfigured}, ledger([5]string{"a", "CLIENT", "wallet_available", "USDT", "0"}), nil)
-	if err != nil {
-		t.Fatal(err)
+	coin := ledger([5]string{"gas", "CUSTODY", "gas", "ETH", "2"}, [5]string{"cost", "FEE", "channel_cost_gas", "ETH", "-2"})
+	for name, c := range map[string]struct {
+		custody  Outcome
+		accounts []LedgerAccount
+		missing  []string
+	}{
+		"failed":                          {whole(Failed), accounts, []string{"USDT"}},
+		"failed, with a coin":             {whole(Failed), slices.Concat(accounts, coin), []string{"USDT", "ETH"}},
+		"failed without a balance":        {whole(Failed), nil, []string{"USDT"}},
+		"owed without any pool":           {whole(NotConfigured), ledger(client), []string{"USDT"}},
+		"a coin moved without any pool":   {whole(NotConfigured), ledger([5]string{"cost", "FEE", "channel_cost_gas", "TRX", "-2"}), []string{"TRX"}},
+		"a channel that nobody ever used": {whole(NotConfigured), ledger([5]string{"a", "CLIENT", "wallet_available", "USDT", "0"}), nil},
+	} {
+		out, err := Cover(round, none, c.custody, c.accounts, nil)
+		if err != nil {
+			t.Error(name, err)
+			continue
+		}
+		want := len(c.missing)
+		if want > 0 {
+			want++ // The check itself.
+		}
+		if out.Missing != want || out.covered(t, "USD").State != Matched {
+			t.Error(name, out.Counts, out.Items)
+		}
+		for _, currency := range c.missing {
+			if out.covered(t, currency).State != Missing {
+				t.Error(name, currency)
+			}
+		}
 	}
-	out.want(t, Equal, Counts{Compared: 3})
+}
+
+// An account or a pool that one side has left out would be a gap that nobody sees.
+func TestCoverageSameBooks(t *testing.T) {
+	s := custody(eth)
+	s.pool(erc, "100", "100")
+	s.pool(usd, "50", "50")
+	hot, bank := [5]string{"hot", "CUSTODY", "hot_vault", "USDT", "100"}, [5]string{"bank", "BANK", "va_pool", "USD", "50"}
+	other := bank
+	other[0], other[4] = "bank-2", "0.01"
+	odd, idle := bank, bank
+	odd[0], odd[3], odd[4] = "bank-3", "USDT", "0.01"
+	idle[0], idle[3], idle[4] = "bank-3", "USDT", "0"
+	swapped := hot
+	swapped[1], swapped[2] = "BANK", "va_pool"
+	for name, c := range map[string]struct {
+		rows [][5]string
+		want error
+	}{
+		"complete":                     {[][5]string{hot, bank}, nil},
+		"an account of no money":       {[][5]string{hot, bank, idle}, nil},
+		"no account at all":            {nil, ErrBooks},
+		"no custody account":           {[][5]string{bank}, ErrBooks},
+		"no bank account":              {[][5]string{hot}, ErrBooks},
+		"an account without its pool":  {[][5]string{hot, bank, other}, ErrBooks},
+		"money where there is no pool": {[][5]string{hot, bank, odd}, ErrBooks},
+		"the same sum elsewhere":       {[][5]string{swapped, bank}, ErrBooks},
+	} {
+		out, err := Cover(round, s.run(t, round, Bank), s.run(t, round, Custody), ledger(c.rows...), nil)
+		if !errors.Is(err, c.want) || (err == nil) != (out.Result != "") {
+			t.Error(name, err, out.Result)
+		}
+	}
 }
 
 func TestCoverageHeld(t *testing.T) {
@@ -166,7 +223,7 @@ func TestCoverageBookValue(t *testing.T) {
 	closingPool(s, "150", "100")
 	l := s.line(usd, Deposit, "50", "dep-2")
 	l.Cut, l.At = 7, dayEnd.Add(time.Minute)
-	s.booked(usd, Deposit, "dep-2", "50")
+	s.booked(usd, Deposit, "dep-2", "50").At = closing.CutAt
 	out = s.cover(t, closing, ledger([5]string{"bank", "BANK", "va_pool", "USD", "150"}, [5]string{"a", "CLIENT", "wallet_available", "USD", "-150"}))
 	out.want(t, Equal, Counts{Compared: 3})
 	out.covered(t, "USD").says(t, Matched, "150", "150", "0")
@@ -181,6 +238,11 @@ func TestCoverageSameCut(t *testing.T) {
 			t.Error(err, out)
 		}
 		move.CutAt = noon
+		move.Environment = "SANDBOX"
+		if out, err := Cover(round, bank, custody, nil, nil); !errors.Is(err, ErrCut) || out.Result != "" {
+			t.Error(err, out)
+		}
+		move.Environment = "SIMULATED"
 	}
 }
 
@@ -229,7 +291,7 @@ func TestCoverageUnconfigured(t *testing.T) {
 }
 
 func TestCoverageRefuses(t *testing.T) {
-	bank, custody := Outcome{Check: Bank, CutAt: noon}, Outcome{Check: Custody, CutAt: noon}
+	bank, custody := Outcome{Check: Bank, Environment: "SIMULATED", CutAt: noon}, Outcome{Check: Custody, Environment: "SIMULATED", CutAt: noon}
 	account := ledger([5]string{"a", "CLIENT", "wallet_available", "USD", "-1"})[0]
 	odd, balance, entries := account, account, account
 	odd.Subaccount, balance.Balance, entries.Entries = "wallet_new", num("0.001"), num("0.001")

@@ -18,7 +18,7 @@ var (
 	trc    = Pool{"SIMULATED", "simcobo", "org-1", "TRC20", "USDT", Hot}
 	limits = Limits{Version: 3, Statement: 10 * time.Minute, Window: 2 * time.Hour, Pending: map[Reason]time.Duration{
 		KYTPending: time.Hour, ConfirmingLag: time.Hour, PayoutListed: time.Hour, CostListed: time.Hour, ReturnListed: time.Hour, BookedAhead: time.Hour, PlatformUnclaimed: time.Hour}}
-	round = Round{CutAt: noon, Limits: limits}
+	round = Round{Environment: "SIMULATED", CutAt: noon, Limits: limits}
 )
 
 func num(text string) amount.Decimal {
@@ -47,8 +47,8 @@ func (s *scene) pool(p Pool, book, outside string) *Outside {
 	if c := (Channel{p.Environment, p.Provider, p.Account, p.Network, p.Vault}); !slices.Contains(s.Channels, c) {
 		s.Channels = append(s.Channels, c)
 	}
-	s.Books = append(s.Books, Book{p, num(book), true})
-	s.Outside = append(s.Outside, Outside{Pool: p, Posted: num(outside), Cut: 5, Completed: 5, Snapshot: 50, AsOf: noon.Add(-time.Minute)})
+	s.Books = append(s.Books, Book{Pool: p, Balance: num(book), Used: true})
+	s.Outside = append(s.Outside, Outside{Pool: p, Posted: num(outside), Cut: 5, Completed: 5, Snapshot: 50, AsOf: noon.Add(-time.Minute), First: true})
 	return &s.Outside[len(s.Outside)-1]
 }
 
@@ -64,9 +64,41 @@ func (s *scene) booked(p Pool, kind Kind, subject, value string) *Document {
 	return &s.Documents[len(s.Documents)-1]
 }
 
+// told is the input with a registered opening for whatever the scene has in the books
+// without a document. Most cases are not about it.
+func (s *scene) told(t *testing.T) Input {
+	t.Helper()
+	in := s.Input
+	in.Books, in.Outside = slices.Clone(in.Books), slices.Clone(in.Outside)
+	var m maths
+	for i, b := range in.Books {
+		b.Opening = b.Balance
+		for _, d := range in.Documents {
+			if d.Pool == b.Pool {
+				b.Opening = m.sub(b.Opening, d.Booked)
+			}
+		}
+		in.Books[i] = b
+		for j := range in.Outside {
+			if in.Outside[j].Pool == b.Pool {
+				in.Outside[j].Opening = m.add(in.Outside[j].Opening, b.Opening)
+			}
+		}
+	}
+	if m.err != nil {
+		t.Fatal(m.err)
+	}
+	return in
+}
+
 func (s *scene) run(t *testing.T, r Round, check Check) Outcome {
 	t.Helper()
-	out, err := Compare(r, check, s.Input)
+	return s.compare(t, r, check, s.told(t))
+}
+
+func (s *scene) compare(t *testing.T, r Round, check Check, in Input) Outcome {
+	t.Helper()
+	out, err := Compare(r, check, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +148,7 @@ func (i Item) says(t *testing.T, state State, book, outside, difference string) 
 // custody has the coin pool that comes with a chain.
 func custody(coin Pool) *scene {
 	s := &scene{}
-	s.pool(coin, "2", "2")
+	s.pool(coin, "0", "0")
 	return s
 }
 
@@ -141,13 +173,11 @@ func TestChannelReconAccounts(t *testing.T) {
 	s.pool(usd, "500", "600")
 	s.pool(other, "500", "400")
 	s.run(t, round, Bank).want(t, Unequal, Counts{Compared: 2, Differences: 2})
-	for _, change := range []func(*Pool){func(p *Pool) { p.Environment = "SANDBOX" }, func(p *Pool) { p.Provider = "bank" }} {
-		s, other := &scene{}, usd
-		change(&other)
-		s.pool(usd, "1", "2")
-		s.pool(other, "2", "1")
-		s.run(t, round, Bank).want(t, Unequal, Counts{Compared: 2, Differences: 2})
-	}
+	s, other = &scene{}, usd
+	other.Provider = "bank"
+	s.pool(usd, "1", "2")
+	s.pool(other, "2", "1")
+	s.run(t, round, Bank).want(t, Unequal, Counts{Compared: 2, Differences: 2})
 }
 
 func TestChannelReconVaults(t *testing.T) {
@@ -418,7 +448,7 @@ func TestChannelReconStale(t *testing.T) {
 }
 
 func TestChannelReconBookedUnconfigured(t *testing.T) {
-	for _, b := range []Book{{usd, num("1"), true}, {usd, num("0"), true}, {usd, num("1"), false}} {
+	for _, b := range []Book{{Pool: usd, Balance: num("1"), Used: true}, {Pool: usd, Used: true}, {Pool: usd, Balance: num("1")}} {
 		s := &scene{Input: Input{Books: []Book{b}}}
 		out := s.run(t, round, Bank)
 		out.want(t, Incomplete, Counts{Missing: 1})
@@ -457,7 +487,7 @@ func TestChannelReconUnknownVault(t *testing.T) {
 	s.pool(erc, "10", "10")
 	odd := erc
 	odd.Vault = "WARM"
-	s.Outside = append(s.Outside, Outside{Pool: odd, Posted: num("3"), Cut: 5, Completed: 5, AsOf: noon})
+	s.Outside = append(s.Outside, Outside{Pool: odd, Posted: num("3"), Cut: 5, Completed: 5, AsOf: noon, First: true})
 	out := s.run(t, round, Custody)
 	out.want(t, Incomplete, Counts{Compared: 2, Missing: 1})
 	if i := out.find(t, Unmapped); i.Vault != "WARM" {
@@ -465,7 +495,7 @@ func TestChannelReconUnknownVault(t *testing.T) {
 	}
 	odd = usd
 	odd.Vault = Hot
-	s = &scene{Input: Input{Outside: []Outside{{Pool: odd, Cut: 5, Completed: 5, AsOf: noon}}}}
+	s = &scene{Input: Input{Outside: []Outside{{Pool: odd, Cut: 5, Completed: 5, AsOf: noon, First: true}}}}
 	s.run(t, round, Bank).find(t, Unmapped)
 }
 
@@ -476,8 +506,45 @@ func TestChannelReconOpening(t *testing.T) {
 	s.run(t, round, Bank).find(t, Opening).says(t, Different, "100", "1100", "1000")
 	o.Posted = num("1100.01")
 	s.run(t, round, Bank).find(t, BalanceGap)
-	o.Posted = num("100") // Nothing is left to explain.
-	s.run(t, round, Bank).want(t, Equal, Counts{Compared: 1})
+	// Once two people have registered it, nothing is left to explain.
+	o.Posted = num("1000")
+	s.Books[0].Balance, s.Books[0].Opening = num("1000"), num("1000")
+	s.compare(t, round, Bank, s.Input).want(t, Equal, Counts{Compared: 1})
+}
+
+// Two documents that were left out make up for each other in the total. The history
+// then no longer adds up to either balance.
+func TestChannelReconLeftOut(t *testing.T) {
+	whole := func() *scene {
+		s := &scene{}
+		s.pool(usd, "300", "300")
+		for subject, value := range map[string]string{"dep-1": "200", "dep-2": "100"} {
+			s.line(usd, Deposit, value, subject)
+			s.booked(usd, Deposit, subject, value)
+		}
+		return s
+	}
+	s := whole()
+	s.compare(t, round, Bank, s.Input).want(t, Equal, Counts{Compared: 1})
+	s.Lines, s.Documents = nil, nil
+	s.compare(t, round, Bank, s.Input).find(t, BalanceGap).says(t, Different, "300", "300", "0")
+	// Each side is looked at alone.
+	s = whole()
+	s.Books[0].Opening = num("0.01")
+	s.compare(t, round, Bank, s.Input).find(t, BalanceGap)
+	s = whole()
+	s.Outside[0].Opening = num("0.01")
+	s.compare(t, round, Bank, s.Input).find(t, BalanceGap)
+}
+
+// An account that was only opened keeps nobody from an answer about the others.
+func TestChannelReconOnlyOpened(t *testing.T) {
+	s := custody(eth)
+	s.pool(erc, "10", "10")
+	s.Books = append(s.Books, Book{Pool: trc})
+	s.run(t, round, Custody).want(t, Equal, Counts{Compared: 2})
+	s.Books[2].Used = true
+	s.run(t, round, Custody).want(t, Incomplete, Counts{Compared: 2, Missing: 1})
 }
 
 // One line that may wait does not cover for another that may not, in either order.
@@ -502,10 +569,43 @@ func TestPoolCarriesTheWorst(t *testing.T) {
 // A balance that moved without a line is a finding even if the books moved with it.
 func TestChannelReconStep(t *testing.T) {
 	s := &scene{}
-	s.pool(usd, "150", "150").Step = &Step{Posted: num("100"), Listed: num("50")}
+	o := s.pool(usd, "150", "150")
+	o.Step, o.First = &Step{Posted: num("100"), Listed: num("50")}, false
 	s.run(t, round, Bank).want(t, Equal, Counts{Compared: 1})
 	s.Outside[0].Step.Listed = num("49.99")
 	s.run(t, round, Bank).find(t, BalanceGap).says(t, Different, "150", "150", "0")
+}
+
+// Without the step nobody knows whether money moved unlisted.
+func TestChannelReconStepUnknown(t *testing.T) {
+	s := &scene{}
+	o := s.pool(usd, "150", "150")
+	o.First = false
+	if out, err := Compare(round, Bank, s.told(t)); !errors.Is(err, ErrInvalid) || out.Result != "" {
+		t.Error(err, out)
+	}
+	o.First, o.Step = true, &Step{Posted: num("150")} // The first cut has none before it.
+	if out, err := Compare(round, Bank, s.told(t)); !errors.Is(err, ErrInvalid) || out.Result != "" {
+		t.Error(err, out)
+	}
+}
+
+// What belongs to another network is refused and never compared, on either side.
+func TestReconOneEnvironment(t *testing.T) {
+	for name, change := range map[string]func(*scene){
+		"channel": func(s *scene) { s.Channels[0].Environment = "SANDBOX" }, "book": func(s *scene) { s.Books[0].Environment = "SANDBOX" },
+		"outside": func(s *scene) { s.Outside[0].Environment = "SANDBOX" }, "line": func(s *scene) { s.Lines[0].Environment = "SANDBOX" },
+		"document": func(s *scene) { s.Documents[0].Environment = "SANDBOX" },
+	} {
+		s := &scene{}
+		s.pool(usd, "1", "1")
+		s.line(usd, Deposit, "1", "dep-1")
+		s.booked(usd, Deposit, "dep-1", "1")
+		change(s)
+		if out, err := Compare(round, Bank, s.Input); !errors.Is(err, ErrInvalid) || out.Result != "" {
+			t.Error(name, err, out.Result)
+		}
+	}
 }
 
 func TestCompareRefuses(t *testing.T) {
@@ -518,43 +618,45 @@ func TestCompareRefuses(t *testing.T) {
 		check  Check
 		change func(*scene)
 	}{
-		"the third check":         {round, Coverage, nil},
-		"no time":                 {Round{Limits: limits}, Bank, nil},
-		"closed before the end":   {late, Bank, nil},
-		"book precision":          {round, Bank, func(s *scene) { s.Books[0].Balance = tiny }},
-		"outside precision":       {round, Bank, func(s *scene) { s.Outside[0].Posted = tiny }},
-		"held precision":          {round, Bank, func(s *scene) { s.Outside[0].Held = &tiny }},
-		"transit precision":       {round, Bank, func(s *scene) { s.Outside[0].InTransit = &tiny }},
-		"opening precision":       {round, Bank, func(s *scene) { s.Outside[0].Opening = tiny }},
-		"step balance":            {round, Bank, func(s *scene) { s.Outside[0].Step = &Step{Posted: tiny} }},
-		"step lines":              {round, Bank, func(s *scene) { s.Outside[0].Step = &Step{Listed: tiny} }},
-		"no cut":                  {round, Bank, func(s *scene) { s.Outside[0].Cut = 0 }},
-		"cut not read to the end": {round, Bank, func(s *scene) { s.Outside[0].Completed = 4 }},
-		"no time of the balance":  {round, Bank, func(s *scene) { s.Outside[0].AsOf = time.Time{} }},
-		"line number":             {round, Bank, func(s *scene) { s.Lines[0].ID = 0 }},
-		"line kind":               {round, Bank, func(s *scene) { s.Lines[0].Kind = Trial }},
-		"line precision":          {round, Bank, func(s *scene) { s.Lines[0].Amount = tiny }},
-		"line of nothing":         {round, Bank, func(s *scene) { s.Lines[0].Amount = zero }},
-		"line cut":                {round, Bank, func(s *scene) { s.Lines[0].Cut = -1 }},
-		"line time":               {round, Bank, func(s *scene) { s.Lines[0].At = time.Time{} }},
-		"line place":              {round, Bank, func(s *scene) { s.Lines[0].Place = "MOON" }},
-		"line pool":               {round, Bank, func(s *scene) { s.Lines[0].Network, s.Lines[0].Currency = "ERC20", "TRX" }},
-		"line twice":              {round, Bank, func(s *scene) { s.Lines = append(s.Lines, s.Lines[0]) }},
-		"document number":         {round, Bank, func(s *scene) { s.Documents[0].Subject = "" }},
-		"document kind":           {round, Bank, func(s *scene) { s.Documents[0].Kind = "" }},
-		"document precision":      {round, Bank, func(s *scene) { s.Documents[0].Booked = tiny }},
-		"document time":           {round, Bank, func(s *scene) { s.Documents[0].At = time.Time{} }},
-		"document pending":        {round, Bank, func(s *scene) { s.Documents[0].Pending = BookedAhead }},
-		"document dispute":        {round, Bank, func(s *scene) { s.Documents[0].Dispute = Stale }},
-		"document vault":          {round, Bank, func(s *scene) { s.Documents[0].Vault = Hot }},
-		"document twice":          {round, Bank, func(s *scene) { s.Documents = append(s.Documents, s.Documents[0]) }},
-		"book twice":              {round, Bank, func(s *scene) { s.Books = append(s.Books, s.Books[0]) }},
-		"outside twice":           {round, Bank, func(s *scene) { s.Outside = append(s.Outside, s.Outside[0]) }},
-		"no environment":          {round, Bank, func(s *scene) { s.Channels[0].Environment = "" }},
-		"no provider":             {round, Bank, func(s *scene) { s.Channels[0].Provider = "" }},
-		"no account":              {round, Bank, func(s *scene) { s.Channels[0].Account = "" }},
-		"unknown chain":           {round, Bank, func(s *scene) { s.Channels[0].Network, s.Channels[0].Vault = "BSC", Hot }},
-		"book vault":              {round, Bank, func(s *scene) { s.Books[0].Network, s.Books[0].Currency, s.Books[0].Vault = "SOL", "USDT", "WARM" }},
+		"the third check":           {round, Coverage, nil},
+		"no time":                   {Round{Environment: "SIMULATED", Limits: limits}, Bank, nil},
+		"no environment of its own": {Round{CutAt: noon, Limits: limits}, Bank, nil},
+		"closed before the end":     {late, Bank, nil},
+		"book precision":            {round, Bank, func(s *scene) { s.Books[0].Balance = tiny }},
+		"book opening":              {round, Bank, func(s *scene) { s.Books[0].Opening = tiny }},
+		"outside precision":         {round, Bank, func(s *scene) { s.Outside[0].Posted = tiny }},
+		"held precision":            {round, Bank, func(s *scene) { s.Outside[0].Held = &tiny }},
+		"transit precision":         {round, Bank, func(s *scene) { s.Outside[0].InTransit = &tiny }},
+		"opening precision":         {round, Bank, func(s *scene) { s.Outside[0].Opening = tiny }},
+		"step balance":              {round, Bank, func(s *scene) { s.Outside[0].First, s.Outside[0].Step = false, &Step{Posted: tiny} }},
+		"step lines":                {round, Bank, func(s *scene) { s.Outside[0].First, s.Outside[0].Step = false, &Step{Listed: tiny} }},
+		"no cut":                    {round, Bank, func(s *scene) { s.Outside[0].Cut = 0 }},
+		"cut not read to the end":   {round, Bank, func(s *scene) { s.Outside[0].Completed = 4 }},
+		"no time of the balance":    {round, Bank, func(s *scene) { s.Outside[0].AsOf = time.Time{} }},
+		"line number":               {round, Bank, func(s *scene) { s.Lines[0].ID = 0 }},
+		"line kind":                 {round, Bank, func(s *scene) { s.Lines[0].Kind = Trial }},
+		"line precision":            {round, Bank, func(s *scene) { s.Lines[0].Amount = tiny }},
+		"line of nothing":           {round, Bank, func(s *scene) { s.Lines[0].Amount = zero }},
+		"line cut":                  {round, Bank, func(s *scene) { s.Lines[0].Cut = -1 }},
+		"line time":                 {round, Bank, func(s *scene) { s.Lines[0].At = time.Time{} }},
+		"line place":                {round, Bank, func(s *scene) { s.Lines[0].Place = "MOON" }},
+		"line pool":                 {round, Bank, func(s *scene) { s.Lines[0].Network, s.Lines[0].Currency = "ERC20", "TRX" }},
+		"line twice":                {round, Bank, func(s *scene) { s.Lines = append(s.Lines, s.Lines[0]) }},
+		"document number":           {round, Bank, func(s *scene) { s.Documents[0].Subject = "" }},
+		"document kind":             {round, Bank, func(s *scene) { s.Documents[0].Kind = "" }},
+		"document precision":        {round, Bank, func(s *scene) { s.Documents[0].Booked = tiny }},
+		"document time":             {round, Bank, func(s *scene) { s.Documents[0].At = time.Time{} }},
+		"document pending":          {round, Bank, func(s *scene) { s.Documents[0].Pending = BookedAhead }},
+		"document dispute":          {round, Bank, func(s *scene) { s.Documents[0].Dispute = Stale }},
+		"document vault":            {round, Bank, func(s *scene) { s.Documents[0].Vault = Hot }},
+		"document twice":            {round, Bank, func(s *scene) { s.Documents = append(s.Documents, s.Documents[0]) }},
+		"book twice":                {round, Bank, func(s *scene) { s.Books = append(s.Books, s.Books[0]) }},
+		"outside twice":             {round, Bank, func(s *scene) { s.Outside = append(s.Outside, s.Outside[0]) }},
+		"no environment":            {round, Bank, func(s *scene) { s.Channels[0].Environment = "" }},
+		"no provider":               {round, Bank, func(s *scene) { s.Channels[0].Provider = "" }},
+		"no account":                {round, Bank, func(s *scene) { s.Channels[0].Account = "" }},
+		"unknown chain":             {round, Bank, func(s *scene) { s.Channels[0].Network, s.Channels[0].Vault = "BSC", Hot }},
+		"book vault":                {round, Bank, func(s *scene) { s.Books[0].Network, s.Books[0].Currency, s.Books[0].Vault = "SOL", "USDT", "WARM" }},
 	} {
 		s := &scene{}
 		s.pool(usd, "0", "0")

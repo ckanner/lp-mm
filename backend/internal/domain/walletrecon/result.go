@@ -110,9 +110,10 @@ type Debt struct {
 type Counts struct{ Compared, Differences, Missing, Unbooked int }
 
 type Outcome struct {
-	Check  Check
-	CutAt  time.Time
-	Result Result
+	Check       Check
+	Environment string
+	CutAt       time.Time
+	Result      Result
 	Counts
 	Items []Item
 	Debts []Debt
@@ -152,9 +153,9 @@ func (n Counts) result() Result {
 	return NoItems
 }
 
-func conclude(check Check, at time.Time, items []Item) Outcome {
+func (r Round) conclude(check Check, items []Item) Outcome {
 	n := count(items)
-	return Outcome{Check: check, CutAt: at, Result: n.result(), Counts: n, Items: items}
+	return Outcome{Check: check, Environment: r.Environment, CutAt: r.CutAt, Result: n.result(), Counts: n, Items: items}
 }
 
 // Digest tells whether a round found anything new. It covers what was found and the
@@ -187,6 +188,14 @@ type maths struct{ err error }
 func (m *maths) keep(d amount.Decimal, err error) amount.Decimal {
 	m.err = cmp.Or(m.err, err)
 	return d
+}
+
+// final gives no conclusion at all if a sum was wrong.
+func (m *maths) final(o Outcome) (Outcome, error) {
+	if m.err != nil {
+		return Outcome{}, m.err
+	}
+	return o, nil
 }
 func (m *maths) add(a, b amount.Decimal) amount.Decimal { return m.keep(a.Add(b)) }
 func (m *maths) sub(a, b amount.Decimal) amount.Decimal { return m.keep(a.Sub(b)) }

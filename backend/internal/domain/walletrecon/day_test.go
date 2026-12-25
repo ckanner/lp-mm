@@ -56,7 +56,7 @@ func TestReconDayLength(t *testing.T) {
 var (
 	dayEnd = moment("2026-12-25T16:00:00Z")
 	// An hour after midnight, ten minutes after the cut of the day.
-	closing = Round{CutAt: dayEnd.Add(time.Hour), DayEnd: dayEnd, Limits: limits}
+	closing = Round{Environment: "SIMULATED", CutAt: dayEnd.Add(time.Hour), DayEnd: dayEnd, Limits: limits}
 	dayCut  = dayEnd.Add(50 * time.Minute)
 )
 
@@ -71,13 +71,35 @@ func TestReconLateClose(t *testing.T) {
 		s := &scene{}
 		closingPool(s, "10", "10").AsOf = dayEnd.Add(late)
 		r := closing
-		r.CutAt = dayEnd.Add(3 * time.Hour)
+		r.CutAt = dayEnd.Add(2 * time.Hour)
 		if out := s.run(t, r, Bank); out.Items[0].Reason != reason {
 			t.Error(late, out.Items[0])
 		}
 	}
 	s := &scene{Input: Input{Channels: []Channel{{"SIMULATED", "simva", "va-1", "", ""}}}}
 	s.run(t, closing, Bank).find(t, NotListed)
+}
+
+// The round itself has to be in time. Afterwards the books contain what nobody had
+// booked when the day was decided.
+func TestReconAfterWindow(t *testing.T) {
+	s := &scene{}
+	closingPool(s, "10", "10")
+	for after, reason := range map[time.Duration]Reason{2 * time.Hour: "", 2*time.Hour + 1: LateCut} {
+		r := closing
+		r.CutAt = dayEnd.Add(after)
+		if out := s.run(t, r, Bank); out.Items[0].Reason != reason {
+			t.Error(after, out.Items[0])
+		}
+	}
+	// Neither may the balance be of a later moment than the books.
+	for ahead, reason := range map[time.Duration]Reason{skew: "", skew + 1: LateCut} {
+		r := closing
+		r.CutAt = dayCut.Add(-ahead)
+		if out := s.run(t, r, Bank); out.Items[0].Reason != reason {
+			t.Error(ahead, out.Items[0])
+		}
+	}
 }
 
 func TestReconNoWindow(t *testing.T) {
@@ -115,8 +137,37 @@ func TestReconFirstCut(t *testing.T) {
 	out.want(t, Equal, Counts{Compared: 1})
 	out.Items[0].says(t, Matched, "100", "100", "0")
 	out.find(t, NextDay).says(t, Matched, "50", "50", "0")
-	out = s.run(t, Round{CutAt: closing.CutAt, Limits: limits}, Bank) // During the day nothing is put off.
+	out = s.run(t, Round{Environment: "SIMULATED", CutAt: closing.CutAt, Limits: limits}, Bank) // During the day nothing is put off.
 	out.want(t, Waiting, Counts{Compared: 1, Unbooked: 1})
+}
+
+// A payment that was overdue at the cut is a finding of this day, not of the next.
+func TestReconNextDayOverdue(t *testing.T) {
+	for name, c := range map[string]struct {
+		at    time.Time
+		limit time.Duration
+		want  Counts
+	}{
+		"in time":                   {dayCut.Add(-time.Hour), time.Hour, Counts{Compared: 1}},
+		"overdue":                   {dayCut.Add(-time.Hour - 1), time.Hour, Counts{Compared: 1, Differences: 1}},
+		"no number":                 {dayCut.Add(-time.Minute), 0, Counts{Compared: 1, Differences: 1}},
+		"no number, but after it":   {dayCut, 0, Counts{Compared: 1}},
+		"overdue by either's clock": {dayCut.Add(-time.Hour - 1), time.Hour, Counts{Compared: 1, Differences: 1}},
+	} {
+		s := &scene{}
+		closingPool(s, "-50", "0")
+		l := s.line(usd, Payout, "50", "wd-1")
+		l.Cut, l.At = 7, dayCut.Add(time.Minute)
+		s.booked(usd, Payout, "wd-1", "-50").At = c.at
+		r := closing
+		r.Limits.Pending = map[Reason]time.Duration{BookedAhead: c.limit}
+		if name == "overdue by either's clock" {
+			r.CutAt = dayCut.Add(-skew)
+		}
+		if out := s.run(t, r, Bank); out.Counts != c.want {
+			t.Error(name, out.Counts, out.Items)
+		}
+	}
 }
 
 func TestReconNextDayProof(t *testing.T) {
