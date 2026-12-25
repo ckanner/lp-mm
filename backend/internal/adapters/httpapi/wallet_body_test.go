@@ -20,7 +20,9 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/authn"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
+	auth "github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	wallet "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes"
 )
@@ -95,6 +97,47 @@ func servingWallet(t *testing.T, w Wallet, use func(t *testing.T, dial func(from
 			return near
 		})
 	})
+}
+
+// silent is a clerk whose database does not answer. A minute is for ever.
+type silent struct{ *clerk }
+
+func (silent) wait(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Minute):
+	}
+	return auth.ErrUnavailable
+}
+
+func (s silent) Read(ctx context.Context, _ authn.Ticket) (auth.Session, error) {
+	return auth.Session{}, s.wait(ctx)
+}
+
+func (s silent) SignIn(ctx context.Context, _ auth.Origin, _ auth.SignIn) (auth.Pass, error) {
+	return auth.Pass{}, s.wait(ctx)
+}
+
+// Nobody waits longer than the site in front, with a session or without one.
+func TestWalletSilentStore(t *testing.T) {
+	k := newClerk()
+	w := counterFor(t, browserFor(id.Wallet), k).Wallet
+	w.Accounts = silent{k}
+	const own = "wallet.localhost:4166"
+	for name, request := range map[string]string{
+		"session": head("GET", wallet.ReadSessionPath, own, "Cookie: __Host-lpmm-wallet="+k.live.Cookie()),
+		"sign in": head("POST", wallet.SignInPath, own, "Content-Type: application/json", "Content-Length: 2") + "{}",
+	} {
+		servingWallet(t, w, func(t *testing.T, dial func(string) net.Conn) {
+			conn, start := dial("192.0.2.1"), time.Now()
+			defer func() { _ = conn.Close() }()
+			go func() { _, _ = io.WriteString(conn, request) }()
+			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil || res.StatusCode != http.StatusServiceUnavailable || time.Since(start) != walletTotal {
+				t.Fatal(name, res, err, time.Since(start))
+			}
+		})
+	}
 }
 
 func head(method, path, host string, headers ...string) string {
