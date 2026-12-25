@@ -515,7 +515,7 @@ test("提现单与它投影出的交易记录同时合法或同时不合法", ()
           createdAt,
           ...(displayStatus === "PROCESSING" ? {} : { completedAt: createdAt }),
         };
-        const withdrawal = accepts(WithdrawalSchema, {
+        const order = {
           ...shared,
           withdrawalId: "w-1",
           clientWithdrawalId: "c-1",
@@ -523,7 +523,8 @@ test("提现单与它投影出的交易记录同时合法或同时不合法", ()
           displayTarget: "****1",
           netAmount: `${10 - fee}`,
           settledAmount: `${settled}`,
-        });
+        };
+        const withdrawal = accepts(WithdrawalSchema, order);
         const row = {
           ...shared,
           transactionId: "w-1",
@@ -533,7 +534,14 @@ test("提现单与它投影出的交易记录同时合法或同时不合法", ()
           ...(settled === 0 ? {} : { actualAmount: `${settled}`, actualCurrency: "USD" }),
         };
         if (accepts(TransactionSchema, row) !== withdrawal) expect(row).toBe(withdrawal);
-        if (withdrawal) seen += 1;
+        if (!withdrawal) continue;
+        seen += 1;
+        // The amounts do not matter to the reason. Try each with the first that fit.
+        for (const failureReasonCode of seen === 1 ? walletValues.failureReasons : [])
+          expect(
+            accepts(TransactionSchema, { ...row, failureReasonCode }),
+            `${detailStatus} ${failureReasonCode}`,
+          ).toBe(accepts(WithdrawalSchema, { ...order, failureReasonCode }));
       }
     }
     expect(seen, detailStatus).toBeGreaterThan(0);

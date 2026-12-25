@@ -1804,13 +1804,16 @@ export type Withdrawal = Message<"octoport.wallet.v1.Withdrawal"> & {
   createdAt: string;
 
   /**
-   * Present exactly when the withdrawal has ended: display_status is not PROCESSING.
+   * Present exactly when the withdrawal has ended: display_status is not PROCESSING. A bounce
+   * that comes later leaves the moment as it was.
    *
    * @generated from field: optional string completed_at = 13;
    */
   completedAt?: string | undefined;
 
   /**
+   * Never one of those for deposits.
+   *
    * @generated from field: optional string failure_reason_code = 14;
    */
   failureReasonCode?: string | undefined;
@@ -2310,8 +2313,8 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
   createdAt: string;
 
   /**
-   * Present exactly when it has ended, that is, not PROCESSING: the moment at which it came
-   * to this detail_status, and not that of a later change to the record.
+   * Present exactly when it has ended, that is, not PROCESSING. Withdrawal: as in Withdrawal.
+   * Deposit: the moment of the event that brought it to this detail_status from another one.
    *
    * @generated from field: optional string completed_at = 10;
    */
@@ -2358,8 +2361,8 @@ export type Transaction = Message<"octoport.wallet.v1.Transaction"> & {
    * In requested_currency, for withdrawals and deposits, always there.
    * Withdrawal: as in Withdrawal. Above zero, the bank has sent money back, whatever
    * display_status says. Deposit: what whoever paid it has got back, without the fee of the
-   * return, which is in fee_amount. It goes down when that money comes back to us, and the
-   * deposit is then on hold again.
+   * return, which is in fee_amount. Money that bounces back to us after a return is another
+   * matter and changes nothing here.
    *
    * @generated from field: optional string returned_amount = 17;
    */

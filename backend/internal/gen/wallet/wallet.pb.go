@@ -3459,8 +3459,10 @@ type Withdrawal struct {
 	DisplayStatus string `protobuf:"bytes,10,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
 	DetailStatus  string `protobuf:"bytes,11,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
 	CreatedAt     string `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	// Present exactly when the withdrawal has ended: display_status is not PROCESSING.
-	CompletedAt       *string `protobuf:"bytes,13,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
+	// Present exactly when the withdrawal has ended: display_status is not PROCESSING. A bounce
+	// that comes later leaves the moment as it was.
+	CompletedAt *string `protobuf:"bytes,13,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
+	// Never one of those for deposits.
 	FailureReasonCode *string `protobuf:"bytes,14,opt,name=failure_reason_code,json=failureReasonCode,proto3,oneof" json:"failure_reason_code,omitempty"`
 	// Never paid out and returned to the balance.
 	RefundedAmount string `protobuf:"bytes,15,opt,name=refunded_amount,json=refundedAmount,proto3" json:"refunded_amount,omitempty"`
@@ -4432,8 +4434,8 @@ type Transaction struct {
 	FeeAmount   string `protobuf:"bytes,7,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
 	FeeCurrency string `protobuf:"bytes,8,opt,name=fee_currency,json=feeCurrency,proto3" json:"fee_currency,omitempty"`
 	CreatedAt   string `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	// Present exactly when it has ended, that is, not PROCESSING: the moment at which it came
-	// to this detail_status, and not that of a later change to the record.
+	// Present exactly when it has ended, that is, not PROCESSING. Withdrawal: as in Withdrawal.
+	// Deposit: the moment of the event that brought it to this detail_status from another one.
 	CompletedAt   *string `protobuf:"bytes,10,opt,name=completed_at,json=completedAt,proto3,oneof" json:"completed_at,omitempty"`
 	DisplayStatus string  `protobuf:"bytes,11,opt,name=display_status,json=displayStatus,proto3" json:"display_status,omitempty"`
 	DetailStatus  string  `protobuf:"bytes,12,opt,name=detail_status,json=detailStatus,proto3" json:"detail_status,omitempty"`
@@ -4448,8 +4450,8 @@ type Transaction struct {
 	// In requested_currency, for withdrawals and deposits, always there.
 	// Withdrawal: as in Withdrawal. Above zero, the bank has sent money back, whatever
 	// display_status says. Deposit: what whoever paid it has got back, without the fee of the
-	// return, which is in fee_amount. It goes down when that money comes back to us, and the
-	// deposit is then on hold again.
+	// return, which is in fee_amount. Money that bounces back to us after a return is another
+	// matter and changes nothing here.
 	ReturnedAmount *string `protobuf:"bytes,17,opt,name=returned_amount,json=returnedAmount,proto3,oneof" json:"returned_amount,omitempty"`
 	// As in ConvertQuote, for conversions only.
 	Rate          *string `protobuf:"bytes,18,opt,name=rate,proto3,oneof" json:"rate,omitempty"`

@@ -454,8 +454,10 @@ message Withdrawal {
   string display_status = 10;
   string detail_status = 11;
   string created_at = 12;
-  // Present exactly when the withdrawal has ended: display_status is not PROCESSING.
+  // Present exactly when the withdrawal has ended: display_status is not PROCESSING. A bounce
+  // that comes later leaves the moment as it was.
   optional string completed_at = 13;
+  // Never one of those for deposits.
   optional string failure_reason_code = 14;
   // Never paid out and returned to the balance.
   string refunded_amount = 15;
@@ -590,8 +592,8 @@ message Transaction {
   string fee_amount = 7;
   string fee_currency = 8;
   string created_at = 9;
-  // Present exactly when it has ended, that is, not PROCESSING: the moment at which it came
-  // to this detail_status, and not that of a later change to the record.
+  // Present exactly when it has ended, that is, not PROCESSING. Withdrawal: as in Withdrawal.
+  // Deposit: the moment of the event that brought it to this detail_status from another one.
   optional string completed_at = 10;
   string display_status = 11;
   string detail_status = 12;
@@ -606,8 +608,8 @@ message Transaction {
   // In requested_currency, for withdrawals and deposits, always there.
   // Withdrawal: as in Withdrawal. Above zero, the bank has sent money back, whatever
   // display_status says. Deposit: what whoever paid it has got back, without the fee of the
-  // return, which is in fee_amount. It goes down when that money comes back to us, and the
-  // deposit is then on hold again.
+  // return, which is in fee_amount. Money that bounces back to us after a return is another
+  // matter and changes nothing here.
   optional string returned_amount = 17;
   // As in ConvertQuote, for conversions only.
   optional string rate = 18;

@@ -549,7 +549,10 @@ func TestWalletAbsentOperand(t *testing.T) {
 
 // A withdrawal is acceptable exactly when its history row is.
 func TestWalletWithdrawalProjection(t *testing.T) {
-	var values struct{ WithdrawalStatuses map[string]string }
+	var values struct {
+		WithdrawalStatuses map[string]string
+		FailureReasons     []string
+	}
 	if err := json.Unmarshal([]byte(walletspec.WalletValues), &values); err != nil {
 		t.Fatal(err)
 	}
@@ -565,11 +568,12 @@ func TestWalletWithdrawalProjection(t *testing.T) {
 			for n := range len(grid) * len(grid) * len(grid) * len(grid) {
 				settled, charged := grid[n%6], grid[n/6%6]
 				refunded, returned := grid[n/36%6], grid[n/216]
-				_, want := EncodeWallet(&pb.Withdrawal{WithdrawalId: "w-1", ClientWithdrawalId: "c-1", Currency: "USD",
+				order := &pb.Withdrawal{WithdrawalId: "w-1", ClientWithdrawalId: "c-1", Currency: "USD",
 					Rail: "USD_ABA", DisplayTarget: "****1", RequestedAmount: text(total), FeeAmount: text(fee),
 					NetAmount: text(total - fee), SettledAmount: text(settled), ChargedFeeAmount: text(charged),
 					RefundedAmount: text(refunded), ReturnedAmount: text(returned), DisplayStatus: display,
-					DetailStatus: status, CreatedAt: when, CompletedAt: ended})
+					DetailStatus: status, CreatedAt: when, CompletedAt: ended}
+				_, want := EncodeWallet(order)
 				row := &pb.Transaction{TransactionId: "w-1", TransactionType: "WITHDRAWAL", RequestedAmount: text(total),
 					RequestedCurrency: "USD", FeeAmount: text(fee), FeeCurrency: "USD", CreatedAt: when, CompletedAt: ended,
 					DisplayStatus: display, DetailStatus: status, Rail: "USD_ABA", ChargedFeeAmount: proto.String(text(charged)),
@@ -580,8 +584,20 @@ func TestWalletWithdrawalProjection(t *testing.T) {
 				if _, got := EncodeWallet(row); (got == nil) != (want == nil) {
 					t.Fatal("history differs", status, fee, settled, charged, refunded, returned, got, want)
 				}
-				if want == nil {
-					seen++
+				if want != nil {
+					continue
+				}
+				seen++
+				// The amounts do not matter to the reason. Try each with the first that fit.
+				for _, reason := range values.FailureReasons {
+					if seen > 1 {
+						break
+					}
+					order.FailureReasonCode, row.FailureReasonCode = &reason, &reason
+					_, want := EncodeWallet(order)
+					if _, got := EncodeWallet(row); (got == nil) != (want == nil) {
+						t.Error("history differs", status, reason, got, want)
+					}
 				}
 			}
 		}

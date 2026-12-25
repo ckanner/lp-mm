@@ -1348,6 +1348,7 @@ export const walletFormats = {
       {"if":{"any":[{"field":"chain.network","present":true},{"all":[{"field":"bank.rail","present":true},{"not":{"field":"bank.rail","in":["USD_SWIFT"]}}]}]},"then":{"field":"charge_bearer","present":false}}
     ],
     "Withdrawal": [
+      {"not":{"field":"failure_reason_code","in":["DEPOSIT_RETURNED","DEPOSIT_REVERSED"]}},
       {"field":"currency","statusOf":"rail","table":"rails"},
       {"field":"display_status","statusOf":"detail_status","table":"withdrawalStatuses"},
       {"if":{"field":"failure_reason_code","present":true},"then":{"any":[{"field":"display_status","in":["FAILED"]},{"field":"detail_status","in":["RETURNED","REVERSED","BOUNCED_RECORDED","PARTIAL_REFUNDED"]}]}},
