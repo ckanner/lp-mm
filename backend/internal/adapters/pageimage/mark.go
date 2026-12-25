@@ -19,6 +19,11 @@ const (
 	shortest = 240
 )
 
+// most is the largest picture in bytes, which takes 52 seconds at a million bits a
+// second. The site gives an answer one minute. A scan with a lot of noise is larger
+// and loses the two lowest bits of every colour, which nobody sees.
+const most = 6_500_000
+
 // Mark writes into the pixels who looks at the page, when, and the end of the
 // number under which that is recorded, all over the page. The result is a PNG.
 func Mark(src *image.RGBA, staff string, at time.Time, operation string) []byte {
@@ -56,7 +61,19 @@ func Mark(src *image.RGBA, staff string, at time.Time, operation string) []byte 
 			}
 		}
 	}
+	if b := pack(out, png.BestSpeed); len(b) <= most {
+		return b
+	}
+	for i := range out.Pix {
+		if i%4 != 3 {
+			out.Pix[i] &^= 3
+		}
+	}
+	return pack(out, png.BestCompression)
+}
+
+func pack(img image.Image, level png.CompressionLevel) []byte {
 	var b bytes.Buffer
-	_ = (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&b, out) // Neither the size nor the buffer can fail.
+	_ = (&png.Encoder{CompressionLevel: level}).Encode(&b, img) // Neither the size nor the buffer can fail.
 	return b.Bytes()
 }

@@ -132,10 +132,7 @@
       "code": "",
       "lastCheckAt": null
     },
-    "actions": [
-      "APPROVE",
-      "REJECT"
-    ],
+    "actions": ["APPROVE", "REJECT"],
     "checklist": {
       "version": "1",
       "confirmed": false,
@@ -315,9 +312,7 @@
       "code": "UNCONFIGURED",
       "lastCheckAt": "2026-12-20T07:59:00.000Z"
     },
-    "actions": [
-      "RESUME"
-    ],
+    "actions": ["RESUME"],
     "checklist": {
       "version": "1",
       "confirmed": false,
@@ -503,14 +498,10 @@
     "decidedBy": "",
     "decidedAt": null,
     "reason": "",
-    "actions": [
-      "REFUSE"
-    ],
+    "actions": ["REFUSE"],
     "blocked": "DOCUMENTS_NOT_VIEWED",
     "preview": "READY",
-    "unseen": [
-      "00000000-0000-4000-8000-000000000002"
-    ]
+    "unseen": ["00000000-0000-4000-8000-000000000002"]
   },
   "released": {
     "asOf": "2026-12-20T08:00:00.000Z",

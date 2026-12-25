@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math/rand/v2"
 	"testing"
 	"time"
 )
@@ -73,5 +74,34 @@ func TestMarkSmall(t *testing.T) {
 	}
 	if img, err = png.Decode(bytes.NewReader(Mark(sheet(1600, 1, color.White), "ops", time.Time{}, ""))); err != nil || img.Bounds() != image.Rect(0, 0, 1600, 240) {
 		t.Fatal(img.Bounds(), err)
+	}
+}
+
+// A page is seen in time on a slow line, whatever is on it.
+func TestMarkedSize(t *testing.T) {
+	noise := image.NewRGBA(image.Rect(0, 0, Side, Side))
+	dice := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // Only noise.
+	for i := range noise.Pix {
+		noise.Pix[i] = byte(dice.Uint32()) | map[bool]byte{true: 255}[i%4 == 3]
+	}
+	body := Mark(noise, "ops", time.Time{}, "n")
+	img, err := png.Decode(bytes.NewReader(body))
+	if err != nil || len(body) > most || len(pack(noise, png.BestSpeed)) <= most {
+		t.Fatal(len(body), len(pack(noise, png.BestSpeed)), err)
+	}
+	// The marks change some. Of all others only the two lowest bits are gone.
+	out, same := img.(*image.RGBA), 0
+	for i, v := range noise.Pix {
+		if i%4 != 3 && out.Pix[i] == v&^3 {
+			same++
+		}
+	}
+	if same < Side*Side*2 {
+		t.Error("changed more", same)
+	}
+	// What is small enough keeps every bit.
+	img, err = png.Decode(bytes.NewReader(Mark(sheet(Side, Side, color.Gray{Y: 131}), "ops", time.Time{}, "n")))
+	if err != nil || img.(*image.RGBA).Pix[0] != 131 && img.(*image.RGBA).Pix[0] != 78 && img.(*image.RGBA).Pix[0] != 180 {
+		t.Error(img.At(0, 0), err)
 	}
 }
