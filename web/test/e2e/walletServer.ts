@@ -37,7 +37,7 @@ export class Refusal extends Error {
   readonly code: ProblemCode;
   readonly retryAt: string | undefined;
   readonly fields: string[];
-  constructor(code: ProblemCode, seconds?: number, fields: string[] = []) {
+  constructor(code: ProblemCode, seconds?: number | "", fields: string[] = []) {
     super(code);
     this.fields = fields;
     this.code = code;
@@ -62,7 +62,9 @@ export class WalletServer {
   /** Answers once instead of the customer record. */
   readonly next = new Map<CallName, (input: unknown) => never | "drop">();
   /** Balances, instructions and payout methods, by the rules that the unit tests use. */
-  readonly bank = fundsServer((code) => new Refusal(code));
+  readonly bank = fundsServer(
+    (code, until) => new Refusal(code, until && (Date.parse(until) - Date.now()) / 1000),
+  );
   /** The letters by page. */
   readonly letters = new Map<string, string>();
   account = {

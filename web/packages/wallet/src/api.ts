@@ -11,6 +11,7 @@ import {
   ChangeEmailRequestSchema,
   ChangePasswordRequestSchema,
   ClientBeneficiaryLookupSchema,
+  ClientWithdrawalLookupSchema,
   DepositInstructionsSchema,
   type DescMessage,
   EmailChangeSchema,
@@ -37,6 +38,11 @@ import {
   UploadRequestSchema,
   type WalletRoute,
   WalletSessionSchema,
+  WithdrawalLookupSchema,
+  WithdrawalPreviewRequestSchema,
+  WithdrawalPreviewSchema,
+  WithdrawalRequestSchema,
+  WithdrawalSchema,
 } from "@lpmm/contracts/wallet";
 
 export type Session = Body<typeof WalletSessionSchema>;
@@ -207,6 +213,26 @@ export const calls = {
     route: "DELETE /wallet/v1/beneficiaries/:beneficiaryId",
     input: BeneficiaryLookupSchema,
     output: NothingSchema,
+  },
+  previewWithdrawal: {
+    route: "POST /wallet/v1/withdrawals/preview",
+    input: WithdrawalPreviewRequestSchema,
+    output: WithdrawalPreviewSchema,
+  },
+  submitWithdrawal: {
+    route: "POST /wallet/v1/withdrawals",
+    input: WithdrawalRequestSchema,
+    output: WithdrawalSchema,
+  },
+  readWithdrawal: {
+    route: "GET /wallet/v1/withdrawals/:withdrawalId",
+    input: WithdrawalLookupSchema,
+    output: WithdrawalSchema,
+  },
+  lookupWithdrawal: {
+    route: "GET /wallet/v1/withdrawals/by-client-id/:clientWithdrawalId",
+    input: ClientWithdrawalLookupSchema,
+    output: WithdrawalSchema,
   },
 } as const satisfies Readonly<
   Record<string, Readonly<{ route: WalletRoute; input: DescMessage; output: DescMessage }>>

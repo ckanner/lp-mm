@@ -47,6 +47,18 @@ export function useReturn(desk: Desk, view: string, form: RefObject<HTMLFormElem
   }, [desk, view, form]);
 }
 
+/** The heading of the current step. It takes the focus that went away with the step before. */
+export function useHeading(step: string) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const before = useRef(step);
+  useEffect(() => {
+    if (before.current !== step && document.activeElement === document.body)
+      heading.current?.focus();
+    before.current = step;
+  }, [step]);
+  return heading;
+}
+
 /** Whole seconds until an instant of the server. This device's clock is not asked. */
 export function useLeft(desk: Desk, until: number | undefined): number {
   const clock = useMemo(
@@ -80,6 +92,7 @@ function reasonOf(issue: Issue, session: Session | undefined, unknown: MessageKe
   // It may last a day. Then "later" is not an answer, so name the time.
   if (issue.until && issue.code === "ACCOUNT_LOCKED") return "form.locked";
   if (issue.until && issue.code === "RATE_LIMITED") return "form.limited";
+  if (issue.until && issue.code === "SECURITY_COOLDOWN") return "account.cooldown";
   return `problem.${issue.code}`;
 }
 
@@ -255,7 +268,7 @@ function Entry({
         <input
           {...shared}
           type={secret && !shown ? "password" : kind === "email" ? "email" : "text"}
-          inputMode={kind === "code" ? "numeric" : undefined}
+          inputMode={kind === "code" ? "numeric" : field.mode}
           autoCapitalize="none"
           spellCheck={false}
         />

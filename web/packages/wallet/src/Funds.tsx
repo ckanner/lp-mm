@@ -24,7 +24,7 @@ function only<T>(rows: readonly T[]): T | undefined {
   return rows.length === 1 ? rows[0] : undefined;
 }
 
-function Fact({ name, children }: { name: MessageKey; children: ReactNode }) {
+export function Fact({ name, children }: { name: MessageKey; children: ReactNode }) {
   const { t } = useText();
   return (
     <div>

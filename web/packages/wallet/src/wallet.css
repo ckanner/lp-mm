@@ -249,6 +249,9 @@
 .wallet-total strong {
   font-size: 24px;
 }
+.wallet-result {
+  margin-top: 24px;
+}
 .wallet-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));

@@ -1,11 +1,5 @@
-import { AxeBuilder } from "@axe-core/playwright";
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
-import {
-  formatAmount,
-  type Locale,
-  type MessageKey,
-  translate,
-} from "../../packages/contracts/src/wallet";
+import { expect, test } from "@playwright/test";
+import { formatAmount } from "../../packages/contracts/src/wallet";
 import {
   address,
   chains,
@@ -15,75 +9,8 @@ import {
   wire,
 } from "../../packages/wallet/test/funds";
 import { buttonTab } from "./buttonTab";
-import { origin, WalletServer } from "./walletServer";
-
-function reader(page: Page, locale: Locale, width: number) {
-  const t = (key: MessageKey, params = {}) => translate(locale, key, params);
-  const main = page.getByRole("main");
-  const button = (name: string) => main.getByRole("button", { name, exact: true });
-  return {
-    t,
-    main,
-    button,
-    press: (key: MessageKey) => button(t(key)).click(),
-    see: (key: MessageKey, params = {}) =>
-      expect(main.getByText(t(key, params), { exact: true }).first()).toBeVisible(),
-    notice: (key: MessageKey) =>
-      expect(page.getByText(t(key), { exact: true }).first()).toBeVisible(),
-    step: (key: MessageKey) =>
-      expect(main.getByRole("heading", { level: 2, name: t(key), exact: true })).toBeVisible(),
-    alarm: (key: MessageKey, params = {}) =>
-      expect(main.getByRole("alert").first()).toHaveText(t(key, params)),
-    field: (key: MessageKey) => main.getByLabel(t(key), { exact: true }),
-    /** Fits the screen, is readable by assistive technology, and is on record. */
-    async inspect(name: string) {
-      const wide = () => document.documentElement.scrollWidth <= innerWidth;
-      expect(await page.evaluate(wide)).toBe(true);
-      const report = await new AxeBuilder({ page })
-        .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
-        .analyze();
-      expect(report.violations.map((v) => v.id)).toEqual([]);
-      // A choice is pressed by its label. Firefox lays out in 1/60 px.
-      const targets =
-        "main button, main a, main select, main .kyc-choice, main .wallet-field > input";
-      for (const height of await page
-        .locator(targets)
-        .evaluateAll((all) => all.map((node) => node.getBoundingClientRect().height)))
-        expect(height).toBeGreaterThanOrEqual(44 - 1 / 60);
-      await page.screenshot({
-        path: `artifacts/browser/wallet-funds-${name}-${locale}-${width}.png`,
-        fullPage: true,
-      });
-    },
-  };
-}
-type Reader = ReturnType<typeof reader>;
-
-async function start(context: BrowserContext) {
-  const server = new WalletServer();
-  server.account.fund = fundPassword;
-  server.account.totp = true;
-  await server.attach(context);
-  server.signIn();
-  return server;
-}
-async function open(page: Page, path: string, locale: Locale = "zh-CN", width = 1440) {
-  await page.addInitScript((value) => localStorage.setItem("lpmm:locale:wallet", value), locale);
-  await page.setViewportSize({ width, height: 812 });
-  await page.goto(`${origin}/app#/${path}`);
-  return reader(page, locale, width);
-}
-/** What a script, an extension or the next user of this browser could read. */
-const readable = (page: Page) =>
-  page.evaluate(() =>
-    [
-      document.documentElement.outerHTML,
-      window.location.href,
-      JSON.stringify({ ...localStorage, ...sessionStorage, state: window.history.state }),
-    ].join(" "),
-  );
-const stored = (page: Page) =>
-  page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
+import { open, type Reader, readable, reader, start, stored } from "./walletPage";
+import { origin, type WalletServer } from "./walletServer";
 
 async function ask(on: Reader, wallet = address) {
   await on.press("recipients.new");
@@ -113,7 +40,7 @@ for (const width of [375, 1440])
       await expect(on.main.getByText("1,670.62 USD")).toBeVisible();
       await on.see("assets.estimateNote");
       await expect(on.main.getByRole("region", { name: "USDT" })).toContainText("320.123456 USDT");
-      await on.inspect("assets");
+      await on.inspect("wallet-funds-assets");
 
       const nav = page.getByRole("navigation");
       await nav.getByRole("link", { name: on.t("page.deposit"), exact: true }).click();
@@ -121,18 +48,18 @@ for (const width of [375, 1440])
       for (const value of Object.values(wire))
         await expect(on.main.getByText(value, { exact: true })).toBeVisible();
       for (const chain of chains) await expect(on.main.getByText(chain.address)).toHaveCount(0);
-      await on.inspect("deposit");
+      await on.inspect("wallet-funds-deposit");
       await on.main.getByRole("radio", { name: on.t("rail.ERC20"), exact: true }).check();
       await expect(on.main.getByText(checksummed)).toBeVisible();
       await expect(on.main.getByText(`${formatAmount("10", "USDT")} USDT`)).toBeVisible();
-      await on.inspect("deposit-chain");
+      await on.inspect("wallet-funds-deposit-chain");
 
       await nav.getByRole("link", { name: on.t("page.account"), exact: true }).click();
       await on.main
         .getByRole("link", { name: `${on.t("action.manage")} ${on.t("page.recipients")}` })
         .click();
       await on.see("recipients.empty");
-      await on.inspect("recipients-empty");
+      await on.inspect("wallet-funds-recipients-empty");
       await on.press("recipients.new");
       await on.press("recipients.send");
       await expect(on.field("recipients.rail")).toBeFocused();
@@ -147,12 +74,12 @@ for (const width of [375, 1440])
       await on.see("recipients.labelInvalid");
       await expect(on.field("wire.account")).toHaveValue("HK0012345678");
       await expect(on.field("wire.swift")).toHaveValue("EXMPHKHH");
-      await on.inspect("recipients-form");
+      await on.inspect("wallet-funds-recipients-form");
       await on.field("recipients.label").fill("Payroll");
       await on.press("recipients.send");
       await on.step("sent.title");
       await on.see("recipients.sent", { email: server.account.email });
-      await on.inspect("recipients-letter");
+      await on.inspect("wallet-funds-recipients-letter");
 
       // The link opens another tab, which hands over to this one.
       const second = await context.newPage();
@@ -162,11 +89,11 @@ for (const width of [375, 1440])
       await second.close();
       await on.step("recipients.confirm");
       await expect(on.main.getByText("HK0012345678")).toBeVisible();
-      await on.inspect("recipients-confirm");
+      await on.inspect("wallet-funds-recipients-confirm");
       await prove(on);
       await on.notice("notice.recipientAdded");
       await expect(on.main.getByText("****5678")).toBeVisible();
-      await on.inspect("recipients-list");
+      await on.inspect("wallet-funds-recipients-list");
       const left = await readable(page);
       for (const value of ["HK0012345678", fundPassword, server.bank.funds.token])
         expect(left).not.toContain(value);
@@ -174,7 +101,7 @@ for (const width of [375, 1440])
       const remove = on.t("action.delete");
       await on.button(`${remove} Payroll`).click();
       expect(server.sent("deleteBeneficiary")).toBe(0);
-      await on.inspect("recipients-delete");
+      await on.inspect("wallet-funds-recipients-delete");
       await on.button(`${on.t("recipients.delete")} Payroll`).click();
       await on.notice("notice.recipientDeleted");
       await on.see("recipients.empty");
@@ -388,7 +315,7 @@ test("资金 · 未设资金密码与身份验证器时给出去处，开户未�
   await on.see("problem.FUND_PASSWORD_REQUIRED");
   await on.see("problem.TOTP_REQUIRED");
   await expect(on.button(on.t("recipients.new"))).toHaveCount(0);
-  await on.inspect("recipients-needs");
+  await on.inspect("wallet-funds-recipients-needs");
   server.kyc.status = "PENDING_INTERNAL";
   await page.goto(`${origin}/app#/account`);
   await page.reload();

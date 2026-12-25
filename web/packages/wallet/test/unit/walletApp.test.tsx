@@ -77,7 +77,7 @@ test("受限会话各自落点说明原因，页面均已开放", async () => {
 test("占位页写明尚未开放，不出现金额或地址", async () => {
   open(chinese);
   await title(zh("page.assets"));
-  for (const page of ["withdraw", "convert", "transactions"] as const) {
+  for (const page of ["convert", "transactions"] as const) {
     go(hrefOf(page));
     await title(zh(`page.${page}`));
     expect(screen.getByRole("heading", { name: zh("shell.notOpen") })).toBeVisible();

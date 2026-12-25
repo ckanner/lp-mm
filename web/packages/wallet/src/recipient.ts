@@ -96,17 +96,24 @@ export function wantedOf(rail: Rail, typed: Values): Wanted {
   return { rail, values, request: requestOf(rail, `${values.label}`, Object.fromEntries(parts)) };
 }
 
+const partOf = ({ rail, values }: Wanted, part: string) => values[`${rail}.${part}`] ?? "";
+/** The account number, or the address. */
+export const numberOf = (wanted: Wanted) =>
+  partOf(wanted, "accountNumber") || partOf(wanted, "address");
+/** Whether a masked target can stand for this number. It ends with the same characters. */
+export function endsWith(number: string, displayTarget: string): boolean {
+  const tail = /\w+$/.exec(displayTarget)?.[0];
+  return tail !== undefined && number.endsWith(tail);
+}
+
 /** Whether this is the record of that request, as far as a masked record can show. */
-function isOf(saved: Output<"addBeneficiary">, { rail, values }: Wanted) {
-  const value = (part: string) => values[`${rail}.${part}`] ?? "";
-  const tail = /\w+$/.exec(saved.displayTarget)?.[0];
+function isOf(saved: Output<"addBeneficiary">, wanted: Wanted) {
   return (
-    saved.rail === rail &&
-    saved.label === values.label &&
-    saved.holderName === value("holderName") &&
-    saved.bankName === value("bankName") &&
-    tail !== undefined &&
-    (value("accountNumber") || value("address")).endsWith(tail)
+    saved.rail === wanted.rail &&
+    saved.label === wanted.values.label &&
+    saved.holderName === partOf(wanted, "holderName") &&
+    saved.bankName === partOf(wanted, "bankName") &&
+    endsWith(numberOf(wanted), saved.displayTarget)
   );
 }
 
@@ -234,7 +241,8 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
     async mail(wanted, session) {
       const turn = life;
       const wait = () => {
-        if (turn === life) publish({ wanted });
+        // The token of a letter before may be for another target.
+        if (turn === life) publish({ wanted, token: undefined });
       };
       try {
         const sent = await gateway.call("sendBeneficiaryMail", wanted.request, session);
@@ -263,7 +271,10 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
       } catch (error) {
         code = refusalOf(error)?.code;
         if (!code) unclear.push(wanted);
-        if (!code || code === "CONFLICT")
+        // A refusal is only about this request. One before it, whose answer was lost, may
+        // have its record all the same.
+        const conflict = code === "CONFLICT";
+        if (conflict || unclear.length)
           saved = await gateway
             .call("lookupBeneficiary", { clientBeneficiaryId }, session)
             .catch(() => undefined);
@@ -274,7 +285,11 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
         // one that fits another request just as well proves nothing about this one.
         const record = saved;
         const done =
-          !code && record && isOf(record, wanted) && !others.some((one) => isOf(record, one));
+          !conflict &&
+          unclear.length > others.length &&
+          record &&
+          isOf(record, wanted) &&
+          !others.some((one) => isOf(record, one));
         // What was typed stays for another try, except for a link that is of no use.
         if (!done)
           publish({
@@ -284,7 +299,7 @@ export function createRecipient(gateway: Gateway, handed: () => void): Recipient
             ...(code === "TOKEN_INVALID" ? { token: undefined } : {}),
           });
         if (!saved) {
-          if (code !== "CONFLICT") throw error;
+          if (!conflict) throw error;
           publish({ stuck: true });
           // There is a record, and no telling which. That is no refusal.
           throw new Error("lookup");

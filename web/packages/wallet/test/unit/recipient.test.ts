@@ -549,3 +549,37 @@ test("上一位客户晚到的成功不影响下一位正在使用的编号", as
   expect(third).toBe(second);
   expect(funds.saved).toHaveLength(1);
 });
+
+test("内容没变却答冲突：编号下是别的一条，即使看起来一样也不冒认", async () => {
+  const { recipient, gateway, handlers, inputs, confirmed, lose } = start();
+  await confirmed();
+  lose(false);
+  await expect(recipient.add(wanted, secrets, account)).rejects.toBe(lost);
+  handlers.addBeneficiary(inputs()[0] as Input<"addBeneficiary">);
+  gateway.call.mockRejectedValueOnce(refuse("CONFLICT"));
+  expect(await recipient.add(wanted, secrets, account)).toBe("earlier");
+});
+
+test("此前有过结果未知的提交时，被拒也先查原编号：查到就是已保存，不当成没有添加", async () => {
+  const { recipient, gateway, funds, handlers, inputs, confirmed, lose } = start();
+  await confirmed();
+  lose(false);
+  await expect(recipient.add(wanted, secrets, account)).rejects.toBe(lost);
+  gateway.call.mockRejectedValueOnce(refuse("RATE_LIMITED"));
+  await expect(recipient.add(wanted, secrets, account)).rejects.toThrow("RATE_LIMITED");
+  expect(recipient.read()).toMatchObject({ wanted, stuck: false });
+  gateway.call.mockImplementationOnce(async () => {
+    // The first request arrives late, and then this one is refused.
+    handlers.addBeneficiary(inputs()[0] as Input<"addBeneficiary">);
+    throw refuse("OTP_INVALID");
+  });
+  expect(await recipient.add(wanted, secrets, account)).toBe("found");
+  expect(funds.saved).toHaveLength(1);
+  // Never sent without an answer before: the refusal stands, and nothing is looked up.
+  gateway.call.mockClear();
+  await confirmed(other);
+  await expect(recipient.add(other, { ...secrets, otp: "000000" }, account)).rejects.toThrow(
+    "OTP_INVALID",
+  );
+  expect(gateway.call.mock.calls.some(([name]) => name === "lookupBeneficiary")).toBe(false);
+});
