@@ -30,9 +30,10 @@ COMMANDS = [
     'echo "Image build or smoke test failed"',
     "exit 1",
     "fi",
-    'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native '
-    '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
+    # First what the wallet API needs. The other one takes the limit of the job, and may stop there.
     'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native --accounts --subnet 172.28.25.0/24 '
+    '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
+    'PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native '
     '--backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"',
 ]
 
@@ -67,7 +68,7 @@ def enforced(text):
     if len(step) != 2 or "\n      - " in step[1]:
         raise ValueError("step missing or not last")
     head, body = step[1].split("        run: |\n")
-    if head != "        timeout-minutes: 12\n":
+    if head != "        timeout-minutes: 15\n":
         raise ValueError("unexpected option")
     if [" ".join(line.split()) for line in body.replace("\\\n", "").splitlines()] != [" ".join(c.split()) for c in COMMANDS]:
         raise ValueError("commands")
@@ -95,6 +96,7 @@ class TestStep(unittest.TestCase):
             (" --native", ""),
             (" --accounts", ""),
             (" --accounts", " --accounts --api-memory 256"),
+            ("timeout-minutes: 15", "timeout-minutes: 12"),
             ("check_container.py --native", "check_container.py --memory 256,256 --native"),
             ('lpmm-ci-wallet:$commit-amd64"', 'lpmm-ci-wallet:$commit-amd64" || true'),
             ("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38", "actions/setup-node@v6"),

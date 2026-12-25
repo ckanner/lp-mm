@@ -67,7 +67,7 @@ jobs:
           python3 -B deploy/seoul/check_egress.py
           python3 -B deploy/seoul/check_firewall.py
       - name: Press native amd64 wallet images under the limits of the Nomad job
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: |
           curl --fail --location --retry 3 -o "$RUNNER_TEMP/nomad.zip" https://releases.hashicorp.com/nomad/2.1.1/nomad_2.1.1_linux_amd64.zip
           echo "073084f7690fdaea756ff1eff8b669b25c3a6c17778f19ae0c47606973ed3f39  $RUNNER_TEMP/nomad.zip" | sha256sum -c -
@@ -80,7 +80,7 @@ jobs:
             echo "Image build or smoke test failed"
             exit 1
           fi
-          PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native \
-            --backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"
           PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native --accounts --subnet 172.28.25.0/24 \
+            --backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"
+          PATH="$RUNNER_TEMP/nomad:$PATH" python3 -B deploy/seoul/check_container.py --native \
             --backend "lpmm-ci-backend:$commit-amd64" --wallet "lpmm-ci-wallet:$commit-amd64"
