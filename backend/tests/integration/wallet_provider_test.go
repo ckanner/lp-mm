@@ -555,7 +555,7 @@ func TestWalletProviderMessages(t *testing.T) {
 // Two answers of the provider contradict each other. A person has to look, and
 // closing does not wipe that out.
 func TestWalletProviderContradiction(t *testing.T) {
-	d, c, r := openReviews(t, 2)
+	d, c, r := openReviews(t, 4)
 	r.filed(t, "app1", 1)
 	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
 	r.later(t, "2 days")
@@ -587,6 +587,30 @@ func TestWalletProviderContradiction(t *testing.T) {
 		t.Fatal("still waits for somebody", got, err)
 	}
 	expect(t, d.b, "(SELECT error_code='DIVERGENT' FROM wallet_provisioning_steps WHERE application_id='app2') AND NOT EXISTS (SELECT FROM kyc_review_events WHERE application_id='app2' AND source='KYC_VENDOR')")
+
+	// Nor is it lost if the request has failed, or waits to go out again.
+	store, err := postgres.NewInbox(postgres.New(inboxPool(t, d.cfg.RuntimeParams["search_path"])), "issuer", r.keys.vault(t, 1), quick)
+	requireOK(t, err)
+	for app, answer := range map[string]kyc.Result{"app3": {Answer: kyc.Refused, Code: "REJECTED_REQUEST"}, "app4": {Answer: kyc.Postponed, Code: "RATE_LIMITED"}} {
+		r.alarms = nil
+		r.decide(t, kyc.Approve, app, 1, "")
+		r.settle(t, r.take(t, kyc.Send, app, 1), answer, "FAILED "+answer.Code)
+		r.alarms = nil
+		for _, state := range []port.State{port.Approved, port.Rejected} {
+			requireOK(t, store.Within(t.Context(), func(ctx context.Context, x *postgres.InboxTx) error {
+				_, err := r.Merger().Apply(ctx, x, inbox.Source{Channel: inbox.Query}, inbox.Decision(simkyc.Provider, port.Decision{VendorRef: "V-" + app, ApplicationID: app, Version: 1, State: state, At: time.Now()}))
+				return err
+			}))
+		}
+		if got, err := c.store.KycBacklog(t.Context()); err != nil || got.Divergent != 1 || got.Failed != 0 || got.Waiting != 0 || len(r.alarms) != 1 {
+			t.Fatal("nobody was called", app, got, r.alarms, err)
+		}
+		r.later(t, "2 days")
+		r.take(t, "", "", 0)
+		r.decide(t, kyc.Retry, app, 1, "CONFLICT")
+		r.decide(t, kyc.Close, app, 1, "")
+		expect(t, d.b, "(SELECT error_code='DIVERGENT' FROM wallet_provisioning_steps WHERE application_id=$1)", app)
+	}
 }
 
 // A question belongs to one process at a time. Whoever answers after his time

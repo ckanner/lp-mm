@@ -326,6 +326,25 @@ CREATE TABLE channel_facts (
         AND (cost_asset IS NOT NULL OR cost_at IS NULL))
 );
 
+-- The provider's own answer to our question decides, and nothing that somebody
+-- says about it. The fact is written in the same transaction.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_answered() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM wallet_provisioning_steps s JOIN channel_facts f ON f.entity_id = s.entity_id AND f.subject = format('kyc:%s:%s:%s', s.provider, s.application_id, s.version)
+    WHERE s.entity_id = NEW.entity_id AND s.application_id = NEW.application_id AND s.version = NEW.version AND s.step = 'KYC_SUBMIT'
+        AND f.stage = 'FINAL' AND f.source_channel = 'QUERY'
+        AND f.outcome = CASE WHEN NEW.status = 'APPROVED_KYC_VENDOR' THEN 'APPROVED' WHEN NEW.refusal_final THEN 'REJECTED_FINAL' ELSE 'REJECTED' END;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'the provider has not answered this' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER kyc_applications_answered BEFORE UPDATE OF status ON kyc_applications
+    FOR EACH ROW WHEN (OLD.status = 'PENDING_KYC_VENDOR' AND NEW.status IN ('APPROVED_KYC_VENDOR', 'REJECTED_KYC_VENDOR')) EXECUTE FUNCTION kyc_answered();
+
 -- Keyed digests of what can never change about a subject, by name. The key is
 -- used for nothing else. A seal is replaced only by one under a registered key.
 CREATE TABLE channel_fact_seals (
@@ -406,6 +425,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
+DROP TRIGGER kyc_applications_answered ON kyc_applications;
 DROP TRIGGER kyc_applications_bank_closed ON kyc_applications;
 DROP TABLE channel_fact_seals, channel_facts, channel_lookups, channel_webhook_conflicts, channel_webhook_events, wallet_beneficiaries, wallet_crypto_addresses, wallet_virtual_accounts;
-DROP FUNCTION channel_conflict_differs(), channel_lookup_guard(), channel_fact_guard(), kyc_bank_closed();
+DROP FUNCTION channel_conflict_differs(), channel_lookup_guard(), channel_fact_guard(), kyc_answered(), kyc_bank_closed();

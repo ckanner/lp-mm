@@ -113,15 +113,16 @@ UPDATE wallet_provisioning_steps SET due_at = clock_timestamp()
 WHERE entity_id = sqlc.arg(entity_id) AND request_id = sqlc.arg(request_id) AND step = 'KYC_SUBMIT' AND status = 'UNKNOWN' AND due_at > clock_timestamp();
 
 -- name: DisputeKycStep :exec
--- The mark stays, also when the application is closed.
-UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT'
+-- The mark stays, also when the application is closed. What has failed or waits
+-- to go out again does not go out by itself any more.
+UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT', due_at = CASE WHEN status IN ('SENDING', 'UNKNOWN') THEN due_at END
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
-    AND provider = sqlc.arg(provider)::text AND status IN ('SENDING', 'UNKNOWN', 'DONE');
+    AND provider = sqlc.arg(provider)::text;
 
 -- name: KycBacklog :one
 -- For the monitor. An application that was closed needs nobody any more. A
 -- contradiction needs somebody even after the decision.
-SELECT count(*) FILTER (WHERE s.status IN ('PENDING', 'SENDING', 'UNKNOWN') AND a.status = 'PENDING_KYC_VENDOR')::bigint AS waiting,
+SELECT count(*) FILTER (WHERE (s.status IN ('SENDING', 'UNKNOWN') OR s.status = 'PENDING' AND s.error_code <> 'DIVERGENT') AND a.status = 'PENDING_KYC_VENDOR')::bigint AS waiting,
     count(*) FILTER (WHERE s.status = 'DONE' AND s.error_code = '')::bigint AS reviewing,
     count(*) FILTER (WHERE a.status = 'APPROVED_INTERNAL')::bigint AS unsent,
     count(*) FILTER (WHERE s.status = 'FAILED' AND s.error_code NOT IN ('REFERENCE_LOST', 'DIVERGENT'))::bigint AS failed,

@@ -148,6 +148,26 @@ $$;
 -- +goose StatementEnd
 CREATE TRIGGER kyc_applications_nothing_sent BEFORE UPDATE OF status ON kyc_applications
     FOR EACH ROW WHEN (NEW.status = 'CLOSED') EXECUTE FUNCTION kyc_nothing_sent();
+-- Two answers of the provider contradict each other. Until a person has looked,
+-- the application neither ends with one of them nor goes on.
+-- +goose StatementBegin
+CREATE FUNCTION kyc_undisputed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    known text;
+BEGIN
+    -- Whoever marks it right now is waited for, so the mark is read after that.
+    SELECT s.error_code INTO known FROM wallet_provisioning_steps s WHERE s.entity_id = NEW.entity_id AND s.application_id = NEW.application_id
+        AND s.version = NEW.version AND s.step = 'KYC_SUBMIT' FOR SHARE;
+    IF known = 'DIVERGENT' THEN
+        RAISE EXCEPTION 'the answers of the provider contradict each other' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER kyc_applications_undisputed BEFORE UPDATE OF status ON kyc_applications
+    FOR EACH ROW WHEN (NEW.status <> OLD.status AND (NEW.status IN ('APPROVED_KYC_VENDOR', 'REJECTED_KYC_VENDOR', 'RENEWED', 'PENDING_VA_PROVIDER', 'ALLOCATING_ADDRESSES')
+        OR OLD.status = 'ALLOCATING_ADDRESSES' AND NEW.status = 'ACTIVE')) EXECUTE FUNCTION kyc_undisputed();
 
 CREATE TABLE kyc_beneficial_owners (
     entity_id text NOT NULL,
@@ -408,8 +428,10 @@ BEGIN
     SELECT * INTO STRICT head FROM kyc_applications
     WHERE entity_id = NEW.entity_id AND application_id = NEW.application_id AND version = NEW.version;
     IF TG_TABLE_NAME = 'kyc_applications' THEN
+        -- A final refusal is released by the person and for the case of the event.
         PERFORM FROM kyc_review_events e WHERE e.entity_id = NEW.entity_id AND e.application_id = NEW.application_id AND e.version = NEW.version
-            AND e.revision = NEW.revision AND e.to_status = NEW.status;
+            AND e.revision = NEW.revision AND e.to_status = NEW.status AND CASE e.from_status WHEN 'REJECTED_KYC_VENDOR'
+                THEN (e.actor, e.reference) IS NOT DISTINCT FROM (NEW.released_by, NEW.release_reference) ELSE NEW.released_by IS NULL END;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'every change of an application needs its event' USING ERRCODE = 'LP016';
         END IF;
@@ -510,7 +532,9 @@ CREATE TABLE wallet_provisioning_steps (
     CONSTRAINT wallet_step_result CHECK (status <> 'DONE' OR external_reference IS NOT NULL),
     CONSTRAINT wallet_step_failure CHECK (status <> 'FAILED' OR error_code <> ''),
     CONSTRAINT wallet_step_sent CHECK (num_nonnulls(provider, environment, sent_at) = CASE attempts WHEN 0 THEN 0 ELSE 3 END AND forgiven <= attempts),
-    CONSTRAINT wallet_step_due CHECK (CASE status WHEN 'DONE' THEN due_at IS NULL WHEN 'FAILED' THEN true ELSE due_at IS NOT NULL END)
+    -- What has not gone out and is contradicted already waits for a person.
+    CONSTRAINT wallet_step_due CHECK (CASE WHEN status = 'DONE' OR status = 'PENDING' AND error_code = 'DIVERGENT' THEN due_at IS NULL
+        ELSE due_at IS NOT NULL OR status = 'FAILED' END)
 );
 CREATE INDEX wallet_steps_due ON wallet_provisioning_steps (entity_id, step, due_at) WHERE due_at IS NOT NULL;
 
@@ -535,11 +559,11 @@ BEGIN
        AND (OLD.sent_at > clock_timestamp() - interval '3 minutes' OR (NEW.error_code = 'NOT_FOUND') <> (NEW.external_reference IS NULL)) THEN
         RAISE EXCEPTION 'the request may still arrive, or has arrived' USING ERRCODE = 'LP013';
     END IF;
-    IF OLD.status = 'FAILED' AND (NEW.status = 'FAILED' AND NEW.error_code <> OLD.error_code OR NEW.status = 'PENDING'
+    IF OLD.status = 'FAILED' AND (NEW.status = 'FAILED' AND NEW.error_code NOT IN (OLD.error_code, 'DIVERGENT') OR NEW.status = 'PENDING'
         AND (OLD.error_code = 'REFERENCE_LOST' OR OLD.step <> 'KYC_SUBMIT' AND OLD.error_code IN ('NOT_FOUND', 'NOT_SUBMITTED'))) THEN
         RAISE EXCEPTION 'this request may not go again' USING ERRCODE = 'LP013';
     END IF;
-    IF OLD.error_code = 'DIVERGENT' AND NEW.error_code <> 'DIVERGENT' THEN
+    IF OLD.error_code = 'DIVERGENT' AND (NEW.error_code <> 'DIVERGENT' OR NEW.status = 'SENDING' AND OLD.status <> 'SENDING') THEN
         RAISE EXCEPTION 'the contradiction is not settled' USING ERRCODE = 'LP013';
     END IF;
     IF 'SENDING' IN (OLD.status, NEW.status) THEN
@@ -609,5 +633,5 @@ DROP TRIGGER wallet_recoveries_checked ON wallet_recoveries;
 ALTER TABLE wallet_recoveries DROP CONSTRAINT wallet_recovery_document;
 DROP TABLE wallet_provisioning_steps, wallet_accounts, kyc_attachment_views, kyc_review_events, kyc_application_attachments,
     kyc_attachments, kyc_beneficial_owners, kyc_applications, kyc_drafts;
-DROP FUNCTION wallet_recovery_checked(), kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed(), kyc_history(), kyc_nothing_sent(),
+DROP FUNCTION wallet_recovery_checked(), kyc_submission(), kyc_bind_attachment(), kyc_keep_attachment(), kyc_sealed(), kyc_history(), kyc_nothing_sent(), kyc_undisputed(),
     wallet_event_chain(), wallet_step_guard();

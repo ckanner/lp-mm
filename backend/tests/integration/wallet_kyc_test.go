@@ -35,8 +35,18 @@ func kycMove(app string, version int, source, from, to string) string {
 	if strings.HasPrefix(to, "REJECTED") {
 		reason = "The document is unreadable."
 	}
-	return "UPDATE kyc_applications SET revision=revision+1,status='" + to + "'" + row + ";" + strings.Replace(kycReview, "VALUES('issuer',", "SELECT 'issuer',", 1) +
+	answer := ""
+	if source == "KYC_VENDOR" {
+		answer = "DO $a$ BEGIN IF to_regclass('channel_facts') IS NOT NULL THEN " + kycAnswer(app, version, "QUERY", strings.TrimSuffix(to, "_KYC_VENDOR")) + "; END IF; END $a$;"
+	}
+	return answer + "UPDATE kyc_applications SET revision=revision+1,status='" + to + "'" + row + ";" + strings.Replace(kycReview, "VALUES('issuer',", "SELECT 'issuer',", 1) +
 		fmt.Sprintf("application_id,version,'ops-1','%s','%s','%s','%s',revision,%s FROM kyc_applications", source, from, to, reason, basis) + row
+}
+
+// kycAnswer is what the provider of the request has said at last.
+func kycAnswer(app string, version int, channel, outcome string) string {
+	return fmt.Sprintf("INSERT INTO channel_facts(entity_id,subject) SELECT entity_id,'kyc:'||provider||':%s:%d' FROM wallet_provisioning_steps WHERE application_id='%[1]s' AND version=%[2]d AND step='KYC_SUBMIT'"+
+		";UPDATE channel_facts SET stage='FINAL',outcome='%[3]s',source_channel='%[4]s' WHERE stage='NONE'", app, version, outcome, channel)
 }
 
 func kycRefuse(app string, version int) string {

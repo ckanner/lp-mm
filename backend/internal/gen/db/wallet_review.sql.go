@@ -120,9 +120,9 @@ func (q *Queries) ClaimKycStep(ctx context.Context, arg ClaimKycStepParams) (Cla
 }
 
 const disputeKycStep = `-- name: DisputeKycStep :exec
-UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT'
+UPDATE wallet_provisioning_steps SET error_code = 'DIVERGENT', due_at = CASE WHEN status IN ('SENDING', 'UNKNOWN') THEN due_at END
 WHERE entity_id = $1 AND application_id = $2 AND version = $3 AND step = 'KYC_SUBMIT'
-    AND provider = $4::text AND status IN ('SENDING', 'UNKNOWN', 'DONE')
+    AND provider = $4::text
 `
 
 type DisputeKycStepParams struct {
@@ -132,7 +132,8 @@ type DisputeKycStepParams struct {
 	Provider      string
 }
 
-// The mark stays, also when the application is closed.
+// The mark stays, also when the application is closed. What has failed or waits
+// to go out again does not go out by itself any more.
 func (q *Queries) DisputeKycStep(ctx context.Context, arg DisputeKycStepParams) error {
 	_, err := q.db.Exec(ctx, disputeKycStep,
 		arg.EntityID,
@@ -292,7 +293,7 @@ func (q *Queries) KnowsKycRequest(ctx context.Context, arg KnowsKycRequestParams
 }
 
 const kycBacklog = `-- name: KycBacklog :one
-SELECT count(*) FILTER (WHERE s.status IN ('PENDING', 'SENDING', 'UNKNOWN') AND a.status = 'PENDING_KYC_VENDOR')::bigint AS waiting,
+SELECT count(*) FILTER (WHERE (s.status IN ('SENDING', 'UNKNOWN') OR s.status = 'PENDING' AND s.error_code <> 'DIVERGENT') AND a.status = 'PENDING_KYC_VENDOR')::bigint AS waiting,
     count(*) FILTER (WHERE s.status = 'DONE' AND s.error_code = '')::bigint AS reviewing,
     count(*) FILTER (WHERE a.status = 'APPROVED_INTERNAL')::bigint AS unsent,
     count(*) FILTER (WHERE s.status = 'FAILED' AND s.error_code NOT IN ('REFERENCE_LOST', 'DIVERGENT'))::bigint AS failed,
