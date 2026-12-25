@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -74,7 +73,7 @@ func beneficiary(p payees.Payee) *wallet.Beneficiary {
 
 func (w Wallet) listPayees(ctx context.Context, c *app.RequestContext, _ auth.Origin, _ authn.Ticket, who auth.Session) (proto.Message, error) {
 	var in wallet.BeneficiaryFilter
-	if err := w.filter(string(c.URI().QueryString()), routes.Queries[payeesRoute], &in); err != nil {
+	if err := w.filter(string(c.URI().QueryString()), &in); err != nil {
 		return nil, err
 	}
 	page, err := w.Payees.List(ctx, who, in.GetCursor(), int(in.GetLimit()))
@@ -90,14 +89,14 @@ func (w Wallet) listPayees(ctx context.Context, c *app.RequestContext, _ auth.Or
 
 // filter reads the address like a body, so the contract judges both alike. Only the
 // limit is a number.
-func (w Wallet) filter(query string, names []string, in proto.Message) error {
+func (w Wallet) filter(query string, in proto.Message) error {
 	all, err := url.ParseQuery(query)
 	if err != nil {
 		return auth.ErrInvalid
 	}
 	fields := map[string]any{}
 	for name, values := range all {
-		if !slices.Contains(names, name) || len(values) != 1 {
+		if len(values) != 1 {
 			return auth.ErrInvalid
 		}
 		fields[name] = values[0]

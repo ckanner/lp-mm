@@ -312,6 +312,11 @@ func TestWalletPayeeDigests(t *testing.T) {
 		}
 		seen[d] = true
 	}
+	renamed := payeeContent // The same place under another name.
+	renamed.Full = ports.NewSecret("another name")
+	if !slices.Equal(payeeWhere(key, "issuer", "W1", renamed), payeeWhere(key, "issuer", "W1", payeeContent)) {
+		t.Error("the name is a part of the place")
+	}
 	if payeeLink(key, "issuer", "W1", labelled) != payeeLink(key, "issuer", "W1", payeeContent) || !slices.Equal(payeeWhere(key, "issuer", "W1", labelled), payeeWhere(key, "issuer", "W1", payeeContent)) {
 		t.Error("the label is a part of the target")
 	}

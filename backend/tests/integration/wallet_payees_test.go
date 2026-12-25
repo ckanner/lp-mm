@@ -172,9 +172,19 @@ func TestWalletPayees(t *testing.T) {
 	if fresh := one.saves(t, "N9", payeeChain("ERC20", payeeEther)); fresh.Verified || fresh.ID == old.ID || fresh.Shown != payeeEther {
 		t.Error("the new one has something of the old one")
 	}
+	// One that was typed for a single withdrawal is of no list, nobody deletes it, and
+	// it does not keep its place from a saved one.
+	d.past(t, "INSERT INTO wallet_beneficiaries(entity_id,saved,beneficiary_id,wallet_account_id,currency,rail,target_cipher,target_key_version,target_hmac,target_hmac_key_version,display_target)"+
+		" SELECT entity_id,false,'typed',wallet_account_id,currency,rail,target_cipher,1,target_hmac,1,display_target FROM wallet_beneficiaries WHERE client_beneficiary_id='N4'")
+	if page, err = desk.List(ctx, mine, "", 0); err != nil || len(page.Items) != 4 || page.Items[1] != all[4] {
+		t.Error("wrong list", err, len(page.Items))
+	}
+	answered(t, desk.Delete(ctx, from(1), mine, "typed"), "NOT_FOUND")
+	requireOK(t, desk.Delete(ctx, from(1), mine, all[4].ID))
+	one.saves(t, "N5", payeeChain("SOL", payeeSol))
 	// Another customer may be paid there as well.
 	two.saves(t, "N2", payeeChain("ERC20", payeeEther))
-	expect(t, d.a, "(SELECT count(*)=7 FROM wallet_beneficiaries) AND "+nobodyPaid)
+	expect(t, d.a, "(SELECT count(*)=9 FROM wallet_beneficiaries) AND "+nobodyPaid)
 }
 
 // Whatever is missing, a refusal leaves the number free and both proofs unused.
@@ -274,6 +284,12 @@ func TestWalletPayeeRefused(t *testing.T) {
 	in = one.asks(t, "N2", payeeWire, link)
 	_, err = desk.Add(ctx, from(1), one.pass.Session, in)
 	answered(t, err, "TOKEN_INVALID")
+	expect(t, d.a, "(SELECT reason_code='BAD_TOKEN' FROM wallet_security_events ORDER BY event_id DESC LIMIT 1)")
+	in = one.asks(t, "N2", payeeWire, one.confirmed(t, payeeWire))
+	d.past(t, "UPDATE wallet_email_tokens SET created_at=created_at-interval '1 hour',expires_at=expires_at-interval '1 hour'")
+	_, err = desk.Add(ctx, from(1), one.pass.Session, in)
+	answered(t, err, "TOKEN_INVALID")
+	expect(t, d.a, "(SELECT reason_code='BAD_TOKEN' FROM wallet_security_events ORDER BY event_id DESC LIMIT 1)")
 	// So is a code.
 	in = one.asks(t, "N3", payeeWire, one.confirmed(t, payeeWire))
 	d.past(t, "UPDATE wallet_totp_factors SET last_step=extract(epoch FROM now())::bigint/30+1")
@@ -442,6 +458,7 @@ func TestWalletPayeeKeys(t *testing.T) {
 	old := openCustomers(t, d.b, walletKey(1))
 	one := old.payer(t, d, 1, "one@example.test")
 	mine := one.pass.Session
+	requireOK(t, old.payees().Delete(ctx, from(1), mine, one.saves(t, "N0", payeeACH).ID))
 	one.saves(t, "N1", payeeACH)
 	before := one.confirmed(t, payeeWire)
 	next := openCustomers(t, d.b, walletKey(2), walletKey(1))
@@ -462,7 +479,7 @@ func TestWalletPayeeKeys(t *testing.T) {
 	again := one.confirmed(t, payeeACH)
 	add(next, "N3", payeeACH, again, "BENEFICIARY_EXISTS")
 	sol := one.confirmed(t, payeeChain("SOL", payeeSol))
-	expect(t, d.a, "(SELECT array_agg(target_hmac_key_version ORDER BY created_at)='{1,2}' FROM wallet_beneficiaries) AND (SELECT count(*)=2 FROM wallet_email_tokens WHERE consumed_at IS NULL AND subject_id LIKE '2:%')")
+	expect(t, d.a, "(SELECT array_agg(target_hmac_key_version ORDER BY created_at)='{1,1,2}' FROM wallet_beneficiaries) AND (SELECT count(*)=2 FROM wallet_email_tokens WHERE consumed_at IS NULL AND subject_id LIKE '2:%')")
 
 	// The older process has not got the next key. It knows that it knows nothing.
 	out := logs(t)
@@ -483,7 +500,7 @@ func TestWalletPayeeKeys(t *testing.T) {
 	tron := one.confirmed(t, payeeChain("TRC20", payeeTron))
 	add(old, "N4", payeeChain("TRC20", payeeTron), tron, "UNAVAILABLE")
 	unread("\"saved targets\"", "KEY_UNREADABLE")
-	expect(t, d.a, "(SELECT coalesce(max(failures),0)=0 FROM wallet_login_guards WHERE kind LIKE 'NUMBER%' OR kind LIKE 'TARGET_TOKEN%') AND (SELECT count(*)=2 FROM wallet_beneficiaries) AND (SELECT count(*)=3 FROM wallet_email_tokens WHERE purpose='VERIFY_BENEFICIARY' AND consumed_at IS NULL)")
+	expect(t, d.a, "(SELECT coalesce(max(failures),0)=0 FROM wallet_login_guards WHERE kind LIKE 'NUMBER%' OR kind LIKE 'TARGET_TOKEN%') AND (SELECT count(*)=3 FROM wallet_beneficiaries) AND (SELECT count(*)=3 FROM wallet_email_tokens WHERE purpose='VERIFY_BENEFICIARY' AND consumed_at IS NULL)")
 
 	// The command moves both digests and the text, so the next key alone is enough.
 	owner := postgres.New(d.a)
@@ -494,7 +511,7 @@ func TestWalletPayeeKeys(t *testing.T) {
 	if !errors.Is(err, postgres.ErrRekeyLeft) {
 		t.Fatal("replaced what does not open", err)
 	}
-	rekeyed(t, got[13:], "wallet_beneficiaries 1 1 0;")
+	rekeyed(t, got[13:], "wallet_beneficiaries 2 1 0;")
 	d.past(t, "DELETE FROM wallet_beneficiaries WHERE beneficiary_id='typed'")
 	got, err = next.store.Rekey(ctx, owner, "owner", "case-1")
 	requireOK(t, err)
@@ -502,6 +519,9 @@ func TestWalletPayeeKeys(t *testing.T) {
 	alone := openCustomers(t, d.b, walletKey(2))
 	if moved := add(alone, "N1", payeeACH, ports.Secret{}, ""); moved != first {
 		t.Error("another record after the change")
+	}
+	if gone, err := alone.payees().Lookup(ctx, mine, "N0"); err != nil || gone.DeletedAt.IsZero() || gone.Shown != "****6789" {
+		t.Error("the deleted one after the change", err)
 	}
 	if page, err := alone.payees().List(ctx, mine, "", 0); err != nil || len(page.Items) != 2 || page.Items[1] != first {
 		t.Error("the list after the change", err)

@@ -176,7 +176,7 @@ func TestWalletPayees(t *testing.T) {
 		t.Error("incomplete service", out)
 	}
 	// Only so many at once, and one of each customer.
-	for i := range walletPayouts {
+	for i := range 3 { // Of the five connections that every desk shares.
 		if service.Gate.Enter(strconv.Itoa(i)) == nil {
 			t.Fatal("no room", i)
 		}

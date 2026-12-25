@@ -71,8 +71,12 @@ func TestProveFunds(t *testing.T) {
 
 func TestGate(t *testing.T) {
 	g := NewGate(2)
-	one, two := g.Enter("U1"), g.Enter("U2")
-	if one == nil || two == nil || g.Enter("U1") != nil || g.Enter("U3") != nil {
+	one := g.Enter("U1")
+	if one == nil || g.Enter("U1") != nil {
+		t.Fatal("two requests of one customer")
+	}
+	two := g.Enter("U2")
+	if two == nil || g.Enter("U3") != nil {
 		t.Fatal("wrong room")
 	}
 	one()
