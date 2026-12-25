@@ -1257,6 +1257,13 @@ def main(cases=CASES):
         shutil.copytree(BACKEND / "db/migrations", root / "db/migrations")
         subprocess.run(["go", "test", "-c", "-tags=integration", "-o", str(exe), "./tests/integration"],
                        cwd=BACKEND, check=True, timeout=120)
+        # A test that fails anyway proves nothing about a fault.
+        names = {test for _, _, _, test, _ in cases}
+        proc = subprocess.run([str(exe), "-test.v", "-test.run", "^(?:" + "|".join(sorted({name.split("/")[0] for name in names})) + ")$", "-test.timeout=10m"],
+                              cwd=test_dir, capture_output=True, text=True, timeout=660)
+        failed = sorted(name for name in names if f"--- PASS: {name} " not in proc.stdout)
+        if proc.returncode or failed:
+            raise ValueError(f"These tests do not pass without a fault: {', '.join(failed)}\n{(proc.stdout + proc.stderr)[-20000:]}")
         completed = []
         for migration, old, new, test, symptom in cases:
             target = root / "db/migrations" / (migration + ".sql")

@@ -15,6 +15,31 @@ REVISION = "a" * 40
 
 
 class TestPostgresParts(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(pg.mutate_go, "baseline")
+        self.baseline = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_no_fault_is_tried_before_its_tests_pass_without_one(self):
+        overlays, migrations = pg.plan("second")
+        with patch.object(pg.mutate_postgres, "probe") as probe, patch.object(pg.probe_budget, "main") as budget:
+            self.baseline.side_effect = ValueError("without a fault")
+            with self.assertRaisesRegex(ValueError, "without a fault"):
+                pg.run("second")
+            probe.assert_not_called()
+            budget.assert_not_called()
+        self.baseline.assert_called_once_with([(*case, "tests/integration") for case in overlays])
+        # The migrations have a program of their own, and the same rule.
+        names = sorted({case[3] for case in migrations})
+        done = [f"    --- PASS: {name} (0.00s)" for name in names]
+        for lines, code, missing in ((done[1:], 0, names[0]), (done, 1, ""), ([line.replace("PASS", "FAIL") for line in done], 1, names[-1])):
+            answers = [subprocess.CompletedProcess([], 0), subprocess.CompletedProcess([], code, "\n".join(lines), "")]
+            with self.subTest(code=code, missing=missing), patch.object(pg.probe_budget.subprocess, "run", side_effect=answers) as run, \
+                    self.assertRaisesRegex(ValueError, "do not pass without a fault: .*" + missing):
+                pg.probe_budget.main(migrations)
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("-test.v", run.call_args.args[0])
+
     def test_full_plan_splits_once_in_the_original_order(self):
         all_cases, migrations = pg.plan("all")
         self.assertEqual(pg.PARTS, ("first", "second", "third", "fourth", "fifth", "sixth",

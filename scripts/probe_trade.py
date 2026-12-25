@@ -1454,6 +1454,11 @@ CASES = [
     ('scripts/site-server.mjs', '      "retry-after",\n', '', 'test/uploads.test.mjs', '上游未收完即拒绝后归还名额'),
     ('scripts/site-server.mjs', '      out.flushHeaders();\n', '', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
     ('scripts/site-server.mjs', 'release ? 30000 : 10000', '10000', 'test/uploads.test.mjs', '附件同时最多转发四个，同一来源最多两个，超出立即 503 并断开，成功后'),
+    ('scripts/site-server.mjs', '        if (req.url === picture && response.statusCode === 200) within(download);\n', '', 'test/uploads.test.mjs', '附件图像画好后有 60 秒传完，画好之前、被拒时与其他接口仍是 10 秒'),
+    ('scripts/site-server.mjs', 'if (req.url === picture && response.statusCode === 200)', 'if (response.statusCode === 200)', 'test/uploads.test.mjs', '附件图像画好后有 60 秒传完，画好之前、被拒时与其他接口仍是 10 秒'),
+    ('scripts/site-server.mjs', 'if (req.url === picture && response.statusCode === 200)', 'if (req.url === picture)', 'test/uploads.test.mjs', '附件图像画好后有 60 秒传完，画好之前、被拒时与其他接口仍是 10 秒'),
+    ('scripts/site-server.mjs', 'limit === own && late.abort', 'late.abort', 'test/uploads.test.mjs', '附件图像画好后有 60 秒传完，画好之前、被拒时与其他接口仍是 10 秒'),
+    ('scripts/site-server.mjs', 'const download = 60000;', 'const download = 600000;', 'test/uploads.test.mjs', '附件图像画好后有 60 秒传完，画好之前、被拒时与其他接口仍是 10 秒'),
     ('scripts/site-server.mjs', '.slice(0, 4).join(":")', '.join(":")', 'test/uploads.test.mjs', '来源按 IPv4 单地址、IPv6 的 /64 归并'),
     # OC01: precision, duplicate keys and recursion are the wallet codec's gates.
     ('packages/contracts/src/wallet.ts', 'requireField(fraction.length <= scale);', '', 'packages/contracts/test/unit/wallet.test.ts', 'USD 超过两位小数'),
@@ -2012,7 +2017,7 @@ CASES = [
 
 PARTS = ("first", "second", "third", "fourth")
 # Update only after reviewing the inventory.
-EXPECTED = 1924
+EXPECTED = 1929
 
 
 def plan(part):

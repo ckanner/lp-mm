@@ -42,6 +42,31 @@ def tags(package, file, test, suite=None):
     return SIMULATION if tagged(BASE / package / file) or all(map(tagged, homes)) else ""
 
 
+def baseline(cases):
+    """Run every test that is about to catch a fault, without any fault. One that fails
+    anyway would catch them all, and nobody would see that it proves nothing."""
+    groups = {}
+    for package, file, _, _, test, suite in cases:
+        if not elsewhere(suite or package, test):
+            groups.setdefault((tags(package, file, test, suite), suite or package), set()).add(test)
+    passed, output = set(), []
+    for tag in sorted({tag for tag, _ in groups}):
+        places = {place: tests for (label, place), tests in groups.items() if label == tag}
+        names = sorted({test.split("/")[0] for tests in places.values() for test in tests})
+        process = subprocess.run(["go", "test", "-count=1", "-json", "-timeout=20m", "-tags=" + tag, "-run", "^(?:" + "|".join(names) + ")$",
+                                  *("./" + place for place in sorted(places))], cwd=BASE, capture_output=True, text=True, timeout=1500)
+        for line in process.stdout.splitlines():
+            event = json.loads(line)
+            output.append(event.get("Output", ""))
+            if event["Action"] == "pass" and "Test" in event:
+                passed.add((tag, event["Package"].split("/backend/", 1)[-1], event["Test"]))
+        output.append(process.stderr)
+    failed = sorted(f"{place} {test}" for (tag, place), tests in groups.items() for test in tests if (tag, place, test) not in passed)
+    if failed:
+        raise ValueError("These tests do not pass without a fault: " + ", ".join(failed) + "\n" + "".join(output)[-20000:])
+    print(f"baseline | {sum(map(len, groups.values()))} tests pass without a fault")
+
+
 def detect(package, file, old, new, test, *, suite=None):
     path = BASE / package / file
     original = path.read_text()
@@ -57,9 +82,10 @@ def detect(package, file, old, new, test, *, suite=None):
         edit.write_text(original.replace(old, new))
         overlay = Path(work) / "overlay.json"
         overlay.write_text(json.dumps({"Replace": {str(path): str(edit)}}))
+        # Some tests build the released program themselves. It has the same fault.
         process = subprocess.run(["go", "test", "-count=1", "-tags=" + tags(package, file, test, suite), f"-overlay={overlay}",
                                   "-run", "^" + "$/^".join(test.split("/")) + "$", "./" + (suite or package)],
-                                 cwd=BASE, capture_output=True, text=True, timeout=60)
+                                 cwd=BASE, env={**os.environ, "GOFLAGS": f"-overlay={overlay}"}, capture_output=True, text=True, timeout=60)
         output = process.stdout + process.stderr
         if process.returncode != 1 or f"--- FAIL: {test} " not in output or "[build failed]" in output or "panic:" in output:
             raise ValueError(f"Mutation was not caught by {test}: {old!r} -> {new!r}\n{output}")
@@ -3333,7 +3359,13 @@ def testnet_book():
         ('internal/adapters/pageimage/render', 'draw.go', 'needs(j.kind, body, c.Width, c.Height) > decoded', 'false', 'TestMemoryOfPhotos'),
         ('internal/adapters/pageimage/render', 'draw.go', 'case !(min(size.Width, size.Height) >= minPoints):', 'case false:', 'TestDocumentsRefused'),
         ('internal/adapters/pageimage/render', 'photo.go', 'decoded = 160 << 20', 'decoded = 150 << 20', 'TestMemoryOfPhotos'),
-        ('internal/adapters/pageimage/render', 'photo.go', 'case depth == 16:', 'case depth == 17:', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'if depth == 16 {', 'if depth == 17 {', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'colours != 0 || bytes', 'colours == 0 || bytes', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'bytes.Contains(start, []byte("tRNS"))', 'len(start) == 0', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage', 'mark.go', 'len(b) <= most {', 'len(b) > 0 {', 'TestMarkedSize'),
+        ('internal/adapters/pageimage', 'mark.go', 'out.Pix[i] &^= 3', 'out.Pix[i] &^= 7', 'TestMarkedSize'),
+        # A real database says so as well, but only the restart job has that role.
+        ('internal/bootstrap', 'runtime_database.go', 'review_version,review_approvals,decided_by', 'review_version,decided_by', 'TestServiceMayUpdate'),
         ('internal/adapters/pageimage/render', 'photo.go', 'if interlaced == 1 {', 'if interlaced == 2 {', 'TestMemoryOfPhotos'),
         ('internal/adapters/pageimage/render', 'photo.go', 'size *= 5', 'size *= 4', 'TestEstimates'),
         ('internal/adapters/pageimage/render', 'photo.go', 'samples+x*y', 'samples+1', 'TestMemoryOfPhotos'),
