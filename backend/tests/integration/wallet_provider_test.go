@@ -813,6 +813,87 @@ func TestWalletProviderHeardSearches(t *testing.T) {
 	}
 }
 
+// What waits to go out again, and that the provider speaks of in the meantime, is
+// looked up first. Only a search without another message lets it go.
+func TestWalletProviderHeardResend(t *testing.T) {
+	d, c, r := openReviews(t, 3)
+	sent := func(app string, want int) {
+		t.Helper()
+		expect(t, d.b, "(SELECT attempts=$2 FROM wallet_provisioning_steps WHERE application_id=$1)", app, want)
+	}
+	missing := func(app string) {
+		t.Helper()
+		r.later(t, "10 minutes")
+		if plan := r.settle(t, r.take(t, kyc.Find, app, 1), kyc.Result{Answer: kyc.Absent}, "FAILED NOT_FOUND"); !plan.Resend {
+			t.Fatal(plan)
+		}
+	}
+	r.decide(t, kyc.Approve, "app1", 1, "")
+	r.settle(t, r.take(t, kyc.Send, "app1", 1), kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	missing("app1")
+	r.asks(t, "E1", "app1", 1, port.Approved)
+	r.take(t, "", "", 0) // It keeps the time that it has.
+	r.later(t, "61 seconds")
+	r.settle(t, r.take(t, kyc.Find, "app1", 1), kyc.Result{Answer: kyc.Filed, Reference: "V-app1"}, "DONE")
+	r.learn(t, r.take(t, kyc.Poll, "app1", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+	sent("app1", 1)
+
+	// The message comes while it is being sent, and the provider has no room.
+	r.decide(t, kyc.Approve, "app2", 1, "")
+	job := r.take(t, kyc.Send, "app2", 1)
+	r.asks(t, "F0", "app2", 1, port.Pending)
+	if plan := r.settle(t, job, kyc.Result{Answer: kyc.Postponed, Code: "RATE_LIMITED"}, "FAILED RATE_LIMITED"); !plan.Resend {
+		t.Fatal(plan)
+	}
+	for round := 1; round <= 7; round++ { // More often than it would be sent.
+		missing("app2")
+		r.asks(t, fmt.Sprint("F", round), "app2", 1, port.Pending)
+	}
+	sent("app2", 1)
+	missing("app2")
+	r.later(t, "61 seconds")
+	if job = r.take(t, kyc.Send, "app2", 1); job.Attempt != 2 {
+		t.Fatal(job)
+	}
+	r.settle(t, job, kyc.Result{Answer: kyc.Filed, Reference: "V-app2"}, "DONE")
+	r.learn(t, r.take(t, kyc.Poll, "app2", 1), port.Approved, "", "APPROVED_KYC_VENDOR")
+
+	// The provider speaks of it for ever and never finds it. It still does not go out
+	// again, but somebody hears of that, now and then and in the numbers.
+	endless := func(want int64, alarms int) {
+		t.Helper()
+		if got, err := c.store.KycBacklog(t.Context()); err != nil || got.Endless != want || len(r.alarms) != alarms {
+			t.Fatal(got, r.alarms, err)
+		}
+	}
+	r.decide(t, kyc.Approve, "app3", 1, "")
+	r.settle(t, r.take(t, kyc.Send, "app3", 1), kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"}, "UNKNOWN TIMEOUT")
+	r.later(t, "10 minutes")
+	d.past(t, "UPDATE wallet_provisioning_steps SET searches=49,searched_at=now()-interval '1 hour' WHERE application_id='app3'")
+	for search := int32(kyc.MostSearches); search <= 2*kyc.MostSearches+1; search++ {
+		job = r.take(t, kyc.Find, "app3", 1)
+		r.asks(t, fmt.Sprint("G", search), "app3", 1, port.Approved)
+		if plan := r.settle(t, job, kyc.Result{Answer: kyc.Absent}, "UNKNOWN UNCONFIRMED"); job.Attempt != search || plan.Resend {
+			t.Fatal(job, plan)
+		}
+		switch {
+		case search == kyc.MostSearches:
+			endless(0, 0)
+		case search <= 2*kyc.MostSearches:
+			endless(1, 1)
+		default:
+			endless(1, 2)
+		}
+		r.gap(t)
+	}
+	if a := r.alarms[0]; a.Kind != inbox.NeedsPerson || a.Subject != "kyc:simkyc:app3:1" || a.Source.Reference != "ENDLESS_SEARCH" {
+		t.Fatal(a)
+	}
+	sent("app3", 1)
+	r.settle(t, r.take(t, kyc.Find, "app3", 1), kyc.Result{Answer: kyc.Filed, Reference: "V-app3"}, "DONE")
+	endless(0, 2)
+}
+
 // However many messages come, the provider is asked about one thing six times a
 // minute at most, also about what has ended, and the first time at once.
 func TestWalletProviderStorm(t *testing.T) {
@@ -893,9 +974,11 @@ func TestWalletProviderEnded(t *testing.T) {
 	r.settle(t, job, kyc.Result{Answer: kyc.Refused, Code: "REJECTED_REQUEST"}, "FAILED REJECTED_REQUEST")
 	expect(t, d.b, "(SELECT count(*)=1 AND bool_and(result='CLOSED') FROM channel_lookups WHERE reference='app1:1')")
 	backlog(kyc.Backlog{Failed: 1, Heard: 1})
-	// A person sends it again, and it fails without a message.
+	// A person sends it again. What the provider has said is looked into first.
 	r.decide(t, kyc.Retry, "app1", 1, "")
-	r.asks(t, "E1b", "app1", 1, port.Pending) // From before this attempt.
+	r.later(t, "10 minutes")
+	r.settle(t, r.take(t, kyc.Find, "app1", 1), kyc.Result{Answer: kyc.Absent}, "FAILED NOT_FOUND")
+	r.later(t, "61 seconds")
 	r.settle(t, r.take(t, kyc.Send, "app1", 1), kyc.Result{Answer: kyc.Refused, Code: "REJECTED_REQUEST"}, "FAILED REJECTED_REQUEST")
 	backlog(kyc.Backlog{Failed: 1})
 	ended("E2", "app1")

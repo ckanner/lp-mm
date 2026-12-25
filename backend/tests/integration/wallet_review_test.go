@@ -111,7 +111,12 @@ func TestWalletReviewRules(t *testing.T) {
 		{"search at no time", "23514 wallet_step_searched", strings.Replace(kycStep, "request_id)", "request_id,searches)", 1) + "'app2',1,'VA_OPEN','q1',1)"},
 		{"lost without ever having a number", "LP013 may still arrive", asked + "status='UNKNOWN' WHERE false;" + ended("app6", "status='FAILED',error_code='REFERENCE_LOST'")},
 	})
-	disputed := strings.Join([]string{ended("app6", "status='FAILED',error_code='NOT_SENT'"), ended("app6", "status='PENDING',error_code='',due_at=now()"), ended("app6", "error_code='DIVERGENT',due_at=NULL")}, ";")
+	waiting := strings.Join([]string{ended("app6", "status='FAILED',error_code='NOT_SENT'"), ended("app6", "status='PENDING',error_code='',due_at=now()")}, ";")
+	disputed := waiting + ";" + ended("app6", "error_code='DIVERGENT',due_at=NULL")
+	d.refuse(t, []refusal{
+		{"sent again although the provider speaks of it", "LP013 it is looked up", waiting + ";" + ended("app6", "heard_at=now()") + ";" + claim("app6", 2)},
+		{"looked up instead of sent, without a reason", "LP013 it is looked up", waiting + ";" + strings.Replace(search, "SET ", "SET status='UNKNOWN',", 1)},
+	})
 	// Later than any signature lives.
 	d.past(t, asked+"sent_at=sent_at-interval '4 minutes' WHERE application_id='app6'")
 	d.refuse(t, []refusal{

@@ -49,15 +49,16 @@ SELECT EXISTS (SELECT FROM wallet_provisioning_steps s JOIN kyc_applications a U
     WHERE a.entity_id = sqlc.arg(entity_id) AND a.uid = sqlc.arg(uid) AND a.status <> 'CLOSED' AND s.step = 'KYC_SUBMIT' AND s.error_code = 'DIVERGENT')::boolean;
 
 -- name: ResendKycStep :exec
--- The same request, under its number. A person also forgives the attempts so far.
-UPDATE wallet_provisioning_steps SET status = 'PENDING', error_code = '', heard_at = NULL, forgiven = sqlc.arg(forgiven), due_at = clock_timestamp() + sqlc.arg(wait_us)::bigint * interval '1 microsecond'
+-- The same request, under its number. A person also forgives the attempts so far. What
+-- the provider has said about it stays, and is looked into first.
+UPDATE wallet_provisioning_steps SET status = 'PENDING', error_code = '', forgiven = sqlc.arg(forgiven), due_at = clock_timestamp() + sqlc.arg(wait_us)::bigint * interval '1 microsecond'
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT';
 
 -- name: DueKycStep :one
 -- What has to be sent or looked up, and has waited longest. Whoever holds the application or the step
 -- right now is about to change it, so it is left alone.
 SELECT s.application_id, s.version, s.request_id, s.status, s.attempts, coalesce(s.external_reference, '')::text AS external_reference, s.sent_at,
-    a.uid, a.applicant_type, a.purpose, a.status AS stands, a.revision
+    (s.heard_at IS NOT NULL)::boolean AS heard, a.uid, a.applicant_type, a.purpose, a.status AS stands, a.revision
 FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND s.status <> 'DONE' AND s.due_at <= clock_timestamp() AND a.applicant_type = ANY (sqlc.arg(applicant_types)::text[])
     AND (s.attempts = 0 OR s.provider = sqlc.arg(provider)::text AND s.environment = sqlc.arg(environment)::text)
@@ -76,7 +77,7 @@ WHERE l.entity_id = sqlc.arg(entity_id) AND l.provider = sqlc.arg(provider) AND 
 ORDER BY l.recorded DESC, l.due_at LIMIT 1 FOR UPDATE OF a, s, l SKIP LOCKED;
 
 -- name: ClaimKycStep :one
-UPDATE wallet_provisioning_steps SET status = 'SENDING', provider = sqlc.arg(provider)::text, environment = sqlc.arg(environment)::text, attempts = attempts + 1, error_code = '', heard_at = NULL,
+UPDATE wallet_provisioning_steps SET status = 'SENDING', provider = sqlc.arg(provider)::text, environment = sqlc.arg(environment)::text, attempts = attempts + 1, error_code = '',
     lease_owner = sqlc.arg(lease_owner)::text, lease_until = clock_timestamp() + sqlc.arg(lease_us)::bigint * interval '1 microsecond'
 WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_id) AND version = sqlc.arg(version) AND step = 'KYC_SUBMIT'
 RETURNING attempts, due_at;
@@ -118,7 +119,8 @@ WHERE s.entity_id = sqlc.arg(entity_id) AND s.request_id = sqlc.arg(request_id) 
 -- name: HurryKycStep :exec
 -- The provider has it after all, so the search comes sooner, but not at once after
 -- the last one. Whoever is sending it or looking for it keeps it. The mark tells
--- him that the search has to be repeated.
+-- him that the search has to be repeated. What waits to go out again keeps its time,
+-- and is then looked up instead.
 UPDATE wallet_provisioning_steps SET heard_at = clock_timestamp(),
     due_at = CASE WHEN status = 'UNKNOWN' THEN least(due_at, greatest(clock_timestamp(), searched_at + sqlc.arg(gap_us)::bigint * interval '1 microsecond')) ELSE due_at END
 WHERE entity_id = sqlc.arg(entity_id) AND request_id = sqlc.arg(request_id) AND step = 'KYC_SUBMIT' AND status <> 'DONE';
@@ -142,6 +144,7 @@ SELECT count(*) FILTER (WHERE (s.status IN ('SENDING', 'UNKNOWN') OR s.status = 
     count(*) FILTER (WHERE s.error_code = 'REFERENCE_LOST' AND a.status <> 'CLOSED')::bigint AS lost,
     count(*) FILTER (WHERE s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED')::bigint AS divergent,
     count(*) FILTER (WHERE s.heard_at IS NOT NULL AND (s.status = 'FAILED' OR s.status = 'PENDING' AND (s.error_code = 'DIVERGENT' OR a.status = 'CLOSED')))::bigint AS heard,
+    count(*) FILTER (WHERE s.status = 'UNKNOWN' AND s.searches > sqlc.arg(most_searches)::integer AND a.status = 'PENDING_KYC_VENDOR')::bigint AS endless,
     min(s.created_at)::timestamptz AS oldest
 FROM wallet_provisioning_steps s JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE s.entity_id = sqlc.arg(entity_id) AND s.step = 'KYC_SUBMIT' AND (a.status IN ('APPROVED_INTERNAL', 'PENDING_KYC_VENDOR') OR s.error_code = 'DIVERGENT' AND a.status <> 'CLOSED'

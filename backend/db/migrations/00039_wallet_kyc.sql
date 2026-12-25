@@ -525,8 +525,8 @@ CREATE TABLE wallet_provisioning_steps (
     -- When a process has to send it or look it up. Once it is done, channel_lookups
     -- says when the provider is asked for its decision. Nothing means a person, or nobody.
     due_at timestamptz DEFAULT clock_timestamp(),
-    -- The provider has sent a message about it since somebody took it, or since it
-    -- has failed.
+    -- The provider has sent a message about it that nobody has looked into. Then it
+    -- does not go out again before a search.
     heard_at timestamptz,
     -- The last moment at which something may have been sent.
     sent_at timestamptz,
@@ -563,6 +563,10 @@ BEGIN
         IF stands <> (CASE NEW.step WHEN 'KYC_SUBMIT' THEN 'PENDING_KYC_VENDOR' WHEN 'VA_OPEN' THEN 'PENDING_VA_PROVIDER' ELSE 'ALLOCATING_ADDRESSES' END) THEN
             RAISE EXCEPTION 'the application does not wait for this step' USING ERRCODE = 'LP013';
         END IF;
+    END IF;
+    -- The provider may have it after all.
+    IF OLD.status = 'PENDING' AND NEW.status <> 'PENDING' AND (NEW.status = 'UNKNOWN') <> (OLD.heard_at IS NOT NULL) THEN
+        RAISE EXCEPTION 'a request goes out, unless the provider speaks of it: then it is looked up' USING ERRCODE = 'LP013';
     END IF;
     -- The provider refuses a signature that is older than a minute.
     IF NEW.status = 'FAILED' AND OLD.status <> 'FAILED' AND NEW.error_code IN ('NOT_FOUND', 'REFERENCE_LOST')
@@ -608,7 +612,7 @@ CREATE TRIGGER wallet_provisioning_steps_once_external_reference BEFORE UPDATE O
     FOR EACH ROW WHEN (OLD.external_reference IS NOT NULL AND NEW.external_reference IS DISTINCT FROM OLD.external_reference) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_provisioning_steps_state BEFORE INSERT OR UPDATE ON wallet_provisioning_steps
     FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PENDING',
-        'PENDING>SENDING', 'SENDING>UNKNOWN', 'SENDING>DONE', 'SENDING>FAILED', 'UNKNOWN>DONE', 'UNKNOWN>FAILED', 'FAILED>PENDING');
+        'PENDING>SENDING', 'PENDING>UNKNOWN', 'SENDING>UNKNOWN', 'SENDING>DONE', 'SENDING>FAILED', 'UNKNOWN>DONE', 'UNKNOWN>FAILED', 'FAILED>PENDING');
 CREATE TRIGGER wallet_provisioning_steps_lease BEFORE UPDATE ON wallet_provisioning_steps
     FOR EACH ROW EXECUTE FUNCTION wallet_lease('once');
 

@@ -55,14 +55,16 @@ func (s *WalletAuth) guard(ctx context.Context, f *Facts, id string, version int
 // Take gives the caller the step that has waited longest, or nothing. Sending and
 // searching come before the questions about a decision. The first request also
 // moves the application on. What somebody has sent and not reported in his time is
-// looked up, and never sent again right away.
+// looked up, and never sent again right away. So is what waits to go out again while
+// the provider speaks of it.
 func (c *KycChannel) Take(ctx context.Context, worker string) (job kyc.Job, found bool, err error) {
 	if !identifier.MatchString(worker) {
 		return job, false, walletauth.Refusal{Code: kyc.Invalid}
 	}
 	s := c.auth
+	var endless bool
 	err = s.decide(ctx, "take kyc step", func(f *Facts) (walletauth.Refusal, error) {
-		job, found = kyc.Job{}, false
+		job, found, endless = kyc.Job{}, false, false
 		row, err := f.q.DueKycStep(ctx, db.DueKycStepParams{EntityID: s.entity, ApplicantTypes: c.channel.Types, Provider: c.channel.Provider, Environment: c.channel.Environment})
 		if errors.Is(err, pgx.ErrNoRows) {
 			job, err = c.question(ctx, f, worker)
@@ -74,9 +76,10 @@ func (c *KycChannel) Take(ctx context.Context, worker string) (job kyc.Job, foun
 		}
 		job = kyc.Job{Task: kyc.Find, ID: row.ApplicationID, Type: row.ApplicantType, Version: row.Version, RequestID: row.RequestID, Reference: row.ExternalReference, Owner: worker}
 		lease := c.channel.Lease.Microseconds()
-		if row.Status != "PENDING" {
+		if row.Status != "PENDING" || row.Heard {
 			held, err := f.q.ReserveKycStep(ctx, db.ReserveKycStepParams{EntityID: s.entity, ApplicationID: row.ApplicationID, Version: row.Version, LeaseOwner: worker, LeaseUs: lease})
 			job.Attempt, job.Due, found = held.Searches, moment(held.DueAt), err == nil
+			endless = kyc.Endless(held.Searches)
 			return granted, err
 		}
 		job.Task = kyc.Send
@@ -93,6 +96,9 @@ func (c *KycChannel) Take(ctx context.Context, worker string) (job kyc.Job, foun
 	})
 	if err != nil {
 		return kyc.Job{}, false, err
+	}
+	if endless {
+		c.needed(ctx, job.ID, job.Version, inbox.Source{Channel: inbox.Query, Reference: "ENDLESS_SEARCH"})
 	}
 	return job, found, nil
 }
@@ -347,8 +353,8 @@ func (c *KycChannel) Merger() *inbox.Merger[*InboxTx] { return c.merger }
 // KycBacklog is for the monitor of every provider, and of none.
 func (s *WalletAuth) KycBacklog(ctx context.Context) (out kyc.Backlog, err error) {
 	err = s.decide(ctx, "read kyc backlog", func(f *Facts) (walletauth.Refusal, error) {
-		row, err := f.q.KycBacklog(ctx, s.entity)
-		out = kyc.Backlog{Unsent: row.Unsent, Waiting: row.Waiting, Reviewing: row.Reviewing, Failed: row.Failed, Lost: row.Lost, Divergent: row.Divergent, Heard: row.Heard, Oldest: moment(row.Oldest)}
+		row, err := f.q.KycBacklog(ctx, db.KycBacklogParams{EntityID: s.entity, MostSearches: kyc.MostSearches})
+		out = kyc.Backlog{Unsent: row.Unsent, Waiting: row.Waiting, Reviewing: row.Reviewing, Failed: row.Failed, Lost: row.Lost, Divergent: row.Divergent, Heard: row.Heard, Endless: row.Endless, Oldest: moment(row.Oldest)}
 		return granted, err
 	})
 	return out, err

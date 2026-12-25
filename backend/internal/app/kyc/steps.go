@@ -77,6 +77,15 @@ var again = inbox.Retry{Limit: 5, First: time.Minute, Max: time.Hour, Lease: tim
 // provider refuses a signature that is older than a minute.
 const settled = 3*time.Minute + 5*time.Second
 
+// MostSearches is how often a request is looked up before a person hears of it: the
+// provider may speak of it for ever and never find it. The search goes on, because a
+// request that may be there does not go out again.
+const MostSearches = 50
+
+// Endless tells whether this search is one to report. It says so again from time to
+// time.
+func Endless(search int32) bool { return search > MostSearches && search%MostSearches == 1 }
+
 // Step is where a request stands.
 type Step struct {
 	Status, Reference, Code string
@@ -166,8 +175,8 @@ func (r Result) Settle(at Step) (Plan, error) {
 	return plan, nil
 }
 
-// Backlog is for the monitor. Failed, Lost, Divergent and Heard above zero need a
-// person. Lost is no ordinary failure: the request may never go again.
+// Backlog is for the monitor. Failed, Lost, Divergent, Heard and Endless above zero
+// need a person. Lost is no ordinary failure: the request may never go again.
 type Backlog struct {
 	Unsent    int64 // Approved here, and not claimed by any process.
 	Waiting   int64
@@ -176,5 +185,6 @@ type Backlog struct {
 	Lost      int64
 	Divergent int64
 	Heard     int64     // The provider speaks of a request that nobody asks about any more.
+	Endless   int64     // Looked up more than MostSearches times, and still unknown.
 	Oldest    time.Time // Since when the oldest of all these has a step.
 }

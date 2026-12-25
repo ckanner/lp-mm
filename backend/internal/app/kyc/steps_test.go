@@ -32,6 +32,14 @@ func TestPace(t *testing.T) {
 	}
 }
 
+func TestEndless(t *testing.T) {
+	for search, want := range map[int32]bool{0: false, 1: false, MostSearches: false, MostSearches + 1: true, MostSearches + 2: false, 2 * MostSearches: false, 2*MostSearches + 1: true} {
+		if Endless(search) != want {
+			t.Error(search)
+		}
+	}
+}
+
 func TestSettle(t *testing.T) {
 	const late = settled
 	sending, unknown := Step{Status: "SENDING", Tries: 1}, Step{Status: "UNKNOWN", Tries: 1, Since: late}

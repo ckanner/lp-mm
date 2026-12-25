@@ -927,6 +927,11 @@ def kyc_review():
     detect(store, "kyc_seals.go", "e.CustomerReason, e.RequestID, e.Reference)", "e.CustomerReason, e.RequestID)", "TestWalletNoteSeals")
     detect(store, "kyc_seals.go", "e.ApplicationID, e.Version, e.Revision, e.Actor", "e.ApplicationID, e.Version, e.Actor", "TestWalletNoteSeals")
     detect(store, "kyc_channel.go", "if auth == nil || !channel.Valid() {", "if auth == nil {", "TestKycChannelSetup")
+    # What the provider speaks of is looked up before it goes again, and a search without an end is reported.
+    detect(store, "kyc_channel.go", 'if row.Status != "PENDING" || row.Heard {', 'if row.Status != "PENDING" {', "TestKycTake")
+    detect(store, "kyc_channel.go", "\tif endless {\n", "\tif endless && false {\n", "TestKycTake")
+    detect(engine, "steps.go", "search > MostSearches && ", "", "TestEndless")
+    detect(engine, "steps.go", " && search%MostSearches == 1 }", " }", "TestEndless")
     detect(store, "kyc_channel.go", "return at, at.LeaseOwner == job.Owner && ", "return at, ", "TestKycSettle")
     detect(store, "kyc_channel.go", "number = at.Searches", "number = at.Attempts", "TestKycSettle")
     detect(store, "kyc_channel.go", "number == job.Attempt && ", "number >= job.Attempt && ", "TestKycSettle")

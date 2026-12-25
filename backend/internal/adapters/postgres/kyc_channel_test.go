@@ -65,8 +65,10 @@ func TestKycTake(t *testing.T) {
 	nothing := sqlError("DueKycStep", pgx.ErrNoRows)
 	question := rowOf("DueKycLookup", int64(7), "A1", int64(2), "A1:2", "V1", "INDIVIDUAL")
 	due := func(status, stands, reference string) sqlStep {
-		return rowOf("DueKycStep", "A1", int64(2), "A1:2", status, int32(1), reference, stamp(walletAt), "U1", "INDIVIDUAL", "OPENING", stands, int64(3))
+		return rowOf("DueKycStep", "A1", int64(2), "A1:2", status, int32(1), reference, stamp(walletAt), false, "U1", "INDIVIDUAL", "OPENING", stands, int64(3))
 	}
+	heard := due("PENDING", "PENDING_KYC_VENDOR", "")
+	heard.values[7] = true
 	claim, reserve := rowOf("ClaimKycStep", int32(2), stamp(walletAt)), rowOf("ReserveKycStep", int32(2), stamp(walletAt))
 	for name, c := range map[string]struct {
 		steps []sqlStep
@@ -76,6 +78,7 @@ func TestKycTake(t *testing.T) {
 		"again":   {[]sqlStep{due("PENDING", "PENDING_KYC_VENDOR", ""), claim}, kyc.Send},
 		"expired": {[]sqlStep{due("SENDING", "PENDING_KYC_VENDOR", ""), reserve}, kyc.Find},
 		"unknown": {[]sqlStep{due("UNKNOWN", "PENDING_KYC_VENDOR", ""), reserve}, kyc.Find},
+		"heard":   {[]sqlStep{heard, reserve}, kyc.Find},
 		"filed":   {[]sqlStep{nothing, question, rowOf("ClaimChannelLookup", int32(2), stamp(walletAt))}, kyc.Poll},
 	} {
 		walletPath(t, name, c.steps, nil, take)
@@ -93,6 +96,21 @@ func TestKycTake(t *testing.T) {
 	}
 	if err := walletRun(t, []sqlStep{nothing, sqlError("DueKycLookup", pgx.ErrNoRows)}, nil, take); err != nil || found {
 		t.Error("nothing to do", job, err)
+	}
+	// Whoever has looked for it so often tells a person, and goes on.
+	var alarms []inbox.Incident
+	often := []sqlStep{heard, rowOf("ReserveKycStep", int32(kyc.MostSearches+1), stamp(walletAt))}
+	tell := func(s *WalletAuth) (err error) {
+		alarms = nil
+		job, found, err = channelOf(t, s, &alarms).Take(t.Context(), who)
+		return err
+	}
+	if err := walletRun(t, often, nil, tell); err != nil || !found || job.Attempt != kyc.MostSearches+1 || len(alarms) != 1 || alarms[0].Kind != inbox.NeedsPerson || alarms[0].Subject != "kyc:sim:A1:2" ||
+		alarms[0].Source != (inbox.Source{Channel: inbox.Query, Reference: "ENDLESS_SEARCH"}) {
+		t.Error("nobody was called", job, alarms, err)
+	}
+	if err := walletRun(t, often, io.EOF, tell); err == nil || alarms != nil {
+		t.Error("called without knowing", alarms, err)
 	}
 	who = "no name"
 	if err := take(authFor(t, nil)); err != (walletauth.Refusal{Code: kyc.Invalid}) {
@@ -433,9 +451,9 @@ func TestKycBacklog(t *testing.T) {
 		got, err = s.KycBacklog(t.Context())
 		return err
 	}
-	steps := []sqlStep{rowOf("KycBacklog", int64(1), int64(2), int64(3), int64(4), int64(5), int64(6), int64(7), stamp(walletAt))}
+	steps := []sqlStep{rowOf("KycBacklog", int64(1), int64(2), int64(3), int64(4), int64(5), int64(6), int64(7), int64(8), stamp(walletAt))}
 	walletPath(t, "backlog", steps, nil, read)
-	if err := walletRun(t, steps, nil, read); err != nil || got != (kyc.Backlog{Waiting: 1, Reviewing: 2, Unsent: 3, Failed: 4, Lost: 5, Divergent: 6, Heard: 7, Oldest: walletAt}) {
+	if err := walletRun(t, steps, nil, read); err != nil || got != (kyc.Backlog{Waiting: 1, Reviewing: 2, Unsent: 3, Failed: 4, Lost: 5, Divergent: 6, Heard: 7, Endless: 8, Oldest: walletAt}) {
 		t.Error(got, err)
 	}
 }
