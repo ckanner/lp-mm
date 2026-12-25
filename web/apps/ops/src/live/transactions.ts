@@ -690,12 +690,16 @@ export function transactions(
           };
         // The archive limit rejects the original write before it can commit.
         // This error also exists on read paths, which never release a pointer.
-        const message =
-          reply.status === 422 &&
-          issue.code === "REPORT_TOO_LARGE" &&
-          command?.kind === "rule" &&
-          command.row.detail &&
-          issue.operationId === pointer.operationId
+        // Only a halt gets this answer without having been tried. It cannot take effect any more.
+        const declined =
+          command?.kind === "halt" && reply.status === 429 && issue.code === "RATE_LIMITED";
+        const message = declined
+          ? "本次未受理，请立即重试或联系他人急停。"
+          : reply.status === 422 &&
+              issue.code === "REPORT_TOO_LARGE" &&
+              command?.kind === "rule" &&
+              command.row.detail &&
+              issue.operationId === pointer.operationId
             ? "变更记录过长，未保存。请精简原因或请审批人核对模板，再重新确认。"
             : refusals.get(`${reply.status}:${issue.code}`);
         if (
@@ -707,7 +711,8 @@ export function transactions(
         // This halt was refused. The one before it, maybe of the same number, is still open.
         if (earlier) {
           record.reserve(earlier.operationId, earlier.page);
-          return { kind: "unknown", pointer: earlier, note: "本次未执行，先前的指令仍待核实。" };
+          const said = declined ? message : "本次未执行，";
+          return { kind: "unknown", pointer: earlier, note: `${said}先前的指令仍待核实。` };
         }
         result = { kind: "rejected", pointer, message };
       }

@@ -38,12 +38,13 @@ function Station({ access, children }: Props) {
     inFlight.current = controller;
     edit(false);
     lock(true);
-    if (reason && id) said.current = { id, reason };
     try {
       const result = await (reason
         ? service.submit({ kind: "halt", input: { reason } }, id)
         : service.inspect(controller.signal));
       if (controller.signal.aborted) return;
+      // Whatever was refused leaves the one before it, which can still be sent again.
+      if (reason && result.pointer.operationId === id) said.current = { id, reason };
       if (result.kind === "saved" && result.controlVersion) stamp(result.controlVersion);
       show(result);
     } catch {
@@ -74,7 +75,7 @@ function Station({ access, children }: Props) {
                     {outcome.note && `　${outcome.note}`}
                   </p>
                 ) : outcome ? (
-                  <p role="status">
+                  <p role={outcome.kind === "saved" ? "status" : "alert"}>
                     {outcome.kind === "saved"
                       ? `停发指令已记入控制版本 ${minimum}，请逐个核实发送端。`
                       : outcome.message}
@@ -88,7 +89,7 @@ function Station({ access, children }: Props) {
                     查原停发指令
                   </button>
                 )}
-                {unknown && permitted && original?.id === outcome.pointer.operationId && (
+                {unknown && permitted && original && (
                   <button
                     type="button"
                     className="ops-secondary"

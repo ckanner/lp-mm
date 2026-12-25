@@ -1,5 +1,6 @@
 import { decodeControl } from "@lpmm/contracts/trader";
 import type { Reply } from "@lpmm/session/identity";
+import { pending } from "@lpmm/session/pending";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -215,6 +216,60 @@ test("停发答复丢失后以原编号重发得到原回执，重新急停使�
   expect(button("已停发")).toBeDisabled();
   expect(screen.queryByRole("button", { name: "重新急停" })).toBeNull();
   expect(sessionStorage.length).toBe(0);
+});
+
+test("停发未受理时明确提示，没有先前的编号就可立即重试，已有的编号保留待核实", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const client = access("dealer");
+  const sent: string[] = [];
+  const limited = reply({ code: "RATE_LIMITED", requestId: "R-1" }, 429);
+  let answer = (_: string) => limited;
+  let state = () => reply(running);
+  client.request.mockImplementation(async (path, input) => {
+    if (path === "/pairs") return catalogue;
+    if (path === "/trader/ladder") return reply(ladder());
+    if (path !== "/trader/halt") return state();
+    const { commandId } = JSON.parse(input?.body ?? "{}");
+    sent.push(commandId);
+    return answer(commandId);
+  });
+  const stored = () => pending(client.profile, "controls").read()?.operationId;
+  const declined = () => screen.queryByText("本次未受理，请立即重试或联系他人急停。");
+  const poll = () => act(async () => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => {
+    render(<PlatformDesk access={client} />);
+  });
+  expect(declined()).toBeNull();
+  await act(async () => button("一键停止新对冲").click());
+  expect(declined()?.closest('[role="alert"]')).toBeVisible();
+  expect(stored()).toBeUndefined();
+  expect(screen.queryByText(/结果未知/)).toBeNull();
+  // It still stands there while trading goes on.
+  await poll();
+  expect(screen.getByText("对冲运行中")).toBeVisible();
+  expect(declined()).toBeVisible();
+  answer = () => unavailable;
+  await act(async () => button("一键停止新对冲").click());
+  expect(sent[1]).not.toBe(sent[0]);
+  expect(declined()).toBeNull();
+  // Neither another one nor the same again takes the place of what may have been stored.
+  answer = () => limited;
+  for (const name of ["重新急停", "以原编号重发"]) {
+    await act(async () => button(name).click());
+    expect(declined()).toBeVisible();
+    expect(screen.getByText(/结果未知，发出后 60 秒内/)).toHaveTextContent(sent[1] ?? "?");
+    expect(stored()).toBe(sent[1]);
+  }
+  expect(sent[3]).toBe(sent[1]);
+  state = () => reply(halt(sent[1] ?? ""));
+  await poll();
+  expect(button("已停发")).toBeDisabled();
+  expect(declined()).toBeNull();
+  // It does not come back with trading.
+  state = () => reply({ ...running, revision: "10" });
+  await poll();
+  expect(screen.getByText("对冲运行中")).toBeVisible();
+  expect(declined()).toBeNull();
 });
 
 test.each([false, true])(

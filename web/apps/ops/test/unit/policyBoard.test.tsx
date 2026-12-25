@@ -1,5 +1,5 @@
 import { pending } from "@lpmm/session/pending";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import catalogue from "../../../../test/fixtures/operations.json";
@@ -291,6 +291,36 @@ test("紧急停发独立于未决普通操作，重复确认只发一次，控�
   expect(await screen.findByText("已下达停发")).toBeVisible();
 });
 
+test("停发未受理时明确提示，没有先前的编号就可立即重试，已有的编号与原因保留", async () => {
+  const access = supervisor(grants);
+  render(<Emergency access={access}>控制页</Emergency>);
+  const sent = () => access.request.mock.calls.map(([, input]) => JSON.parse(input?.body ?? "{}"));
+  const pointer = () => pending(access.profile, "controls").read()?.operationId;
+  const limited = reply({ code: "RATE_LIMITED", requestId: "R-1" }, 429);
+  const press = async (name?: string) => {
+    const confirm = reviewHalt(name);
+    await act(async () => confirm.click());
+  };
+  access.request.mockResolvedValueOnce(limited);
+  await press();
+  expect(screen.getByRole("alert")).toHaveTextContent("本次未受理，请立即重试或联系他人急停。");
+  expect(screen.queryByText(/结果未知/)).toBeNull();
+  expect(pointer()).toBeUndefined();
+  access.request.mockResolvedValueOnce(reply({}, 503));
+  await press();
+  const first = pointer();
+  expect(screen.queryByText(/本次未受理/)).toBeNull();
+  access.request.mockResolvedValue(limited);
+  await press("重新急停");
+  await act(async () => click("以原编号重发"));
+  expect(screen.getByText(/停发结果未知/)).toHaveTextContent(
+    `原申请 ${first} 本次未受理，请立即重试或联系他人急停。先前的指令仍待核实。`,
+  );
+  expect(pointer()).toBe(first);
+  expect(sent()[2].operationId).not.toBe(first);
+  expect(sent()[3]).toEqual(sent()[1]);
+});
+
 test("停发结果未知时可以原编号原原因重发，也可以新编号重新急停，被拒绝的重发不当作原指令失败", async () => {
   const access = supervisor(grants);
   const view = render(<Emergency access={access}>控制页</Emergency>);
@@ -310,9 +340,10 @@ test("停发结果未知时可以原编号原原因重发，也可以新编号�
   fireEvent.click(reviewHalt("重新急停"));
   expect(await screen.findByText(/本次未执行/)).toHaveTextContent(first ?? "?");
   expect(pointer()).toBe(first);
-  expect(screen.queryByRole("button", { name: "以原编号重发" })).toBeNull();
+  expect(button("以原编号重发")).toBeEnabled();
   access.request.mockResolvedValueOnce(reply({}, 503));
   fireEvent.click(reviewHalt("重新急停"));
+  await waitFor(() => expect(pointer()).not.toBe(first));
   await screen.findByRole("button", { name: "以原编号重发" });
   const next = pointer();
   expect(next).not.toBe(first);

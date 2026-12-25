@@ -21,9 +21,10 @@ import (
 const (
 	haltConnect = 3 * time.Second
 	haltGoodbye = time.Second
-	// Every halt that waits has a connection of its own, and two more for those it has just
-	// given up. One records what was lost and one stays open while nobody halts.
-	haltConnections = 3*(halts.Trusted+halts.Strangers) + 2
+	// Halts take turns, as each needs a connection for a moment only. Strangers cannot hold
+	// more than half of them, apart from the second in which a broken one goes away. A site
+	// has its share of what the database allows in all.
+	haltConnections = 2 * halts.Strangers
 )
 
 // brisk is a line to the database that says goodbye within a second. pgx allows 15, and

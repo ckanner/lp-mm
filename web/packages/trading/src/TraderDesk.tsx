@@ -74,7 +74,12 @@ export function TraderConsole({
   children,
   canReadRisk = true,
   retry,
-}: Frame & { status: ReturnType<typeof useHalt>; retry?: (() => void) | undefined }) {
+  declined,
+}: Frame & {
+  status: ReturnType<typeof useHalt>;
+  retry?: (() => void) | undefined;
+  declined?: boolean;
+}) {
   const [risk, showRisk] = useState(false);
   const { phase, control, send, stop, busy, blocked } = status;
   const initial = phase === "RUNNING";
@@ -104,6 +109,11 @@ export function TraderConsole({
                 : "查询停发进度"}
           </button>
         </div>
+        {declined && !busy && (
+          <div className="control-alert" role="alert">
+            <span>本次未受理，请立即重试或联系他人急停。</span>
+          </div>
+        )}
         {retry && (
           <div className="control-alert" role="alert">
             <span>无法确认当前控制状态。暂停新增，原指令仍需核实。</span>

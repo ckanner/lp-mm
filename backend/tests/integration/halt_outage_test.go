@@ -166,6 +166,50 @@ func TestHaltAfterThePage(t *testing.T) {
  AND NOT EXISTS (SELECT FROM access_events WHERE outcome='LOST')`)
 }
 
+// Many people may press the button while the database is silent, each in a session of his own,
+// and four connections carry them all. Nobody has a second place.
+func TestHaltsTakeTurns(t *testing.T) {
+	s := openHaltSites(t)
+	tickets := make([]authn.Ticket, 12)
+	for i := range tickets {
+		tickets[i] = s.trader(fmt.Sprint("trader-", i)).login(t)
+		if a := (damCall{"control", "GET", "/v1/trader/control", "", "", tickets[i]}).send(s.p, s.platform); a.status != http.StatusOK {
+			t.Fatal(i, a)
+		}
+	}
+	s.line.set(true, 0)
+	var all sync.WaitGroup
+	for i, tk := range tickets {
+		all.Go(func() {
+			if a := s.press(tk, fmt.Sprint("turn-", i)); !a.unknown() {
+				t.Error(i, a)
+			}
+		})
+		if i > 0 {
+			continue
+		}
+		time.Sleep(200 * time.Millisecond)
+		if a := s.press(tk, "second"); a.status != http.StatusTooManyRequests || a.took > time.Second {
+			t.Error("a second place", a)
+		}
+	}
+	for i := range halts.Strangers {
+		all.Go(func() {
+			if a := s.press(authn.Issue(), fmt.Sprint("stranger-", i)); !a.unknown() {
+				t.Error("stranger", i, a)
+			}
+		})
+	}
+	time.Sleep(time.Second)
+	if a := s.press(authn.Issue(), "no-room"); a.status != http.StatusTooManyRequests || a.took > time.Second {
+		t.Error("room for more strangers", a)
+	}
+	all.Wait()
+	s.line.set(false, 0)
+	eventually(t, s.database, 8*time.Second, "(SELECT count(*)=$1 FROM execution_controls WHERE halted AND command_id LIKE 'turn-%')", len(tickets))
+	expect(t, s.b, "(SELECT count(*)=$1 FROM execution_controls WHERE halted)", len(tickets))
+}
+
 // Whoever could stop when the halt arrived has stopped. A session that has run out or was
 // renewed since makes no difference. One that was taken away does.
 func TestHaltOutlivesItsSession(t *testing.T) {

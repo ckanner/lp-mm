@@ -29,10 +29,10 @@ const (
 	// Grace is what a halt has left once the process is told to stop.
 	Grace = 5 * time.Second
 
-	// Trusted halts wait at the same time in one process, and besides them this many of
-	// tickets that have not been seen here to belong to anybody. Those must not take the
-	// place of a trader while the database cannot tell them apart.
-	Trusted   = 4
+	// Trusted halts wait at the same time in one process, each of another session, and
+	// besides them this many of tickets that have not been seen here to belong to anybody.
+	// Those must not take the place of a trader while the database cannot tell them apart.
+	Trusted   = 12
 	Strangers = 2
 
 	first   = 100 * time.Millisecond
@@ -63,6 +63,10 @@ type key struct {
 
 func (o Order) key() key {
 	return key{o.Request.Surface, [32]byte(o.Ticket.Digest()), o.Number, o.Text}
+}
+
+func (o Order) about() []any {
+	return []any{"site", o.Request.Surface, "command", o.Number, "request", o.Request.RequestID}
 }
 
 // Try stores a halt once. The request says when it arrived.
@@ -116,11 +120,13 @@ func (r *Runner) Trust(t authn.Ticket) {
 }
 
 // Do answers as soon as the halt is stored or refused, or when ctx ends. The halt goes on
-// after that. It ends at Limit, and the end is reported.
+// after that. It ends at Limit, and the end is reported. One that finds no place is not
+// taken at all, and somebody has to know that too.
 func (r *Runner) Do(ctx context.Context, o Order, try Try) (any, error) {
 	r.open()
 	f, err := r.join(o, try)
 	if err != nil {
+		slog.Error("急停未受理，请立即重试或由他人急停", o.about()...)
 		return nil, err
 	}
 	select {
@@ -145,9 +151,13 @@ func (r *Runner) join(o Order, try Try) (*flight, error) {
 	if known {
 		room = Trusted
 	}
-	for _, f := range r.flights {
+	for other, f := range r.flights {
 		if f.known == known {
 			room--
+		}
+		// Whoever has a halt waiting may send it again, but not a second one.
+		if other.site == k.site && other.digest == k.digest {
+			room = 0
 		}
 	}
 	if room <= 0 {
@@ -179,7 +189,7 @@ func (r *Runner) carry(k key, f *flight) {
 // round is the minute of one arrival. It is settled unless it was given up.
 func (r *Runner) round(o Order, try Try) (any, bool, error) {
 	at, unsure := o.Request.Arrived, false
-	about := []any{"site", o.Request.Surface, "command", o.Number, "request", o.Request.RequestID, "arrived", at.UTC()}
+	about := append(o.about(), "arrived", at.UTC())
 	for tries, pause := 1, first; ; tries, pause = tries+1, min(2*pause, longest) {
 		ctx, cancel := context.WithTimeout(r.base, Attempt)
 		out, err := attempt(ctx, o.Request, try)

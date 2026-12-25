@@ -71,7 +71,7 @@ func TestHaltsHaveTheirPool(t *testing.T) {
 		for i, cfg := range opened {
 			whole, size := "", int32(5)
 			if i == 3 {
-				whole, size = "4s", 20
+				whole, size = "4s", 4
 			}
 			if p := cfg.ConnConfig.RuntimeParams; cfg.MaxConns != size || p["transaction_timeout"] != whole || p["idle_in_transaction_session_timeout"] != idle || cfg.AfterConnect == nil {
 				t.Error("pool", action, i, cfg.MaxConns, p)

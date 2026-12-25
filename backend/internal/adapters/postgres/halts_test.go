@@ -69,10 +69,16 @@ func TestHaltsOfBothSites(t *testing.T) {
 // a place of his own, which no customer gets.
 func TestHaltsKnowTheirPeople(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		stop := func(send func(string) error) int {
+		// The places of strangers are taken. Only somebody known still finds one, and one only.
+		stop := func(send func(authn.Ticket, string) error, tk authn.Ticket) int {
 			t.Helper()
-			for n := range 10 {
-				if err := send(fmt.Sprint("n", n)); errors.Is(err, id.ErrLimited) {
+			for range halts.Strangers {
+				if err := send(authn.Issue(), "n"); errors.Is(err, id.ErrLimited) {
+					t.Error("no place for a stranger")
+				}
+			}
+			for n := range 9 {
+				if err := send(tk, fmt.Sprint("n", n)); errors.Is(err, id.ErrLimited) {
 					return n
 				}
 			}
@@ -98,7 +104,7 @@ func TestHaltsKnowTheirPeople(t *testing.T) {
 			task desk.Task
 			err  error
 			want int
-		}{{desk.Control, nil, halts.Trusted}, {desk.Positions, nil, halts.Trusted}, {desk.Control, id.ErrLogin, halts.Strangers}, {desk.Pairs, nil, halts.Strangers}} {
+		}{{desk.Control, nil, 1}, {desk.Positions, nil, 1}, {desk.Control, id.ErrLogin, 0}, {desk.Pairs, nil, 0}} {
 			h, tk := NewHalts(refusingLine{io.EOF}), authn.Issue()
 			run := h.Desk(func(_ context.Context, r id.Request, p id.Rules, k authn.Ticket, in desk.Input) (desk.Output, error) {
 				if r != authReq || p != authPolicy || k.Cookie() != tk.Cookie() || in.Task != c.task {
@@ -113,15 +119,15 @@ func TestHaltsKnowTheirPeople(t *testing.T) {
 			if out, err := run(t.Context(), authReq, authPolicy, tk, in); err != c.err || out.ServerTime != time.Unix(7, 0) {
 				t.Error("changed the answer", out, err)
 			}
-			if n := stop(func(number string) error {
+			if n := stop(func(tk authn.Ticket, number string) error {
 				_, err := run(brief(), authReq, authPolicy, tk, desk.Input{Task: desk.Halt, Reference: number})
 				return err
-			}); n != c.want {
+			}, tk); n != c.want {
 				t.Error(c.task, c.err, n)
 			}
 			ended(h)
 		}
-		for err, want := range map[error]int{nil: halts.Trusted, id.ErrLogin: halts.Strangers} {
+		for err, want := range map[error]int{nil: 1, id.ErrLogin: 0} {
 			h, tk := NewHalts(refusingLine{io.EOF}), authn.Issue()
 			run := h.Console(func(context.Context, id.Request, id.Rules, authn.Ticket, ops.Request) (any, error) {
 				return "page", err
@@ -130,10 +136,10 @@ func TestHaltsKnowTheirPeople(t *testing.T) {
 				t.Error("changed the answer", out, got)
 			}
 			// The reason is part of the halt.
-			if n := stop(func(text string) error {
+			if n := stop(func(tk authn.Ticket, text string) error {
 				_, err := run(brief(), staff, authPolicy, tk, ops.Request{Command: board.Halt{OperationID: "stop", Reason: text}})
 				return err
-			}); n != want {
+			}, tk); n != want {
 				t.Error(err, n)
 			}
 			ended(h)
@@ -189,7 +195,7 @@ func TestHaltPool(t *testing.T) {
 	if cfg.MaxConns != 5 || cfg.ConnConfig.RuntimeParams["statement_timeout"] != "15s" || cfg.ConnConfig.ConnectTimeout != 5*time.Second {
 		t.Error("changed the common pool")
 	}
-	if own.MaxConns != 20 || own.MinIdleConns != 1 || own.PingTimeout != time.Second || !own.ShouldPing(t.Context(), pgxpool.ShouldPingParams{}) || c.ConnectTimeout != 3*time.Second {
+	if own.MaxConns != 4 || own.MinIdleConns != 1 || own.PingTimeout != time.Second || !own.ShouldPing(t.Context(), pgxpool.ShouldPingParams{}) || c.ConnectTimeout != 3*time.Second {
 		t.Error("not its own", own.MaxConns, own.MinIdleConns, own.PingTimeout, c.ConnectTimeout)
 	}
 	for key, want := range map[string]string{"statement_timeout": "4s", "lock_timeout": "3s", "transaction_timeout": "4s", "search_path": "public"} {

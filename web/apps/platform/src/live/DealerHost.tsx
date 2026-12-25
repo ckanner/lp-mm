@@ -7,7 +7,7 @@ import { TraderConsole } from "@lpmm/trading/TraderDesk";
 import type { Account } from "@lpmm/trading/trade";
 import { units } from "@lpmm/ui/Amount";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { control, inquiry } from "./dealerApi";
+import { control, Declined, inquiry } from "./dealerApi";
 import { MarketDepth } from "./MarketDepth";
 
 type RequestKind = "background" | "refresh" | "halt" | "inspect";
@@ -26,6 +26,7 @@ export function DealerHost({
   const [failed, report] = useState(false);
   const [waiting, pause] = useState(true);
   const [busy, sending] = useState(false);
+  const [declined, decline] = useState(false);
   const flight = useRef<Flight | null>(null);
   const refresh = useCallback(
     async (kind: RequestKind, id?: string) => {
@@ -47,10 +48,13 @@ export function DealerHost({
         if (signal.aborted) return;
         apply(fresh);
         report(false);
-      } catch {
+        // Trading that goes on is no answer to the person who wanted to stop it.
+        if (fresh.commandId || urgent) decline(false);
+      } catch (issue) {
         if (signal.aborted) return;
         apply(feed.unknown());
         report(true);
+        if (urgent) decline(issue instanceof Declined);
       }
       flight.current = null;
       start(true);
@@ -88,6 +92,7 @@ export function DealerHost({
       canReadRisk={access.profile.grants.includes("RISK_READ")}
       inquiries={[]}
       positions={feed.positions}
+      declined={declined}
       status={{ phase, control: state, send, stop, busy, blocked: waiting || phase !== "RUNNING" }}
       retry={
         failed && !state.commandId

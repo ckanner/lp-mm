@@ -241,8 +241,10 @@ func TestHaltRefused(t *testing.T) {
 	}
 }
 
-// One number of one session is one halt. Another session, text, number or site is another.
+// One number of one session is one halt. Another session or site is another. The same session
+// may not add a second one while its first is waiting, not even with other words.
 func TestHaltMerges(t *testing.T) {
+	out := logged(t)
 	synctest.Test(t, func(t *testing.T) {
 		r, o := runner(t), press("one")
 		r.Trust(o.Ticket)
@@ -260,7 +262,7 @@ func TestHaltMerges(t *testing.T) {
 			out any
 			err error
 		}
-		answers := make(chan answer, 8)
+		answers := make(chan answer, 4)
 		send := func(o Order) {
 			go func() { out, err := r.Do(t.Context(), o, try); answers <- answer{out, err} }()
 			synctest.Wait()
@@ -274,19 +276,32 @@ func TestHaltMerges(t *testing.T) {
 		}
 		other, text, number, site := o, o, o, o
 		other.Ticket, text.Text, number.Number, site.Request.Surface = authn.Issue(), "why", "two", id.Operations
-		for _, o := range []Order{other, text, number, site} {
+		for _, o := range []Order{other, site} {
 			send(o)
 		}
-		if calls != 5 {
+		if calls != 3 {
 			t.Fatal("merged another halt", calls)
 		}
+		for i, o := range []Order{text, number} {
+			if out, err := r.Do(t.Context(), o, try); out != nil || err != id.ErrLimited || calls != 3 || waiting(r) != 3 {
+				t.Error("second place", i, out, err, calls)
+			}
+		}
 		close(open)
-		for range 6 {
+		for range 4 {
 			if a := <-answers; a.out != "r-one" || a.err != nil {
 				t.Error(a)
 			}
 		}
+		// Its place is free again.
+		r.work.Wait()
+		if out, err := r.Do(t.Context(), number, try); out != "r-one" || err != nil {
+			t.Error(out, err)
+		}
 	})
+	if out.said("急停未受理") != 2 || out.said("level=ERROR") != 2 || out.said("command=two") != 1 || out.said("request=r-one") != 2 {
+		t.Error(out.text.String())
+	}
 }
 
 // A press while the first is waiting has a minute of its own, in the same place.
@@ -325,7 +340,7 @@ func TestHaltPressedAgain(t *testing.T) {
 
 // Waiting halts are few, and tickets nobody vouches for cannot take the place of a trader.
 func TestHaltsAreFew(t *testing.T) {
-	logged(t)
+	out := logged(t)
 	synctest.Test(t, func(t *testing.T) {
 		r := runner(t)
 		send := func(o Order) error { _, err := ask(t, r, o, silent); return err }
@@ -334,13 +349,11 @@ func TestHaltsAreFew(t *testing.T) {
 				t.Error("stranger", i, err)
 			}
 		}
-		trader := press("one")
-		r.Trust(trader.Ticket)
 		var all sync.WaitGroup
 		answers := make([]error, Trusted+1)
 		for i := range answers {
-			o := trader
-			o.Number = strings.Repeat("x", i+1)
+			o := press(strings.Repeat("x", i+1))
+			r.Trust(o.Ticket)
 			all.Go(func() { answers[i] = send(o) })
 			synctest.Wait()
 		}
@@ -362,6 +375,9 @@ func TestHaltsAreFew(t *testing.T) {
 			t.Error("remembers", len(r.seen))
 		}
 	})
+	if Trusted != 12 || out.said("急停未受理") != 2 || out.said("command="+strings.Repeat("x", Trusted+1)) != 1 {
+		t.Error(Trusted, out.text.String())
+	}
 }
 
 // The end of a process waits for a halt, but not for long.
