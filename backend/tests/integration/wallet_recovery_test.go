@@ -49,7 +49,7 @@ func (d *walletTables) overtakes(t *testing.T, hold, change string, other func()
 			return err
 		}
 		go func() { result <- other() }()
-		if err := waitsFor(t, tx, someoneWaits); err != nil {
+		if err := waitsFor(t, tx, result, someoneWaits); err != nil {
 			return err
 		}
 		_, err := tx.Exec(t.Context(), change)
@@ -505,6 +505,16 @@ func TestWalletReviewerLeaves(t *testing.T) {
 	ask = d.one.decision(t, kyc.Resume, d.app)
 	requireOK(t, d.b.QueryRow(t.Context(), "SELECT review_id FROM kyc_paired_reviews WHERE status='PENDING'").Scan(&ask.OperationID))
 	d.two.decides(t, agreed(ask, "op-none", "AGREE"), kyc.Lapsed)
+	d.two.decides(t, agreed(ask, "op-over", "REFUSE"), "")
+	// Nobody is offered it while the provider contradicts itself, and the page is told why.
+	for _, disputed := range []bool{false, true} {
+		if disputed {
+			d.run(t, "UPDATE wallet_provisioning_steps SET error_code='DIVERGENT',due_at=NULL WHERE step='KYC_SUBMIT'")
+		}
+		if at := d.one.opens(t, d.app); at.Disputed != disputed || slices.Contains(at.Actions, string(kyc.Resume)) == disputed {
+			t.Errorf("%v %v", at.Disputed, at.Actions)
+		}
+	}
 }
 
 // A forgotten fund password has nothing to do with documents. It still takes two people.

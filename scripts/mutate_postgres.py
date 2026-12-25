@@ -1277,6 +1277,7 @@ def wallet_console(probe):
         (sql, 'ops_wallet.sql.go', "AND shown_at IS NULL AND created_at > clock_timestamp() - interval '1 minute'", 'AND shown_at IS NULL', 'TestWalletViewLimits'),
         (store, 'ops_recovery.go', 'if _, err = f.lapse(ctx, s.Entity, &at); err != nil {', 'if err != nil {', 'TestWalletReviewerLeaves'),
         (store, 'ops_recovery.go', 'return !lapsed, err', 'return !lapsed || true, err', 'TestWalletReviewerLeaves'),
+        (store, 'ops_wallet.go', 'if contradicted {', 'if false {', 'TestWalletReviewerLeaves'),
         (sql, 'identity.sql.go', 'NOT (v.enabled AND coalesce(', 'NOT (true AND coalesce(', 'TestWalletReviewerLeaves'),
         (sql, 'identity.sql.go', "coalesce(v.profile->'Grants' @> to_jsonb($4::text),false)", '$4::text IS NOT NULL', 'TestWalletReviewerLeaves'),
         (sql, 'identity.sql.go', 'SELECT (NOT EXISTS(SELECT FROM ops_commands c', 'SELECT (false AND NOT EXISTS(SELECT FROM ops_commands c', 'TestWalletReviewerLeaves'),

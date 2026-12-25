@@ -620,15 +620,16 @@ func TestWalletConsoleRaces(t *testing.T) {
 // now, while the list of sessions stays the same within a transaction.
 const someoneWaits = "SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))"
 
-// waitsFor returns once a session waits for a lock, as the query tells.
-func waitsFor(t *testing.T, tx pgx.Tx, query string, args ...any) error {
+// waitsFor returns once a session waits for a lock, as the query tells. Whoever has
+// ended, and says so, will not.
+func waitsFor(t *testing.T, tx pgx.Tx, ended chan error, query string, args ...any) error {
 	t.Helper()
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		var waits bool
 		if err := tx.QueryRow(t.Context(), query, args...).Scan(&waits); err != nil || waits {
 			return err
 		}
-		if time.Now().After(end) {
+		if len(ended) > 0 || time.Now().After(end) {
 			return errors.New("nobody waits")
 		}
 	}
@@ -666,7 +667,7 @@ func TestWalletConsoleDeadlock(t *testing.T) {
 						got, err = d.one.send(t, ops.Request{Command: c})
 						result <- err
 					}()
-					if err := waitsFor(t, gate, someoneWaits); err != nil {
+					if err := waitsFor(t, gate, result, someoneWaits); err != nil {
 						return err
 					}
 					payer := payment.Conn().PgConn().PID()
@@ -674,7 +675,7 @@ func TestWalletConsoleDeadlock(t *testing.T) {
 						_, err := payment.Exec(t.Context(), "SELECT 1 FROM kyc_applications WHERE application_id=$1 FOR UPDATE", d.app)
 						paid <- err
 					}()
-					return waitsFor(t, gate, "SELECT cardinality(pg_blocking_pids($1::integer))>0", int64(payer))
+					return waitsFor(t, gate, paid, "SELECT cardinality(pg_blocking_pids($1::integer))>0", int64(payer))
 				}); err != nil {
 					return err
 				}

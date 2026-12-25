@@ -74,7 +74,7 @@ func TestOpsRecoveryDecision(t *testing.T) {
 	// What the page has shown. Whoever refuses may have seen anything.
 	seen := map[string]string{"second": "2", "second about a password": "2", "not scanned, second": "2", "has not looked": "2",
 		"the first one has left": "3", "another application": "3", "another version": "3", "a newer one was refused": "3", "another version by the first": "3", "the third one": "6",
-		"has left since the page": "2", "somebody else since the page": "2", "too late": "1"}
+		"has left since the page": "2", "somebody else since the page": "2", "never shown": "4", "too late": "1"}
 	for name, c := range map[string]struct {
 		consent     string
 		at          func(*db.WalletRecoveryCaseRow)
@@ -108,6 +108,7 @@ func TestOpsRecoveryDecision(t *testing.T) {
 		"somebody has agreed since":    {"AGREE", second, true, []sqlStep{intime, there, still, looked}, "", "", ops.RecoveryStale},
 		"has left since the page":      {"AGREE", second, true, []sqlStep{intime, there, left, looked}, "", "", ops.RecoveryStale},
 		"somebody else since the page": {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.Agreements = 2 }), true, []sqlStep{intime, there, still, looked}, "", "", ops.RecoveryStale},
+		"never shown":                  {"AGREE", second, true, []sqlStep{intime, there, still, looked}, "", "", ops.RecoveryStale},
 		"the third one":                {"AGREE", both(second, func(at *db.WalletRecoveryCaseRow) { at.Agreements = 3 }), true, slices.Concat([]sqlStep{intime, there, still, looked, decided, countOf("RetireWalletFactor", 1)}, calm), "APPROVED", "APPLIED", ""},
 		"refused after that":           {"REFUSE", second, false, []sqlStep{intime, decided, event}, "REJECTED", "APPLIED", ""},
 		"nothing to compare":           {"AGREE", func(at *db.WalletRecoveryCaseRow) { at.ApplicationID = "" }, true, []sqlStep{intime}, "", "", ops.RecoveryUnmatched},
