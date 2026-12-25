@@ -43,6 +43,9 @@ export function sampleGateway(name: string | null): Gateway {
     async upload() {
       throw new WalletFailure("UNAVAILABLE");
     },
+    async history() {
+      throw new WalletFailure("UNAVAILABLE");
+    },
     async signOut() {
       session = null;
     },

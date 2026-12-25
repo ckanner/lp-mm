@@ -95,7 +95,7 @@ export function Assets({ visit }: Own) {
 }
 
 /** Something to copy, and whether that worked. */
-function Copied({ name, value }: { name: MessageKey; value: string }) {
+export function Copied({ name, value }: { name: MessageKey; value: string }) {
   const { t } = useText();
   const [said, say] = useState<MessageKey>();
   async function copy() {

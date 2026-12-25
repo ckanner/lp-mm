@@ -139,12 +139,48 @@
   "convertStatuses": {
     "FILLED": "COMPLETED"
   },
+  "transactionExport": {
+    "days": 366,
+    "rows": 5000,
+    "bytes": 4194304,
+    "atOnce": 1,
+    "hourly": 10,
+    "columns": [
+      "transactionId",
+      "type",
+      "rail",
+      "requestedAmount",
+      "requestedCurrency",
+      "actualAmount",
+      "actualCurrency",
+      "feeAmount",
+      "chargedFeeAmount",
+      "feeCurrency",
+      "refundedAmount",
+      "returnedAmount",
+      "rate",
+      "status",
+      "detail",
+      "failureReason",
+      "createdUtc",
+      "completedUtc",
+      "createdLocal",
+      "completedLocal",
+      "zone",
+      "typeCode",
+      "railCode",
+      "statusCode",
+      "detailCode",
+      "failureReasonCode"
+    ]
+  },
   "failureReasons": [
     "REVIEW_REJECTED",
     "COMPLIANCE_REJECTED",
     "BANK_REJECTED",
     "NETWORK_REJECTED",
     "RETURNED_TO_SENDER",
+    "DEPOSIT_RETURNED",
     "DEPOSIT_REVERSED"
   ],
   "problems": {
@@ -185,6 +221,7 @@
     "INSUFFICIENT_BALANCE": 422,
     "WITHDRAWALS_HALTED": 422,
     "OUTSTANDING_DUE": 422,
+    "EXPORT_TOO_LARGE": 422,
     "QUOTE_EXPIRED": 410,
     "QUOTE_INVALIDATED": 409,
     "CONVERT_UNAVAILABLE": 422,

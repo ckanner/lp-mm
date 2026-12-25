@@ -167,7 +167,7 @@ class TestSeoul(unittest.TestCase):
                 task = expected["wallet-api"]["Tasks"][0]
                 # Only the path is named. What the file holds appears nowhere in the job.
                 task["Config"]["args"] += ["--wallet-file", "/srv/lpmm/wallet.json"]
-                task["Env"] = {"GOMEMLIMIT": "64MiB"}
+                task["Env"] = {"GOMEMLIMIT": "56MiB"}
                 task["Resources"]["MemoryMB"] = memory
                 if mail:
                     task["Config"]["extra_hosts"] = [f"{mail}:{POST}"]

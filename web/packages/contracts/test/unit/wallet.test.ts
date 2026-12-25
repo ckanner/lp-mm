@@ -6,8 +6,10 @@ import {
   amountUnits,
   BeneficiaryPageSchema,
   brand,
+  type Conversion,
   type Currency,
   compareAmounts,
+  converts,
   countryCodes,
   countryNames,
   decodeWallet,
@@ -75,6 +77,36 @@ for (const row of samples) {
     expect(decodeWallet(schema, new TextEncoder().encode(body as string))).toStrictEqual(decoded);
   });
 }
+
+// The integration tests put the same rows to the rounding rule of the table itself.
+const conversions: (Conversion & { name: string; valid: boolean })[] = JSON.parse(
+  readFileSync("../contracts/examples/convert.json", "utf8"),
+);
+for (const row of conversions) {
+  test(`兑换舍入 · ${row.name}`, () => {
+    expect(converts(row)).toBe(row.valid);
+  });
+}
+
+test("共享样例里每一笔兑换的金额都与汇率相符", () => {
+  const amounts = samples
+    .filter((row) => row.valid && /^(ConvertQuote|ConvertOrder|Transaction)$/.test(row.message))
+    .map((row) => JSON.parse(row.body as string))
+    .filter((row) => row.transactionType === undefined || row.transactionType === "CONVERT")
+    .map((row) =>
+      row.transactionType === undefined
+        ? row
+        : {
+            ...row,
+            fromCurrency: row.requestedCurrency,
+            fromAmount: row.requestedAmount,
+            toCurrency: row.actualCurrency,
+            toAmount: row.actualAmount,
+          },
+    );
+  expect(amounts.length).toBeGreaterThan(8);
+  expect(amounts.filter((row) => !converts(row))).toEqual([]);
+});
 
 type Part = Parameters<typeof tidyTarget>[0];
 const targets: { name: string; part: string; typed: string; sent: string }[] = JSON.parse(
@@ -261,7 +293,11 @@ describe("中英双语文案", () => {
         "accountExists",
       ].flatMap((name) => [`mail.${name}.subject`, `mail.${name}.body`]),
       ...kycFields.restrictedCountries.map((code) => `country.${code}`),
+      ...walletValues.transactionExport.columns.map((v) => `csv.${v}`),
     ];
+    expect(keys.filter((key) => key.startsWith("csv."))).toHaveLength(
+      walletValues.transactionExport.columns.length,
+    );
     expect(wanted.filter((key) => !keys.includes(key))).toEqual([]);
     for (const key of keys.filter((key) => key.startsWith("country."))) {
       expect(isCountry(key.slice(8)), key).toBe(true);
@@ -309,6 +345,28 @@ describe("中英双语文案", () => {
       expect(status).toBeLessThan(600);
     }
     expect(zhCN["detailStatus.PARTIAL_REFUNDED"]).toBe("部分到账，其余已退回余额");
+  });
+
+  test("兑换文案不许诺价格与成交，不透露平台如何管理风险，查不到时不说没有成交", () => {
+    // A conversion promises neither a price nor a result, and tells nothing of the platform.
+    const promises = {
+      zh: /保证|最优|最佳|滑点|风险|1\s*[:：]\s*1|一比一|市场价|等同|对冲|库存|头寸|模式|15/,
+      en: /guarant|best|slippage|risk|1\s*:\s*1|one[- ]to[- ]one|market|same as|hedg|inventory|position|mode|15/i,
+    };
+    const claims = { zh: /没有成交|未成交|失败/, en: /not made|failed|did not go through/i };
+    const about = keys.filter((key) =>
+      /^(convert\.|notice\.conversion|problem\.(CONVERT|QUOTE)_)/.test(key),
+    ) as (keyof typeof zhCN)[];
+    expect(about.length).toBeGreaterThan(50);
+    for (const key of about) {
+      expect(zhCN[key], key).not.toMatch(promises.zh);
+      expect(enUS[key], key).not.toMatch(promises.en);
+      // While nothing is found, nobody knows. Only an order that is there settles it.
+      if (!/earlier/i.test(key)) {
+        expect(zhCN[key], key).not.toMatch(claims.zh);
+        expect(enUS[key], key).not.toMatch(claims.en);
+      }
+    }
   });
 
   test("受限国家和品牌在渲染时填入，缺少参数即失败", () => {
@@ -454,7 +512,10 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
     displayStatus: "COMPLETED",
     detailStatus: "PARTIAL_REFUNDED",
     failureReasonCode: "RETURNED_TO_SENDER",
-    rail: "INTERNAL",
+    rail: "TRC20",
+    chargedFeeAmount: "100000000000000000.000000",
+    refundedAmount: "399999999999999999.999999",
+    returnedAmount: "500000000000000000.000000",
   };
   const beneficiary = {
     beneficiaryId: id,
@@ -478,7 +539,7 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
   }
 });
 
-test("合法提现单投影出的交易记录可编码，反之亦然", () => {
+test("提现单与它投影出的交易记录同时合法或同时不合法", () => {
   const createdAt = "2026-12-23T08:30:00.000Z";
   const grid = [0, 1, 2, 8, 9, 10];
   const accepts = (schema: DescMessage, value: object) => {
@@ -490,54 +551,54 @@ test("合法提现单投影出的交易记录可编码，反之亦然", () => {
     }
   };
   for (const [detailStatus, displayStatus] of Object.entries(walletValues.withdrawalStatuses)) {
+    let seen = 0;
     for (const fee of [0, 2]) {
-      const history = (actual: number | undefined) => ({
-        transactionId: "t-1",
-        transactionType: "WITHDRAWAL",
-        requestedAmount: "10",
-        requestedCurrency: "USD",
-        ...(actual === undefined ? {} : { actualAmount: `${actual}`, actualCurrency: "USD" }),
-        feeAmount: `${fee}`,
-        feeCurrency: "USD",
-        createdAt,
-        displayStatus,
-        detailStatus,
-        rail: "USD_ABA",
-      });
-      const projected = new Set<number | undefined>();
       for (let n = 0; n < grid.length ** 4; n += 1) {
         const [settled, charged, refunded, returned] = [1, 6, 36, 216].map(
           (step) => grid[Math.floor(n / step) % grid.length] as number,
         );
-        const withdrawal = {
-          withdrawalId: "w-1",
-          clientWithdrawalId: "c-1",
-          currency: "USD",
-          rail: "USD_ABA",
-          displayTarget: "****1",
+        const shared = {
           requestedAmount: "10",
           feeAmount: `${fee}`,
-          netAmount: `${10 - fee}`,
-          settledAmount: `${settled}`,
           chargedFeeAmount: `${charged}`,
           refundedAmount: `${refunded}`,
           returnedAmount: `${returned}`,
+          rail: "USD_ABA",
           displayStatus,
           detailStatus,
           createdAt,
+          ...(displayStatus === "PROCESSING" ? {} : { completedAt: createdAt }),
         };
-        if (!accepts(WithdrawalSchema, withdrawal)) continue;
-        const actual = settled === 0 ? undefined : settled;
-        projected.add(actual);
-        expect(accepts(TransactionSchema, history(actual)), JSON.stringify(withdrawal)).toBe(true);
-      }
-      for (const actual of [undefined, ...grid]) {
-        expect(
-          accepts(TransactionSchema, history(actual)),
-          `${detailStatus} ${fee} ${actual}`,
-        ).toBe(projected.has(actual));
+        const order = {
+          ...shared,
+          withdrawalId: "w-1",
+          clientWithdrawalId: "c-1",
+          currency: "USD",
+          displayTarget: "****1",
+          netAmount: `${10 - fee}`,
+          settledAmount: `${settled}`,
+        };
+        const withdrawal = accepts(WithdrawalSchema, order);
+        const row = {
+          ...shared,
+          transactionId: "w-1",
+          transactionType: "WITHDRAWAL",
+          requestedCurrency: "USD",
+          feeCurrency: "USD",
+          ...(settled === 0 ? {} : { actualAmount: `${settled}`, actualCurrency: "USD" }),
+        };
+        if (accepts(TransactionSchema, row) !== withdrawal) expect(row).toBe(withdrawal);
+        if (!withdrawal) continue;
+        seen += 1;
+        // The amounts do not matter to the reason. Try each with the first that fit.
+        for (const failureReasonCode of seen === 1 ? walletValues.failureReasons : [])
+          expect(
+            accepts(TransactionSchema, { ...row, failureReasonCode }),
+            `${detailStatus} ${failureReasonCode}`,
+          ).toBe(accepts(WithdrawalSchema, { ...order, failureReasonCode }));
       }
     }
+    expect(seen, detailStatus).toBeGreaterThan(0);
   }
 }, 120_000);
 
