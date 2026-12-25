@@ -2,7 +2,7 @@ import { brand, type Locale, translate, walletValues } from "@lpmm/contracts/wal
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
-import { hrefOf, menu, pages } from "../../src/route";
+import { hrefOf, pages } from "../../src/route";
 import { type Gateway, type Session, WalletFailure } from "../../src/session";
 import { useText } from "../../src/text";
 import { WalletApp } from "../../src/WalletApp";
@@ -77,7 +77,7 @@ test("受限会话各自落点说明原因，页面均已开放", async () => {
 test("占位页写明尚未开放，不出现金额或地址", async () => {
   open(chinese);
   await title(zh("page.assets"));
-  for (const page of menu(chinese).filter((name) => name !== "account")) {
+  for (const page of ["withdraw", "convert", "transactions"] as const) {
     go(hrefOf(page));
     await title(zh(`page.${page}`));
     expect(screen.getByRole("heading", { name: zh("shell.notOpen") })).toBeVisible();

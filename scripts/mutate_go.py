@@ -691,6 +691,8 @@ def wallet_signin():
     detect(auth, "service.go", '} else if c.Factor.ID != "" {', "} else if false {", "TestSecondFactor")
     detect(auth, "service.go", "		scope = ScopeRecovery", "		scope = ScopeFull", "TestSignIn")
     detect(auth, "service.go", "	if who.Verified {", "	if false {", "TestSendVerification")
+    detect(auth, "letters.go", "Recover, SaveRecipient} {", "Recover} {", "TestLetters")
+    detect(auth, "letters.go", 'if !strings.HasPrefix(l.Pages[kind.Purpose], "/") {', "if kind == (Kind{}) {", "TestLetters")
     detect(auth, "letters.go", "Template: kind.Template, To: to,", "Template: kind.Template, To: ports.NewSecret(token),", "TestLetters")
     detect(auth, "courier.go", "keep := context.WithoutCancel(ctx)", "keep := ctx", "TestCourierStops")
     detect(auth, "courier.go", 'out = Outcome{Status: "PENDING", Code: "UNKNOWN",', 'out = Outcome{Status: "FAILED", Code: "UNKNOWN",', "TestCourier")
@@ -976,12 +978,30 @@ def wallet_codec():
         ("return holds(c.Iff[0]) == holds(c.Iff[1])", "return holds(c.Iff[0]) == holds(c.Iff[1]) || true", "R10_试算缺费用承担"),
         ("return fails(*c.If) || holds(*c.Then)", "return fails(*c.If) || holds(*c.Then) || true", "R6_缺新侧确认不得完成"),
         ("return !b.holds(rule, keys, descriptor)", "return !b.holds(rule, keys, descriptor) && false", "R5_保存缺名称"),
+        ("b.typed.MatchString(s) && ", "", "B_标签含双向控制符"),
+        ("!b.typedBlank.MatchString(s) && ", "", "B_户名只有零宽字符"),
+        (" && !b.deny[r.Format].MatchString(s)", "", "B_标签含裸域名"),
+        ("!b.deny[r.Format]", '!b.deny["label"]', "B_裸域名户名放行"),
+        (' && (network != "ERC20" || address.Valid("USDT", "ETHEREUM", s, ""))', ' && (network != "ERC20" || address.Valid("USDT", "ETHEREUM", s, "") || true)', "B_ERC20_全小写"),
+        ("^[A-Z0-9]{4,34}$", "^[A-Za-z0-9]{4,34}$", "B_未规范化的账号含小写字母"),
+        ("return !b.holds(*c.Every, nested, of)", "return !b.holds(*c.Every, nested, of) && false", "C_列表项带_deletedAt"),
         ("integer.MatchString(n.String())", "(integer.MatchString(n.String()) || true)", "R12_整数字面量_1.0"),
         ("strings.IndexByte(s, '@') <= 64", "strings.IndexByte(s, '@') <= 65", "R16_邮箱_本地部分_65"),
         ("len(body) <= wallet.limit(descriptor.Name())", "len(body) <= 4*wallet.limit(descriptor.Name())", "R9_其他消息仍是默认上限"),
         ("return slices.Contains(b.recovery, s)\n", "return slices.Contains(b.recovery, s) || slices.Contains(b.kycSlots, s)\n", "R4_恢复端点用开户槽"),
     ):
         detect(wire, "wallet.go", old, new, "TestWalletSharedContract/" + case)
+    for old, new, case in (
+        ("norm.NFC.String(sent)", "norm.NFKC.String(sent)", "TestWalletTargets/全角字母不变"),
+        ('return sent + "XXX"', "return sent", "TestWalletTargets/八位_SWIFT_比较时补足"),
+        ("return strings.ToLower(sent)", "return sent", "TestWalletTargets/ERC20_去掉粘贴带来的换行，比较时转小写"),
+        ("append([]string{use, rail, number, code}, names...)", "append([]string{use, rail, number, code}, names[:0]...)", "TestWalletTargetIdentity"),
+        ('return target("octoport-destination/v1", bank, chain)', 'return target("octoport-destination/v1", bank, chain, bank.GetHolderName())', "TestWalletTargetIdentity"),
+        ('"octoport-destination/v1"', '"octoport-target/v1"', "TestWalletTargetIdentity"),
+        ('code = targetKey("swift", bank.GetSwiftCode())', "code = bank.GetSwiftCode()", "TestWalletTargetIdentity"),
+        ("	default:\n		return ports.Secret{}, ErrWalletMessage\n", "", "TestWalletTargetIdentity"),
+    ):
+        detect(wire, "target.go", old, new, case)
     detect(wire, "wallet.go", "return ok && bounded && total.Cmp(bound) == 0", "return ok && (!bounded || total.Cmp(bound) == 0)", "TestWalletAbsentOperand")
 
 

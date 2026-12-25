@@ -55,8 +55,9 @@ service Wallet {
   rpc ReadDepositInstructions(Nothing) returns (DepositInstructions) { option (api.get) = "/wallet/v1/deposits/instructions"; }
 
   rpc ListBeneficiaries(BeneficiaryFilter) returns (BeneficiaryPage) { option (api.get) = "/wallet/v1/beneficiaries"; }
-  rpc SendBeneficiaryMail(Nothing) returns (MailAccepted) { option (api.post) = "/wallet/v1/beneficiaries/mail"; }
+  rpc SendBeneficiaryMail(BeneficiaryMailRequest) returns (MailAccepted) { option (api.post) = "/wallet/v1/beneficiaries/mail"; }
   rpc AddBeneficiary(BeneficiaryRequest) returns (Beneficiary) { option (api.post) = "/wallet/v1/beneficiaries"; }
+  rpc LookupBeneficiary(ClientBeneficiaryLookup) returns (Beneficiary) { option (api.get) = "/wallet/v1/beneficiaries/by-client-id/:clientBeneficiaryId"; }
   rpc DeleteBeneficiary(BeneficiaryLookup) returns (Nothing) { option (api.delete) = "/wallet/v1/beneficiaries/:beneficiaryId"; }
 
   rpc PreviewWithdrawal(WithdrawalPreviewRequest) returns (WithdrawalPreview) { option (api.post) = "/wallet/v1/withdrawals/preview"; }

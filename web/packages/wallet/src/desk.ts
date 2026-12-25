@@ -3,6 +3,7 @@ import type { CallName, Gateway, Input, Output, Session } from "./api";
 import { type Application, createApplication } from "./application";
 import { type Issue, issueOf } from "./issue";
 import type { Links } from "./links";
+import { createRecipient, type Recipient } from "./recipient";
 import { type Page, replacePage } from "./route";
 import type { Outcome, SessionStore } from "./session";
 
@@ -51,6 +52,7 @@ export type Desk = Readonly<{
   call: <N extends CallName>(name: N, input: Input<N>, session?: Session) => Promise<Output<N>>;
   links: Links;
   application: Application;
+  recipient: Recipient;
   check: () => Promise<void>;
   /** Asks once whether a session still stands. False: it was asked before. */
   doubt: (csrf: string | undefined) => boolean;
@@ -87,11 +89,15 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
     return store.check();
   }
   const application = createApplication(gateway, check);
+  const recipient = createRecipient(gateway, () =>
+    publish({ notice: { text: "notice.handedOver", of: "recipients", on: "recipients" } }),
+  );
   return {
     now: gateway.now,
     call: gateway.call,
     links,
     application,
+    recipient,
     check,
     doubt(csrf) {
       if (csrf === doubted) return false;
@@ -109,6 +115,7 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
         leave(view, page === current && renewed !== undefined && csrf === renewed);
       const left = current;
       current = page;
+      if (page !== left) recipient.clear();
       const { notice } = state;
       if (!notice && left === "onboarding" && page !== left && application.unsaved())
         publish({ notice: { text: "notice.kycUnsaved", of: left, on: page } });
@@ -131,9 +138,11 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
         if (view === state.work.view) publish({ work: { ...state.work, ...progress } });
       };
       const finish: Finish = (text, next) => {
-        publish({ notice: { text, of } });
+        // The page may go on with something else, such as the list it came from.
+        const stay = next === of && view === state.work.view;
+        publish({ notice: { text, of, ...(stay ? { on: of } : {}) } });
         // A page that was left does not call the customer back.
-        if (next && view === state.work.view) replacePage(next);
+        if (next && !stay && view === state.work.view) replacePage(next);
       };
       if (!navigator.onLine) {
         // Being offline does not end a wait.
@@ -183,6 +192,7 @@ export function createDesk(gateway: Gateway, store: SessionStore, links: Links):
     signOut() {
       leave("");
       application.clear();
+      recipient.clear();
       store.signOut();
     },
   };

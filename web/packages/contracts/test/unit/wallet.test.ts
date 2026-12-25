@@ -26,6 +26,7 @@ import {
   queries,
   TransactionPageSchema,
   TransactionSchema,
+  tidyTarget,
   translate,
   WithdrawalPreviewRequestSchema,
   WithdrawalRequestSchema,
@@ -72,6 +73,19 @@ for (const row of samples) {
     expect(JSON.parse(encodeWallet(schema, decoded))).toStrictEqual(decoded);
     // Raw bytes from a response take the same path as text.
     expect(decodeWallet(schema, new TextEncoder().encode(body as string))).toStrictEqual(decoded);
+  });
+}
+
+type Part = Parameters<typeof tidyTarget>[0];
+const targets: { name: string; part: string; typed: string; sent: string }[] = JSON.parse(
+  readFileSync("../contracts/examples/targets.json", "utf8"),
+);
+for (const { name, part, typed, sent } of targets) {
+  test(`收款目标规范化 · ${name}`, () => {
+    const network = Object.hasOwn(walletValues.rails, part);
+    const tidy = (text: string) => tidyTarget(network ? "address" : (part as Part), text);
+    expect(tidy(typed)).toBe(sent);
+    expect(tidy(sent)).toBe(sent);
   });
 }
 
@@ -260,6 +274,17 @@ describe("中英双语文案", () => {
           : expect.arrayContaining(["link", "minutes"]),
       );
     }
+    // The customer compares the destination before opening the link. The label is
+    // typed by whoever asked, so it stands alone and says so, like the two names.
+    expect(zhCN["mail.target.bank"].match(/由申请人填写/g)).toHaveLength(2);
+    expect(enUS["mail.target.bank"].match(/typed by whoever asked/g)).toHaveLength(2);
+    for (const table of [zhCN, enUS]) {
+      const lines = table["mail.verifyBeneficiary.body"].split("\n");
+      expect(lines).toContain("{label}");
+      expect(lines).toContain("{target}");
+      expect(placeholders(table["mail.target.bank"])).toEqual(["bank", "holder", "last4", "rail"]);
+      expect(placeholders(table["mail.target.chain"])).toEqual(["address", "rail"]);
+    }
   });
 
   test("未知出款只说核查中，登录失败统一答复", () => {
@@ -441,6 +466,7 @@ test("单页取满且字段最长时仍在该消息的上限内", () => {
     displayTarget: wide(128),
     verified: false,
     createdAt,
+    clientBeneficiaryId: id,
   };
   const pages: [DescMessage, object][] = [
     [TransactionPageSchema, { items: full(transaction), nextCursor }],

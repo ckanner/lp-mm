@@ -1,8 +1,17 @@
 import {
+  AssetOverviewSchema,
   AttachmentLookupSchema,
+  BeneficiaryFilterSchema,
+  BeneficiaryLookupSchema,
+  BeneficiaryMailRequestSchema,
+  BeneficiaryPageSchema,
+  BeneficiaryRequestSchema,
+  BeneficiarySchema,
   type Body,
   ChangeEmailRequestSchema,
   ChangePasswordRequestSchema,
+  ClientBeneficiaryLookupSchema,
+  DepositInstructionsSchema,
   type DescMessage,
   EmailChangeSchema,
   encodeWallet,
@@ -164,6 +173,41 @@ export const calls = {
     input: AttachmentLookupSchema,
     output: NothingSchema,
   },
+  readAssets: {
+    route: "GET /wallet/v1/assets",
+    input: NothingSchema,
+    output: AssetOverviewSchema,
+  },
+  readDepositInstructions: {
+    route: "GET /wallet/v1/deposits/instructions",
+    input: NothingSchema,
+    output: DepositInstructionsSchema,
+  },
+  readBeneficiaries: {
+    route: "GET /wallet/v1/beneficiaries",
+    input: BeneficiaryFilterSchema,
+    output: BeneficiaryPageSchema,
+  },
+  sendBeneficiaryMail: {
+    route: "POST /wallet/v1/beneficiaries/mail",
+    input: BeneficiaryMailRequestSchema,
+    output: MailAcceptedSchema,
+  },
+  addBeneficiary: {
+    route: "POST /wallet/v1/beneficiaries",
+    input: BeneficiaryRequestSchema,
+    output: BeneficiarySchema,
+  },
+  lookupBeneficiary: {
+    route: "GET /wallet/v1/beneficiaries/by-client-id/:clientBeneficiaryId",
+    input: ClientBeneficiaryLookupSchema,
+    output: BeneficiarySchema,
+  },
+  deleteBeneficiary: {
+    route: "DELETE /wallet/v1/beneficiaries/:beneficiaryId",
+    input: BeneficiaryLookupSchema,
+    output: NothingSchema,
+  },
 } as const satisfies Readonly<
   Record<string, Readonly<{ route: WalletRoute; input: DescMessage; output: DescMessage }>>
 >;
@@ -223,3 +267,5 @@ export const isCode = (otp: string) =>
   fits(() => encodeWallet(TotpConfirmRequestSchema, { enrollmentId: "0", otp }));
 export const isSecret = (newPassword: string) =>
   fits(() => encodeWallet(ResetPasswordRequestSchema, { token: filler, newPassword }));
+export const isDestination = (request: Input<"sendBeneficiaryMail">) =>
+  fits(() => encodeWallet(BeneficiaryMailRequestSchema, request));
