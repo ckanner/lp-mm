@@ -186,8 +186,20 @@ CASES = [
     ('packages/operations/src/queries.ts', 'if (autoRefresh && !denied.current) {', 'if (autoRefresh) {', 'apps/ops/test/unit/riskPolling.test.tsx', '风险页隐藏即暂停'),
     ('packages/operations/src/queries.ts', 'if (document.hidden) cancel();', 'if (document.hidden) return;', 'apps/ops/test/unit/riskPolling.test.tsx', '风险页隐藏即暂停'),
     ('apps/platform/src/live/dealerApi.ts', 'const ack = verify(await access.request("/trader/halt", { body }), commandId);', 'await access.request("/trader/halt", { body });\n    const ack = verify(await access.request("/trader/halt", { body }), commandId);', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
-    ('apps/platform/src/live/DealerHost.tsx', 'feed.halt(crypto.randomUUID(), signal)', 'feed.halt("wrong-command", signal)', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    ('apps/platform/src/live/DealerHost.tsx', 'feed.halt(id ?? crypto.randomUUID(), signal)', 'feed.halt("wrong-command", signal)', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
     ('apps/platform/src/live/DealerHost.tsx', 'if (!document.hidden) read();', '', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    # 急停结果未知后的重发与重新急停
+    ('packages/session/src/pending.ts', 'if (read() && scope !== "controls")', 'if (read())', 'packages/session/test/unit/pending.test.ts', '控制指令与运营操作'),
+    ('packages/session/src/pending.ts', 'if (read() && scope !== "controls")', 'if (read() && false)', 'packages/session/test/unit/pending.test.ts', '只存原操作号'),
+    ('TraderDesk.tsx', 'onClick={() => stop(control.commandId)}', 'onClick={() => stop()}', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('TraderDesk.tsx', 'onClick={() => stop()}', 'onClick={() => stop(control.commandId)}', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('TraderDesk.tsx', 'phase === "UNKNOWN" && control.commandId && !busy', 'control.commandId && !busy', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('apps/platform/src/live/DealerHost.tsx', 'id ?? crypto.randomUUID()', 'crypto.randomUUID()', 'apps/platform/test/unit/dealerHost.test.tsx', '停发答复丢失后以原编号重发'),
+    ('apps/platform/src/live/DealerHost.tsx', 'refresh("halt", id)', 'refresh("inspect", id)', 'apps/platform/test/unit/dealerHost.test.tsx', '停发答复丢失后以原编号重发'),
+    ('apps/ops/src/live/transactions.ts', 'if (earlier) {', 'if (false) {', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
+    ('apps/ops/src/live/transactions.ts', 'record.reserve(earlier.operationId, earlier.page);', '', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
+    ('apps/ops/src/live/Emergency.tsx', 'original?.id === outcome.pointer.operationId', 'original', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
+    ('apps/ops/src/live/Emergency.tsx', 'request(original.reason, original.id)', 'request(original.reason, crypto.randomUUID())', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
     # BG09 本金、抵付、历史来源与多笔保证金
     ('packages/contracts/src/operations.ts', '(row.withdrawal === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
     ('packages/contracts/src/operations.ts', '(row.offset === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
@@ -1621,7 +1633,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1535
+EXPECTED = 1546
 
 
 def plan(part):
