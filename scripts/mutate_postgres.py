@@ -1290,6 +1290,7 @@ def register(probe):
         ("internal/app/halts", "halts.go", "\tTrusted   = 12", "\tTrusted   = 4", "TestHaltsTakeTurns"),
         ("internal/app/halts", "halts.go", "\t\t\troom = 0\n", "\t\t\troom += 0\n", "TestHaltsTakeTurns"),
         ("internal/app/halts", "halts.go", "context.WithTimeout(r.base, Attempt)\n\t\tout, err", "context.WithTimeout(r.base, 3*Attempt)\n\t\tout, err", "TestHaltOnSilentLine"),
+        (pg, "permission.go", "once := func() error { return s.withDecisionSlot(ctx, x.Action, t, business) }", "once := func() error {\n\t\tdefer func() { a.request.Arrived = time.Time{} }()\n\t\treturn s.withDecisionSlot(ctx, x.Action, t, business)\n\t}", "TestHaltOnDeadlock"),
         (db, "identity.sql.go", "access_limits.used<$5", "access_limits.used<=$5", "TestIdentityConcurrentBudget"),
         (db, "identity.sql.go", "access_limits.used<$4", "access_limits.used<=$4", "TestIdentityConcurrentBudget"),
         (db, "identity.sql.go", "access_limits.used<$6", "access_limits.used<=$6", "TestIdentityConcurrentBudget"),
