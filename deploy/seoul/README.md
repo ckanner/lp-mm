@@ -1037,7 +1037,7 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 
 - 访问 /app 时，缺少会话的请求跳转 /access。用站内账号登录，浏览器无需另输入口密码。原始 POST /v1/session/login 和 /ops/v1/session/login 不通过边缘代理。既有 API 继续核验会话、CSRF、权限和版本。钱包不经过公网入口，边缘配置中没有它的域名和地址。
 - [登录单元](access/octo-login.service) 设置 `OCTOPORT_SEOUL_LOGIN=simulation-password-only`，所有测试角色仅用账号和密码。不得将该开关用于生产。去掉开关时恢复原有验证器规则，切换策略后应撤销旧会话。原有验证器资料仍加密保留。
-- 交易站支持 buyer、viewer、dealer。运营站支持 finance 和 observer。`compliance-a`、`compliance-b`、`wallet-viewer` 不在登录服务中，密码正确也登录不了。本环境只验密码，指定管理员又能重置他人密码，直接登记会让一个人就能凑齐两人复核，须在启用钱包配置时一并设计。账号区分大小写，不能跨角色使用。平台和运营登录页有相互跳转链接，所有测试者独立登录。授权范围只限模拟站，AWS、监控、Nomad 和数据库不对公众开放。
+- 交易站支持 buyer、viewer、dealer。运营站支持 finance 和 observer。`wallet-staff.json` 里的钱包人员（`compliance-a`、`compliance-b`、`wallet-viewer`、`policy-a`、`policy-b`、`wallet-duty`、`payout-viewer`）都不在登录服务中，密码正确也登录不了。本环境只验密码，指定管理员又能重置他人密码，直接登记会让一个人就能凑齐两人复核，须在启用钱包配置时一并设计。账号区分大小写，不能跨角色使用。平台和运营登录页有相互跳转链接，所有测试者独立登录。授权范围只限模拟站，AWS、监控、Nomad 和数据库不对公众开放。
 - 指定管理员 finance 使用运营账号和密码登录，在页首「测试用户管理」创建用户。模拟客户和只读客户共用 client 的模拟资产及历史，不能用于隔离真实客户。临时密码只在操作成功时显示，24 小时有效，首次登录修改。停用、重置和角色切换均撤销已有会话。免动态码期间隐藏并拒绝重置 MFA。管理表单不创建管理员。三次错误锁定，核实身份后由管理员解锁。不要将测试者凭据、AWS 权限或签发私钥写入仓库。
 - [登录服务](access/main.go) 是独立测试部署模块。用本地 PG19 与同版 Go 执行 `bash deploy/seoul/access/test.sh`。运行 web 检查生成两个站点，从 access 目录以 linux/amd64 和 CGO_ENABLED=0 编译。用 [打包工具](access/package.py) 传入二进制文件和新归档路径，核验摘要后装入新站点镜像。测试站点标记仅控制展示，授权在服务端完成。
 - 库内的角色与表由 [install.sql](access/install.sql) 建立，包装密钥 `/etc/octo-login/auth` 仅 octologin 可读，两者都由 [N2](#建新库与换版) 完成。octologin 采用本机同名 peer 身份，仅需要遍历 /srv/lpmm 和连接 PG socket 的 ACL，前者由 N2 设置，后者每次启动由 [PG 附加单元](access/socket.conf) 重新赋予。按 [服务单元](access/octo-login.service) 安装。独立 Unix socket 仅开放给 octoauthsock 组。该服务在 Nomad 外由 systemd 管理。
