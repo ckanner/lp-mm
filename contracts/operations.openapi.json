@@ -2097,12 +2097,6 @@
         ],
         "type": "object"
       },
-      "ChannelCheck": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
       "Check": {
         "additionalProperties": false,
         "properties": {
