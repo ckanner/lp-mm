@@ -273,8 +273,7 @@ $$;
 -- +goose StatementEnd
 CREATE TRIGGER wallet_convert_orders_clock BEFORE INSERT ON wallet_convert_orders
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
--- Nothing but the key of its digest may change. Without any argument the
--- function would let everything pass.
+-- No column is called ''. Nothing but the key of its digest may change.
 CREATE TRIGGER wallet_convert_orders_columns BEFORE UPDATE OR DELETE ON wallet_convert_orders
     FOR EACH ROW EXECUTE FUNCTION wallet_columns('');
 CREATE TRIGGER wallet_convert_orders_guard BEFORE INSERT ON wallet_convert_orders
