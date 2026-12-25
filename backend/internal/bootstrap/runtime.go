@@ -111,12 +111,23 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		}
 	}
 	var cluster localCluster
-	for _, slot := range []*localDB{&cluster.trading, &cluster.control, &cluster.ops} {
-		p, err := deps.pool(ctx, cfg.Copy())
+	slots := []*localDB{&cluster.trading, &cluster.control, &cluster.ops}
+	if r.halting() {
+		cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = orphan
+		slots = append(slots, &cluster.halts)
+	}
+	var opened []localDB
+	defer func() { parted(opened) }()
+	for _, slot := range slots {
+		own := cfg.Copy()
+		if slot == &cluster.halts {
+			own = postgres.HaltPool(cfg)
+		}
+		p, err := deps.pool(ctx, own)
 		if err != nil {
 			return errRuntime
 		}
-		defer p.Close()
+		opened = append(opened, p)
 		*slot = p
 	}
 	run, err := r.prepare(ctx, cluster.trading, deps)
@@ -137,6 +148,11 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return r.reconnect(ctx, func() error { return singleton(ctx, cluster.control, start) })
 	}
 	return start(ctx, nil)
+}
+
+// halting are the processes whose sites can stop trading.
+func (r Runtime) halting() bool {
+	return r.Action == "platform" || r.Action == "ops" || r.Action == "serve"
 }
 
 func (r Runtime) admin() bool {

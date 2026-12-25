@@ -74,7 +74,7 @@ func (c localControl) ExecutionState(context.Context, string) (hedge.Control, er
 }
 func testSites(t *testing.T, s *seedTrace) *localSites {
 	t.Helper()
-	return &localSites{enabled: features{desk: true, credit: true}, localScenario: localExample(t), trading: postgres.New(nil), control: postgres.New(nil), ops: postgres.New(nil), source: s, syncSource: localControl{},
+	return &localSites{enabled: features{desk: true, credit: true}, localScenario: localExample(t), trading: postgres.New(nil), control: postgres.New(nil), ops: postgres.New(nil), halts: postgres.NewHalts(nil), source: s, syncSource: localControl{},
 		rules: id.Rules{Failures: 3, LoginPerMinute: 20, UserPerSecond: 30, ClientPerSecond: 100, Idle: time.Minute, Absolute: time.Hour}}
 }
 

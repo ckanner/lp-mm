@@ -307,6 +307,14 @@ jobs:
       - run: pnpm run build:demo
       - run: python3 -B ../scripts/ci_chromium.py "$LPMM_E2E_BROWSER"
       - run: pnpm run e2e --workers=1 --retries=0
+      # What the page showed when a case failed. Every value in it is made up.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: web-${{ matrix.engine }}-traces-${{ github.sha }}-${{ github.run_attempt }}
+          path: web/artifacts/browser/traces/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Check every browser case and publish only the verified counts
         run: python3 -B ../scripts/ci_browser_results.py > "$RUNNER_TEMP/results.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

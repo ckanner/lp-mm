@@ -39,6 +39,7 @@ type localSites struct {
 	simulatedSites
 	*localScenario
 	trading, control, ops *postgres.Store
+	halts                 postgres.Halts
 	cert                  tls.Certificate
 	rules                 id.Rules
 	source                localSource
@@ -51,11 +52,9 @@ func (r *localSites) sessions(b httpapi.Browser, s *postgres.Store) httpapi.Sess
 	return httpapi.Sessions{Browser: b, Login: auth.Login, Lookup: s.Session}
 }
 
-type deskRun func(context.Context, id.Request, id.Rules, authn.Ticket, desk.Input) (desk.Output, error)
-
 // The switch replaces the whole route table, including login. Operations keeps
 // serving its own listener and database either way.
-func (r *localSites) institution(h *server.Hertz, b httpapi.Browser, run deskRun) error {
+func (r *localSites) institution(h *server.Hertz, b httpapi.Browser, run postgres.DeskRun) error {
 	if !r.enabled.desk {
 		httpapi.CloseDesk(h)
 		return nil

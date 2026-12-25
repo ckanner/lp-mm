@@ -89,6 +89,11 @@ def check_signals(root):
         WHERE suffix='-market' OR state='ONLINE';
         INSERT INTO lpmm_runtime_signals(name,observed,state,pending) VALUES('testnet-pause',to_timestamp(4000000000.2),'PAUSED',false),
           ('testnet-recon-unconfirmed',statement_timestamp(),'12',false);
+        INSERT INTO access_events(entity_id,request_id,site,peer,principal,revision,action,target,resource,outcome,occurred_at,arrived_at)
+        SELECT 'issuer','probe','platform','probe',who,0,'HALT','','probe',outcome,statement_timestamp()-age,statement_timestamp()-age-late
+        FROM (VALUES ('LOST','dealer',interval '0s',interval '60s'),('LOST','dealer','2h','60s'),('LOST','','0s','60s'),
+                     ('OK','dealer','0s','11s'),('OK','dealer','1s','12s'),('OK','dealer','0s','9s'),
+                     ('OK','dealer','2h','60s'),('DENIED','dealer','0s','60s')) v(outcome,who,age,late);
     """)
     sample = metrics.collect(root)
     for name, value in (("binance", 1), ("bitstamp", 0), ("kraken", 0)):
@@ -97,6 +102,7 @@ def check_signals(root):
     require(b"lpmm_reconciliation_differences 4" in sample, "合成对账缺口未暴露")
     require(b"\nlpmm_testnet_paused_until 4000000001\n" in sample, "限流停顿的截止时刻未暴露")
     require(b"\nlpmm_reconciliation_unconfirmed 12\n" in sample, "看到却未入库的差异批次未暴露")
+    require(b"\nlpmm_lost_halts 1\n" in sample and b"\nlpmm_late_halts 2\n" in sample, "未生效与迟到的急停未暴露")
     local.run(cmd, root, "结束合成停顿失败", payload=b"UPDATE lpmm_runtime_signals SET observed=statement_timestamp() WHERE name='testnet-pause';")
     require(b"\nlpmm_testnet_paused_until 0\n" in metrics.collect(root), "已结束的停顿仍在显示")
 

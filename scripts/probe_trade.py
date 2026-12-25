@@ -185,9 +185,35 @@ CASES = [
     ('packages/operations/src/queries.ts', 'Math.min(delay.current * 2, maxBackoffMs)', 'delay.current * 2', 'apps/ops/test/unit/riskPolling.test.tsx', '风险轮询在失败和倒退后有界退避'),
     ('packages/operations/src/queries.ts', 'if (autoRefresh && !denied.current) {', 'if (autoRefresh) {', 'apps/ops/test/unit/riskPolling.test.tsx', '风险页隐藏即暂停'),
     ('packages/operations/src/queries.ts', 'if (document.hidden) cancel();', 'if (document.hidden) return;', 'apps/ops/test/unit/riskPolling.test.tsx', '风险页隐藏即暂停'),
-    ('apps/platform/src/live/dealerApi.ts', 'const ack = verify(await access.request("/trader/halt", { body }), commandId);', 'await access.request("/trader/halt", { body });\n    const ack = verify(await access.request("/trader/halt", { body }), commandId);', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
-    ('apps/platform/src/live/DealerHost.tsx', 'feed.halt(crypto.randomUUID(), signal)', 'feed.halt("wrong-command", signal)', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    ('apps/platform/src/live/dealerApi.ts', 'const reply = await access.request("/trader/halt", { body });', 'await access.request("/trader/halt", { body });\n    const reply = await access.request("/trader/halt", { body });', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    ('apps/platform/src/live/DealerHost.tsx', 'feed.halt(id ?? crypto.randomUUID(), signal)', 'feed.halt("wrong-command", signal)', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
     ('apps/platform/src/live/DealerHost.tsx', 'if (!document.hidden) read();', '', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
+    # 急停结果未知后的重发与重新急停
+    ('packages/session/src/pending.ts', 'if (read() && scope !== "controls")', 'if (read())', 'packages/session/test/unit/pending.test.ts', '控制指令与运营操作'),
+    ('packages/session/src/pending.ts', 'if (read() && scope !== "controls")', 'if (read() && false)', 'packages/session/test/unit/pending.test.ts', '只存原操作号'),
+    ('TraderDesk.tsx', 'onClick={() => stop(control.commandId)}', 'onClick={() => stop()}', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('TraderDesk.tsx', 'onClick={() => stop()}', 'onClick={() => stop(control.commandId)}', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('TraderDesk.tsx', 'phase === "UNKNOWN" && control.commandId && !busy', 'control.commandId && !busy', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('apps/platform/src/live/DealerHost.tsx', 'id ?? crypto.randomUUID()', 'crypto.randomUUID()', 'apps/platform/test/unit/dealerHost.test.tsx', '停发答复丢失后以原编号重发'),
+    ('apps/platform/src/live/DealerHost.tsx', 'refresh("halt", id)', 'refresh("inspect", id)', 'apps/platform/test/unit/dealerHost.test.tsx', '停发答复丢失后以原编号重发'),
+    # 急停未受理（429）
+    ('apps/platform/src/live/dealerApi.ts', 'if (reply.status === 429) {', 'if (false) {', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/dealerApi.ts', 'if (earlier) record.reserve(earlier, "halt");\n      else record.release(commandId);', 'record.release(commandId);', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (urgent) decline(issue instanceof Declined);', '', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (urgent) decline(issue instanceof Declined);', 'if (urgent) decline(true);', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (fresh.commandId || urgent) decline(false);', 'decline(false);', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/platform/src/live/DealerHost.tsx', 'if (fresh.commandId || urgent) decline(false);', '', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('TraderDesk.tsx', '{declined && !busy && (', '{false && !busy && (', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/transactions.ts', 'reply.status === 429 && issue.code === "RATE_LIMITED"', 'false', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('TraderDesk.tsx', '{phase === "UNKNOWN" && control.commandId\n                ? "本次未受理', '{false\n                ? "本次未受理', 'apps/platform/test/unit/dealerHost.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/transactions.ts', 'const said = declined ? "本次未受理" : ', 'const said = ', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/Emergency.tsx', '${original ? "以原编号重发" : "查原停发指令"}', '以原编号重发', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/Emergency.tsx', 'if (reason && result.pointer.operationId === id)', 'if (reason && id)', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/Emergency.tsx', 'role={outcome.kind === "saved" ? "status" : "alert"}', 'role="status"', 'apps/ops/test/unit/policyBoard.test.tsx', '停发未受理时明确提示'),
+    ('apps/ops/src/live/transactions.ts', 'if (earlier) {', 'if (false) {', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
+    ('apps/ops/src/live/transactions.ts', 'record.reserve(earlier.operationId, earlier.page);', '', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
+    ('apps/ops/src/live/Emergency.tsx', 'unknown && permitted && original && (', 'unknown && permitted && (', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
+    ('apps/ops/src/live/Emergency.tsx', 'request(original.reason, original.id)', 'request(original.reason, crypto.randomUUID())', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
     # BG09 本金、抵付、历史来源与多笔保证金
     ('packages/contracts/src/operations.ts', '(row.withdrawal === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
     ('packages/contracts/src/operations.ts', '(row.offset === null) === missing', 'true', 'apps/ops/test/unit/depositPages.test.tsx', '折算分项超界'),
@@ -210,7 +236,7 @@ CASES = [
     ('apps/ops/src/live/transactions.ts', 'issue.code === "REPORT_TOO_LARGE"', 'false', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
     ('apps/ops/src/live/transactions.ts', 'issue.operationId === pointer.operationId', 'true', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
     ('apps/ops/src/live/transactions.ts', 'command.row.detail &&', 'true &&', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
-    ('apps/ops/src/live/transactions.ts', 'reply.status === 422 &&\n          issue.code === "REPORT_TOO_LARGE"', 'issue.code === "REPORT_TOO_LARGE"', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
+    ('apps/ops/src/live/transactions.ts', 'reply.status === 422 &&\n              issue.code === "REPORT_TOO_LARGE"', 'issue.code === "REPORT_TOO_LARGE"', 'apps/ops/test/unit/approvedValues.test.tsx', '超长变更只凭'),
     ("apps/ops/src/live/ruleTargets.ts", "!venue || row.venue === venue", "true", "apps/ops/test/unit/ruleTargets.test.tsx", "结构化体检定位"),
     ("apps/ops/src/live/ruleTargets.ts", "!venue || row.venue === venue", "row.venue === venue", "apps/ops/test/unit/ruleTargets.test.tsx", "结构化体检定位"),
     ("packages/contracts/src/approvedValues.ts", "row.always === (row.sessions.length === 0)", "(!row.always || !row.sessions.length)", "apps/ops/test/unit/approvedValues.test.tsx", "营业和暂停"),
@@ -1974,7 +2000,7 @@ CASES = [
 
 PARTS = ("first", "second")
 # Update only after reviewing the inventory.
-EXPECTED = 1888
+EXPECTED = 1912
 
 
 def plan(part):

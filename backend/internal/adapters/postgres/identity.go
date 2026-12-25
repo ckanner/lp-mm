@@ -66,7 +66,7 @@ func newAudit(r identity.Request, user string, action identity.Action) db.AuditA
 
 // Do not roll back the failed-attempt counter or the security event when the
 // user is denied. Conversely, never treat a failed audit/commit as successful.
-func (s *Store) accessDecision(ctx context.Context, ev db.AuditAccessParams, fn func(*Facts, *db.AuditAccessParams) error) error {
+func (s *Store) accessDecision(ctx context.Context, a admission, ev db.AuditAccessParams, fn func(*Facts, *db.AuditAccessParams) error) error {
 	var decision error
 	err := s.WithinFacts(ctx, func(f *Facts) error {
 		if err := fn(f, &ev); err != nil {
@@ -81,7 +81,7 @@ func (s *Store) accessDecision(ctx context.Context, ev db.AuditAccessParams, fn 
 		default:
 			decision = identity.ErrLogin
 		}
-		return f.q.AuditAccess(ctx, ev)
+		return f.audit(ctx, a, ev)
 	})
 	if err != nil {
 		return err
@@ -100,7 +100,7 @@ func (f *Facts) quota(ctx context.Context, ev *db.AuditAccessParams, bucket, sub
 
 func (s *Store) Challenge(ctx context.Context, r identity.Request, user string, policy identity.Rules) (authn.Challenge, error) {
 	var out authn.Challenge
-	err := s.accessDecision(ctx, newAudit(r, user, "LOGIN_ATTEMPT"), func(f *Facts, ev *db.AuditAccessParams) error {
+	err := s.accessDecision(ctx, admission{}, newAudit(r, user, "LOGIN_ATTEMPT"), func(f *Facts, ev *db.AuditAccessParams) error {
 		at, err := f.q.IdentityTime(ctx)
 		if err != nil {
 			return err
@@ -140,7 +140,7 @@ func (f *Facts) failedLogin(ctx context.Context, ev *db.AuditAccessParams, polic
 
 func (s *Store) Establish(ctx context.Context, r identity.Request, user string, policy identity.Rules, x authn.Proof) (identity.Session, error) {
 	var out identity.Session
-	err := s.accessDecision(ctx, newAudit(r, user, "LOGIN"), func(f *Facts, ev *db.AuditAccessParams) error {
+	err := s.accessDecision(ctx, admission{}, newAudit(r, user, "LOGIN"), func(f *Facts, ev *db.AuditAccessParams) error {
 		ev.Outcome = "FAILED"
 		row, err := f.q.LockIdentity(ctx, db.LockIdentityParams{EntityID: r.Organization, Principal: user})
 		if errors.Is(err, pgx.ErrNoRows) {
