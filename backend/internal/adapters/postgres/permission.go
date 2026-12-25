@@ -202,7 +202,7 @@ func (s *Store) WithAccess(ctx context.Context, r identity.Request, rules identi
 	}
 	// The business transaction (including any attempted success audit) failed.
 	// Do not let a disconnected client erase evidence of this rejected action.
-	audit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	audit, cancel := settle(ctx, 2*time.Second)
 	defer cancel()
 	ev.Outcome = "REJECTED"
 	if e := s.WithinFacts(audit, func(f *Facts) error { return f.q.AuditAccess(audit, ev) }); e != nil {
