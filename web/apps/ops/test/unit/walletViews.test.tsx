@@ -157,6 +157,97 @@ test("没看完时每看一页都重读申请，是否看完以服务端结论�
   expect(reads(client, detail)).toBe(3);
 });
 
+/** The next version of the application, once `turn` says so. Its revision is the same. */
+const versions = (turn: () => boolean, row: object = {}) => ({
+  [`GET ${detail}`]: () => {
+    const next = turn();
+    const fields = sample.application.fields.map((item) =>
+      next && item.field === "firstName" ? { ...item, value: "K***" } : item,
+    );
+    const events = sample.application.events.map((item) => ({ ...item, hasNote: true }));
+    const number = next ? "3" : "2";
+    return reply({
+      ...sample.application,
+      ...row,
+      version: number,
+      latestVersion: number,
+      fields,
+      events,
+    });
+  },
+});
+
+test("换版后已打开、待重试和填到一半的内容全部作废，并说明已是第几版", async () => {
+  let next = false;
+  const { client } = await open({
+    ...versions(() => next),
+    ...page(),
+    [`POST ${fieldPath}`]: (body) =>
+      body["section"] === "DOCUMENT"
+        ? problem(500, "INTERNAL")
+        : body["section"] === "NOTES"
+          ? plainFields(body, "compliance-b", [{ field: "EVENT:1", value: "SYNTHETIC NOTE" }])
+          : shownFields(body),
+  });
+  cite();
+  for (const name of [
+    "查看原文，姓名与出生信息",
+    "查看原文，证件号码",
+    "查看内部备注",
+    "打开第 1 页，护照资料页",
+    "通过初审",
+  ])
+    click(name);
+  await screen.findByText("SYNTHETIC");
+  await screen.findByText("SYNTHETIC NOTE");
+  await screen.findByRole("button", { name: "用原编号重试，证件号码" });
+  await screen.findByRole("img");
+  fireEvent.click(screen.getAllByRole("checkbox")[0] as HTMLElement);
+  // The same version leaves everything where it is.
+  button("刷新").focus();
+  click("刷新");
+  await waitFor(() => expect(reads(client, detail)).toBe(2));
+  await waitFor(() => expect(button("刷新")).toHaveAttribute("aria-disabled", "false"));
+  expect(screen.getByText("SYNTHETIC")).toBeVisible();
+  expect(screen.getAllByRole("checkbox")[0]).toBeChecked();
+  expect(screen.queryByText(/申请已更新/)).toBeNull();
+
+  next = true;
+  click("刷新");
+  const told = await screen.findByText("申请已更新为第 3 版，请重新核对。");
+  expect(told).toHaveAttribute("role", "status");
+  expect(nameGroup().getByText("K***")).toBeVisible();
+  expect(screen.queryByText(/SYNTHETIC$|SYNTHETIC NOTE/)).toBeNull();
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^用原编号重试/ })).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  // Whoever used the button at the top is still there.
+  expect(button("刷新")).toHaveFocus();
+  click("查看原文，姓名与出生信息");
+  await screen.findByText("SYNTHETIC");
+  expect(sent(client, fieldPath).at(-1)).toMatchObject({ version: "3", section: "NAME" });
+  click("刷新");
+  await waitFor(() => expect(button("刷新")).toHaveAttribute("aria-disabled", "false"));
+  expect(screen.queryByText(/申请已更新/)).toBeNull();
+});
+
+test("看附件时申请换版，原按钮已不在，焦点移到申请标题", async () => {
+  let looked = false;
+  await open({
+    ...versions(() => looked, { unseen: [paper], actions: ["REJECT"] }),
+    [`POST ${pagePath}`]: (body) => {
+      looked = true;
+      return image(String(body["page"]), "3");
+    },
+  });
+  cite();
+  button("打开第 1 页，护照资料页").focus();
+  click("打开第 1 页，护照资料页");
+  await screen.findByText("申请已更新为第 3 版，请重新核对。");
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(screen.getByRole("heading", { name: `申请 ${first}` })).toHaveFocus();
+});
+
 test("清空依据编号后仍可隐藏已打开的原文和附件，不能再打开别的", async () => {
   const { client } = await open({ [`POST ${fieldPath}`]: shownFields, ...page() });
   cite();

@@ -148,30 +148,44 @@ func TestDollarRules(t *testing.T) {
 	change := func(old, next string) func() *http.Response {
 		return func() *http.Response { return reply(200, strings.Replace(dollarInfo, old, next, 1)) }
 	}
+	var out bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(before)
 	for name, c := range map[string]struct {
-		info func() *http.Response
-		want error
+		info   func() *http.Response
+		want   error
+		status int
 	}{
-		"halted":        {change("TRADING", "BREAK"), venue.ErrUnavailable},
-		"not listed":    {func() *http.Response { return reply(400, `{"code":-1121,"msg":"Invalid symbol."}`) }, venue.ErrUnknown},
-		"another pair":  {change(`"symbol":"USDTUSD"`, `"symbol":"USDCUSD"`), venue.ErrConflict},
-		"no step":       {change(`"stepSize":"1"`, `"stepSize":"0"`), venue.ErrInvalid},
-		"unknown rule":  {change("PERCENT_PRICE_BY_SIDE", "NEW_FILTER"), venue.ErrUnavailable},
-		"out of limits": {func() *http.Response { return reply(429, "", "Retry-After", "30") }, venue.ErrUnavailable},
+		"halted":        {change("TRADING", "BREAK"), venue.ErrUnavailable, 200},
+		"not listed":    {func() *http.Response { return reply(400, `{"code":-1121,"msg":"Invalid symbol."}`) }, venue.ErrUnknown, 400},
+		"another pair":  {change(`"symbol":"USDTUSD"`, `"symbol":"USDCUSD"`), venue.ErrConflict, 200},
+		"no step":       {change(`"stepSize":"1"`, `"stepSize":"0"`), venue.ErrInvalid, 200},
+		"unknown rule":  {change("PERCENT_PRICE_BY_SIDE", "NEW_FILTER"), venue.ErrUnavailable, 200},
+		"other country": {func() *http.Response { return reply(451, `{"code":0,"msg":"restricted location"}`) }, venue.ErrUnknown, 451},
+		"out of limits": {func() *http.Response { return reply(429, "", "Retry-After", "30") }, venue.ErrUnavailable, 0},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			x := newDollars(t, func(int) *http.Response { return reply(200, dollarImage(9, 20)) })
 			x.info = c.info
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			if err := x.follow(ctx, "", func(venue.Book) error { return nil }); err != c.want || len(x.rules) != 1 || len(x.asked)+x.dials != 0 {
+			err := x.follow(ctx, "", func(venue.Book) error { return nil })
+			if !errors.Is(err, c.want) || len(x.rules) != 1 || len(x.asked)+x.dials != 0 {
 				t.Fatal(name, err, x.asked, x.dials)
+			}
+			// The status tells a delisted pair from an outage. The words of the server stay out.
+			if c.status != 0 && !strings.HasPrefix(err.Error(), fmt.Sprintf("status %d", c.status)) || strings.Contains(err.Error(), "symbol") || strings.Contains(err.Error(), "location") {
+				t.Fatal(name, err)
 			}
 			// The pause belongs to the address, and so to orders as well.
 			if x.client.OrdersEnabled() == (name == "out of limits") {
 				t.Fatal(name, "pause")
 			}
 		})
+	}
+	if told := out.String(); strings.Count(told, "status=429 pause=30s\n") != 1 || strings.Count(told, "level=WARN") != 1 {
+		t.Fatal(told)
 	}
 }
 
@@ -198,11 +212,31 @@ func TestDollarHalt(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 		defer cancel()
 		err := x.follow(ctx, "", func(b venue.Book) error { last = b.At; return nil })
-		if err != venue.ErrUnavailable || len(x.rules) != 4 || x.ended.Sub(opened) != 3*time.Minute || x.ended.Sub(last) > 2*time.Second {
+		if !errors.Is(err, venue.ErrUnavailable) || len(x.rules) != 4 || x.ended.Sub(opened) != 3*time.Minute || x.ended.Sub(last) > 2*time.Second {
 			t.Fatal(err, x.rules, x.ended.Sub(opened), x.ended.Sub(last))
 		}
 		if n := strings.Count(out.String(), "测试网交易规则"); n != 2 || !strings.Contains(out.String(), "pair=USDT/USD tick=0.00001 step=1 minimum=5\n") || !strings.Contains(out.String(), "minimum=10\n") {
 			t.Fatal(n, out.String())
+		}
+	})
+}
+
+// A book of this pair that goes back is no reason to stop the institutions.
+func TestDollarPast(t *testing.T) {
+	var out bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(before)
+	synctest.Test(t, func(t *testing.T) {
+		x := newDollars(t, func(int) *http.Response { return reply(200, dollarImage(9, 20)) })
+		x.client.coins.past.last.Version = 12
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		if err := x.follow(ctx, "", nilBook(t)); err != venue.ErrUnavailable {
+			t.Fatal(err)
+		}
+		if told := out.String(); !strings.Contains(told, "只影响这个币对，机构报价与对冲照常 pair=USDT/USD published=12 received=9\n") || strings.Contains(told, "停发、") {
+			t.Fatal(told)
 		}
 	})
 }

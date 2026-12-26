@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -10,7 +11,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
-	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -23,10 +23,7 @@ func actionGrant(action string) string {
 	if action == hedgeResume {
 		return "RESUME_SENDING"
 	}
-	if ops.Compliance(action) {
-		return id.WalletCompliance
-	}
-	return action
+	return cmp.Or(ops.WalletGrant(action), action)
 }
 
 // RestoreHedgeEndings gives every hedge that ended short, but has no row that

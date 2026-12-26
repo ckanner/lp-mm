@@ -22,12 +22,16 @@ var (
 
 func ValidID(k string) bool { return key.MatchString(k) }
 
-// The rights over the customers of the wallet. Whoever judges an applicant does
-// not also approve what is paid to him.
+// The rights over the wallet. Whoever approves what is paid to a customer neither
+// judges the applicant nor sets the limits of what needs an approval. Stopping is a
+// right of its own, for people on duty who must not change anything else.
 const (
-	WalletCustomers  = "WALLET_CUSTOMER_READ"
-	WalletCompliance = "WALLET_COMPLIANCE"
-	WalletPayouts    = "WALLET_PAYOUT_APPROVER"
+	WalletCustomers   = "WALLET_CUSTOMER_READ"
+	WalletCompliance  = "WALLET_COMPLIANCE"
+	WalletPayouts     = "WALLET_PAYOUT_APPROVER"
+	WalletPayoutsRead = "WALLET_PAYOUT_READ"
+	WalletPolicies    = "WALLET_POLICY_ADMIN"
+	WalletStops       = "WALLET_STOP"
 )
 
 type Surface string
@@ -96,7 +100,7 @@ func cleanName(n string) bool {
 func readGrant(g string) bool {
 	switch g {
 	case "OPS_CONTEXT", "AUDIT_READ", "STAFF_READ", "HEALTH_READ", "HEALTH_DETAIL", "REGISTRY_READ", "BENEFICIARY_READ", "JOURNAL_READ", "BALANCE_READ", "CHECKS_READ",
-		"CONFIG_READ", "RISK_READ", "CASH_READ", "RECON_READ", "EXTERNAL_READ", "SETTLEMENT_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS", WalletCustomers:
+		"CONFIG_READ", "RISK_READ", "CASH_READ", "RECON_READ", "EXTERNAL_READ", "SETTLEMENT_READ", "OPS_ALL_PARTIES", "OPS_ALL_ACCOUNTS", WalletCustomers, WalletPayoutsRead:
 		return true
 	}
 	return strings.HasPrefix(g, "LEDGER_") && ValidID(g[len("LEDGER_"):])
@@ -129,8 +133,11 @@ func (p Profile) Valid() bool {
 		}
 		seen[g] = true
 	}
-	// The records tell reviewers apart without regard to case, so their numbers have only one.
-	return !seen[WalletCompliance] || !seen[WalletPayouts] && p.Principal == strings.ToLower(p.Principal)
+	if seen[WalletPayouts] && (seen[WalletCompliance] || seen[WalletPolicies]) {
+		return false
+	}
+	// The records tell these people apart without regard to case, so their numbers have only one.
+	return !seen[WalletCompliance] && !seen[WalletPolicies] && !seen[WalletStops] || p.Principal == strings.ToLower(p.Principal)
 }
 
 type Access struct {

@@ -2078,9 +2078,24 @@ CASES = [
     ("apps/ops/src/live/WalletHistory.tsx", "item.decidedBy === item.proposedBy", "false", "apps/ops/test/unit/walletDecide.test.tsx", "进度、处理记录与复核单"),
     ("apps/ops/src/live/walletLabels.ts", "action === \"SUSPEND\" && status !== \"ACTIVE\"", "false", "apps/ops/test/unit/walletDecide.test.tsx", "SUSPEND 写明后果"),
     ("apps/ops/src/live/WalletRecoveries.tsx", "{!failed && data.status === \"PENDING_REVIEW\" && (", "{data.status === \"PENDING_REVIEW\" && (", "apps/ops/test/unit/walletRecoveries.test.tsx", "刷新没有成功时停用决定"),
-    ("apps/ops/src/live/WalletRecoveries.tsx", "key={data.revision}", "key={data.recoveryId}", "apps/ops/test/unit/walletRecoveries.test.tsx", "同意情况变化后"),
+    ("apps/ops/src/live/WalletRecoveries.tsx", "key={`${data.revision}:${compared(data)}`}", "key={compared(data)}", "apps/ops/test/unit/walletRecoveries.test.tsx", "同意情况变化后"),
     ("apps/ops/src/live/WalletRecoveries.tsx", "consent && row.actions.includes(consent) ? consent : undefined", "consent", "apps/ops/test/unit/walletRecoveries.test.tsx", "正在核对的同意作废"),
     ("apps/ops/src/live/WalletRecoveries.tsx", "data?.preview === \"READY\" && data.status", "data?.status", "apps/ops/test/unit/walletRecoveries.test.tsx", "本机不能预览时"),
+    ("packages/contracts/src/walletReview.ts", "(row.version === \"\") === (row.content === \"NONE\") &&\n", "", "packages/contracts/test/unit/walletReview.test.ts", "没有版本却说已提交"),
+    ("packages/contracts/src/walletReview.ts", "        (row.version === \"\") === (row.status === \"UNSUBMITTED\") &&\n", "", "packages/contracts/test/unit/walletReview.test.ts", "没有版本却说已提交"),
+    ("packages/contracts/src/walletReview.ts", "(row.version === \"\" && row.kind === \"\")", "row.version === \"\"", "packages/contracts/test/unit/walletReview.test.ts", "没有版本却说已提交"),
+    ("packages/contracts/src/walletReview.ts", "(row.version === \"\" && row.kind === \"\")", "row.kind === \"\"", "packages/contracts/test/unit/walletReview.test.ts", "没有版本却说已提交"),
+    ("apps/ops/src/live/WalletCustomers.tsx", "{open && row.version && (", "{open && row.applicationId && (", "apps/ops/test/unit/walletCustomers.test.tsx", "已存草稿"),
+    ("apps/ops/src/live/WalletCustomers.tsx", "? \"已保存草稿，未提交\"", "? \"未提交资料\"", "apps/ops/test/unit/walletCustomers.test.tsx", "已存草稿"),
+    ("apps/ops/src/live/WalletCase.tsx", "<Fragment key={data.version}>", "<Fragment>", "apps/ops/test/unit/walletViews.test.tsx", "填到一半的内容全部作废"),
+    ("apps/ops/src/live/WalletCase.tsx", "before.version !== data.version", "before.version === data.version", "apps/ops/test/unit/walletViews.test.tsx", "填到一半的内容全部作废"),
+    ("apps/ops/src/live/WalletCase.tsx", "if (changed && document.activeElement === document.body)", "if (false)", "apps/ops/test/unit/walletViews.test.tsx", "焦点移到申请标题"),
+    ("apps/ops/src/live/WalletCase.tsx", "if (changed && document.activeElement === document.body)", "if (changed)", "apps/ops/test/unit/walletViews.test.tsx", "填到一半的内容全部作废"),
+    ("apps/ops/src/live/useRecord.ts", "before: prior.data,", "before: prior.before ?? prior.data,", "apps/ops/test/unit/walletViews.test.tsx", "填到一半的内容全部作废"),
+    ("apps/ops/src/live/WalletRecoveries.tsx", "key={compared(data)}", "key=\"same\"", "apps/ops/test/unit/walletRecoveries.test.tsx", "已打开的图像清除"),
+    ("apps/ops/src/live/WalletRecoveries.tsx", "key={`${data.revision}:${compared(data)}`}", "key={data.revision}", "apps/ops/test/unit/walletRecoveries.test.tsx", "填到一半的决定作废，并说明"),
+    ("apps/ops/src/live/WalletRecoveries.tsx", "before && compared(before) !== compared(row)", "false", "apps/ops/test/unit/walletRecoveries.test.tsx", "填到一半的决定作废，并说明"),
+    ("apps/ops/src/live/WalletRecoveries.tsx", "before && before.revision !== row.revision", "false", "apps/ops/test/unit/walletRecoveries.test.tsx", "同意情况变化后"),
     ("apps/ops/src/live/WalletRecoveries.tsx", "{current !== \"REFUSE\" &&\n", "{\n", "apps/ops/test/unit/walletRecoveries.test.tsx", "拒绝则直接关闭"),
     ("apps/ops/src/live/WalletRecoveries.tsx", "            row.actions.includes(\"AGREE\") &&\n", "", "apps/ops/test/unit/walletRecoveries.test.tsx", "不能同意的原因"),
     ("apps/ops/src/live/WalletRecoveries.tsx", "${effects[row.kind]}", "${effects.LOST_TOTP}", "apps/ops/test/unit/walletRecoveries.test.tsx", "写明启用新密码"),
@@ -2109,7 +2124,7 @@ CASES = [
 
 PARTS = ("first", "second", "third", "fourth")
 # Update only after reviewing the inventory.
-EXPECTED = 2020
+EXPECTED = 2035
 
 
 def plan(part):

@@ -107,7 +107,7 @@ func (f *Facts) lapse(ctx context.Context, entity string, at *db.WalletRecoveryC
 		return false, nil
 	}
 	if at.Kind != walletauth.LostTotp || at.ReviewApprovals == at.Approvals && at.ReviewApplication == at.ApplicationID && at.ReviewVersion == at.Version {
-		if holds, err := f.reviews(ctx, entity, at.ReviewedBy, at.ReviewRequest); err != nil || holds {
+		if holds, err := f.stillMay(ctx, entity, at.ReviewedBy, identity.WalletCompliance, at.ReviewRequest); err != nil || holds {
 			return false, err
 		}
 	}
@@ -151,14 +151,14 @@ func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id st
 	return ops.RecoveryUnseen, left, nil
 }
 
-// reviews says whether somebody still works here and decides about customers, as
-// at every moment since this request. An agreement does not outlast that, and does
-// not come back with a new grant.
-func (f *Facts) reviews(ctx context.Context, entity, principal, request string) (bool, error) {
+// stillMay says whether somebody still works here and has this right, as at every
+// moment since this request. What one person asks another to agree to does not outlast
+// that, and does not come back with a new grant.
+func (f *Facts) stillMay(ctx context.Context, entity, principal, grant, request string) (bool, error) {
 	if err := f.q.HoldReviewer(ctx, db.HoldReviewerParams{EntityID: entity, Principal: principal}); err != nil {
 		return false, err
 	}
-	lapsed, err := f.q.ReviewerLapsed(ctx, db.ReviewerLapsedParams{Entity: entity, Request: request, Principal: principal, GrantName: identity.WalletCompliance})
+	lapsed, err := f.q.ReviewerLapsed(ctx, db.ReviewerLapsedParams{Entity: entity, Request: request, Principal: principal, GrantName: grant})
 	return !lapsed, err
 }
 

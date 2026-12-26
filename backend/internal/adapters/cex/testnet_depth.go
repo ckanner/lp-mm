@@ -129,7 +129,7 @@ func (t *testnetReader) trades(ctx context.Context) error {
 	}
 	rules, err := symbolRules(raw, t.pair, true)
 	if err != nil {
-		return err
+		return fmt.Errorf("status 200, not tradable by known rules: %w", err)
 	}
 	if rules != t.terms {
 		slog.InfoContext(ctx, "测试网交易规则", "pair", t.pair, "tick", rules.Price.Step, "step", rules.Quantity.Step, "minimum", rules.MinNotional)
@@ -178,7 +178,11 @@ func (p *testnetPast) admits(b venue.Book, now time.Time) bool {
 	}
 	if age := now.Sub(p.told); age < 0 || age >= testnetRemind {
 		p.told = now
-		slog.Warn("测试网盘口编号倒退或同号不同价，可能是落后副本或测试网已重置，不发布；若持续，按重置处理：停发、换批次重建", "published", p.last.Version, "received", b.Version)
+		advice := "若持续，按重置处理：停发、换批次重建"
+		if b.Pair != testnetPair {
+			advice = "只影响这个币对，机构报价与对冲照常"
+		}
+		slog.Warn("测试网盘口编号倒退或同号不同价，可能是落后副本或测试网已重置，不发布；"+advice, "pair", b.Pair, "published", p.last.Version, "received", b.Version)
 	}
 	return false
 }

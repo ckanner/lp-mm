@@ -494,8 +494,19 @@ func TestWalletReviewerLeaves(t *testing.T) {
 	d.two.decides(t, agreed(ask, "op-back", "AGREE"), kyc.Lapsed)
 	expect(t, d.b, "(SELECT status='SUSPENDED' FROM wallet_accounts) AND (SELECT status='PENDING' FROM kyc_paired_reviews)")
 	d.two.decides(t, agreed(ask, "op-ends", "REFUSE"), "")
+	// Other work for a while counts as well, also once the right is back.
+	ask = d.one.decision(t, kyc.Resume, d.app)
+	d.one.decides(t, ask, "")
+	d.run(t, changed("compliance-a", `profile=jsonb_set(profile,'{Grants}','["WALLET_CUSTOMER_READ"]')`))
+	d.two.decides(t, agreed(ask, "op-moved", "AGREE"), kyc.Lapsed)
+	d.run(t, changed("compliance-a", `profile=jsonb_set(profile,'{Grants}','["WALLET_COMPLIANCE"]')`))
+	d.two.decides(t, agreed(ask, "op-again", "AGREE"), kyc.Lapsed)
+	expect(t, d.b, "(SELECT status='SUSPENDED' FROM wallet_accounts)")
+	d.two.decides(t, agreed(ask, "op-close", "REFUSE"), "")
+	// One more grant takes nothing away here either.
 	ask = d.two.decision(t, kyc.Resume, d.app)
 	d.two.decides(t, ask, "")
+	d.run(t, changed("compliance-b", `profile=jsonb_set(profile,'{Grants}','["WALLET_COMPLIANCE","WALLET_CUSTOMER_READ"]')`))
 	if got := three.decides(t, agreed(ask, "op-both", "AGREE"), ""); got.Audit.NewValue != "ACTIVE" {
 		t.Errorf("%+v", got.Audit)
 	}

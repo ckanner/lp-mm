@@ -492,7 +492,7 @@ func TestTestnetDepthBehind(t *testing.T) {
 		if took := x.ended.Sub(opened); err != stop || got.Version != uint64(want) || got.Version < 3000 || took < lag-time.Second || took > lag+20*time.Second {
 			t.Fatal("published an old book, or did not recover", err, got.Version, tries, took)
 		}
-		if n := strings.Count(out.String(), "level=WARN"); n != 2 || !strings.Contains(out.String(), "若持续，按重置处理：停发、换批次重建") || !strings.Contains(out.String(), "published=3000 received=25") {
+		if n := strings.Count(out.String(), "level=WARN"); n != 2 || !strings.Contains(out.String(), "若持续，按重置处理：停发、换批次重建") || !strings.Contains(out.String(), "pair=BTC/USDT published=3000 received=25") {
 			t.Fatal(n, out.String())
 		}
 	})

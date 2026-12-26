@@ -201,7 +201,12 @@ func (t *testnetState) fetch(ctx context.Context, offset time.Duration, method, 
 		return nil, errCutShort
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, venue.ErrUnknown
+		if path != "/api/v3/exchangeInfo" {
+			return nil, venue.ErrUnknown
+		}
+		// The status tells a delisted pair from a refused address. The question
+		// and the words of the server stay out of the logs.
+		return nil, fmt.Errorf("status %d: %w", res.StatusCode, venue.ErrUnknown)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err != nil {
@@ -229,6 +234,7 @@ func (t *testnetState) throttled(res *http.Response) bool {
 		slog.Warn("测试网拒绝请求但没有给出可用的停顿时长，按 10 分钟处理")
 		pause = testnetCaution
 	}
+	slog.Warn("测试网限流，这个地址的请求全部暂停", "status", res.StatusCode, "pause", pause)
 	extend(&t.blockedUntil, t.now().Add(pause).UnixMilli())
 	return true
 }

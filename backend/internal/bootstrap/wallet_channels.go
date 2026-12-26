@@ -34,6 +34,15 @@ type walletChannel struct {
 	sealer      *inbox.Sealer
 }
 
+// place names the environment of the account. The database keeps its own word for a
+// channel that nobody has set up.
+func (c *walletChannel) place() string {
+	if c == nil {
+		return "UNCONFIGURED"
+	}
+	return c.environment
+}
+
 // channels takes the account as a whole or not at all. It connects to nobody.
 func (s *walletSetup) channels(in walletFile) error {
 	if in.KYC == nil && in.Facts == nil {
@@ -105,7 +114,9 @@ func newHandoff(in *walletSetup, db localCluster) (*kyc.Handoff, error) {
 		return nil, err
 	}
 	out := &kyc.Handoff{Entity: issuer, Worker: walletChannels + "-" + rand.Text(), Timeout: channelTimeout, Idle: channelIdle, Now: time.Now, Wait: walletauth.Pause,
-		Mark:   func(ctx context.Context, at kyc.Health) error { return store.MarkKyc(ctx, sumsub.Provider, at) },
+		Mark: func(ctx context.Context, at kyc.Health) error {
+			return store.MarkKyc(ctx, sumsub.Provider, in.channel.place(), at)
+		},
 		Report: func(code string) { slog.WarnContext(context.Background(), "身份核验渠道异常", "code", code) }}
 	if in.channel == nil {
 		slog.Warn("未配置身份核验渠道的凭据，初审通过的申请停在等待送审，不会用模拟结果代替", "code", kyc.Unconfigured)

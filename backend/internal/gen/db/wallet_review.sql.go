@@ -898,16 +898,17 @@ func (q *Queries) LockKycStep(ctx context.Context, arg LockKycStepParams) (LockK
 }
 
 const markChannel = `-- name: MarkChannel :exec
-INSERT INTO channel_health (entity_id, provider, channel, status, error_code) VALUES ($1, $2, $3, $4, nullif($5::text, ''))
-ON CONFLICT (entity_id, provider, channel) DO UPDATE SET status = excluded.status, error_code = excluded.error_code
+INSERT INTO channel_health (entity_id, provider, environment, channel, status, error_code) VALUES ($1, $2, $3, $4, $5, nullif($6::text, ''))
+ON CONFLICT (entity_id, provider, environment, channel) DO UPDATE SET status = excluded.status, error_code = excluded.error_code
 `
 
 type MarkChannelParams struct {
-	EntityID  string
-	Provider  string
-	Channel   string
-	Status    string
-	ErrorCode string
+	EntityID    string
+	Provider    string
+	Environment string
+	Channel     string
+	Status      string
+	ErrorCode   string
 }
 
 // The last look at a channel. The database adds the time.
@@ -915,6 +916,7 @@ func (q *Queries) MarkChannel(ctx context.Context, arg MarkChannelParams) error 
 	_, err := q.db.Exec(ctx, markChannel,
 		arg.EntityID,
 		arg.Provider,
+		arg.Environment,
 		arg.Channel,
 		arg.Status,
 		arg.ErrorCode,

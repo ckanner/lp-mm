@@ -268,10 +268,49 @@ test("同意情况变化后，已填的决定作废，从空白表单按新情�
     agreedBy: "",
     agreedAt: null,
   });
+  expect(screen.getByText("同意情况已变化，请重新核对。")).toHaveAttribute("role", "status");
   expect(screen.getByLabelText("内部理由（必填）")).toHaveValue("");
   expect(button("同意恢复")).toHaveAttribute("aria-pressed", "false");
   expect(decide().getByText(/目前还没有人同意/)).toBeVisible();
   expect(place.submit).not.toHaveBeenCalled();
+});
+
+test("比对的开户证件换版后，填到一半的决定作废，并说明换成了第几版", async () => {
+  const place = await agreeing({ ...sample.recovery, ...ready, version: "3" });
+  expect(screen.getByText("开户证件已更新为申请第 3 版，请重新核对。")).toBeVisible();
+  expect(screen.getByLabelText("内部理由（必填）")).toHaveValue("");
+  expect(place.submit).not.toHaveBeenCalled();
+});
+
+test("比对的开户证件换版后，已打开的图像清除，没有可比对的也说明", async () => {
+  const rows = [
+    {},
+    { version: "3" },
+    {
+      applicationId: "",
+      version: "",
+      applicationStatus: "",
+      enrolled: [],
+      unseen: [],
+      revision: "9",
+    },
+  ].map((row) => ({ ...sample.recovery, blocked: "CONFLICT", actions: ["REFUSE"], ...row }));
+  const client = serve(reviewer(), {
+    [`GET ${detail}`]: () => reply(rows.shift() ?? {}),
+    "POST /wallet/attachment-views": (body) => image(String(body["page"]), "1"),
+  });
+  render(<WalletRecoveries desk={desk(client, { target: lost })} />);
+  await screen.findByText("SYNTHETICUID0001");
+  enter("查看的依据编号", "CASE-9");
+  click("打开第 1 页，护照资料页");
+  await screen.findByAltText("护照资料页，第 1 页，共 1 页");
+  click("刷新");
+  await screen.findByText("开户证件已更新为申请第 3 版，请重新核对。");
+  expect(screen.queryByAltText("护照资料页，第 1 页，共 1 页")).toBeNull();
+  click("刷新");
+  expect(
+    await screen.findByText("已没有可比对的开户证件，同意情况已变化，请重新核对。"),
+  ).toBeVisible();
 });
 
 test("刷新后已不能同意时，正在核对的同意作废", async () => {

@@ -87,7 +87,9 @@ function Row({
   const clock = useBusinessTime();
   const name =
     row.content === "NONE"
-      ? "未提交资料"
+      ? row.applicationId
+        ? "已保存草稿，未提交"
+        : "未提交资料"
       : row.content === "SHOWN"
         ? row.name || "未填写姓名"
         : "资料暂不可读";
@@ -124,7 +126,7 @@ function Row({
           <dd>{clock.at(row.registeredAt)}</dd>
         </div>
       </dl>
-      {open && row.applicationId && (
+      {open && row.version && (
         <button
           type="button"
           className="ops-secondary"

@@ -60,8 +60,9 @@ func crashCluster(t *testing.T) (string, func(string, ...string) error) {
 	if err := run("initdb", "-D", data, "-U", "lpmm_test", "--locale=C", "--encoding=UTF8", "--auth-local=trust", "--auth-host=reject"); err != nil {
 		t.Fatal(err)
 	}
-	// Use an isolated directory, no listening TCP socket, and full durability.
-	// So few connections leave too few locks to drop a whole schema at the end.
+	// Use an isolated directory, no listening TCP socket, and full durability. The
+	// cleanup drops the whole schema at once, which takes one lock per object, thousands
+	// by now. So few connections would not leave enough of them by default.
 	config := fmt.Sprintf("listen_addresses = ''\nunix_socket_directories = '%s'\nunix_socket_permissions = 0700\nport = 59871\nshared_buffers = '16MB'\nmax_connections = 16\nmax_locks_per_transaction = 256\nfsync = on\nsynchronous_commit = on\nlog_error_verbosity = terse\n", base)
 	if err := os.WriteFile(filepath.Join(data, "postgresql.conf"), []byte(config), 0600); err != nil {
 		t.Fatal(err)

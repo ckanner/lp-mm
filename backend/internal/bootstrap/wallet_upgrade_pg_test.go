@@ -33,6 +33,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	"github.com/ckanner/lp-mm/backend/internal/app/walletpolicy"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
@@ -137,7 +138,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 63 {
+	if len(seen) != 74 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -151,7 +152,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	tx, err := owner.Begin(ctx)
 	checkLocal(t, err)
 	_, err = tx.Exec(ctx, `GRANT TEMPORARY ON DATABASE postgres TO lpmm_app; SET LOCAL ROLE lpmm_app;
-		CREATE TEMP TABLE switch(entity_id text,control text,version bigint,halted boolean,changed_by text,reason text,changed_at timestamptz)`)
+		CREATE TEMP TABLE switch(entity_id text,control text,version bigint,halted boolean,proposal_id text,requested_by text,approved_by text,reason text,changed_at timestamptz)`)
 	checkLocal(t, err)
 	_, err = tx.Exec(ctx, "CREATE TRIGGER forge AFTER INSERT ON switch FOR EACH ROW EXECUTE FUNCTION public.wallet_control_log()")
 	var forged *pgconn.PgError
@@ -159,8 +160,8 @@ func testWalletTablesUpgrade(t *testing.T) {
 		t.Fatal("the worker attached a protected function to its own table", err)
 	}
 	checkLocal(t, tx.Rollback(ctx))
-	// The worker's own rights suffice for a new customer, a switch with its
-	// history, and two journals locked together.
+	// The worker's own rights suffice for a new customer, and two journals locked
+	// together.
 	for _, sql := range []string{
 		`INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_masked,locale,login_revision)
 		 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'x***@mail.test','en-US',1);
@@ -170,7 +171,6 @@ func testWalletTablesUpgrade(t *testing.T) {
 		 VALUES(sha256('link'),'issuer','u1','VERIFY_EMAIL',sha256('mail'),1,1,now()+interval '10 minutes')`,
 		"UPDATE wallet_email_tokens SET consumed_at=now()",
 		"UPDATE wallet_users SET email_verified_at=now() WHERE uid='u1'",
-		"INSERT INTO wallet_controls(entity_id,control,halted,changed_by,reason) VALUES('issuer','PAYOUT',true,'admin','start')",
 	} {
 		checkLocal(t, pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }))
 	}
@@ -185,7 +185,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 		})
 	})
 	checkLocal(t, worker.QueryRow(ctx, `SELECT (SELECT balance=-100 FROM ledger_accounts WHERE account_key='wallet:client')
-		AND (SELECT count(*)=1 FROM wallet_control_events) AND (SELECT email_verified_at IS NOT NULL FROM wallet_users)`).Scan(&ok))
+		AND (SELECT email_verified_at IS NOT NULL FROM wallet_users)`).Scan(&ok))
 	if !ok {
 		t.Fatal("the worker's writes are missing")
 	}
@@ -193,6 +193,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	testWalletInbox(t, worker)
 	testWalletCustomer(t, owner, worker)
 	testWalletReview(t, owner, worker)
+	testWalletPolicies(t, owner, worker)
 	testWalletPlaces(t, worker)
 	testWalletDeposits(t, owner, worker)
 	for _, change := range []string{
@@ -510,7 +511,7 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 		t.Fatal("a document without its trace", held, err)
 	}
 	for _, at := range []kyc.Health{{Status: "UNKNOWN", Code: kyc.Unconfigured}, {Status: "ONLINE"}} {
-		checkLocal(t, store.MarkKyc(ctx, "sim", at))
+		checkLocal(t, store.MarkKyc(ctx, "sim", "SIMULATED", at))
 	}
 	_, err = channel.Settle(ctx, job, kyc.Result{Answer: kyc.Unclear, Code: "TIMEOUT"})
 	checkLocal(t, err)
@@ -710,7 +711,7 @@ func testWalletSecurity(t *testing.T, owner, worker *pgxpool.Pool, service walle
 	console := postgres.New(worker)
 	console.ReviewWallet(nil, postgres.Reviewing{Views: kyc.StandardViews, Preview: true})
 	for i, by := range []string{"ops-1", "ops-2"} {
-		decide := walletReviewer(t, owner, console, by)
+		decide := walletReviewer(t, owner, console, by, identity.WalletCompliance)
 		in := operations.RecoveryDecision{OperationID: "recovery-" + by, RecoveryID: asked.ID, ExpectedVersion: strconv.Itoa(i + 1), Consent: "AGREE", Reason: "documents checked"}
 		var closed *operations.Failure
 		if err := decide(in); !errors.As(err, &closed) || closed.Code != operations.RecoveryUnseen {
@@ -808,8 +809,46 @@ func testWalletPayees(t *testing.T, owner, worker *pgxpool.Pool, accounts wallet
 	aside("UPDATE wallet_totp_factors SET last_step=last_step-1 WHERE uid='$1' AND status='ACTIVE'")
 }
 
-// walletReviewer signs one of the compliance staff in with the rights of the service.
-func walletReviewer(t *testing.T, owner *pgxpool.Pool, console *postgres.Store, name string) func(operations.Command) error {
+// Two people publish and one stops, with nothing but the rights of the service. The
+// tables have no version before that, which is as good as stopped.
+func testWalletPolicies(t *testing.T, owner, worker *pgxpool.Pool) {
+	t.Helper()
+	console := postgres.New(worker)
+	ask, agree, halt := walletReviewer(t, owner, console, "policy-a", identity.WalletPolicies), walletReviewer(t, owner, console, "policy-b", identity.WalletPolicies), walletReviewer(t, owner, console, "duty", identity.WalletStops)
+	for i, c := range []struct{ kind, key, content string }{
+		{walletpolicy.Limits, "USD", "single_limit=1,client_day_limit=2,global_hour_limit=3,global_day_limit=4,target_cooldown_hours=24,review_single_limit"},
+		{walletpolicy.Fees, "USD_SWIFT/OUR", "fixed_fee=1,fee_rate=0.001,min_amount=10,max_amount=20"}, {walletpolicy.Control, "PAYOUT", "halted=false"},
+		{walletpolicy.Recon, "WALLET", reconLimits},
+	} {
+		number := fmt.Sprintf("policy-%d", i)
+		checkLocal(t, ask(operations.PolicyProposal{OperationID: number, Kind: c.kind, Key: c.key, ExpectedVersion: "0", Content: policyColumns(c.content), Reason: "case 1"}))
+		checkLocal(t, agree(operations.PolicyDecision{OperationID: number + "-yes", ProposalID: number, Consent: "AGREE", Reason: "compared"}))
+	}
+	checkLocal(t, halt(operations.PolicyStop{OperationID: "halt-1", Kind: walletpolicy.Control, Key: "PAYOUT", Reason: "on duty"}))
+	checkLocal(t, halt(operations.PolicyStop{OperationID: "halt-2", Kind: walletpolicy.Limits, Key: "USD", Reason: "on duty"}))
+	var ok bool
+	if checkLocal(t, worker.QueryRow(t.Context(), `SELECT (SELECT array_agg(halted ORDER BY version)=ARRAY[false,true] FROM wallet_control_events) AND (SELECT count(*)=6 FROM wallet_policy_proposals WHERE status='PUBLISHED')
+		AND (SELECT count(*)=2 AND bool_or(single_limit=0) FROM withdraw_auto_policies) AND (SELECT charge_bearer='OUR' FROM withdraw_fee_policies) AND (SELECT window_seconds=3600 AND statement_seconds IS NULL FROM wallet_recon_policies)`).Scan(&ok)); !ok {
+		t.Fatal("the policies are missing")
+	}
+}
+
+const reconLimits = "zone=UTC,window_seconds=3600,statement_seconds,health_seconds,kyt_pending_seconds,confirming_lag_seconds,payout_listed_seconds,cost_listed_seconds,return_listed_seconds,booked_ahead_seconds,platform_unclaimed_seconds"
+
+// policyColumns reads what a policy says. A name alone has no value.
+func policyColumns(names string) walletpolicy.Columns {
+	out := walletpolicy.Columns{}
+	for pair := range strings.SplitSeq(names, ",") {
+		name, value, decided := strings.Cut(pair, "=")
+		if out[name] = nil; decided {
+			out[name] = &value
+		}
+	}
+	return out
+}
+
+// walletReviewer signs one of the staff in with the rights of the service.
+func walletReviewer(t *testing.T, owner *pgxpool.Pool, console *postgres.Store, name, grant string) func(operations.Command) error {
 	t.Helper()
 	ctx, r := t.Context(), identity.Request{Organization: issuer, Surface: identity.Operations, Address: "127.0.0.1", RequestID: "staff-" + name}
 	rules := identity.Rules{Failures: 3, LoginPerMinute: 60, UserPerSecond: 50, ClientPerSecond: 100, Idle: time.Minute, Absolute: time.Hour}
@@ -819,7 +858,7 @@ func walletReviewer(t *testing.T, owner *pgxpool.Pool, console *postgres.Store, 
 	c, err := checks.Enroll(issuer, name, secret, seed)
 	checkLocal(t, err)
 	checkLocal(t, postgres.New(owner).WithinFacts(ctx, func(f *postgres.Facts) error {
-		_, err := f.PutIdentity(ctx, r, "admin", postgres.IdentityChange{Profile: identity.Profile{Organization: issuer, Principal: name, Role: identity.Operator, Grants: []string{identity.WalletCompliance}}, Enabled: true, Credential: c})
+		_, err := f.PutIdentity(ctx, r, "admin", postgres.IdentityChange{Profile: identity.Profile{Organization: issuer, Principal: name, Role: identity.Operator, Grants: []string{grant}}, Enabled: true, Credential: c})
 		return err
 	}))
 	mac := hmac.New(sha256.New, seed)
@@ -1071,19 +1110,39 @@ func testWalletConvertUpgrade(t *testing.T) {
 	for _, sql := range []string{
 		"INSERT INTO position_lots SELECT * FROM position_lots", "UPDATE position_lots SET quantity=1", "DELETE FROM position_lots",
 		"UPDATE wallet_convert_orders SET to_amount=1", "DELETE FROM wallet_convert_orders", "UPDATE wallet_convert_quotes SET expires_at=now()",
-		"UPDATE wallet_convert_policies SET enabled=false", "UPDATE wallet_convert_fences SET open=true", "UPDATE wallet_convert_states SET side='BUY'", "DELETE FROM wallet_convert_states", "UPDATE wallet_recon_runs SET cut_at=now()", "UPDATE channel_balance_snapshots SET posted=1",
+		"UPDATE wallet_convert_policies SET enabled=false", "UPDATE wallet_convert_fences SET open=true", "UPDATE wallet_convert_states SET side='BUY'", "DELETE FROM wallet_convert_states", "UPDATE wallet_recon_runs SET cut_at=now()", "UPDATE wallet_recon_items SET state='MATCHED'", "UPDATE channel_day_cuts SET cut_no=1", "UPDATE channel_balance_snapshots SET posted=1",
 	} {
 		_, err := worker.Exec(ctx, sql)
 		if !errors.As(err, &refused) || refused.Code != "42501" {
 			t.Errorf("want a permission denial for %s, got %v", sql, err)
 		}
 	}
-	run(`INSERT INTO wallet_recon_runs(entity_id,business_day,check_code,version,cut_at,started_by) VALUES('issuer','2026-01-02','RECON-W1',1,'2026-01-03','job-1')`)
-	run(`UPDATE wallet_recon_runs SET result='MISSING_EXTERNAL',compared=0,differences=0,missing=1,findings='[{}]',finished_at=now()`)
-	run(`INSERT INTO channel_balance_snapshots(entity_id,source,provider,provider_account,currency,posted,source_reference,observed_at) VALUES('issuer','BANK','sim','va-1','USD',10,'stmt-1',now())`)
-	run(`INSERT INTO channel_health(entity_id,provider,channel,status) VALUES('issuer','sim','BANK','ONLINE')`)
+	run(`INSERT INTO channel_registrations(entity_id,request,kind,content,requested_by) VALUES('issuer','r1','channel_accounts','{"provider":"sim","environment":"SIMULATED","provider_account":"va-1","reference":"case-1"}','admin');
+		UPDATE channel_registrations SET status='APPROVED',decided_by='lead',decided_at=now(),decision_request='r2';
+		INSERT INTO channel_accounts(entity_id,provider,environment,provider_account,reference,registration,requested_by,approved_by) VALUES('issuer','sim','SIMULATED','va-1','case-1','r1','admin','lead')`)
+	console := postgres.New(worker)
+	ask, agree := walletReviewer(t, owner, console, "policy-a", identity.WalletPolicies), walletReviewer(t, owner, console, "policy-b", identity.WalletPolicies)
+	checkLocal(t, ask(operations.PolicyProposal{OperationID: "recon-1", Kind: walletpolicy.Recon, Key: "WALLET", ExpectedVersion: "0", Content: policyColumns(reconLimits), Reason: "case 1"}))
+	checkLocal(t, agree(operations.PolicyDecision{OperationID: "recon-1-yes", ProposalID: "recon-1", Consent: "AGREE", Reason: "compared"}))
+	run(`WITH s AS (INSERT INTO channel_balance_snapshots(entity_id,source,environment,provider,provider_account,currency,posted,cut_no,source_reference,observed_at) VALUES('issuer','BANK','SIMULATED','sim','va-1','USD',10,1,'stmt-1',now()) RETURNING *)
+		INSERT INTO channel_balance_heads(entity_id,environment,provider,provider_account,currency,snapshot_id,cut_no,as_of) SELECT entity_id,environment,provider,provider_account,currency,snapshot_id,cut_no,observed_at FROM s`)
+	run(`UPDATE channel_balance_heads SET cut_no=2,as_of=now()`)
+	run(`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+		INSERT INTO wallet_recon_runs(entity_id,business_day,check_code,version,phase,environment,zone,cut_at,policy_version,result,compared,differences,missing,unbooked,items,debts,digest,started_by)
+		 SELECT 'issuer',(now() AT TIME ZONE 'UTC')::date,v.*,encode(sha256('x'),'hex'),'job-1' FROM (VALUES ('RECON-W1',1,'INTRADAY','SIMULATED','UTC',now(),1,'MISSING_EXTERNAL',0,0,1,0,1,0),
+		  ('RECON-W2',1,'INTRADAY','SIMULATED','UTC',now(),1,'NOT_CONFIGURED',0,0,0,0,0,0),('RECON-W3',1,'INTRADAY','SIMULATED','UTC',now(),1,'MISSING_EXTERNAL',0,0,2,0,2,1)) v;
+		INSERT INTO wallet_recon_items(entity_id,business_day,check_code,version,item_no,level,kind,environment,provider,provider_account,currency,book,state,reason,snapshot_id,cut_no,as_of)
+		 SELECT entity_id,(now() AT TIME ZONE 'UTC')::date,v.*,environment,provider,provider_account,currency,10,'MISSING','STALE',snapshot_id,cut_no,as_of
+		 FROM channel_balance_current,(VALUES ('RECON-W1',1,1,'ACCOUNT',NULL),('RECON-W3',1,1,'INDICATOR','EXISTENCE')) v;
+		INSERT INTO wallet_recon_items(entity_id,business_day,check_code,version,item_no,level,kind,currency,book,state,reason) VALUES('issuer',(now() AT TIME ZONE 'UTC')::date,'RECON-W3',1,2,'INDICATOR','COVERAGE','USD',10,'MISSING','POOL_RESULT');
+		INSERT INTO wallet_recon_debts(entity_id,business_day,check_code,version,kind,currency,amount,customers,booked) VALUES('issuer',(now() AT TIME ZONE 'UTC')::date,'RECON-W3',1,'OVERPAID','USD',1,1,false);
+		INSERT INTO wallet_recon_heads(entity_id,business_day,check_code,phase,version,digest) SELECT entity_id,business_day,check_code,phase,version,digest FROM wallet_recon_runs`)
+	run("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;UPDATE wallet_recon_heads SET confirmed_at=now()")
+	run(`INSERT INTO channel_health(entity_id,provider,environment,channel,status) VALUES('issuer','sim','SIMULATED','BANK','ONLINE')`)
 	run(`UPDATE channel_health SET status='DISCONNECTED',error_code='TIMEOUT'`)
-	check(`(SELECT result='MISSING_EXTERNAL' FROM wallet_recon_current) AND (SELECT posted=10 FROM channel_balance_latest) AND (SELECT last_success_at<checked_at FROM channel_health)
+	check(`(SELECT count(*)=3 AND bool_and(confirmed_at>cut_at) FROM wallet_recon_current) AND (SELECT posted=10 AND prior_cut_no=1 FROM channel_balance_current)
+		AND (SELECT count(*)>1 AND count(*)=(SELECT count(*) FROM journals WHERE left(event_kind,7)='WALLET_') FROM wallet_recon_journals)
+		AND (SELECT count(*)=0 FROM wallet_recon_days) AND (SELECT count(*)=0 FROM wallet_recon_bases) AND (SELECT count(*)=0 FROM wallet_recon_unexplained) AND (SELECT last_success_at<checked_at FROM channel_health)
 		AND (SELECT count(*)=0 FROM wallet_held_funds) AND lpmm_check_schema()`)
 	// A slow commit moves the fence with the worker's rights as well.
 	_, err = owner.Exec(ctx, `CREATE FUNCTION slow_book() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.45); RETURN NULL; END $$;
