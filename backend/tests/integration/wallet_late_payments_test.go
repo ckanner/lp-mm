@@ -194,7 +194,7 @@ func TestWalletLateHoldPayments(t *testing.T) {
 	walletBalance(t, d.database, "wallet:w2:hold", "USDT", "-60")
 	walletBalance(t, d.database, "wallet:w2", "USDT", "-160")
 	d.refuse(t, []refusal{{"request of the customer who owes", "LP013 recovered first", strings.NewReplacer("'wallet:w1", "'wallet:w2", "'w1'", "'w2'", "'b1'", "'b2'", "1000,2,1000", "100,1.1,100", "1000", "100").Replace(walletRequest("W-x9", "client-x9"))}})
-	d.run(t, walletRequest("W-x1", "client-x1"))
+	d.run(t, walletRequest("W-x1", "client-x1")+walletManual("W-x1"))
 
 	// The payments of one action are smaller than the hold. The action ended with
 	// the amount of the last, and the two before it were paid after all.
@@ -292,8 +292,8 @@ func TestWalletOverpayments(t *testing.T) {
 	}
 	h := lateHold{d}
 	refund := func(id string) string {
-		return postWallet("WALLET_WITHDRAW_RELEASE", id, "all", "USDT", "D wallet:w1:frozen 1000", "C wallet:w1 1000") + walletStep("withdrawal", id, "FAILED_REFUNDED",
-			"released=1000,remaining_frozen=0,failure_reason='NETWORK_REJECTED',completed_at=now()", "released=1000", "journal_id="+journalOf("WALLET_WITHDRAW_RELEASE", id, "all"))
+		return postWallet("WALLET_WITHDRAW_RELEASE", id, "release", "USDT", "D wallet:w1:frozen 1000", "C wallet:w1 1000") + walletStep("withdrawal", id, "FAILED_REFUNDED",
+			"released=1000,remaining_frozen=0,failure_reason='NETWORK_REJECTED',completed_at=now()", "released=1000", "journal_id="+journalOf("WALLET_WITHDRAW_RELEASE", id, "release")) + walletShare(id)
 	}
 	complete := func(id string) string {
 		entry, posted := walletSettle(id, "settle", "WALLET_WITHDRAW_SETTLE", "998", "2", "1000")
@@ -308,7 +308,7 @@ func TestWalletOverpayments(t *testing.T) {
 		d.run(t, report("p-"+id, "1", "FAILED_UNPAID")+";"+h.end("p-"+id, "FAILED_UNPAID"))
 	}
 	d.run(t, walletPayout("p2-x2", "W-x2")+";"+walletSend("p2-x2"), walletPayout("p2-x3", "W-x3"), refund("W-x4"),
-		walletRequest("W-x5", "client-x5"), walletAuto("W-x5"), walletPayout("p-x5", "W-x5"), walletStep("withdrawal", "W-x5", "DISPATCHING", ""))
+		walletRequest("W-x5", "client-x5")+walletAuto("W-x5"), walletPayout("p-x5", "W-x5"), walletStep("withdrawal", "W-x5", "DISPATCHING", ""))
 
 	// x3: the late report stops the second payment, and the order ends as paid.
 	d.run(t, report("p-x3", "2", "SUCCEEDED"))
@@ -385,7 +385,7 @@ func TestWalletOverpayments(t *testing.T) {
 	// x4 was refunded in full and turns out to be paid. Then it was not.
 	d.run(t, report("p-x4", "2", "SUCCEEDED"))
 	d.refuse(t, []refusal{{"request after a refund that was paid", "LP013 recovered first", walletRequest("W-x9", "client-x9")}})
-	d.run(t, report("p-x4", "3", "FAILED_UNPAID"), h.decide("p-x4", "FAILED_UNPAID", "3"), walletRequest("W-x9", "client-x9"))
+	d.run(t, report("p-x4", "3", "FAILED_UNPAID"), h.decide("p-x4", "FAILED_UNPAID", "3"), walletRequest("W-x9", "client-x9")+walletManual("W-x9"))
 	expect(t, d.b, "(SELECT array_agg(kind||amount ORDER BY overpayment_id)=ARRAY['OWED998','WITHDRAWN998'] FROM wallet_overpayments WHERE payout_id='p-x4')")
 	d.refuse(t, []refusal{{"decided unpaid after it was settled", "LP013 already booked", report("p-x3", "3", "FAILED_UNPAID") + ";" + strings.Replace(h.decide("p-x3", "FAILED_UNPAID", "3"), "case-1", "case-2", 1)}})
 

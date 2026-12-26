@@ -33,8 +33,8 @@ const policyPeople = `CREATE FUNCTION test_command(person text,number text,act t
  WITH c AS (INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) VALUES('issuer',person,number,1,act,repeat('0',64)) RETURNING id)
  INSERT INTO ops_receipts(entity_id,command_id,party,subject_id,account_key,global_access,receipt) SELECT 'issuer',id,'','','',false,jsonb_build_object('operationId',number,'audit','{}'::jsonb) FROM c$$;
 CREATE FUNCTION test_version(kind text,item text) RETURNS bigint LANGUAGE sql AS $$
- SELECT coalesce(max(v),0) FROM (SELECT version FROM withdraw_auto_policies WHERE kind='WITHDRAW_LIMITS' AND currency=item UNION ALL
-  SELECT revision FROM withdraw_fee_policies WHERE kind='WITHDRAW_FEES' AND concat_ws('/',rail,charge_bearer)=item UNION ALL
+ SELECT coalesce(max(v),0) FROM (SELECT version FROM withdraw_auto_policies WHERE entity_id='issuer' AND kind='WITHDRAW_LIMITS' AND currency=item UNION ALL
+  SELECT revision FROM withdraw_fee_policies WHERE entity_id='issuer' AND kind='WITHDRAW_FEES' AND concat_ws('/',rail,charge_bearer)=item UNION ALL
   SELECT version FROM wallet_controls WHERE kind='WALLET_CONTROL' AND control=item) x(v)$$;
 CREATE FUNCTION test_propose(person text,number text,kind text,item text,content jsonb,life interval DEFAULT '1 day') RETURNS void LANGUAGE sql AS $$
  SELECT test_command(person,number);
@@ -223,8 +223,7 @@ func TestPolicyLocks(t *testing.T) {
 		has("withdraw/fees/issuer", "ExclusiveLock", "SELECT test_publish('a2','WITHDRAW_FEES','SOL',"+policyFees("1", "0.001", "10", "50000")+")"),
 		has("wallet/halt/issuer/WITHDRAWAL", "ExclusiveLock", halted("a3", "WITHDRAWAL")), has("wallet/halt/issuer/PAYOUT", "ExclusiveLock", halted("a4", "PAYOUT")),
 		has("wallet/halt/issuer/WITHDRAWAL", "ShareLock", request), has("withdraw/fees/issuer", "ShareLock", request),
-		has("withdraw/quota/issuer/USDT", "ExclusiveLock", request+";"+walletManual("W-x1")),
-		has("withdraw/quota/issuer/USDT", "ExclusiveLock", request+";"+walletQuota+"'W-x1','w1','USDT',1000,1)"),
+		has("withdraw/quota/issuer/USDT", "ExclusiveLock", "SELECT withdraw_limits_now('issuer','USDT')"),
 		has("withdraw/client/issuer/w1/USDT", "ExclusiveLock", "SELECT wallet_policy_lock('WITHDRAW_CLIENT','issuer','w1/USDT',true)"),
 		has("wallet/halt/issuer/PAYOUT", "ShareLock", strings.Join([]string{request, walletAuto("W-x1"), walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""), walletSend("p1")}, ";")),
 	})
@@ -235,7 +234,7 @@ func TestPolicyLocks(t *testing.T) {
 func TestPolicySnapshot(t *testing.T) {
 	d := openTables(t, "00041_wallet_cashflows")
 	d.cashflows(t)
-	d.run(t, walletRequest("W-x1", "client-x1"), walletAuto("W-x1"), walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""))
+	d.run(t, walletRequest("W-x1", "client-x1")+walletAuto("W-x1"), walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""))
 	for control, act := range map[string]string{"WITHDRAWAL": walletRequest("W-x2", "client-x2"), "PAYOUT": walletSend("p1")} {
 		tx, err := d.a.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 		requireOK(t, err)
@@ -821,8 +820,8 @@ func TestPolicyTakesEffect(t *testing.T) {
 func TestPolicyFeeKeepsAccepted(t *testing.T) {
 	d := openTables(t, "00041_wallet_cashflows")
 	d.cashflows(t)
-	d.run(t, walletRequest("W-x1", "client-x1"), "SELECT test_publish('fees-9','WITHDRAW_FEES','TRC20',"+policyFees("500", "0.5", "2000", "3000")+")",
-		walletAuto("W-x1"), "SELECT test_publish('limits-9','WITHDRAW_LIMITS','USDT',"+policyLimits("1", "1", "1", "1", "1", "NULL")+")", walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""), walletSend("p1"))
+	d.run(t, walletRequest("W-x1", "client-x1")+walletAuto("W-x1"), "SELECT test_publish('fees-9','WITHDRAW_FEES','TRC20',"+policyFees("500", "0.5", "2000", "3000")+")",
+		"SELECT test_publish('limits-9','WITHDRAW_LIMITS','USDT',"+policyLimits("1", "1", "1", "1", "1", "NULL")+")", walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""), walletSend("p1"))
 	expect(t, d.b, "(SELECT fee=2 AND requested=1000 AND fee_revision=1 FROM wallet_withdrawals WHERE withdrawal_id='W-x1') AND (SELECT amount=998 FROM wallet_payouts WHERE payout_id='p1')")
 }
 

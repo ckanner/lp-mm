@@ -322,7 +322,7 @@ stateDiagram-v2
 
 - **四层自动放行与统一锁序（杜绝死锁与并发超发）**：
   1. 全部相关事务严格遵循同一锁序：`wallet_users（只有客户发起的事务需要） → control_version → global_auto_quota(currency) → client_auto_quota(wallet_account_id, currency) → beneficiary → 来源（withdrawal、充值单或退汇） → 处置单 → 付款 → wallet_account → ledger_accounts(按 account_key, currency 升序)`。不需要的对象可以跳过，不得倒序。`control_version` 指停发开关，先 `WITHDRAWAL` 后 `PAYOUT`，与两级额度一样以事务级锁排队，费率锁排在开关与额度之间，见 [OC12](../delivery/OC12.md#取锁)。所有写钱包账的路径（提现冻结、领取付款发送权、充值入账、核销与退回）对 `wallet_accounts` 直接取 `FOR NO KEY UPDATE`，不先取共享锁再升级：两笔事务各持共享锁时，谁也升不上去。读额度阈值前同样直接取独占锁；冷静期内提交提现与新增收款方式都直接拒绝，不转人工；
-  2. 冻结与裁定在同一事务完成，依次判断 4 层（单笔上限 ∧ 数据库权威时钟滑动 24h 单客累计 ∧ 全局 1h/24h 熔断池 ∧ 收款目标已首次人工核验且满冷却、无冷静期/告警）。4 层都通过才预约全局额度，单客累计按提现单本身计算；转人工的单不预约，审批通过后也不补。裁定事件写明依据的阈值版本和全部转人工原因，没有阈值时写明 `NO_LIMITS` 与 `GLOBAL_NOT_ASSESSED`。自动放行的单在 `PENDING_PAYOUT`、`DISPATCHING`、`SENT_PROCESSING`、`UNKNOWN_RECONCILING` 均持续保留自动配额占用；
+  2. 冻结与裁定在同一事务完成，依次判断 4 层（单笔上限 ∧ 数据库权威时钟滑动 24h 单客累计 ∧ 全局 1h/24h 熔断池 ∧ 收款目标已首次人工核验且满冷却、无冷静期/告警）。4 层都通过才预约全局额度，单客累计按提现单本身计算；转人工的单不预约，审批通过后也不补。裁定事件写明依据的阈值版本和全部转人工原因，没有阈值时写明 `NO_LIMITS` 与 `GLOBAL_NOT_ASSESSED`。数据库在预约时逐项复核四层，超出即拒，由程序重新裁定转人工；去向是否为本平台自己的地址只由程序判断，见 [OC09](../delivery/OC09.md#提现表的约束)。自动放行的单在 `PENDING_PAYOUT`、`DISPATCHING`、`SENT_PROCESSING`、`UNKNOWN_RECONCILING` 均持续保留自动配额占用；
   3. **执行前二次复核与硬阻断区分**：在人工审批通过及执行器领取发送权（`PENDING_PAYOUT → DISPATCHING`）前，重新核验账户状态、合规禁付、安全冷静期、控制版本与收款快照；明确区分「升级人工审条件（如超额/新地址）」与「硬阻断条件（账户合规冻结/强制停发/收款目标被撤）」，硬阻断下即便人工审批亦不得放行出款；
   4. **事实归并器不变量**：同步 HTTP 响应、异步 Webhook 与定时查证共用同一带版本条件的事实归并器，已终态单据拒绝被迟到旧响应回退；发单前崩溃重启默认转 `UNKNOWN_RECONCILING` 走查证，保证**最多一次授权外部发送（0 或 1 次）**，绝不自动重发、绝不凭“查空”擅自退款。
 

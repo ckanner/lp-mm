@@ -650,7 +650,7 @@ CREATE CONSTRAINT TRIGGER wallet_policy_proposals_carried AFTER INSERT OR UPDATE
 -- Read the version with a statement of its own, after the lock: a statement sees what
 -- was committed before it began, not before it got the lock.
 -- +goose StatementBegin
-CREATE FUNCTION wallet_policy_lock(kind text, org text, item text, alone boolean) RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION wallet_policy_name(kind text, org text, item text) RETURNS bigint LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE
     name bigint := hashtextextended(CASE kind
         WHEN 'WITHDRAW_LIMITS' THEN 'withdraw/quota/' || org || '/' || item
@@ -661,10 +661,40 @@ DECLARE
 BEGIN
     IF name IS NULL THEN
         RAISE EXCEPTION 'nothing to lock for %', kind USING ERRCODE = 'LP014';
-    ELSIF alone THEN
+    END IF;
+    RETURN name;
+END;
+$$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_lock(kind text, org text, item text, alone boolean) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    name bigint := wallet_policy_name(kind, org, item);
+BEGIN
+    IF alone THEN
         PERFORM pg_advisory_xact_lock(name);
     ELSE
         PERFORM pg_advisory_xact_lock_shared(name);
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
+-- Whether this session has the lock alone already.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_held(kind text, org text, item text) RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+    RETURN EXISTS (SELECT FROM pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'advisory' AND l.mode = 'ExclusiveLock'
+        AND (l.classid::bigint << 32 | l.objid::bigint) = wallet_policy_name(kind, org, item));
+END;
+$$;
+-- +goose StatementEnd
+-- A transaction that still sees everything as it was when it began would go by an old
+-- version, and miss what others have taken since, although it waited for the lock.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_fresh() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'this is judged by what is committed now' USING ERRCODE = 'LP014';
     END IF;
 END;
 $$;
@@ -782,6 +812,7 @@ CREATE FUNCTION withdraw_limits_now(org text, asset text) RETURNS withdraw_auto_
 DECLARE
     found withdraw_auto_policies;
 BEGIN
+    PERFORM wallet_policy_fresh();
     PERFORM wallet_policy_lock('WITHDRAW_LIMITS', org, asset, true);
     SELECT * INTO found FROM withdraw_auto_policies l WHERE l.entity_id = org AND l.currency = asset ORDER BY l.version DESC LIMIT 1;
     RETURN found;
@@ -900,9 +931,8 @@ CREATE TABLE wallet_withdrawals (
         THEN failure_reason IS NOT NULL ELSE failure_reason IS NULL OR returned > 0 END)
 );
 CREATE INDEX wallet_withdrawals_account ON wallet_withdrawals (entity_id, wallet_account_id, created_at DESC);
--- What counts towards the limits of a day: what was asked for in it, what ended in it,
--- and whatever has not ended, however old it is.
-CREATE INDEX wallet_withdrawals_asked ON wallet_withdrawals (entity_id, wallet_account_id, currency, created_at) INCLUDE (requested, status);
+-- What counts towards the limits of a day: what ended in it, and whatever has not ended,
+-- however old it is.
 CREATE INDEX wallet_withdrawals_ended ON wallet_withdrawals (entity_id, currency, completed_at) INCLUDE (wallet_account_id, requested, status) WHERE completed_at IS NOT NULL;
 CREATE INDEX wallet_withdrawals_unended ON wallet_withdrawals (entity_id, currency, wallet_account_id) INCLUDE (requested) WHERE completed_at IS NULL;
 CREATE INDEX wallet_withdrawals_open ON wallet_withdrawals (status, status_at)
@@ -1552,6 +1582,7 @@ BEGIN
         END IF;
         -- The customer has agreed to the fee of now. Its number is of the rail, and the
         -- reference does not see who bears the charges.
+        PERFORM wallet_policy_fresh();
         PERFORM wallet_policy_lock('WITHDRAW_FEES', NEW.entity_id, '', false);
         SELECT * INTO terms FROM withdraw_fee_policies f WHERE f.entity_id = NEW.entity_id AND f.rail = NEW.rail
             AND f.charge_bearer IS NOT DISTINCT FROM NEW.charge_bearer ORDER BY f.revision DESC LIMIT 1;
@@ -1563,6 +1594,11 @@ BEGIN
         END IF;
         IF NEW.fee <> withdraw_fee(NEW.currency, NEW.requested, terms.fixed_fee, terms.fee_rate) THEN
             RAISE EXCEPTION 'the published fee is another one' USING ERRCODE = 'LP014';
+        END IF;
+        -- The limits come before the account. Whoever locked them later would wait for
+        -- another customer with this account in hand.
+        IF NOT wallet_policy_held('WITHDRAW_LIMITS', NEW.entity_id, NEW.currency) THEN
+            RAISE EXCEPTION 'the limits have to be locked first' USING ERRCODE = 'LP014';
         END IF;
         PERFORM FROM wallet_beneficiaries b JOIN wallet_accounts a USING (entity_id, wallet_account_id)
         WHERE b.entity_id = NEW.entity_id AND b.wallet_account_id = NEW.wallet_account_id AND b.beneficiary_id = NEW.beneficiary_id
@@ -1665,7 +1701,7 @@ CREATE TABLE wallet_withdrawal_events (
     PRIMARY KEY (entity_id, withdrawal_id, revision),
     CONSTRAINT wallet_withdrawal_event_judged CHECK (CASE WHEN from_status IS DISTINCT FROM 'FROZEN_EVALUATING' THEN reasons = '{}' AND policy_version IS NULL
         WHEN to_status = 'PENDING_PAYOUT' THEN reasons = '{}' AND policy_version IS NOT NULL
-        WHEN policy_version IS NULL THEN reasons @> '{NO_LIMITS,GLOBAL_NOT_ASSESSED}'
+        WHEN policy_version IS NULL THEN reasons @> '{NO_LIMITS,GLOBAL_NOT_ASSESSED}' AND NOT reasons && '{SINGLE_LIMIT,CLIENT_DAY_LIMIT,GLOBAL_HOUR_LIMIT,GLOBAL_DAY_LIMIT}'
         ELSE reasons <> '{}' AND NOT reasons && '{NO_LIMITS,GLOBAL_NOT_ASSESSED}' END),
     CONSTRAINT wallet_withdrawal_event_journal UNIQUE (entity_id, journal_id),
     FOREIGN KEY (entity_id, withdrawal_id) REFERENCES wallet_withdrawals (entity_id, withdrawal_id),
@@ -1724,10 +1760,39 @@ BEGIN
         FROM wallet_withdrawal_events v WHERE v.entity_id = head.entity_id AND v.withdrawal_id = head.withdrawal_id) THEN
         RAISE EXCEPTION 'the withdrawal and its events disagree' USING ERRCODE = 'LP016';
     END IF;
+    -- Everything that it was judged by is locked until here, and by nobody afterwards.
+    IF head.status = 'FROZEN_EVALUATING' THEN
+        RAISE EXCEPTION 'a withdrawal is judged by the transaction that takes it' USING ERRCODE = 'LP016';
+    END IF;
+    IF EXISTS (SELECT FROM withdraw_quota_reservations q JOIN wallet_withdrawal_events v USING (entity_id, withdrawal_id)
+        WHERE q.entity_id = head.entity_id AND q.withdrawal_id = head.withdrawal_id AND v.from_status = 'FROZEN_EVALUATING' AND v.policy_version <> q.policy_version) THEN
+        RAISE EXCEPTION 'the withdrawal has its share under other limits' USING ERRCODE = 'LP016';
+    END IF;
+    IF head.status IN ('REJECTED_REFUNDED', 'FAILED_REFUNDED') AND EXISTS (SELECT FROM withdraw_quota_reservations q
+        WHERE q.entity_id = head.entity_id AND q.withdrawal_id = head.withdrawal_id AND q.released_at IS NULL) THEN
+        RAISE EXCEPTION 'a refunded withdrawal gives its share back' USING ERRCODE = 'LP016';
+    END IF;
     RETURN NULL;
 END;
 $$;
 -- +goose StatementEnd
+
+-- No money is frozen or given back without its withdrawal. Each happens once, so there is
+-- one name for its journal.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_withdrawal_known() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM wallet_withdrawals w WHERE w.entity_id = NEW.entity_id AND w.withdrawal_id = NEW.reference
+        AND CASE NEW.event_kind WHEN 'WALLET_WITHDRAW_FREEZE' THEN NEW.purpose = 'freeze'
+            ELSE NEW.purpose = 'release' AND EXISTS (SELECT FROM wallet_withdrawal_events v WHERE v.entity_id = NEW.entity_id AND v.journal_id = NEW.id) END) THEN
+        RAISE EXCEPTION 'no withdrawal names this journal' USING ERRCODE = 'LP014';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE CONSTRAINT TRIGGER journals_wallet_withdrawal AFTER INSERT ON journals
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.event_kind IN ('WALLET_WITHDRAW_FREEZE', 'WALLET_WITHDRAW_RELEASE')) EXECUTE FUNCTION wallet_withdrawal_known();
 
 CREATE TRIGGER wallet_withdrawal_events_clock BEFORE INSERT ON wallet_withdrawal_events
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
@@ -1748,6 +1813,9 @@ DECLARE
 BEGIN
     IF limits.version IS DISTINCT FROM NEW.policy_version THEN
         RAISE EXCEPTION 'these are not the limits of now' USING ERRCODE = 'LP013';
+    END IF;
+    IF (SELECT count(*) <> count(DISTINCT r) FROM unnest(NEW.reasons) r) THEN
+        RAISE EXCEPTION 'a reason is given once' USING ERRCODE = 'LP014';
     END IF;
     RETURN NEW;
 END;
@@ -1779,18 +1847,48 @@ CREATE TABLE withdraw_quota_reservations (
         REFERENCES wallet_withdrawals (entity_id, withdrawal_id, wallet_account_id, currency, requested),
     FOREIGN KEY (entity_id, currency, policy_version) REFERENCES withdraw_auto_policies (entity_id, currency, version)
 );
-CREATE INDEX withdraw_quota_global ON withdraw_quota_reservations (entity_id, currency, reserved_at) INCLUDE (amount) WHERE released_at IS NULL;
+-- What the limits have to bear at a moment, without the withdrawal that is being judged.
+-- For one customer that is every withdrawal, whoever decided it, unless all of it came
+-- back. For everybody it is what went out by itself. Whatever was asked for or reserved
+-- within the time has either ended within it too, or has not ended.
+-- +goose StatementBegin
+CREATE FUNCTION withdraw_used(org text, account text, asset text, judged text, at timestamptz, OUT client_day numeric, OUT global_hour numeric, OUT global_day numeric) LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    SELECT coalesce(sum(w.requested), 0) INTO STRICT client_day FROM wallet_withdrawals w
+    WHERE w.entity_id = org AND w.wallet_account_id = account AND w.currency = asset AND w.withdrawal_id <> judged
+      AND w.status NOT IN ('REJECTED_REFUNDED', 'FAILED_REFUNDED') AND (w.completed_at IS NULL OR w.completed_at > at - interval '24 hours');
+    SELECT coalesce(sum(q.amount) FILTER (WHERE w.completed_at IS NULL OR w.completed_at > at - interval '1 hour'), 0), coalesce(sum(q.amount), 0)
+    INTO STRICT global_hour, global_day FROM wallet_withdrawals w JOIN withdraw_quota_reservations q USING (entity_id, withdrawal_id)
+    WHERE w.entity_id = org AND w.currency = asset AND q.released_at IS NULL
+      AND (w.completed_at IS NULL OR w.completed_at > at - interval '24 hours');
+END;
+$$;
+-- +goose StatementEnd
+-- Nothing goes out by itself beyond the limits, or to a target that nobody has verified
+-- long enough ago. Whether the target is one of our own only the program can tell.
 -- +goose StatementBegin
 CREATE FUNCTION withdraw_quota_taken() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     limits withdraw_auto_policies := withdraw_limits_now(NEW.entity_id, NEW.currency);
+    moment timestamptz := clock_timestamp();
+    used record;
+    verified timestamptz;
 BEGIN
-    IF NOT EXISTS (SELECT FROM wallet_withdrawals w WHERE w.entity_id = NEW.entity_id AND w.withdrawal_id = NEW.withdrawal_id AND w.status = 'FROZEN_EVALUATING') THEN
+    SELECT b.verified_at INTO verified FROM wallet_withdrawals w JOIN wallet_beneficiaries b USING (entity_id, wallet_account_id, beneficiary_id)
+    WHERE w.entity_id = NEW.entity_id AND w.withdrawal_id = NEW.withdrawal_id AND w.status = 'FROZEN_EVALUATING';
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'this withdrawal is not being judged' USING ERRCODE = 'LP013';
     END IF;
     -- A stop sets every limit to nothing, and then nothing goes out by itself.
-    IF (limits.version = NEW.policy_version AND NEW.amount <= limits.single_limit) IS NOT TRUE THEN
+    SELECT * INTO STRICT used FROM withdraw_used(NEW.entity_id, NEW.wallet_account_id, NEW.currency, NEW.withdrawal_id, moment);
+    IF (limits.version = NEW.policy_version AND NEW.amount <= limits.single_limit
+        AND used.client_day + NEW.amount <= limits.client_day_limit
+        AND used.global_hour + NEW.amount <= limits.global_hour_limit
+        AND used.global_day + NEW.amount <= limits.global_day_limit) IS NOT TRUE THEN
         RAISE EXCEPTION 'the limits of now do not allow this' USING ERRCODE = 'LP013';
+    END IF;
+    IF (verified <= moment - make_interval(hours => limits.target_cooldown_hours)) IS NOT TRUE THEN
+        RAISE EXCEPTION 'the target was not verified long enough ago' USING ERRCODE = 'LP013';
     END IF;
     RETURN NEW;
 END;
@@ -1991,6 +2089,7 @@ END;
 $$;
 -- +goose StatementEnd
 DROP TRIGGER journals_wallet_deposit ON journals;
+DROP TRIGGER journals_wallet_withdrawal ON journals;
 DROP TRIGGER channel_lookups_lost ON channel_lookups;
 DROP INDEX journals_one_wallet_deposit;
 ALTER TABLE wallet_payouts DROP CONSTRAINT wallet_payout_unpaid_fact;
@@ -2001,10 +2100,10 @@ DROP TABLE wallet_overpayments, wallet_payout_bounces, wallet_payout_facts, wall
     wallet_control_events, wallet_controls, wallet_policy_proposals;
 DROP FUNCTION channel_transfer_guard(), channel_transfer_adopted(), channel_lookup_lost(), wallet_high_risk(text, text), wallet_deposit_known(), wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_owes(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
     wallet_hold_action_guard(), wallet_hold_journal(), wallet_deposit_ledger(),
-    wallet_withdrawal_guard(), wallet_withdrawal_journal(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), wallet_withdrawal_judged(), withdraw_quota_release(), withdraw_quota_taken(),
+    wallet_withdrawal_guard(), wallet_withdrawal_journal(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), wallet_withdrawal_judged(), wallet_withdrawal_known(), withdraw_quota_release(), withdraw_quota_taken(), withdraw_used(text, text, text, text, timestamptz),
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text, text, text), wallet_payment_route(text, text, text, text),
     wallet_overpaid(text, text, text, text, text), wallet_overpaid_payment(), wallet_overpaid_source(), wallet_overpayment_guard(),
     wallet_bounce_guard(), wallet_bounce_journal(), wallet_bounce_ledger(), wallet_control_log(), withdraw_fee(text, numeric, numeric, numeric),
-    wallet_policy_carried(), wallet_policy_people(), wallet_policy_lock(text, text, text, boolean), wallet_policy_key(jsonb, text[]), wallet_policy_content(jsonb, text, text[]), wallet_policy_alone(), wallet_policy_publish(),
+    wallet_policy_carried(), wallet_policy_people(), wallet_policy_lock(text, text, text, boolean), wallet_policy_held(text, text, text), wallet_policy_name(text, text, text), wallet_policy_fresh(), wallet_policy_key(jsonb, text[]), wallet_policy_content(jsonb, text, text[]), wallet_policy_alone(), wallet_policy_publish(),
     wallet_check_journal(text, text, bigint, text, text, text, text, text, numeric, numeric, text, text[], jsonb);
 DROP FUNCTION valid_wallet_amount(text, numeric);
