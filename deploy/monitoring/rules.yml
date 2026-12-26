@@ -69,6 +69,28 @@ groups:
         for: 10s
         labels: {severity: critical}
         annotations: {summary: 有待人工处理的探查任务}
+      # -1 is not a small number. A position has no live price, so nobody knows the sum.
+      - alert: LPExposureUnknown
+        expr: lpmm_total_exposure_usd < 0
+        for: 60s
+        labels: {severity: warning}
+        annotations: {summary: 有持仓缺少有效价格，合计敞口未知，不等于零}
+      # Conversions are outside the limit of the institutions. These watch the limit that they have instead.
+      - alert: LPConvertLimitNear
+        expr: lpmm_convert_limit_state == 1
+        for: 10s
+        labels: {severity: warning}
+        annotations: {summary: 兑换持仓到告警线，安排平补或调整条款}
+      - alert: LPConvertLimitReached
+        expr: lpmm_convert_limit_state == 2
+        for: 10s
+        labels: {severity: critical}
+        annotations: {summary: 兑换持仓达到上限，同方向的兑换不再成交}
+      - alert: LPConvertUncovered
+        expr: lpmm_convert_limit_state < 0
+        for: 10s
+        labels: {severity: critical}
+        annotations: {summary: 有兑换持仓却没有对应方向的条款，也就没有上限}
       - alert: LPReconciliationMissing
         expr: lpmm_reconciliation_differences < 0
         for: 15s

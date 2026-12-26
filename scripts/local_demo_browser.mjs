@@ -163,7 +163,7 @@ async function check(page, role, identity, whileActive) {
       revision = BigInt(risk.revision);
       await page.getByText("暂无持仓快照", { exact: true }).waitFor();
       await page.getByText("修订 " + risk.revision, { exact: true }).waitFor();
-      await page.getByText(/合计风险占用\s*\/\s*限额\s+未知\s*\/\s*未知 USD/).waitFor();
+      await page.getByText(/机构风险占用\s*\/\s*限额\s+未知\s*\/\s*未知 USD/).waitFor();
     }
   }
   if (whileActive) await whileActive();

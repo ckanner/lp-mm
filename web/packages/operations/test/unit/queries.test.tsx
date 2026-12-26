@@ -22,7 +22,7 @@ const sample: RiskReport = {
   ...clock,
   source: "本地监控",
   halted: true,
-  aggregate: { asset: "USD", limit: "20000.00", exposure: "3600.00" },
+  aggregate: { asset: "USD", limit: "20000.00", exposure: "3600.00", combined: "3600.00" },
   alerts: [],
   positions: [],
   balances: [],

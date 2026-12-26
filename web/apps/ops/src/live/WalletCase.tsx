@@ -3,14 +3,13 @@ import { validID } from "@lpmm/contracts/session";
 import { type WalletApplication, walletApplication } from "@lpmm/contracts/walletreview";
 import { useBusinessTime } from "@lpmm/ui/BusinessTime";
 import { Facts } from "@lpmm/ui/Desk";
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Desk } from "./navigation";
 import { useRecord } from "./useRecord";
 import { WalletDecide } from "./WalletDecide";
 import { WalletFields } from "./WalletFields";
 import { WalletHistory, WalletProgress } from "./WalletHistory";
 import { WalletPapers } from "./WalletPapers";
-import { focusOn } from "./walletFocus";
 import { accountStates, applicants, contents, statuses, userState } from "./walletLabels";
 
 /** What a page shows while a record is on its way, missing, out of date or not to be had. */
@@ -19,6 +18,7 @@ export function RecordFrame({
   busy,
   failed,
   loaded,
+  changed,
   missing,
   reload,
   back,
@@ -28,15 +28,23 @@ export function RecordFrame({
   busy: boolean;
   failed: "missing" | "unavailable" | undefined;
   loaded: boolean;
+  /** What the last reading has replaced, in words. Nothing of it is left on the page. */
+  changed: string;
   missing: string;
   reload: () => void;
   back: () => void;
   children: ReactNode;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  // What had the focus may have gone with the version before.
+  useEffect(() => {
+    if (changed && document.activeElement === document.body) heading.current?.focus();
+  }, [changed]);
   return (
     <article aria-busy={busy} className="wallet-case">
       <div className="ops-heading">
-        <h2 ref={focusOn} tabIndex={-1}>
+        <h2 ref={heading} tabIndex={-1}>
           {title}
         </h2>
         <div className="ops-actions">
@@ -53,8 +61,8 @@ export function RecordFrame({
           </button>
         </div>
       </div>
-      <p role="status" className="wallet-line">
-        {busy ? "正在读取…" : ""}
+      <p role="status" className="wallet-line" data-warn={!busy && !!changed}>
+        {busy ? "正在读取…" : changed}
       </p>
       {failed && (
         <p className="ops-notice" role="alert" data-warn="true">
@@ -103,7 +111,7 @@ export function Citation({
 
 export function WalletCase({ id, desk, back }: { id: string; desk: Desk; back: () => void }) {
   const { access } = desk;
-  const { data, busy, failed, reload } = useRecord<WalletApplication>(
+  const { data, before, busy, failed, reload } = useRecord<WalletApplication>(
     access,
     `/wallet/applications/${id}`,
     walletApplication,
@@ -119,6 +127,11 @@ export function WalletCase({ id, desk, back }: { id: string; desk: Desk; back: (
       busy={busy}
       failed={failed}
       loaded={!!data}
+      changed={
+        data && before && before.version !== data.version
+          ? `申请已更新为第 ${data.version} 版，请重新核对。`
+          : ""
+      }
       missing="没有找到这份申请。请返回名单核对编号。"
       reload={reload}
       back={back}
@@ -151,55 +164,58 @@ export function WalletCase({ id, desk, back }: { id: string; desk: Desk; back: (
             />
           </section>
           <Citation value={cited} change={cite} help="恢复账户和允许重新申请须两人各自填写依据。" />
-          <div className="wallet-compare">
-            {data.content === "SHOWN" ? (
-              <WalletFields {...shared} row={data} />
-            ) : (
-              <section className="ops-detail wallet-block" aria-label="申请资料">
-                <p className="ops-notice" data-warn="true">
-                  {contents[data.content]}
-                </p>
-              </section>
-            )}
-            <section className="ops-detail wallet-block" aria-labelledby="wallet-papers">
-              <h3 id="wallet-papers">附件</h3>
-              <p className="ops-muted">
-                附件转成图像逐页查看，不能下载原件。有空白页或无法辨认的页面，就要求客户重新提交。PDF
-                每份不超过 20 页，此上限待业务确认。
-              </p>
-              {data.preview === "UNAVAILABLE" && (
-                <p className="ops-notice" data-warn="true">
-                  本机暂时不能预览附件。请联系运维恢复，期间不能通过申请。
-                </p>
+          {/* Whatever was opened, ticked or written belongs to this version only. */}
+          <Fragment key={data.version}>
+            <div className="wallet-compare">
+              {data.content === "SHOWN" ? (
+                <WalletFields {...shared} row={data} />
+              ) : (
+                <section className="ops-detail wallet-block" aria-label="申请资料">
+                  <p className="ops-notice" data-warn="true">
+                    {contents[data.content]}
+                  </p>
+                </section>
               )}
-              <WalletPapers
-                {...shared}
-                papers={data.papers}
-                empty="这一版没有附件。"
-                source={{
-                  applicationId: data.applicationId,
-                  version: data.version,
-                  recoveryId: "",
-                }}
-                owners={data.owners}
-                ready={data.preview === "READY"}
-                unseen={data.unseen}
-                required={data.status === "PENDING_INTERNAL"}
-                seen={reload}
+              <section className="ops-detail wallet-block" aria-labelledby="wallet-papers">
+                <h3 id="wallet-papers">附件</h3>
+                <p className="ops-muted">
+                  附件转成图像逐页查看，不能下载原件。有空白页或无法辨认的页面，就要求客户重新提交。PDF
+                  每份不超过 20 页，此上限待业务确认。
+                </p>
+                {data.preview === "UNAVAILABLE" && (
+                  <p className="ops-notice" data-warn="true">
+                    本机暂时不能预览附件。请联系运维恢复，期间不能通过申请。
+                  </p>
+                )}
+                <WalletPapers
+                  {...shared}
+                  papers={data.papers}
+                  empty="这一版没有附件。"
+                  source={{
+                    applicationId: data.applicationId,
+                    version: data.version,
+                    recoveryId: "",
+                  }}
+                  owners={data.owners}
+                  ready={data.preview === "READY"}
+                  unseen={data.unseen}
+                  required={data.status === "PENDING_INTERNAL"}
+                  seen={reload}
+                />
+              </section>
+            </div>
+            <WalletProgress row={data} />
+            <WalletHistory {...shared} row={data} />
+            {!failed && (
+              <WalletDecide
+                row={data}
+                principal={access.profile.principal}
+                reference={cited}
+                cite={cite}
+                submit={desk.submit}
               />
-            </section>
-          </div>
-          <WalletProgress row={data} />
-          <WalletHistory {...shared} row={data} />
-          {!failed && (
-            <WalletDecide
-              row={data}
-              principal={access.profile.principal}
-              reference={cited}
-              cite={cite}
-              submit={desk.submit}
-            />
-          )}
+            )}
+          </Fragment>
         </>
       )}
     </RecordFrame>

@@ -86,11 +86,13 @@ export type WalletCustomer = ReturnType<typeof customer>;
 export function walletCustomers(value: unknown) {
   const page = object({ asOf: timestamp, items: list(customer), nextCursor: text })(value);
   distinct(page.items.map((row) => row.uid));
-  // Whoever has not submitted anything has nothing that could be opened.
+  // Whoever has not submitted anything has nothing that could be opened. A draft already
+  // has its number and its kind.
   for (const row of page.items)
     requireShape(
-      (row.applicationId === "") === (row.version === "") &&
-        (row.applicationId === "") === (row.content === "NONE"),
+      (row.version === "") === (row.content === "NONE") &&
+        (row.version === "") === (row.status === "UNSUBMITTED") &&
+        (row.applicationId !== "" || (row.version === "" && row.kind === "")),
     );
   return page;
 }

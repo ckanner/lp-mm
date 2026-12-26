@@ -20,6 +20,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/marketdata"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -182,7 +183,7 @@ func TestRoutingStreamPressure(t *testing.T) {
 		}
 	}
 	expect(t, d.a, `(SELECT count(*)=5 FROM customer_trades) AND (SELECT net=-0.05 FROM positions)`)
-	wakes, err := postgres.New(d.b).DueRisk(ctx, btcRisk.Entity, orderClock(t, d.database), postgres.RiskWake{}, 2)
+	wakes, err := postgres.New(d.b).DueRisk(ctx, btcRisk.Entity, risk.TradingDesk, orderClock(t, d.database), postgres.RiskWake{}, 2)
 	requireOK(t, err)
 	if len(wakes) != 1 || wakes[0].Key != btcRisk {
 		t.Fatal("unmerged risk wake", wakes)

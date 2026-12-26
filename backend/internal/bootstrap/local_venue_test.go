@@ -79,8 +79,8 @@ func (s *venueStoreTrace) change(ctx context.Context, run func(context.Context, 
 	}
 	return err
 }
-func (s *venueStoreTrace) DueRisk(_ context.Context, entity string, through time.Time, after postgres.RiskWake, limit int32) ([]postgres.RiskWake, error) {
-	if entity != "issuer" || through.IsZero() || after != (postgres.RiskWake{}) || limit != 2 {
+func (s *venueStoreTrace) DueRisk(_ context.Context, entity string, desk risk.Desk, through time.Time, after postgres.RiskWake, limit int32) ([]postgres.RiskWake, error) {
+	if entity != "issuer" || desk != risk.TradingDesk || through.IsZero() || after != (postgres.RiskWake{}) || limit != 2 {
 		s.t.Fatal("sweep failed to exclude a second instrument")
 	}
 	return s.dueList, s.hit("due", false)

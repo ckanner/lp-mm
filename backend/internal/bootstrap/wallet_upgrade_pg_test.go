@@ -1023,7 +1023,7 @@ const convertUpgradeSeed = "ALTER TABLE journals DISABLE TRIGGER journals_wallet
 // reconciliation and report a channel with nothing but the worker's rights.
 func testWalletConvertUpgrade(t *testing.T) {
 	ctx := t.Context()
-	_, worker := upgradeCluster(t, "00042_wallet_convert.sql", convertUpgradeSeed)
+	owner, worker := upgradeCluster(t, "00042_wallet_convert.sql", convertUpgradeSeed)
 	check := func(condition string) {
 		t.Helper()
 		var ok bool
@@ -1038,9 +1038,16 @@ func testWalletConvertUpgrade(t *testing.T) {
 		t.Helper()
 		checkLocal(t, pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }))
 	}
-	run(`INSERT INTO wallet_convert_policies(entity_id,pair,side,version,pricing_mode,spread_rate,fee_rate,min_from,max_from,quote_ttl_ms,price_max_age_ms,enabled,changed_by,reason)
-		 VALUES('issuer','USDT/USD','SELL',1,'ANCHORED_FIXED',0,0.1,1,100,60000,60000,true,'admin','start');
-		INSERT INTO wallet_convert_quotes(entity_id,quote_id,wallet_account_id,pair,side,policy_version,halt_version,price_source,price_version,price_observed_at,reference_price,rate,from_amount,fee_amount,to_amount)
+	// A service cannot publish terms, so nothing that is deployed starts conversions.
+	const terms = `INSERT INTO wallet_convert_policies(entity_id,pair,side,version,pricing_mode,spread_rate,fee_rate,min_from,max_from,quote_ttl_ms,price_max_age_ms,inventory_limit,warn_rate,enabled,changed_by,reason)
+		 VALUES('issuer','USDT/USD','SELL',1,'ANCHORED_FIXED',0,0.1,1,100,60000,60000,20,0.5,true,'admin','start')`
+	var refused *pgconn.PgError
+	if _, err := worker.Exec(ctx, terms); !errors.As(err, &refused) || refused.Code != "42501" {
+		t.Fatal("a service published terms for conversions", err)
+	}
+	_, err := owner.Exec(ctx, terms)
+	checkLocal(t, err)
+	run(`INSERT INTO wallet_convert_quotes(entity_id,quote_id,wallet_account_id,pair,side,policy_version,halt_version,price_source,price_version,price_observed_at,reference_price,rate,from_amount,fee_amount,to_amount)
 		 VALUES('issuer','q1','w1','USDT/USD','SELL',1,1,'sim-market','17',clock_timestamp(),1,1,50,5,45)`)
 	value, err := amount.ParseSigned("-45", 2)
 	checkLocal(t, err)
@@ -1065,12 +1072,12 @@ func testWalletConvertUpgrade(t *testing.T) {
 			return err
 		})
 	}
-	var refused *pgconn.PgError
 	if err := convert("SELECT 1"); !errors.As(err, &refused) || refused.Code != "LP016" {
 		t.Fatal("money moved without an order", err)
 	}
 	checkLocal(t, convert(`INSERT INTO wallet_convert_orders(entity_id,order_id,wallet_account_id,client_order_id,intent_hmac,intent_hmac_key_version,quote_id,pair,side,from_amount,fee_amount,to_amount,journal_id,risk_event_id)
 		SELECT 'issuer','o1','w1','c1',sha256('intent'),1,'q1','USDT/USD','SELL',50,5,45,j.id,e.id FROM journals j,risk_events e WHERE j.reference='o1' AND e.reference='o1'`))
+	check(`(SELECT net=20 AND state=2 FROM wallet_convert_usage('issuer')) AND (SELECT own=0 AND total IS NULL FROM total_exposure('issuer'))`)
 	check(`(SELECT net=20 AND lot_count=1 FROM position_heads) AND (SELECT quantity=20 AND revision=2 FROM position_lots) AND (SELECT consumed_by='o1' FROM wallet_convert_quotes)
 		AND (SELECT array_agg(balance::text ORDER BY account_key,currency)=ARRAY['-45','-30','-5','50','-50'] FROM ledger_accounts WHERE business_scope='WALLET' AND account_key<>'wallet:vault')`)
 	for _, sql := range []string{

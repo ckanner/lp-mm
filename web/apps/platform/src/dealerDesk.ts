@@ -112,7 +112,7 @@ export const localRisk: RiskGateway = async (signal) => {
     revision: String(++revision),
     asOf: new Date(now).toISOString(),
     serverTime: new Date(now).toISOString(),
-    aggregate: { asset: "USDT", exposure: "4635.05", limit: "100000.00" },
+    aggregate: { asset: "USDT", exposure: "4635.05", limit: "100000.00", combined: "4635.05" },
     expiresAt: new Date(now + 30000).toISOString(),
     positions: [
       {

@@ -183,20 +183,27 @@ func TestAllLegControlsBeforePortfolio(t *testing.T) {
 		}, orders.ErrUnavailable)
 	}
 	check("QUOTE_RISK_VALUATION")
-	// The coin's own observation has a clock too. At its end the position is
-	// unpriced, whatever the product itself settles in.
+	// The coin's own observation has a clock too. At its end a conversion is
+	// unpriced, whatever the product itself settles in. That does not concern the
+	// institutions: only a position of their own without a price stops them.
 	coin := orderGate{controls: m.scope.Controls, observations: m.scope.Observations, Gate: orders.Gate{At: sampleTime, Controls: map[string]risk.Input{m.source.Pair: first}}}
 	o := coin.observations["USDT"]
 	for _, x := range [][2]time.Time{{sampleTime.Add(-time.Second), sampleTime}, {sampleTime.Add(time.Microsecond), sampleTime.Add(time.Second)}} {
 		o.At, o.Until = x[0], x[1]
 		coin.observations["USDT"] = o
-		orderRun(t, []sqlStep{rowOf("OtherRiskPositions", [][]any{{market.StableDollar, "1"}})}, func(f *Facts) error {
-			err := f.prepareControls(t.Context(), &coin, nil)
-			if got := rejectionCode(desk.Quote, err); got != "QUOTE_RISK_VALUATION" {
-				t.Fatal(got)
+		for held, want := range map[string]string{market.StableDollar: "", "ETH/USD": "QUOTE_RISK_VALUATION"} {
+			var fails error
+			if want != "" {
+				fails = orders.ErrUnavailable
 			}
-			return err
-		}, orders.ErrUnavailable)
+			orderRun(t, []sqlStep{rowOf("OtherRiskPositions", [][]any{{held, "1"}})}, func(f *Facts) error {
+				err := f.prepareControls(t.Context(), &coin, nil)
+				if got := rejectionCode(desk.Quote, err); got != want || coin.marks[market.StableDollar].Valid() {
+					t.Fatal(held, got)
+				}
+				return err
+			}, fails)
+		}
 	}
 	halted := controls[m.source.Pair]
 	halted.Halted = true

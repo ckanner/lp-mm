@@ -176,19 +176,28 @@ func TestRestoreHedgeEndings(t *testing.T) {
 func TestEndedHedgeAlert(t *testing.T) {
 	var v ops.Risk
 	step := rowOf("RiskFrame", orderUS, orderUS+1000, false, []byte(`{"Asset":"USD","Ended":[
- {"ID":11,"Pair":"BTC/USDT","State":"CANCELED","Filled":"0.4","Quantity":"0.9","SinceUS":`+opNumber(orderUS-5000)+`},
- {"ID":12,"Pair":"ETH/USDT","State":"REJECTED","Filled":"0","Quantity":"2","SinceUS":`+opNumber(orderUS-4000)+`},
- {"ID":13,"Pair":"ETH/USDT","State":"FILLED","Filled":"2","Quantity":"2","SinceUS":`+opNumber(orderUS-3000)+`}],
- "Stalled":[{"Pair":"BTC/USDT","Withdrawn":5,"SinceUS":`+opNumber(orderUS-2000)+`}]}`), []byte("[]"), []byte("[]"), []byte("[]"))
+ {"ID":11,"Shared":true,"Pair":"BTC/USDT","State":"CANCELED","Filled":"0.4","Quantity":"0.9","SinceUS":`+opNumber(orderUS-5000)+`},
+ {"ID":12,"Shared":true,"Pair":"ETH/USDT","State":"REJECTED","Filled":"0","Quantity":"2","SinceUS":`+opNumber(orderUS-4000)+`},
+ {"ID":13,"Shared":true,"Pair":"ETH/USDT","State":"FILLED","Filled":"2","Quantity":"2","SinceUS":`+opNumber(orderUS-3000)+`},
+ {"ID":14,"Shared":false,"Pair":"USDT/USD","State":"CANCELED","Filled":"1","Quantity":"2","SinceUS":`+opNumber(orderUS-3000)+`},
+ {"ID":15,"Shared":true,"Pair":"USDT/USD","State":"CANCELED","Filled":"1","Quantity":"2","SinceUS":`+opNumber(orderUS-3000)+`}],
+ "Stalled":[{"Pair":"BTC/USDT","Withdrawn":5,"SinceUS":`+opNumber(orderUS-2000)+`},{"Pair":"USDT/USD","Withdrawn":6,"SinceUS":`+opNumber(orderUS-2000)+`}]}`), []byte("[]"), []byte("[]"), []byte("[]"))
 	runSQL(t, []sqlStep{step}, func(f *Facts) error { var e error; v, e = f.readRiskFrame(t.Context(), "desk", true); return e }, nil)
-	if len(v.Alerts) != 4 || v.Alerts[0].ID != "HR-11" || v.Alerts[0].Reference != "H-11" || v.Alerts[0].Source != "BTC/USDT" || v.Alerts[0].ObservedOnly || v.Alerts[0].Since != opStamp(orderUS-5000) ||
+	if len(v.Alerts) != 7 || v.Alerts[0].ID != "HR-11" || v.Alerts[0].Reference != "H-11" || v.Alerts[0].Source != "BTC/USDT" || v.Alerts[0].ObservedOnly || v.Alerts[0].Since != opStamp(orderUS-5000) ||
 		!strings.Contains(v.Alerts[0].Text, "外单 H-11 已撤余，成交 0.4 / 0.9") || !strings.Contains(v.Alerts[1].Text, "外单 H-12 被拒，成交 0 / 2") {
 		t.Fatal("the operator cannot find the order that stopped quotes", v.Alerts)
 	}
 	if !strings.Contains(v.Alerts[2].Text, "外单 H-13 撤余后补记为全部成交，成交 2 / 2") {
 		t.Fatal("an end completed by late fills is not named", v.Alerts[2])
 	}
-	if x := v.Alerts[3]; x.ID != "HW-BTC-USDT" || x.Source != "BTC/USDT" || x.Reference != "HEDGE_STALLED" || x.ObservedOnly || x.Since != opStamp(orderUS-2000) || !strings.Contains(x.Text, "连续 5 次") {
+	if x := v.Alerts[5]; x.ID != "HW-BTC-USDT" || x.Source != "BTC/USDT" || x.Reference != "HEDGE_STALLED" || x.ObservedOnly || x.Since != opStamp(orderUS-2000) || !strings.Contains(x.Text, "连续 5 次") {
 		t.Fatal("nobody is told why quotes stopped", x)
+	}
+	// Only what stops the institutions may say so. A withdrawn conversion never does.
+	const both, one, stalled, apart = "。报价与对冲已停，", "。兑换对冲已停，机构报价不受影响，", "报价与下单已停，", "机构报价与下单不受影响，"
+	for i, want := range []string{both, both, both, one, both, "对冲连续 5 次在发送前撤回，敞口仍在。" + stalled, "兑换对冲连续 6 次在发送前撤回，敞口仍在。" + apart} {
+		if !strings.Contains(v.Alerts[i].Text, want) {
+			t.Fatal("an alert names the wrong desk as stopped", want, v.Alerts[i])
+		}
 	}
 }

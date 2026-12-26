@@ -156,6 +156,8 @@ for (const width of [360, 375, 390, 768, 1280]) {
     );
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("钱包客户");
     await expect(page.getByText("J*** R***")).toBeVisible();
+    await expect(page.getByText("已保存草稿，未提交")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^打开申请/ })).toHaveCount(2);
     await checkpoint("OC07-customers");
     await button(`打开申请 ${first}`).press("Enter");
     await expect(page.getByRole("heading", { name: `申请 ${first}` })).toBeFocused();

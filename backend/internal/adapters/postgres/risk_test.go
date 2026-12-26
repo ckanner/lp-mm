@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -271,7 +272,37 @@ func TestEvaluateTransaction(t *testing.T) {
 			return err
 		})
 	}
-	tx := runner()
+	// Each desk counts its own positions. The other one is noted, with its price
+	// or without, and never stops the decision.
+	eth, coin := wide["ETH/USDT"], risk.Mark{Long: decimalValue(t, "0.99"), Short: decimalValue(t, "1.01"), Source: "pair", Version: 1, At: sampleTime}
+	conversion := risk.Key{Entity: riskKey.Entity, Instrument: "USDT/USD"}
+	for _, tc := range []struct {
+		k     risk.Key
+		rows  [][]any
+		marks map[string]risk.Mark
+		gross string
+		used  otherPositions
+	}{
+		{in.Position.Key, [][]any{{"ETH/USDT", "-2"}, {"USDT/USD", "-5"}}, map[string]risk.Mark{"ETH/USDT": eth, "USDT/USD": coin}, "40",
+			otherPositions{map[string]portfolioMark{"ETH/USDT": {"-2", "20"}}, map[string]portfolioMark{"USDT/USD": {"-5", "1.01"}}}},
+		{in.Position.Key, [][]any{{"USDT/USD", "5"}}, nil, "0", otherPositions{map[string]portfolioMark{}, map[string]portfolioMark{"USDT/USD": {"5", ""}}}},
+		{conversion, [][]any{{"ETH/USDT", "2"}, {"DOGE/USDT", "3"}}, map[string]risk.Mark{"ETH/USDT": eth}, "0",
+			otherPositions{map[string]portfolioMark{}, map[string]portfolioMark{"ETH/USDT": {"2", "10"}, "DOGE/USDT": {"3", ""}}}},
+	} {
+		tx := mockRisk(t, "OtherRiskPositions")
+		tx.rows = tc.rows
+		tx.check(t, nil, func(f *Facts) error {
+			gross, used, err := f.portfolio(ctx, tc.k, tc.marks)
+			if gross.String() != tc.gross || !reflect.DeepEqual(used, tc.used) {
+				t.Fatal("wrong desk", tc.k, gross, used)
+			}
+			return err
+		})
+	}
+	tx := mockRisk(t, "OtherRiskPositions")
+	tx.rows = [][]any{{"USDT/USD", "one"}}
+	tx.check(t, risk.ErrInvalid, func(f *Facts) error { _, _, err := f.portfolio(ctx, in.Position.Key, nil); return err })
+	tx = runner()
 	tx.rows = [][]any{{"DOGE/USDT", "0.1"}}
 	tx.steps = tx.steps[:len(positionRead)+1]
 	tx.check(t, risk.ErrUnpriced, eval)
@@ -307,16 +338,17 @@ func TestRiskRestore(t *testing.T) {
 func TestRiskWakeAndReplay(t *testing.T) {
 	ctx := t.Context()
 	for _, tc := range []struct {
+		desk       risk.Desk
 		limit      int32
 		fail, want error
-	}{{2, nil, nil}, {2, io.EOF, io.EOF}, {-1, nil, ErrInvalid}} {
+	}{{risk.TradingDesk, 2, nil, nil}, {risk.ConversionDesk, 2, io.EOF, io.EOF}, {risk.TradingDesk, -1, nil, ErrInvalid}, {"", 2, nil, ErrInvalid}} {
 		tx := mockRisk(t, "RiskDue")
 		tx.rows = [][]any{{riskKey.Instrument, sampleTime.UnixMicro()}}
 		tx.steps[0].err = tc.fail
-		if tc.limit < 0 {
+		if errors.Is(tc.want, ErrInvalid) {
 			tx.steps = nil
 		}
-		got, err := New(tx).DueRisk(ctx, riskKey.Entity, sampleTime, RiskWake{}, tc.limit)
+		got, err := New(tx).DueRisk(ctx, riskKey.Entity, tc.desk, sampleTime, RiskWake{}, tc.limit)
 		if !errors.Is(err, tc.want) || len(tx.steps) != 0 || err == nil && (len(got) != 1 || got[0].Key != riskKey || got[0].At != sampleTime) || err != nil && got != nil {
 			t.Fatal(got, err)
 		}
