@@ -5007,6 +5007,31 @@
                   "key",
                   "content"
                 ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletReconContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "WALLET"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "RECON_LIMITS"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
               }
             ]
           }
@@ -5022,6 +5047,9 @@
               },
               {
                 "$ref": "#/components/schemas/WalletControlContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletReconContent"
               }
             ]
           },
@@ -5040,7 +5068,8 @@
               "TRC20",
               "SOL",
               "WITHDRAWAL",
-              "PAYOUT"
+              "PAYOUT",
+              "WALLET"
             ],
             "type": "string"
           },
@@ -5048,7 +5077,8 @@
             "enum": [
               "WITHDRAW_LIMITS",
               "WITHDRAW_FEES",
-              "WALLET_CONTROL"
+              "WALLET_CONTROL",
+              "RECON_LIMITS"
             ],
             "type": "string"
           },
@@ -9525,6 +9555,34 @@
                   "key",
                   "content"
                 ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletReconContent"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "WALLET"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "RECON_LIMITS"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
               }
             ]
           }
@@ -9546,6 +9604,9 @@
                 "$ref": "#/components/schemas/WalletControlContent"
               },
               {
+                "$ref": "#/components/schemas/WalletReconContent"
+              },
+              {
                 "type": "null"
               }
             ]
@@ -9561,7 +9622,8 @@
               "TRC20",
               "SOL",
               "WITHDRAWAL",
-              "PAYOUT"
+              "PAYOUT",
+              "WALLET"
             ],
             "type": "string"
           },
@@ -9569,7 +9631,8 @@
             "enum": [
               "WITHDRAW_LIMITS",
               "WITHDRAW_FEES",
-              "WALLET_CONTROL"
+              "WALLET_CONTROL",
+              "RECON_LIMITS"
             ],
             "type": "string"
           },
@@ -9728,6 +9791,31 @@
                   "key",
                   "content"
                 ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletReconContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "WALLET"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "RECON_LIMITS"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
               }
             ]
           }
@@ -9753,6 +9841,9 @@
               },
               {
                 "$ref": "#/components/schemas/WalletControlContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletReconContent"
               }
             ]
           },
@@ -9800,7 +9891,8 @@
               "TRC20",
               "SOL",
               "WITHDRAWAL",
-              "PAYOUT"
+              "PAYOUT",
+              "WALLET"
             ],
             "type": "string"
           },
@@ -9808,7 +9900,8 @@
             "enum": [
               "WITHDRAW_LIMITS",
               "WITHDRAW_FEES",
-              "WALLET_CONTROL"
+              "WALLET_CONTROL",
+              "RECON_LIMITS"
             ],
             "type": "string"
           },
@@ -9889,6 +9982,151 @@
           "asOf",
           "items",
           "nextCursor"
+        ],
+        "type": "object"
+      },
+      "WalletReconContent": {
+        "additionalProperties": false,
+        "description": "钱包对账数值，时间以秒计。null 表示尚无定值，即没有宽限：余额按过期、等待按差异、日终按缺失处理",
+        "properties": {
+          "booked_ahead_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本地已入账而外部未列出"
+          },
+          "confirming_lag_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "充值等待确认数"
+          },
+          "cost_listed_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "外部已列出通道成本而本地未入账"
+          },
+          "health_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "通道探活的最长时龄"
+          },
+          "kyt_pending_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "充值等待 KYT 筛查"
+          },
+          "payout_listed_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "外部已列出付款而本地未入账"
+          },
+          "platform_unclaimed_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "平台自有资金尚未认领"
+          },
+          "return_listed_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "外部已列出退汇而本地未入账"
+          },
+          "statement_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "外部余额的最长时龄"
+          },
+          "window_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,4}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务日结束后多久内仍可更新日终结果，最长 82800，即最短一天的 23 小时"
+          },
+          "zone": {
+            "description": "业务日所用时区，IANA 名称",
+            "pattern": "^(UTC|[A-Z][A-Za-z_]{1,31}(/[A-Z][A-Za-z0-9_+-]{1,31}){1,2})$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone",
+          "window_seconds",
+          "statement_seconds",
+          "health_seconds",
+          "kyt_pending_seconds",
+          "confirming_lag_seconds",
+          "payout_listed_seconds",
+          "cost_listed_seconds",
+          "return_listed_seconds",
+          "booked_ahead_seconds",
+          "platform_unclaimed_seconds"
         ],
         "type": "object"
       },
@@ -15112,7 +15350,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "钱包提现阈值、费率与停发开关当前生效的版本，每个序列都列出。没有版本时 version 为 0、content 为 null，不给默认值，能停用的序列按停用处理",
+        "summary": "钱包提现阈值、费率、停发开关与对账数值当前生效的版本，每个序列都列出。没有版本时 version 为 0、content 为 null，不给默认值，能停用的序列按停用处理",
         "x-required-grant": "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_APPROVER、WALLET_POLICY_ADMIN、WALLET_STOP"
       }
     },
@@ -15145,7 +15383,8 @@
               "enum": [
                 "WITHDRAW_LIMITS",
                 "WITHDRAW_FEES",
-                "WALLET_CONTROL"
+                "WALLET_CONTROL",
+                "RECON_LIMITS"
               ],
               "type": "string"
             }
@@ -15166,7 +15405,8 @@
                 "TRC20",
                 "SOL",
                 "WITHDRAWAL",
-                "PAYOUT"
+                "PAYOUT",
+                "WALLET"
               ],
               "type": "string"
             }

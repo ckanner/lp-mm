@@ -121,7 +121,7 @@ READ = {
     "WalletApplication": ("开户申请某一版本的脱敏资料、附件状态、事件链与送审进度，省略 version 为最新版。待第二人决定的复核单不含原因", "WALLET_COMPLIANCE"),
     "WalletRecoveryPage": ("恢复申请列表，只说明是否已有一人同意，不含人员编号与理由。满 7 天即显示 EXPIRED", "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE"),
     "WalletRecovery": ("一份恢复申请、随附证件与可比对的开户证件的状态。第一人的理由在作出决定后才显示。不含活体核验", "WALLET_COMPLIANCE"),
-    "WalletPolicyPage": ("钱包提现阈值、费率与停发开关当前生效的版本，每个序列都列出。没有版本时 version 为 0、content 为 null，不给默认值，能停用的序列按停用处理", WALLET_POLICY),
+    "WalletPolicyPage": ("钱包提现阈值、费率、停发开关与对账数值当前生效的版本，每个序列都列出。没有版本时 version 为 0、content 为 null，不给默认值，能停用的序列按停用处理", WALLET_POLICY),
     "WalletProposalPage": ("钱包策略的提议，新的在前。已发布的提议即版本历史。STALE 表示提出之后版本已变，或该序列已被停用，后者的 decidedBy 与 decisionReason 是停用人与停用理由。EXPIRED 表示满 7 天无人决定", WALLET_POLICY),
 }
 WRITE = {
@@ -179,6 +179,7 @@ POLICY = {
     "WITHDRAW_LIMITS": ["USD", "USDT"],
     "WITHDRAW_FEES": ["USD_ABA", "USD_SWIFT/SHA", "USD_SWIFT/OUR", "ERC20", "TRC20", "SOL"],
     "WALLET_CONTROL": ["WITHDRAWAL", "PAYOUT"],
+    "RECON_LIMITS": ["WALLET"],
 }
 PROPOSAL = ["PROPOSED", "PUBLISHED", "REJECTED", "WITHDRAWN", "STALE", "EXPIRED"]
 ENUMS = {
@@ -413,9 +414,18 @@ def policy_models():
             fixed_fee={**number, "description": "每笔固定费用"}, fee_rate={"type": "string", "pattern": r"^0(\.[0-9]{1,8})?$", "description": "比例，小于 1，最多 8 位小数"},
             min_amount={**number, "description": "含费的申请总额下限"}, max_amount={**number, "description": "含费的申请总额上限"}),
         "WalletControlContent": fields("停发开关", halted={"type": "string", "enum": ["true", "false"]}),
+        "WalletReconContent": fields(
+            "钱包对账数值，时间以秒计。null 表示尚无定值，即没有宽限：余额按过期、等待按差异、日终按缺失处理",
+            zone={"type": "string", "pattern": "^(UTC|[A-Z][A-Za-z_]{1,31}(/[A-Z][A-Za-z0-9_+-]{1,31}){1,2})$", "description": "业务日所用时区，IANA 名称"},
+            window_seconds={"anyOf": [{"type": "string", "pattern": "^[1-9][0-9]{0,4}$"}, {"type": "null"}], "description": "业务日结束后多久内仍可更新日终结果，最长 82800，即最短一天的 23 小时"},
+            **{name: {"anyOf": [{"type": "string", "pattern": "^[1-9][0-9]{0,9}$"}, {"type": "null"}], "description": text} for name, text in (
+                ("statement_seconds", "外部余额的最长时龄"), ("health_seconds", "通道探活的最长时龄"),
+                ("kyt_pending_seconds", "充值等待 KYT 筛查"), ("confirming_lag_seconds", "充值等待确认数"), ("payout_listed_seconds", "外部已列出付款而本地未入账"),
+                ("cost_listed_seconds", "外部已列出通道成本而本地未入账"), ("return_listed_seconds", "外部已列出退汇而本地未入账"),
+                ("booked_ahead_seconds", "本地已入账而外部未列出"), ("platform_unclaimed_seconds", "平台自有资金尚未认领"))}),
     }
     columns = {name for model in out.values() for name in model["properties"]}
-    require(columns == set(re.findall(r'r\.(?:number|maybe)\("(\w+)"', source)) | {"halted"}, "changed columns of the wallet policies")
+    require(columns == set(re.findall(r'r\.(?:number|maybe|seconds)\("(\w+)"', source)) | {"halted", "zone"}, "changed columns of the wallet policies")
     return out
 
 
@@ -447,7 +457,7 @@ def field_type(model, name, go):
         if name == "nextCursor":
             return review_cursor("[LR]", True)
     if go == "walletpolicy.Columns":
-        content = [ref(x) for x in ("WalletLimitContent", "WalletFeeContent", "WalletControlContent")]
+        content = [ref(x) for x in ("WalletLimitContent", "WalletFeeContent", "WalletControlContent", "WalletReconContent")]
         if model == "WalletPolicy":
             return {"oneOf": [*content, {"type": "null"}], "description": "没有版本时为 null，不是 0"}
         return {"oneOf": content}
@@ -919,7 +929,7 @@ def schemas():
                 "else": {"properties": {"feeAsset": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{1,11}$"}}},
             })
         if model in ("WalletPolicy", "WalletProposal", "PolicyProposal"):
-            written = {"WITHDRAW_LIMITS": "WalletLimitContent", "WITHDRAW_FEES": "WalletFeeContent", "WALLET_CONTROL": "WalletControlContent"}
+            written = {"WITHDRAW_LIMITS": "WalletLimitContent", "WITHDRAW_FEES": "WalletFeeContent", "WALLET_CONTROL": "WalletControlContent", "RECON_LIMITS": "WalletReconContent"}
             nothing = [{"type": "null"}] if model == "WalletPolicy" else []
             result[model]["dependentSchemas"] = {"kind": {"oneOf": [{"required": ["kind", "key", "content"], "properties": {
                 "kind": {"const": kind}, "key": {"type": "string", "enum": keys}, "content": {"anyOf": [ref(written[kind]), *nothing]}}} for kind, keys in POLICY.items()]}}

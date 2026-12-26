@@ -647,6 +647,7 @@ DECLARE
     name bigint := hashtextextended(CASE kind
         WHEN 'WITHDRAW_LIMITS' THEN 'withdraw/quota/' || org || '/' || item
         WHEN 'WITHDRAW_FEES' THEN 'withdraw/fees/' || org
+        WHEN 'RECON_LIMITS' THEN 'recon/limits/' || org
         WHEN 'WALLET_CONTROL' THEN 'wallet/halt/' || org || '/' || item END, 0);
 BEGIN
     IF name IS NULL THEN

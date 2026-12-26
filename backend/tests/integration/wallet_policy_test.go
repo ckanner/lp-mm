@@ -91,6 +91,7 @@ const (
 	limitsKind  = "WITHDRAW_LIMITS"
 	feesKind    = "WITHDRAW_FEES"
 	controlKind = "WALLET_CONTROL"
+	reconKind   = "RECON_LIMITS"
 )
 
 func limitsOf(single string) string {
@@ -333,6 +334,7 @@ func policyNumber(kind string) string { return kind + "-" + strings.ToLower(rand
 const (
 	limitsJSON = `{"client_day_limit":"5000","global_day_limit":"50000","global_hour_limit":"10000","review_single_limit":null,"single_limit":"1000.5","target_cooldown_hours":"24"}`
 	feesJSON   = `{"fee_rate":"0.001","fixed_fee":"1","max_amount":"50000","min_amount":"10"}`
+	reconJSON  = `{"booked_ahead_seconds":null,"confirming_lag_seconds":"600","cost_listed_seconds":null,"health_seconds":"300","kyt_pending_seconds":"3600","payout_listed_seconds":null,"platform_unclaimed_seconds":null,"return_listed_seconds":null,"statement_seconds":"43200","window_seconds":"7200","zone":"Asia/Hong_Kong"}`
 	openJSON   = `{"halted":"false"}`
 	haltJSON   = `{"halted":"true"}`
 	zeroJSON   = `{"client_day_limit":"0","global_day_limit":"0","global_hour_limit":"0","review_single_limit":null,"single_limit":"0","target_cooldown_hours":"24"}`
@@ -375,7 +377,7 @@ func (s *staff) policy(t *testing.T, kind, key string) ops.WalletPolicy {
 	t.Helper()
 	page := s.asks(t, ops.Request{Query: ops.Query{Resource: "wallet-policies"}}, "").(ops.WalletPolicyPage)
 	i := slices.IndexFunc(page.Items, func(p ops.WalletPolicy) bool { return p.Kind == kind && p.Key == key })
-	if i < 0 || len(page.Items) != 10 {
+	if i < 0 || len(page.Items) != 11 {
 		t.Fatal(kind, key, page)
 	}
 	return page.Items[i]
@@ -390,9 +392,9 @@ func (s *staff) proposals(t *testing.T, q ops.Query) ops.WalletProposalPage {
 // Two people publish, for every kind. Until then nothing applies and no number is shown.
 func TestPolicyPeople(t *testing.T) {
 	d := openPolicies(t)
-	for _, c := range []struct{ kind, key, content string }{{limitsKind, "USD", limitsJSON}, {feesKind, "USD_SWIFT/SHA", feesJSON}, {feesKind, "SOL", feesJSON}, {controlKind, "PAYOUT", openJSON}} {
+	for _, c := range []struct{ kind, key, content string }{{limitsKind, "USD", limitsJSON}, {feesKind, "USD_SWIFT/SHA", feesJSON}, {feesKind, "SOL", feesJSON}, {controlKind, "PAYOUT", openJSON}, {reconKind, "WALLET", reconJSON}} {
 		before := d.viewer.policy(t, c.kind, c.key)
-		if c.kind == feesKind == before.Stoppable || before.Stopped != before.Stoppable || before.Content != nil || before.Version != "0" || before.PublishedAt != nil {
+		if (c.kind == feesKind || c.kind == reconKind) == before.Stoppable || before.Stopped != before.Stoppable || before.Content != nil || before.Version != "0" || before.PublishedAt != nil {
 			t.Fatalf("%+v", before)
 		}
 		in := proposed(t, c.kind, c.key, "0", c.content)
@@ -429,7 +431,12 @@ func TestPolicyPeople(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	d.ben.does(t, answerTo("nothing", ops.Agree), "NOT_FOUND")
-	expect(t, d.b, "(SELECT array_agg(revision||':'||rail||':'||coalesce(charge_bearer,'') ORDER BY revision)=ARRAY['1:USD_SWIFT:SHA','2:SOL:'] FROM withdraw_fee_policies) AND (SELECT NOT halted AND approved_by='policy-b' FROM wallet_controls)")
+	every := `{"booked_ahead_seconds":"1","confirming_lag_seconds":"2","cost_listed_seconds":"3","health_seconds":"4","kyt_pending_seconds":"5","payout_listed_seconds":"6","platform_unclaimed_seconds":"7","return_listed_seconds":"8","statement_seconds":"9","window_seconds":"10","zone":"UTC"}`
+	d.publishes(t, reconKind, "WALLET", "1", every)
+	if got := d.viewer.policy(t, reconKind, "WALLET"); got.Version != "2" || got.Content.Text() != every {
+		t.Fatalf("%+v", got)
+	}
+	expect(t, d.b, "(SELECT array_agg(revision||':'||rail||':'||coalesce(charge_bearer,'') ORDER BY revision)=ARRAY['1:USD_SWIFT:SHA','2:SOL:'] FROM withdraw_fee_policies) AND (SELECT NOT halted AND approved_by='policy-b' FROM wallet_controls) AND (SELECT version=1 AND requested_by='policy-a' AND approved_by='policy-b' AND (zone,window_seconds,statement_seconds,health_seconds,kyt_pending_seconds,confirming_lag_seconds)=('Asia/Hong_Kong',7200,43200,300,3600,600) FROM wallet_recon_policies WHERE version=1)")
 }
 
 // Who sees the pages, who decides, and who stops.
@@ -473,6 +480,7 @@ func TestPolicyRoles(t *testing.T) {
 		d.ben.does(t, c, "INVALID_CONFIG")
 	}
 	d.guard.does(t, stopOf(feesKind, "SOL"), "INVALID_CONFIG")
+	d.guard.does(t, stopOf(reconKind, "WALLET"), "INVALID_CONFIG")
 	d.guard.does(t, stopOf(controlKind, "SOL"), "INVALID_CONFIG")
 }
 

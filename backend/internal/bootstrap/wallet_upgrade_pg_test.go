@@ -804,32 +804,36 @@ func testWalletPolicies(t *testing.T, owner, worker *pgxpool.Pool) {
 	t.Helper()
 	console := postgres.New(worker)
 	ask, agree, halt := walletReviewer(t, owner, console, "policy-a", identity.WalletPolicies), walletReviewer(t, owner, console, "policy-b", identity.WalletPolicies), walletReviewer(t, owner, console, "duty", identity.WalletStops)
-	columns := func(names string) walletpolicy.Columns {
-		out := walletpolicy.Columns{"review_single_limit": nil}
-		for pair := range strings.SplitSeq(names, ",") {
-			name, value, _ := strings.Cut(pair, "=")
-			out[name] = &value
-		}
-		if len(out) != 6 {
-			delete(out, "review_single_limit")
-		}
-		return out
-	}
 	for i, c := range []struct{ kind, key, content string }{
-		{walletpolicy.Limits, "USD", "single_limit=1,client_day_limit=2,global_hour_limit=3,global_day_limit=4,target_cooldown_hours=24"},
+		{walletpolicy.Limits, "USD", "single_limit=1,client_day_limit=2,global_hour_limit=3,global_day_limit=4,target_cooldown_hours=24,review_single_limit"},
 		{walletpolicy.Fees, "USD_SWIFT/OUR", "fixed_fee=1,fee_rate=0.001,min_amount=10,max_amount=20"}, {walletpolicy.Control, "PAYOUT", "halted=false"},
+		{walletpolicy.Recon, "WALLET", reconLimits},
 	} {
 		number := fmt.Sprintf("policy-%d", i)
-		checkLocal(t, ask(operations.PolicyProposal{OperationID: number, Kind: c.kind, Key: c.key, ExpectedVersion: "0", Content: columns(c.content), Reason: "case 1"}))
+		checkLocal(t, ask(operations.PolicyProposal{OperationID: number, Kind: c.kind, Key: c.key, ExpectedVersion: "0", Content: policyColumns(c.content), Reason: "case 1"}))
 		checkLocal(t, agree(operations.PolicyDecision{OperationID: number + "-yes", ProposalID: number, Consent: "AGREE", Reason: "compared"}))
 	}
 	checkLocal(t, halt(operations.PolicyStop{OperationID: "halt-1", Kind: walletpolicy.Control, Key: "PAYOUT", Reason: "on duty"}))
 	checkLocal(t, halt(operations.PolicyStop{OperationID: "halt-2", Kind: walletpolicy.Limits, Key: "USD", Reason: "on duty"}))
 	var ok bool
-	if checkLocal(t, worker.QueryRow(t.Context(), `SELECT (SELECT array_agg(halted ORDER BY version)=ARRAY[false,true] FROM wallet_control_events) AND (SELECT count(*)=5 FROM wallet_policy_proposals WHERE status='PUBLISHED')
-		AND (SELECT count(*)=2 AND bool_or(single_limit=0) FROM withdraw_auto_policies) AND (SELECT charge_bearer='OUR' FROM withdraw_fee_policies)`).Scan(&ok)); !ok {
+	if checkLocal(t, worker.QueryRow(t.Context(), `SELECT (SELECT array_agg(halted ORDER BY version)=ARRAY[false,true] FROM wallet_control_events) AND (SELECT count(*)=6 FROM wallet_policy_proposals WHERE status='PUBLISHED')
+		AND (SELECT count(*)=2 AND bool_or(single_limit=0) FROM withdraw_auto_policies) AND (SELECT charge_bearer='OUR' FROM withdraw_fee_policies) AND (SELECT window_seconds=3600 AND statement_seconds IS NULL FROM wallet_recon_policies)`).Scan(&ok)); !ok {
 		t.Fatal("the policies are missing")
 	}
+}
+
+const reconLimits = "zone=UTC,window_seconds=3600,statement_seconds,health_seconds,kyt_pending_seconds,confirming_lag_seconds,payout_listed_seconds,cost_listed_seconds,return_listed_seconds,booked_ahead_seconds,platform_unclaimed_seconds"
+
+// policyColumns reads what a policy says. A name alone has no value.
+func policyColumns(names string) walletpolicy.Columns {
+	out := walletpolicy.Columns{}
+	for pair := range strings.SplitSeq(names, ",") {
+		name, value, decided := strings.Cut(pair, "=")
+		if out[name] = nil; decided {
+			out[name] = &value
+		}
+	}
+	return out
 }
 
 // walletReviewer signs one of the staff in with the rights of the service.
@@ -1023,7 +1027,7 @@ const convertUpgradeSeed = "ALTER TABLE journals DISABLE TRIGGER journals_wallet
 // reconciliation and report a channel with nothing but the worker's rights.
 func testWalletConvertUpgrade(t *testing.T) {
 	ctx := t.Context()
-	_, worker := upgradeCluster(t, "00042_wallet_convert.sql", convertUpgradeSeed)
+	owner, worker := upgradeCluster(t, "00042_wallet_convert.sql", convertUpgradeSeed)
 	check := func(condition string) {
 		t.Helper()
 		var ok bool
@@ -1086,7 +1090,10 @@ func testWalletConvertUpgrade(t *testing.T) {
 	run(`INSERT INTO channel_registrations(entity_id,request,kind,content,requested_by) VALUES('issuer','r1','channel_accounts','{"provider":"sim","environment":"SIMULATED","provider_account":"va-1","reference":"case-1"}','admin');
 		UPDATE channel_registrations SET status='APPROVED',decided_by='lead',decided_at=now(),decision_request='r2';
 		INSERT INTO channel_accounts(entity_id,provider,environment,provider_account,reference,registration,requested_by,approved_by) VALUES('issuer','sim','SIMULATED','va-1','case-1','r1','admin','lead')`)
-	run(`INSERT INTO wallet_recon_policies(entity_id,version,zone,window_seconds,requested_by,approved_by) VALUES('issuer',1,'UTC',3600,'finance','lead')`)
+	console := postgres.New(worker)
+	ask, agree := walletReviewer(t, owner, console, "policy-a", identity.WalletPolicies), walletReviewer(t, owner, console, "policy-b", identity.WalletPolicies)
+	checkLocal(t, ask(operations.PolicyProposal{OperationID: "recon-1", Kind: walletpolicy.Recon, Key: "WALLET", ExpectedVersion: "0", Content: policyColumns(reconLimits), Reason: "case 1"}))
+	checkLocal(t, agree(operations.PolicyDecision{OperationID: "recon-1-yes", ProposalID: "recon-1", Consent: "AGREE", Reason: "compared"}))
 	run(`WITH s AS (INSERT INTO channel_balance_snapshots(entity_id,source,environment,provider,provider_account,currency,posted,cut_no,source_reference,observed_at) VALUES('issuer','BANK','SIMULATED','sim','va-1','USD',10,1,'stmt-1',now()) RETURNING *)
 		INSERT INTO channel_balance_heads(entity_id,environment,provider,provider_account,currency,snapshot_id,cut_no,as_of) SELECT entity_id,environment,provider,provider_account,currency,snapshot_id,cut_no,observed_at FROM s`)
 	run(`UPDATE channel_balance_heads SET cut_no=2,as_of=now()`)

@@ -153,6 +153,30 @@ func (q *Queries) ProposeWalletPolicy(ctx context.Context, arg ProposeWalletPoli
 	return err
 }
 
+const publishReconLimits = `-- name: PublishReconLimits :one
+INSERT INTO wallet_recon_policies (entity_id, scope, version, zone, window_seconds, statement_seconds, health_seconds, kyt_pending_seconds, confirming_lag_seconds,
+    payout_listed_seconds, cost_listed_seconds, return_listed_seconds, booked_ahead_seconds, platform_unclaimed_seconds, proposal_id, requested_by, approved_by)
+SELECT p.entity_id, p.key, p.expected_version + 1, p.content->>'zone', (p.content->>'window_seconds')::integer, (p.content->>'statement_seconds')::integer,
+    (p.content->>'health_seconds')::integer, (p.content->>'kyt_pending_seconds')::integer, (p.content->>'confirming_lag_seconds')::integer,
+    (p.content->>'payout_listed_seconds')::integer, (p.content->>'cost_listed_seconds')::integer, (p.content->>'return_listed_seconds')::integer,
+    (p.content->>'booked_ahead_seconds')::integer, (p.content->>'platform_unclaimed_seconds')::integer,
+    p.proposal_id, p.requested_by, p.decided_by
+FROM wallet_policy_proposals p WHERE p.entity_id = $1 AND p.proposal_id = $2
+RETURNING version
+`
+
+type PublishReconLimitsParams struct {
+	Entity     string
+	ProposalID string
+}
+
+func (q *Queries) PublishReconLimits(ctx context.Context, arg PublishReconLimitsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, publishReconLimits, arg.Entity, arg.ProposalID)
+	var version int64
+	err := row.Scan(&version)
+	return version, err
+}
+
 const publishWithdrawFees = `-- name: PublishWithdrawFees :one
 INSERT INTO withdraw_fee_policies (entity_id, revision, rail, charge_bearer, fixed_fee, fee_rate, min_amount, max_amount, proposal_id, requested_by, approved_by)
 SELECT p.entity_id, (SELECT coalesce(max(f.revision), 0) + 1 FROM withdraw_fee_policies f WHERE f.entity_id = p.entity_id), split_part(p.key, '/', 1), nullif(split_part(p.key, '/', 2), ''),
@@ -265,6 +289,9 @@ FROM (
     UNION ALL
     SELECT 'WALLET_CONTROL', c.control, c.version, to_jsonb(c), 'version', '{control}', c.entity_id, c.proposal_id
     FROM wallet_controls c
+    UNION ALL
+    SELECT 'RECON_LIMITS', r.scope, r.version, to_jsonb(r), 'version', '{scope}', r.entity_id, r.proposal_id
+    FROM wallet_recon_policies r
 ) x JOIN wallet_policy_proposals p USING (entity_id, proposal_id)
 WHERE x.entity_id = $1::text AND ($2::text = '' OR x.kind = $2 AND x.key = $3::text)
 ORDER BY x.kind, x.key, x.version DESC

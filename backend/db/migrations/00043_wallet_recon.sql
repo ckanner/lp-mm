@@ -33,11 +33,13 @@ CREATE TABLE wallet_recon_policies (
     return_listed_seconds integer CHECK (return_listed_seconds > 0),
     booked_ahead_seconds integer CHECK (booked_ahead_seconds > 0),
     platform_unclaimed_seconds integer CHECK (platform_unclaimed_seconds > 0),
+    proposal_id text NOT NULL,
     requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     approved_by text NOT NULL CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, version),
     UNIQUE (entity_id, version, zone),
+    FOREIGN KEY (entity_id, proposal_id) REFERENCES wallet_policy_proposals (entity_id, proposal_id),
     CONSTRAINT wallet_recon_policy_two_people CHECK (requested_by <> approved_by)
 );
 -- PostgreSQL takes many a word for a zone with an offset of its own invention.
@@ -53,10 +55,14 @@ $$;
 -- +goose StatementEnd
 CREATE TRIGGER wallet_recon_policies_clock BEFORE INSERT ON wallet_recon_policies
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER wallet_recon_policies_lock BEFORE INSERT ON wallet_recon_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_alone('RECON_LIMITS', 'scope');
 CREATE TRIGGER wallet_recon_policies_version BEFORE INSERT ON wallet_recon_policies
     FOR EACH ROW EXECUTE FUNCTION wallet_append_version('version', 'entity_id');
 CREATE TRIGGER wallet_recon_policies_zone BEFORE INSERT ON wallet_recon_policies
     FOR EACH ROW EXECUTE FUNCTION wallet_recon_zone();
+CREATE TRIGGER wallet_recon_policies_publish AFTER INSERT ON wallet_recon_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_publish('RECON_LIMITS', 'version', '', 'scope');
 CREATE TRIGGER wallet_recon_policies_facts BEFORE UPDATE OR DELETE ON wallet_recon_policies
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 

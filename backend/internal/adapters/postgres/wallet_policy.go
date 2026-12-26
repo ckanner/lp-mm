@@ -65,6 +65,8 @@ func (f *Facts) publishPolicy(ctx context.Context, entity, proposal, kind string
 		version, err = f.q.PublishWithdrawLimits(ctx, db.PublishWithdrawLimitsParams{Entity: entity, ProposalID: proposal})
 	case kind == walletpolicy.Fees:
 		version, err = f.q.PublishWithdrawFees(ctx, db.PublishWithdrawFeesParams{Entity: entity, ProposalID: proposal})
+	case kind == walletpolicy.Recon:
+		version, err = f.q.PublishReconLimits(ctx, db.PublishReconLimitsParams{Entity: entity, ProposalID: proposal})
 	case first:
 		version, err = f.q.StartWalletControl(ctx, db.StartWalletControlParams{Entity: entity, ProposalID: proposal})
 	default:

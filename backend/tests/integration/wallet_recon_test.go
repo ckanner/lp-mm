@@ -26,9 +26,22 @@ const reconFunctions = `CREATE FUNCTION test_today() RETURNS date LANGUAGE sql A
 CREATE FUNCTION test_zone() RETURNS text LANGUAGE sql AS $$SELECT 'ZONE'$$;
 CREATE FUNCTION test_day() RETURNS date LANGUAGE sql AS $$SELECT test_today()-1$$;
 CREATE FUNCTION test_end() RETURNS timestamptz LANGUAGE sql AS $$SELECT wallet_day_end(test_day(),'ZONE')$$;
-CREATE FUNCTION test_policy_recon(set_ jsonb) RETURNS void LANGUAGE sql AS $$
- INSERT INTO wallet_recon_policies SELECT * FROM jsonb_populate_record(NULL::wallet_recon_policies,jsonb_build_object('entity_id','issuer','scope','WALLET','version',(SELECT coalesce(max(version),0)+1 FROM wallet_recon_policies),
-  'zone','ZONE','requested_by','finance','approved_by','lead','created_at','2001-01-01')||set_)$$;
+CREATE OR REPLACE FUNCTION test_version(kind text,item text) RETURNS bigint LANGUAGE sql AS $$
+ SELECT coalesce(max(version),0) FROM wallet_recon_policies WHERE kind='RECON_LIMITS' AND scope=item$$;
+CREATE FUNCTION test_policy_recon(want jsonb) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+ number text:='recon-'||((SELECT count(*) FROM wallet_policy_proposals)+1);
+ row wallet_recon_policies:=jsonb_populate_record(NULL::wallet_recon_policies,jsonb_build_object('entity_id','issuer','scope','WALLET','version',test_version('RECON_LIMITS','WALLET')+1,'zone','ZONE',
+  'proposal_id',number,'requested_by','admin','approved_by','lead','created_at','2001-01-01')||want);
+BEGIN
+ PERFORM test_propose('admin',number,'RECON_LIMITS','WALLET',wallet_policy_content(to_jsonb(row),'version','{scope}')||coalesce(want->'said','{}'),
+  CASE current_setting('session_replication_role') WHEN 'replica' THEN '2001-01-02'-clock_timestamp() ELSE '1 day' END);
+ PERFORM test_decide('lead',number);
+ INSERT INTO wallet_recon_policies SELECT row.*;
+ IF current_setting('session_replication_role')='replica' THEN
+  UPDATE wallet_policy_proposals SET status='PUBLISHED',published_version=row.version WHERE proposal_id=number;
+ END IF;
+END$$;
 CREATE FUNCTION test_cut(account text,cut bigint,at timestamptz,pools jsonb) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
  p record;
@@ -178,7 +191,7 @@ func openRules(t *testing.T) *walletTables {
 func openZone(t *testing.T, zone string) *walletTables {
 	t.Helper()
 	d := openRecon(t)
-	_, err := d.a.Exec(t.Context(), strings.ReplaceAll(reconFunctions, "'ZONE'", "'"+zone+"'"))
+	_, err := d.a.Exec(t.Context(), policyPeople+strings.ReplaceAll(reconFunctions, "'ZONE'", "'"+zone+"'"))
 	requireOK(t, err)
 	d.run(t, channelAccounts)
 	d.past(t, `SELECT test_policy_recon('{"window_seconds":72000,"statement_seconds":43200}')`)
@@ -201,7 +214,12 @@ func TestWalletReconTables(t *testing.T) {
 	policy := func(set string) string { return strings.Replace(limits, "{SET}", "{"+set+"}", 1) }
 	d.run(t, policy(`"kyt_pending_seconds":60,"health_seconds":60`))
 	d.refuse(t, []refusal{
-		{"nobody else approved", "23514 wallet_recon_policy_two_people", policy(`"approved_by":"finance"`)},
+		{"nobody else approved", "23514 wallet_recon_policy_two_people", policy(`"approved_by":"admin"`)},
+		{"approved by somebody else", "LP013 nobody has approved this version of wallet_recon_policies", policy(`"approved_by":"other"`)},
+		{"limits that nobody has decided", "LP013 nobody has approved this version of wallet_recon_policies", "SELECT test_propose('admin','open','RECON_LIMITS','WALLET','{\"zone\":\"UTC\"}');INSERT INTO wallet_recon_policies(entity_id,version,zone,proposal_id,requested_by,approved_by) VALUES('issuer',3,'UTC','open','admin','lead')"},
+		{"limits without a proposal", "23503 wallet_recon_policies_entity_id_proposal_id_fkey", policy(`"proposal_id":"none"`)},
+		{"other limits than proposed", "LP013 this is not what was proposed", policy(`"said":{"health_seconds":"1"}`)},
+		{"limits without their lock", "P0001 has its lock", policy("") + ";DO $a$ BEGIN IF EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory' AND granted AND mode='ExclusiveLock' AND (classid::bigint<<32|objid::bigint)=hashtextextended('recon/limits/issuer',0)) THEN RAISE EXCEPTION 'has its lock'; END IF; END $a$"},
 		{"limits skipped a version", "LP013", policy(`"version":9`)},
 		{"limits changed", "LP003", "UPDATE wallet_recon_policies SET statement_seconds=1"},
 		{"window of two days", "23514 wallet_recon_policies_window_seconds_check", policy(`"window_seconds":82801`)},

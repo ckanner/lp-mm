@@ -31,6 +31,7 @@ const (
 	limitsNext = `{"client_day_limit":"200","global_day_limit":"400","global_hour_limit":"300","review_single_limit":"5","single_limit":"150","target_cooldown_hours":"24"}`
 	limitsNone = `{"client_day_limit":"0","global_day_limit":"0","global_hour_limit":"0","review_single_limit":null,"single_limit":"0","target_cooldown_hours":"24"}`
 	feesNext   = `{"fee_rate":"0.001","fixed_fee":"1","max_amount":"20","min_amount":"10"}`
+	reconNext  = `{"booked_ahead_seconds":null,"confirming_lag_seconds":"600","cost_listed_seconds":null,"health_seconds":"300","kyt_pending_seconds":"3600","payout_listed_seconds":null,"platform_unclaimed_seconds":null,"return_listed_seconds":null,"statement_seconds":"43200","window_seconds":"7200","zone":"Asia/Hong_Kong"}`
 	running    = `{"halted":"false"}`
 	halted     = `{"halted":"true"}`
 )
@@ -131,6 +132,8 @@ func TestPolicyDecision(t *testing.T) {
 	}
 	runSQL(t, []sqlStep{opClaim(), rowOf("WalletProposalSeries", walletpolicy.Fees, "USD_SWIFT/OUR"), policyLock, noPolicy, other(walletpolicy.Fees, "USD_SWIFT/OUR", 0, feesNext), there, still, decided, rowOf("PublishWithdrawFees", int64(1)), opSave()}, decide, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_APPROVE", "WITHDRAW_FEES:USD_SWIFT/OUR", "1", "", feesNext)
+	runSQL(t, []sqlStep{opClaim(), rowOf("WalletProposalSeries", walletpolicy.Recon, "WALLET"), policyLock, noPolicy, other(walletpolicy.Recon, "WALLET", 0, reconNext), there, still, decided, rowOf("PublishReconLimits", int64(1)), opSave()}, decide, nil)
+	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_APPROVE", "RECON_LIMITS:WALLET", "1", "", reconNext)
 	runSQL(t, []sqlStep{opClaim(), rowOf("WalletProposalSeries", walletpolicy.Control, "PAYOUT"), policyLock, noPolicy, other(walletpolicy.Control, "PAYOUT", 0, running), there, still, decided, rowOf("StartWalletControl", int64(1)), opSave()}, decide, nil)
 	runSQL(t, []sqlStep{opClaim(), rowOf("WalletProposalSeries", walletpolicy.Control, "PAYOUT"), policyLock, applies(walletpolicy.Control, "PAYOUT", 3, halted), other(walletpolicy.Control, "PAYOUT", 3, running), there, still, decided, rowOf("MoveWalletControl", int64(4)), opSave()}, decide, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_APPROVE", "WALLET_CONTROL:PAYOUT", "4", halted, running)
@@ -241,14 +244,14 @@ func TestPolicySeries(t *testing.T) {
 	row := func(kind, key, content string, stop bool) db.WalletPoliciesRow {
 		return db.WalletPoliciesRow{Kind: kind, Key: key, Version: 3, Content: []byte(content), ProposalID: "P-0", Stop: stop, Reason: "case 0", RequestedBy: "ops-2", DecidedBy: "ops-3", DecidedUs: orderUS}
 	}
-	path := []sqlStep{policyTime, listOf("WalletPolicies", row(walletpolicy.Control, "PAYOUT", halted, true), row(walletpolicy.Fees, "ERC20", feesNext, false), row(walletpolicy.Limits, "USD", limitsNow, false))}
+	path := []sqlStep{policyTime, listOf("WalletPolicies", row(walletpolicy.Control, "PAYOUT", halted, true), row(walletpolicy.Fees, "ERC20", feesNext, false), row(walletpolicy.Limits, "USD", limitsNow, false), row(walletpolicy.Recon, "WALLET", reconNext, false))}
 	deskPath(t, path, read)
 	runSQL(t, path, read, nil)
 	at := opStamp(orderUS)
 	want := ops.WalletPolicyPage{AsOf: at}
 	for _, kind := range walletpolicy.Kinds {
 		for _, key := range kind.Keys {
-			item := ops.WalletPolicy{Kind: kind.Name, Key: key, Version: "0", Stoppable: kind.Name != walletpolicy.Fees, Stopped: kind.Name != walletpolicy.Fees}
+			item := ops.WalletPolicy{Kind: kind.Name, Key: key, Version: "0", Stoppable: kind.Stop != nil, Stopped: kind.Stop != nil}
 			published := func(content, by string, stopped bool) {
 				item.Version, item.Content, item.Stopped, item.ProposalID, item.Reason, item.RequestedBy, item.ApprovedBy, item.PublishedAt = "3", contentOf(content), stopped, "P-0", "case 0", "ops-2", by, &at
 			}
@@ -259,11 +262,13 @@ func TestPolicySeries(t *testing.T) {
 				published(feesNext, "ops-3", false)
 			case "PAYOUT":
 				published(halted, "", true)
+			case "WALLET":
+				published(reconNext, "ops-3", false)
 			}
 			want.Items = append(want.Items, item)
 		}
 	}
-	if len(want.Items) != 10 || !reflect.DeepEqual(got, want) {
+	if len(want.Items) != 11 || !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
 	runSQL(t, []sqlStep{policyTime, listOf("WalletPolicies", row(walletpolicy.Limits, "USD", "7", false))}, read, ErrInvalid)
