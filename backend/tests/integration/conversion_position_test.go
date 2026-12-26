@@ -219,6 +219,22 @@ func TestExposureTotal(t *testing.T) {
 	total("0", "unknown") // An unpriced conversion leaves the figure of the institutions alone.
 	publish(btc, "testnet", "100", "110", 0, true)
 	total("0", "510") // 500 short at 1.02. The coin needs the range and no book of its own.
+	// The testnet has one, whose price is worth nothing outside of it. Neither
+	// the sum nor the profit may take it, with a range beside it or without.
+	coin := market.Source{Venue: "alpha", Pair: market.StableDollar}
+	for _, ranged := range []bool{true, false} {
+		publish(coin, "testnet", "3", "5", 0, ranged)
+		total("0", "510")
+		var r ops.Risk
+		requireOK(t, store.WithinFacts(ctx, func(f *postgres.Facts) error {
+			var err error
+			r, err = f.TraderRisk(ctx, ops.Operator{Entity: "issuer", Actor: "trader", Role: "dealer", Grants: []string{"RISK_READ"}, Revision: 1})
+			return err
+		}))
+		if len(r.Positions) != 1 || r.Positions[0].Unrealized == nil || *r.Positions[0].Unrealized != "-10" {
+			t.Fatal("valued at the price of the testnet", r.Positions)
+		}
+	}
 	const late = "UPDATE market_books SET levels=jsonb_set(levels,'{Peg,Until}','1') WHERE pair='BTC/USDT'"
 	after := func(want string, changes ...string) {
 		t.Helper()

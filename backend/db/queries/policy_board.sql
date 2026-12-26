@@ -83,12 +83,16 @@ WITH RECURSIVE fiat AS (
 ), providers AS (
  SELECT e.id,e.provider,e.account_alias,e.kind,e.revision,e.active AND c.active AS enabled,
  -- Public quotes are retained per provider and pair, never per account.
- -- Only report a complete retained book inside this registration's lifetime.
+ -- Only report a complete retained book inside this registration's lifetime,
+ -- and of a pair that a current route of this entity names. The same venue also
+ -- carries the market of the wallets, which says nothing about these prices.
  CASE WHEN sqlc.arg(venue_activity)::boolean THEN (
    SELECT max(m.captured_us) FROM market_heads m JOIN market_books b USING(venue,pair,generation,sequence_no)
    WHERE m.venue=e.provider AND m.captured_us>=(extract(epoch FROM e.created_at)*1000000)::bigint
     AND (e.disabled_at IS NULL OR m.captured_us<(extract(epoch FROM e.disabled_at)*1000000)::bigint)
     AND m.captured_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint
+    AND EXISTS (SELECT FROM registry_current_routes r CROSS JOIN LATERAL jsonb_array_elements(NULLIF(r.definition->'Routes','null'::jsonb)) x
+      WHERE r.entity_id=e.entity_id AND x->>'Venue'=m.venue AND x->>'Pair'=m.pair)
  ) END AS latest,
  -- A server-accepted machine response is historical evidence of communication,
  -- not a promise of current availability. Never advance it on a manual review,

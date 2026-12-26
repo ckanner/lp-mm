@@ -1237,9 +1237,9 @@ func testMarketHeld(t *testing.T, owner, worker *pgxpool.Pool) {
 			t.Error("another generation", lock, session, stored())
 		}
 	}
-	// The end may come while a book is being committed. Nobody knows then what became of it.
+	// The end may come while a book is being written or committed. No other failure is taken for it.
 	cancel()
-	if err := <-ended; !errors.Is(err, errDepthDisconnected) && !errors.Is(err, postgres.ErrCommitUnknown) {
+	if err := <-ended; !errors.Is(err, errDepthDisconnected) && !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

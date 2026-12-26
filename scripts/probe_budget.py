@@ -1718,6 +1718,8 @@ CASES = (
      "TestExposureTotal", "want 768 exported"),
     ("00044_hedge_endings", "THEN CASE WHEN p.net>0 THEN k.low ELSE k.high END\n", "THEN k.low\n",
      "TestExposureTotal", "want 510 exported"),
+    ("00044_hedge_endings", "THEN CASE WHEN p.net>0 THEN k.low ELSE k.high END\n", "THEN CASE WHEN p.net>0 THEN k.low WHEN k.pair='USDT/USD' THEN k.ask ELSE k.high END\n",
+     "TestExposureTotal", "want 510 exported"),
     ("00044_hedge_endings", "THEN CASE WHEN p.net>0 THEN k.bid*k.low ELSE k.ask*k.high END", "THEN k.ask*k.high",
      "TestExposureTotal", "want 708 exported"),
     ("00044_hedge_endings", "SELECT p.instrument<>'USDT/USD' AS mine,ceil(", "SELECT p.instrument<>'USDT/USD' AS mine,floor(",

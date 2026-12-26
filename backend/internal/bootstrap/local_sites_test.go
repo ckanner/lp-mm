@@ -21,12 +21,24 @@ func (s *seedTrace) change(ctx context.Context, fn func(context.Context, localFa
 	return fn(ctx, s)
 }
 func (s *seedTrace) OpenFeed(_ context.Context, k market.Source) (int64, error) {
+	if k == dollarFeed() {
+		if s.opened == nil {
+			return 77, nil
+		}
+		return s.opened()
+	}
 	if k != feed() {
 		s.t.Fatal("wrong feed")
 	}
 	return 42, s.step("feed")
 }
 func (s *seedTrace) PublishBook(_ context.Context, b market.Snapshot) error {
+	if b.Source == dollarFeed() {
+		s.orderMu.Lock()
+		defer s.orderMu.Unlock()
+		s.coins = append(s.coins, b)
+		return nil
+	}
 	s.books = append(s.books, b)
 	return s.step("book")
 }

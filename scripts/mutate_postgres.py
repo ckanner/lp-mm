@@ -1686,6 +1686,9 @@ def register(probe):
         ("m.captured_us>=(extract(epoch FROM e.created_at)*1000000)::bigint", "true", "TestBoardVenueMarket"),
         ("m.captured_us<(extract(epoch FROM e.disabled_at)*1000000)::bigint", "true", "TestBoardVenueMarket"),
         ("m.captured_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint", "true", "TestBoardVenueMarket"),
+        ("x->>'Pair'=m.pair", "true", "TestBoardVenueMarket"),
+        ("x->>'Venue'=m.venue", "true", "TestBoardVenueMarket"),
+        ("r.entity_id=e.entity_id AND x->>", "x->>", "TestBoardVenueSpot"),
         ("(o.entity_id,o.venue,o.venue_account)", "(e.entity_id,o.venue,o.venue_account)", "TestBoardVenueSpot"),
         ("r.channel IN ('PUSH','QUERY')", "true", "TestBoardVenueSpot"),
         ("a.observed<=statement_timestamp()", "true", "TestBoardVenueSpot"),
@@ -1824,6 +1827,8 @@ def register(probe):
     probe('internal/gen/db', 'policy_board.sql.go', "set_config('transaction_timeout',", "set_config('application_name',", 'TestBoardResumeLimits')
     probe('internal/gen/db', 'wallet_rekey.sql.go', "'wallet_convert_orders', count(*), 0", "'wallet_convert_orders', 0, count(*)", 'TestWalletNewKeyConversions')
     probe('internal/adapters/postgres', 'wallet_rekey.go', '\t{[]string{"wallet_convert_orders"}, []string{"wallet_convert_orders.intent_hmac_key_version"}, (*WalletAuth).rekeyConversion},\n', '', 'TestWalletNewKeyConversions')
+    # The testnet's own price of the coin values nothing.
+    probe('internal/adapters/postgres', 'ops_risk.go', '\t\t\tb = orders.DollarBook(b)\n', '\t\t\tif c.Route.Pair != market.StableDollar {\n\t\t\t\tb = orders.DollarBook(b)\n\t\t\t}\n', 'TestExposureTotal')
 
 
 if __name__ == "__main__":
