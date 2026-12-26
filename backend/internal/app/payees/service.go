@@ -58,12 +58,6 @@ type Store interface {
 	DeletePayee(ctx context.Context, from walletauth.Origin, who walletauth.Session, id string) error
 }
 
-// Prover is the part of walletauth.Service that is needed here.
-type Prover interface {
-	ProveFunds(ctx context.Context, from walletauth.Origin, who walletauth.Session, password, code ports.Secret) (walletauth.Proof, error)
-	Excuse(context.Context, walletauth.Proof)
-}
-
 // Page is a part of the list. Next is empty on the last one.
 type Page struct {
 	Items []Payee
@@ -72,7 +66,7 @@ type Page struct {
 
 type Service struct {
 	Store  Store
-	Funds  Prover
+	Funds  walletauth.Prover
 	Checks Checks
 	// Compare gives the two texts of a target that digests are made of: everything
 	// about it, and only where the money goes.
@@ -109,32 +103,16 @@ func (s Service) Mail(ctx context.Context, from walletauth.Origin, who walletaut
 	return s.Store.MailPayee(ctx, from, who, e, s.Letters.Confirm(who.Email, who.Locale, s.Life, about))
 }
 
-// Add works in three steps, because no lock is held while the password is hashed.
-// Whatever fails before the last one has found the number free is unknown: an
-// earlier request with it may be about to end.
 func (s Service) Add(ctx context.Context, from walletauth.Origin, who walletauth.Session, in Request) (Payee, error) {
 	e, err := s.entry(in.Number, in.Label, in.Target)
 	if err != nil {
 		return Payee{}, err
 	}
-	leave := s.Gate.Enter(who.UID)
-	if leave == nil {
-		return Payee{}, walletauth.ErrUnknown
-	}
-	defer leave()
-	p, found, err := s.Store.FindPayee(ctx, from, who, e)
-	if err != nil || found {
-		return p, err
-	}
-	proof, err := s.Funds.ProveFunds(ctx, from, who, in.FundPassword, in.Code)
-	if err != nil {
-		return Payee{}, walletauth.ErrUnknown
-	}
-	p, found, err = s.Store.AddPayee(ctx, from, who, e, walletauth.LinkDigest(in.Token), proof)
-	if found {
-		s.Funds.Excuse(ctx, proof)
-	}
-	return p, err
+	return walletauth.Numbered(ctx, s.Gate, s.Funds, from, who, in.FundPassword, in.Code,
+		func() (Payee, bool, error) { return s.Store.FindPayee(ctx, from, who, e) },
+		func(proof walletauth.Proof) (Payee, bool, error) {
+			return s.Store.AddPayee(ctx, from, who, e, walletauth.LinkDigest(in.Token), proof)
+		})
 }
 
 func (s Service) List(ctx context.Context, who walletauth.Session, after string, limit int) (Page, error) {

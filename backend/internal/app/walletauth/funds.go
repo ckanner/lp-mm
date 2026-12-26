@@ -95,6 +95,40 @@ func each(all ...func(context.Context) error) func(context.Context) error {
 	}
 }
 
+// Prover is the part of Service that looks at the secrets of a payout.
+type Prover interface {
+	ProveFunds(ctx context.Context, from Origin, who Session, password, code ports.Secret) (Proof, error)
+	Excuse(context.Context, Proof)
+}
+
+// Numbered carries out a request that has a number of its own. It takes three steps,
+// because no lock is held while the password is hashed. Whatever fails before the last
+// one has found the number free is unknown: an earlier request with it may be about to
+// end. Both find and write tell whether they have found that earlier one.
+func Numbered[T any](ctx context.Context, g *Gate, funds Prover, from Origin, who Session, password, code ports.Secret,
+	find func() (T, bool, error), write func(Proof) (T, bool, error),
+) (T, error) {
+	var none T
+	leave := g.Enter(who.UID)
+	if leave == nil {
+		return none, ErrUnknown
+	}
+	defer leave()
+	out, found, err := find()
+	if err != nil || found {
+		return out, err
+	}
+	proof, err := funds.ProveFunds(ctx, from, who, password, code)
+	if err != nil {
+		return none, ErrUnknown
+	}
+	out, found, err = write(proof)
+	if found {
+		funds.Excuse(ctx, proof)
+	}
+	return out, err
+}
+
 // Gate bounds the numbered requests that this process works on: one of each
 // customer, and so few in all that they never take the connections of the other
 // desks. Nobody waits here.

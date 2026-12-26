@@ -110,10 +110,51 @@ func (s *WalletAuth) payee(ctx context.Context, what string, r payeeRow) (payees
 		Verified: r.verified, CreatedAt: moment(r.created), DeletedAt: moment(r.deleted)}, nil
 }
 
-// replay answers for a number that has a record: with the record, or with one of
-// three refusals that all leave open what is stored. The order is fixed. While the
-// lock runs even the same content is refused, or an old number would still tell
-// whether a guess is right.
+// numbers are those that customers give to one kind of request.
+type numbers struct {
+	// What counts the requests with other content, and the constraint that no second
+	// record gets past.
+	guard, rule string
+	event       string // In the security log.
+}
+
+var payeeNumbers = numbers{guardNumber, "wallet_beneficiary_request", payeeAdded}
+
+// madeBy is what a record has kept of the request that made it.
+type madeBy struct {
+	id      string
+	version int32
+	intent  []byte
+}
+
+// repeats compares a request with the record under its number. It grants the record, or
+// gives one of three refusals that all leave open what is stored. The order is fixed.
+// While the lock runs even the same content is refused, or an old number would still
+// tell whether a guess is right.
+func (s *WalletAuth) repeats(ctx context.Context, f *Facts, from subject, uid string, n numbers, was madeBy, intent func(key []byte) []byte) (walletauth.Refusal, error) {
+	wrong := s.mistakes(uid, n.guard)
+	locked, err := s.until(ctx, f, time.Time{}, wrong)
+	if err != nil {
+		return granted, err
+	}
+	if !locked.IsZero() {
+		return walletauth.Limited(locked), nil // The log has the start of the lock.
+	}
+	key, err := s.vault.key(was.version)
+	if err != nil {
+		s.unread(ctx, "number", was.id, was.version, err)
+		return walletauth.ErrUnknown, s.log(ctx, f, from, uid, n.event, noKey)
+	}
+	if hmac.Equal(intent(key.digest), was.intent) {
+		return granted, nil
+	}
+	if err = s.mistake(ctx, f, from, uid, wrong); err != nil {
+		return granted, err
+	}
+	return walletauth.ErrConflict, s.log(ctx, f, from, uid, n.event, "NUMBER_REUSED")
+}
+
+// replay answers for a number that has a record.
 func (s *WalletAuth) replay(ctx context.Context, f *Facts, from subject, uid string, e payees.Entry) (out payees.Payee, found bool, _ walletauth.Refusal, _ error) {
 	row, err := f.q.WalletPayeeByNumber(ctx, db.WalletPayeeByNumberParams{EntityID: s.entity, Uid: uid, ClientBeneficiaryID: e.Number})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -122,24 +163,10 @@ func (s *WalletAuth) replay(ctx context.Context, f *Facts, from subject, uid str
 	if err != nil {
 		return out, false, granted, err
 	}
-	wrong := s.mistakes(uid, guardNumber)
-	locked, err := s.until(ctx, f, time.Time{}, wrong)
-	if err != nil {
-		return out, true, granted, err
-	}
-	if !locked.IsZero() {
-		return out, true, walletauth.Limited(locked), nil // The log has the start of the lock.
-	}
-	key, err := s.vault.key(row.IntentHmacKeyVersion)
-	if err != nil {
-		s.unread(ctx, "number", row.BeneficiaryID, row.IntentHmacKeyVersion, err)
-		return out, true, walletauth.ErrUnknown, s.log(ctx, f, from, uid, payeeAdded, noKey)
-	}
-	if !hmac.Equal(payeeIntent(key.digest, s.entity, row.WalletAccountID, e.Content), row.IntentHmac) {
-		if err = s.mistake(ctx, f, from, uid, wrong); err != nil {
-			return out, true, granted, err
-		}
-		return out, true, walletauth.ErrConflict, s.log(ctx, f, from, uid, payeeAdded, "NUMBER_REUSED")
+	refusal, err := s.repeats(ctx, f, from, uid, payeeNumbers, madeBy{row.BeneficiaryID, row.IntentHmacKeyVersion, row.IntentHmac},
+		func(key []byte) []byte { return payeeIntent(key, s.entity, row.WalletAccountID, e.Content) })
+	if err != nil || refusal != granted {
+		return out, true, refusal, err
 	}
 	out, err = s.payee(ctx, "number", payeeRow{row.WalletAccountID, row.BeneficiaryID, row.Rail, row.DisplayTarget, row.ClientBeneficiaryID, row.TargetCipher, row.TargetKeyVersion, row.Verified, row.CreatedAt, row.DeletedAt})
 	return out, true, granted, err
@@ -147,18 +174,41 @@ func (s *WalletAuth) replay(ctx context.Context, f *Facts, from subject, uid str
 
 // claim locks the customer and looks for the number before anything else can refuse.
 // From then on free says that it has no record, for as long as the lock is held.
-func (s *WalletAuth) claim(ctx context.Context, f *Facts, from subject, who walletauth.Session, e payees.Entry, free *bool) (out payees.Payee, account string, found bool, _ walletauth.Refusal, _ error) {
+func claim[T any](ctx context.Context, s *WalletAuth, f *Facts, who walletauth.Session, free *bool, replay func() (T, bool, walletauth.Refusal, error)) (out T, account string, found bool, _ walletauth.Refusal, _ error) {
 	user, err := f.q.LockWalletUser(ctx, db.LockWalletUserParams{EntityID: s.entity, Uid: who.UID})
 	if err != nil {
 		return out, "", false, granted, err
 	}
-	out, found, refusal, err := s.replay(ctx, f, from, who.UID, e)
+	out, found, refusal, err := replay()
 	if err != nil || found {
 		return out, "", found, refusal, err
 	}
 	*free = true
 	account, refusal, err = s.payer(ctx, f, user, who, true)
 	return out, account, false, refusal, err
+}
+
+// once is conclude for a request that writes under a number. A write that finds
+// something else after all takes everything back, and only the log keeps the refusal.
+func (s *WalletAuth) once(ctx context.Context, what string, by subject, uid string, n numbers, do func(f *Facts, free *bool) (walletauth.Refusal, error)) error {
+	free, undone := false, false
+	err := s.conclude(ctx, what, &free, func(f *Facts) (walletauth.Refusal, error) {
+		refusal, err := do(f, &free)
+		_, undone = errors.AsType[withdrawn](err)
+		if clash, ok := errors.AsType[*pgconn.PgError](err); ok && clash.ConstraintName == n.rule {
+			free = false // Somebody else has used the number without the lock.
+		}
+		return refusal, err
+	})
+	if undone {
+		// Its own transaction, and whatever becomes of it the answer stays.
+		late, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = s.decide(late, "record refusal", func(f *Facts) (walletauth.Refusal, error) {
+			return granted, s.log(late, f, by, uid, n.event, "TAKEN_BACK")
+		})
+	}
+	return err
 }
 
 // payer decides whether the customer may have targets. Only a request that saves one
@@ -194,7 +244,7 @@ func (s *WalletAuth) FindPayee(ctx context.Context, from walletauth.Origin, who 
 	var found bool
 	free, by := false, s.about(from, who.Email)
 	err := s.conclude(ctx, "find target", &free, func(f *Facts) (refusal walletauth.Refusal, err error) {
-		out, _, found, refusal, err = s.claim(ctx, f, by, who, e, &free)
+		out, _, found, refusal, err = claim(ctx, s, f, who, &free, func() (payees.Payee, bool, walletauth.Refusal, error) { return s.replay(ctx, f, by, who.UID, e) })
 		return refusal, err
 	})
 	if err != nil {
@@ -204,17 +254,16 @@ func (s *WalletAuth) FindPayee(ctx context.Context, from walletauth.Origin, who 
 }
 
 // AddPayee implements payees.Store. Everything that can refuse comes before the first
-// write. A write that finds something else after all takes the whole record back.
+// write.
 func (s *WalletAuth) AddPayee(ctx context.Context, from walletauth.Origin, who walletauth.Session, e payees.Entry, token []byte, proof walletauth.Proof) (payees.Payee, bool, error) {
 	var out payees.Payee
-	var found, undone bool
-	free, by := false, s.about(from, who.Email)
-	err := s.conclude(ctx, "save target", &free, func(f *Facts) (walletauth.Refusal, error) {
-		undone = false
+	var found bool
+	by := s.about(from, who.Email)
+	err := s.once(ctx, "save target", by, who.UID, payeeNumbers, func(f *Facts, free *bool) (walletauth.Refusal, error) {
 		var account, about string
 		var refusal walletauth.Refusal
 		var err error
-		if out, account, found, refusal, err = s.claim(ctx, f, by, who, e, &free); err != nil || found || refusal != granted {
+		if out, account, found, refusal, err = claim(ctx, s, f, who, free, func() (payees.Payee, bool, walletauth.Refusal, error) { return s.replay(ctx, f, by, who.UID, e) }); err != nil || found || refusal != granted {
 			return refusal, err
 		}
 		// What follows is the link's subject, or why there is none.
@@ -228,20 +277,8 @@ func (s *WalletAuth) AddPayee(ctx context.Context, from walletauth.Origin, who w
 			return refusal, s.log(ctx, f, by, who.UID, payeeAdded, about)
 		}
 		out, err = s.savePayee(ctx, f, by, who, account, e, token, about, proof)
-		_, undone = errors.AsType[withdrawn](err)
-		if clash, ok := errors.AsType[*pgconn.PgError](err); ok && clash.ConstraintName == "wallet_beneficiary_request" {
-			free = false // Somebody else has used the number without the lock.
-		}
 		return granted, err
 	})
-	if undone {
-		// Its own transaction, and whatever becomes of it the answer stays.
-		late, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer cancel()
-		_ = s.decide(late, "record refusal", func(f *Facts) (walletauth.Refusal, error) {
-			return granted, s.log(late, f, by, who.UID, payeeAdded, "TAKEN_BACK")
-		})
-	}
 	if err != nil {
 		return payees.Payee{}, false, err
 	}
