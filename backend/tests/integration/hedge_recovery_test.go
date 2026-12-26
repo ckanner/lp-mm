@@ -34,10 +34,15 @@ func fixtureRecovery(t *testing.T, store *postgres.Store, r postgres.HedgeReques
 
 func nextProbe(t *testing.T, w hedge.Recovery) hedge.ProbeResult {
 	t.Helper()
+	return nextProbeOf(t, w, demoDesk(btcRisk.Entity))
+}
+
+func nextProbeOf(t *testing.T, w hedge.Recovery, desk hedge.Scope) hedge.ProbeResult {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	for {
-		result, err := w.RunOne(ctx, demoDesk(btcRisk.Entity), "recovery-1")
+		result, err := w.RunOne(ctx, desk, "recovery-1")
 		requireOK(t, err)
 		if result.ID != 0 {
 			return result
