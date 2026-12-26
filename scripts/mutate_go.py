@@ -837,7 +837,7 @@ def wallet_signin():
     detect(auth, "service.go", "err == ErrUnavailable {", "err != nil {", "TestUnstoredSignIn")
     detect(auth, "service.go", "		err = s.unjudged(ctx, waive, err)\n", "", "TestUnstoredSignIn")
     detect(auth, "service.go", "			return refuse(s.unjudged(ctx, waive, err))\n		}\n	}\n	out := Pass{", "			return refuse(err)\n		}\n	}\n	out := Pass{", "TestSecondFactor")
-    detect(auth, "security.go", "	who.Locale = locale\n	return who, nil\n", "	return s.Store.Read(ctx, Entry{})\n", "TestLocale")
+    detect(auth, "security.go", "	who.Locale = locale\n	return who, nil\n", "	return s.Store.Read(ctx, Entry{}, true)\n", "TestLocale")
     detect(auth, "rules.go", "2*r.Pair.Wide < r.Email && ", "", "TestRules")
 
 
