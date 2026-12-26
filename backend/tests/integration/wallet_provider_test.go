@@ -391,8 +391,8 @@ func TestWalletProviderDossier(t *testing.T) {
 	}
 	expect(t, d.b, "(SELECT array_agg((viewer,purpose,request_id,uid,attachment_id)::text)=ARRAY[('worker-1','KYC_SUBMIT','app1:1','u1',$1::text)::text] FROM kyc_attachment_views)", document)
 
-	for _, at := range []kyc.Health{{Status: "UNKNOWN", Code: kyc.Unconfigured}, {Status: "ONLINE"}, {Status: "DISCONNECTED", Code: "CREDENTIALS"}} {
-		requireOK(t, r.store.MarkKyc(t.Context(), "sumsub", at))
+	for _, at := range []kyc.Health{{Status: "UNKNOWN", Code: "TIMEOUT"}, {Status: "ONLINE"}, {Status: "DISCONNECTED", Code: "CREDENTIALS"}} {
+		requireOK(t, r.store.MarkKyc(t.Context(), "sumsub", "sandbox", at))
 		expect(t, d.b, "(SELECT count(*)=1 AND bool_and(status=$1 AND coalesce(error_code,'')=$2 AND channel='KYC') FROM channel_health)", at.Status, at.Code)
 	}
 	expect(t, d.b, "(SELECT last_success_at<checked_at FROM channel_health)")
@@ -633,7 +633,7 @@ func TestWalletProviderHidden(t *testing.T) {
 	// them next to it, and tells the two troubles apart.
 	health := func(hidden, lost int64) {
 		t.Helper()
-		requireOK(t, c.store.MarkKyc(ctx, simkyc.Provider, kyc.Health{Status: "ONLINE"}))
+		requireOK(t, c.store.MarkKyc(ctx, simkyc.Provider, "SIMULATED", kyc.Health{Status: "ONLINE"}))
 		if got, err := db.New(d.b).OpsKycHealth(ctx, "issuer"); err != nil || got.Status != "ONLINE" || got.ErrorCode != "" || got.Hidden != hidden || got.Lost != lost {
 			t.Fatal(hidden, lost, got, err)
 		}
@@ -650,7 +650,7 @@ func TestWalletProviderHidden(t *testing.T) {
 		r.take(t, "", "", 0)
 		r.later(t, "6 minutes")
 	}
-	requireOK(t, c.store.MarkKyc(ctx, "other", kyc.Health{Status: "ONLINE"}))
+	requireOK(t, c.store.MarkKyc(ctx, "other", "SIMULATED", kyc.Health{Status: "ONLINE"}))
 	if got, err := db.New(d.b).OpsKycHealth(ctx, "issuer"); err != nil || got.Status != "ONLINE" || got.Hidden != 0 {
 		t.Fatal("what another provider does not show", got, err)
 	}
@@ -1552,7 +1552,9 @@ func TestWalletHandoff(t *testing.T) {
 		defer cancel()
 		said = nil
 		h := kyc.Handoff{Entity: "issuer", Worker: "worker-1", Registry: r.KycChannel, Files: files, Provider: provider, Timeout: time.Minute, Idle: time.Second, Now: time.Now,
-			Mark:   func(ctx context.Context, at kyc.Health) error { return c.store.MarkKyc(ctx, simkyc.Provider, at) },
+			Mark: func(ctx context.Context, at kyc.Health) error {
+				return c.store.MarkKyc(ctx, simkyc.Provider, "SIMULATED", at)
+			},
 			Report: func(code string) { said = append(said, code) },
 			Wait: func(_ context.Context, wait time.Duration) {
 				if wait > 0 {

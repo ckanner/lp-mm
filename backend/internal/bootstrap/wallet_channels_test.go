@@ -101,6 +101,9 @@ func TestHandoff(t *testing.T) {
 		t.Error("a failure nobody sees, or too much", text)
 	}
 	// Without an account nothing answers in its place.
+	if in, out := full.channel.place(), (*walletChannel)(nil).place(); in == "" || in != full.channel.environment || out != "UNCONFIGURED" {
+		t.Error("the state of another environment", in, out)
+	}
 	out.Reset()
 	h, err = newHandoff(&walletSetup{vault: full.vault, files: full.files}, localCluster{trading: &fakeDatabase{t: t, start: errStep}})
 	if err != nil || h.Provider != nil || h.Registry != nil || h.Files != nil || h.Mark == nil || strings.Count(out.String(), kyc.Unconfigured) != 1 {
