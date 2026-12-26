@@ -331,7 +331,7 @@ stateDiagram-v2
 - **报价全绑定与严格失效**：
   - `wallet_convert_quotes` 固化 `entity_id`、`wallet_account_id`、`pair`、`side`、`from_amount`、`to_amount`、`fee_amount`、`pricing_mode`、`policy_version`、`market_version`、`halt_version`、`expires_at`（默认 15s）与 `consumed_by_order_id`；
   - 同一报价严格**单次消费**；已成功订单用同 `client_order_id` 重放优先返回原回执（即使报价已过期）；
-  - **成交事务锁序**：锁定最新币对策略、全局熔断控制、平台可交割库存、风险持仓与客户 `wallet_available` 账户后，再以数据库 `clock_timestamp()` 复核未过期、归属匹配、`policy_version` 与 `halt_version` 未发生破坏性切换；**一旦模式切换或发生脱锚/熔断，未消费旧报价立即失效并要求重报价**。
+  - **成交事务锁序**：锁定最新币对策略、全局熔断控制、平台可交割库存、风险持仓与客户 `wallet_available` 账户后，再以数据库 `clock_timestamp()` 复核未过期、归属匹配、`policy_version` 与 `halt_version` 未发生破坏性切换；**一旦模式切换或发生脱锚/熔断，未消费旧报价立即失效并要求重报价**。行情恢复后旧报价也不复活，由只增不减的围栏版本保证，见 [`OC13` 13A](../delivery/OC13.md#13a-围栏)。
 - **两种模式的完整执行语义（严禁静默降级）**：
   - **模式 A（`ANCHORED_FIXED` 固定/锚定库存模式）**：
     - 绑定独立外部锚定观察源（USDT/USD 实时市场参考价）、平台可交割库存上限与持有风险限额；

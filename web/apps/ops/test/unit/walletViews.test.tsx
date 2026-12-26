@@ -245,7 +245,8 @@ test("看附件时申请换版，原按钮已不在，焦点移到申请标题",
   click("打开第 1 页，护照资料页");
   await screen.findByText("申请已更新为第 3 版，请重新核对。");
   expect(screen.queryByRole("img")).toBeNull();
-  expect(screen.getByRole("heading", { name: `申请 ${first}` })).toHaveFocus();
+  // The focus follows right after the text is there.
+  await waitFor(() => expect(screen.getByRole("heading", { name: `申请 ${first}` })).toHaveFocus());
 });
 
 test("清空依据编号后仍可隐藏已打开的原文和附件，不能再打开别的", async () => {

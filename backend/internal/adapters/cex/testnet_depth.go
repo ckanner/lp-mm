@@ -51,7 +51,13 @@ type socketDial func(context.Context, string, string) (net.Conn, error)
 func (s *SpotTestnet) Depth(ctx context.Context, session uint64, consume func(venue.Book) error) error {
 	tr := &http.Transport{DisableCompression: true, MaxResponseHeaderBytes: 16 << 10, IdleConnTimeout: 30 * time.Second, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	defer tr.CloseIdleConnections()
-	return s.state.follow(ctx, nil, tr, session, consume)
+	return s.DepthOver(ctx, nil, tr, session, consume)
+}
+
+// DepthOver is Depth over connections that the caller makes. The addresses stay
+// those of the testnet. The worker does not know it: only a drill brings its own.
+func (s *SpotTestnet) DepthOver(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), tr http.RoundTripper, session uint64, consume func(venue.Book) error) error {
+	return s.state.follow(ctx, dial, tr, session, consume)
 }
 
 // testnetHead orders the images of both channels.

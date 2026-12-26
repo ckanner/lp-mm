@@ -11,7 +11,7 @@ else:
 
 PARTS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 # mutate_go and mutate_routing. Update only after reviewing the inventory.
-EXPECTED = (3299, 11)
+EXPECTED = (3342, 11)
 
 
 def registered(module):

@@ -133,6 +133,22 @@ func (q *Queries) FreezeBoardLimits(ctx context.Context, entityID string) error 
 	return err
 }
 
+const limitResume = `-- name: LimitResume :exec
+SELECT set_config('lock_timeout', $1::text, true), set_config('transaction_timeout', $2::text, true)
+`
+
+type LimitResumeParams struct {
+	Waiting    string
+	Altogether string
+}
+
+// Conversions wait for a resume while they hold what the market waits for. It
+// ends as soon as a stop does, whichever lock it stands at.
+func (q *Queries) LimitResume(ctx context.Context, arg LimitResumeParams) error {
+	_, err := q.db.Exec(ctx, limitResume, arg.Waiting, arg.Altogether)
+	return err
+}
+
 const lockBoardQuote = `-- name: LockBoardQuote :one
 INSERT INTO quote_guards(entity_id) VALUES ($1)
 ON CONFLICT(entity_id) DO UPDATE SET entity_id=excluded.entity_id RETURNING entity_id

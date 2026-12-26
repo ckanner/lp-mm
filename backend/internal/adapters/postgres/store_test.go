@@ -123,6 +123,7 @@ func TestWithinFacts(t *testing.T) {
 		{"already decided", nil, nil, &pgconn.PgError{Code: "LP013"}, nil, ErrConflict, [3]int{1, 1, 1}},
 		{"another subject", nil, nil, &pgconn.PgError{Code: "LP014"}, nil, ErrInvalid, [3]int{1, 1, 1}},
 		{"link expired", nil, nil, &pgconn.PgError{Code: "LP015"}, nil, ErrConflict, [3]int{1, 1, 1}},
+		{"lock not given", nil, nil, &pgconn.PgError{Code: "55P03"}, nil, ErrBusy, [3]int{1, 1, 1}},
 	}
 	for _, tc := range checks {
 		t.Run(tc.name, func(t *testing.T) {

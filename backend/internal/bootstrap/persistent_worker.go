@@ -3,11 +3,13 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
@@ -48,6 +50,10 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 		}
 	}
 	generation, err := r.source.OpenFeed(ctx, feed())
+	if errors.Is(err, postgres.ErrBusy) {
+		slog.WarnContext(ctx, "行情开启等锁超时，稍后重试", "error", err)
+		return errDepthDisconnected
+	}
 	if err != nil {
 		return err
 	}
@@ -67,7 +73,7 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_ = r.trading.CloseFeed(clean, feed(), generation)
+		closeFeed(clean, func() error { return r.trading.CloseFeed(clean, feed(), generation) })
 	}()
 	r.inputs = r.snapshot(generation)
 	gate := hedge.NewGate(issuer, worker, r.writer)
@@ -120,6 +126,19 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 		return start(ctx)
 	}
 	return r.streamBooks(ctx, generation, start, read, &readers)
+}
+
+// closeFeed tries again for as long as somebody holds the row of the market. After
+// that the book ends by its age and the next generation takes its place.
+func closeFeed(ctx context.Context, end func() error) {
+	for pause := testnetFirstPause; errors.Is(end(), postgres.ErrBusy); pause *= 2 {
+		select {
+		case <-ctx.Done():
+			slog.WarnContext(ctx, "行情关闭等锁超时，留待到期")
+			return
+		case <-time.After(jitter(pause)):
+		}
+	}
 }
 
 func (r persistentService) inventoryTask(gate *hedge.Gate) localJob {

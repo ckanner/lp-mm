@@ -63,6 +63,11 @@ INSERT INTO ops_resume_proofs(entity_id,revision,proof,verifier,writer,required,
  AND least(sqlc.arg(until_us)::bigint,x.policy_until)>(extract(epoch FROM clock_timestamp())*1000000)::bigint
  RETURNING revision;
 
+-- name: LimitResume :exec
+-- Conversions wait for a resume while they hold what the market waits for. It
+-- ends as soon as a stop does, whichever lock it stands at.
+SELECT set_config('lock_timeout', sqlc.arg(waiting)::text, true), set_config('transaction_timeout', sqlc.arg(altogether)::text, true);
+
 -- name: FindResumeProof :one
 SELECT p.writer,p.required,least(p.until_us,x.policy_until)::bigint AS until_us
  FROM ops_resume_proofs p JOIN ops_resume_state x USING(entity_id,revision)

@@ -79,7 +79,7 @@ func orderFixture(t *testing.T) orderMock {
 	s := orders.Scope{Entity: "desk", Institution: "client", Subject: "client", Actor: "user", Channel: orders.Customer, AuthorizationRevision: 1,
 		CanQuote: true, CanTrade: true, CanRead: true, CanExport: true, Live: map[market.Source]int64{k: 7}, Controls: map[string]orders.Control{k.Pair: c},
 		Observations: map[string]catalog.Observation{"USDT": {Entity: "desk", Asset: "USDT", Source: "observed", At: sampleTime, Until: c.Until,
-			InventoryKnown: true, Inventory: decimalValue(t, "200000"), Price: decimalValue(t, "1"), High: decimalValue(t, "1"), Origin: "kraken", Version: 1}}}
+			InventoryKnown: true, Inventory: decimalValue(t, "200000"), Price: decimalValue(t, "0.9999"), High: decimalValue(t, "1.0001"), Origin: "kraken", Version: 1}}}
 	policy := orders.Policy{ClientAccount: "settle", TradingAccount: "trading", GlobalBPS: "10", ManualBPS: "30", LongUSD: "200000", ShortUSD: "200000",
 		TTL: 30 * time.Second, SettleWithin: 24 * time.Hour, Tiers: []orders.Tier{{Through: "1", ExtraBPS: "0"}},
 		Routes: []orders.Route{{Venue: k.Venue, Pair: k.Pair, Account: "demo", Inventory: "inventory"}}}

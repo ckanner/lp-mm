@@ -27,6 +27,8 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
     -- Withdrawals name a payout target for ever, also a deleted one.
     UNION ALL SELECT 'wallet_beneficiaries', count(*), 0 FROM wallet_beneficiaries WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer OR target_key_version <> sqlc.arg(key_version)::integer
         OR target_hmac_key_version <> sqlc.arg(key_version)::integer
+    -- A number is compared with its order however late it comes.
+    UNION ALL SELECT 'wallet_convert_orders', count(*), 0 FROM wallet_convert_orders WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer
 ) held WHERE held.table_name = ANY(sqlc.arg(tables)::text[]) ORDER BY array_position(sqlc.arg(tables)::text[], held.table_name);
 
 -- name: OtherWalletKeys :many
@@ -40,7 +42,6 @@ SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
     UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer
     UNION ALL SELECT 'wallet_payouts', count(*) FROM wallet_payouts WHERE target_key_version <> sqlc.arg(key_version)::integer
-    UNION ALL SELECT 'wallet_convert_orders', count(*) FROM wallet_convert_orders WHERE intent_hmac_key_version <> sqlc.arg(key_version)::integer
 ) other WHERE other.rows > 0 ORDER BY other.table_name;
 
 -- name: RegisterWalletKeys :exec
@@ -197,3 +198,10 @@ FROM wallet_beneficiaries WHERE entity_id = sqlc.arg(entity_id) AND beneficiary_
 UPDATE wallet_beneficiaries SET target_cipher = sqlc.arg(target_cipher), target_key_version = sqlc.arg(key_version)::integer, target_hmac = sqlc.arg(target_hmac), target_hmac_key_version = sqlc.arg(key_version)::integer,
     intent_hmac = sqlc.narg(intent_hmac)::bytea, intent_hmac_key_version = CASE WHEN sqlc.narg(intent_hmac)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END
 WHERE entity_id = sqlc.arg(entity_id) AND beneficiary_id = sqlc.arg(beneficiary_id);
+
+-- name: NextConvertOrderKey :one
+SELECT order_id, wallet_account_id, client_order_id, quote_id, intent_hmac, intent_hmac_key_version FROM wallet_convert_orders
+WHERE entity_id = sqlc.arg(entity_id) AND order_id > sqlc.arg(after) AND intent_hmac_key_version < sqlc.arg(key_version) ORDER BY order_id LIMIT 1 FOR NO KEY UPDATE;
+
+-- name: RekeyConvertOrder :exec
+UPDATE wallet_convert_orders SET intent_hmac = sqlc.arg(intent_hmac), intent_hmac_key_version = sqlc.arg(key_version) WHERE entity_id = sqlc.arg(entity_id) AND order_id = sqlc.arg(order_id);

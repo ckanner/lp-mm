@@ -444,6 +444,40 @@ func (q *Queries) NextChannelTransferKey(ctx context.Context, arg NextChannelTra
 	return i, err
 }
 
+const nextConvertOrderKey = `-- name: NextConvertOrderKey :one
+SELECT order_id, wallet_account_id, client_order_id, quote_id, intent_hmac, intent_hmac_key_version FROM wallet_convert_orders
+WHERE entity_id = $1 AND order_id > $2 AND intent_hmac_key_version < $3 ORDER BY order_id LIMIT 1 FOR NO KEY UPDATE
+`
+
+type NextConvertOrderKeyParams struct {
+	EntityID   string
+	After      string
+	KeyVersion int32
+}
+
+type NextConvertOrderKeyRow struct {
+	OrderID              string
+	WalletAccountID      string
+	ClientOrderID        string
+	QuoteID              string
+	IntentHmac           []byte
+	IntentHmacKeyVersion int32
+}
+
+func (q *Queries) NextConvertOrderKey(ctx context.Context, arg NextConvertOrderKeyParams) (NextConvertOrderKeyRow, error) {
+	row := q.db.QueryRow(ctx, nextConvertOrderKey, arg.EntityID, arg.After, arg.KeyVersion)
+	var i NextConvertOrderKeyRow
+	err := row.Scan(
+		&i.OrderID,
+		&i.WalletAccountID,
+		&i.ClientOrderID,
+		&i.QuoteID,
+		&i.IntentHmac,
+		&i.IntentHmacKeyVersion,
+	)
+	return i, err
+}
+
 const nextWalletFactorKey = `-- name: NextWalletFactorKey :one
 SELECT factor_id, uid, secret_cipher, secret_key_version FROM wallet_totp_factors
 WHERE entity_id = $1 AND factor_id > $2 AND secret_key_version < $3 ORDER BY factor_id LIMIT 1 FOR NO KEY UPDATE
@@ -645,7 +679,6 @@ SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
     UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> $1::integer
     UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer
     UNION ALL SELECT 'wallet_payouts', count(*) FROM wallet_payouts WHERE target_key_version <> $1::integer
-    UNION ALL SELECT 'wallet_convert_orders', count(*) FROM wallet_convert_orders WHERE intent_hmac_key_version <> $1::integer
 ) other WHERE other.rows > 0 ORDER BY other.table_name
 `
 
@@ -747,6 +780,27 @@ func (q *Queries) RekeyChannelTransfer(ctx context.Context, arg RekeyChannelTran
 		arg.KeyVersion,
 		arg.EntityID,
 		arg.TransferID,
+	)
+	return err
+}
+
+const rekeyConvertOrder = `-- name: RekeyConvertOrder :exec
+UPDATE wallet_convert_orders SET intent_hmac = $1, intent_hmac_key_version = $2 WHERE entity_id = $3 AND order_id = $4
+`
+
+type RekeyConvertOrderParams struct {
+	IntentHmac []byte
+	KeyVersion int32
+	EntityID   string
+	OrderID    string
+}
+
+func (q *Queries) RekeyConvertOrder(ctx context.Context, arg RekeyConvertOrderParams) error {
+	_, err := q.db.Exec(ctx, rekeyConvertOrder,
+		arg.IntentHmac,
+		arg.KeyVersion,
+		arg.EntityID,
+		arg.OrderID,
 	)
 	return err
 }
@@ -1099,6 +1153,8 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
     -- Withdrawals name a payout target for ever, also a deleted one.
     UNION ALL SELECT 'wallet_beneficiaries', count(*), 0 FROM wallet_beneficiaries WHERE intent_hmac_key_version <> $1::integer OR target_key_version <> $1::integer
         OR target_hmac_key_version <> $1::integer
+    -- A number is compared with its order however late it comes.
+    UNION ALL SELECT 'wallet_convert_orders', count(*), 0 FROM wallet_convert_orders WHERE intent_hmac_key_version <> $1::integer
 ) held WHERE held.table_name = ANY($2::text[]) ORDER BY array_position($2::text[], held.table_name)
 `
 

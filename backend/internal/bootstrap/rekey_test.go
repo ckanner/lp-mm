@@ -133,7 +133,7 @@ func TestWalletRekeyCommand(t *testing.T) {
 		t.Fatal("the command does not name the contract", err)
 	}
 	const table = "wallet_users replaced=0 left=0 kept=4\n"
-	if out := run(r, nil); !strings.HasPrefix(out, table) || strings.Count(out, "\n") != 14 || asked != "lpmm_test lpmm_app " {
+	if out := run(r, nil); !strings.HasPrefix(out, table) || strings.Count(out, "\n") != 15 || asked != "lpmm_test lpmm_app " {
 		t.Fatal(out, asked)
 	}
 	for user, want := range map[string]error{"lpmm_test": errRuntime, "lpmm_app": errRuntime} {
@@ -154,7 +154,7 @@ func TestWalletRekeyCommand(t *testing.T) {
 		t.Fatal(out)
 	}
 	trial.due, trial.other = 0, true
-	if out := run(r, errRekeyOther); !strings.HasSuffix(out, "wallet_payouts replaced=0 left=5 kept=0\n") || strings.Count(out, "\n") != 15 {
+	if out := run(r, errRekeyOther); !strings.HasSuffix(out, "wallet_payouts replaced=0 left=5 kept=0\n") || strings.Count(out, "\n") != 16 {
 		t.Fatal(out)
 	}
 	trial.other, trial.recorded = false, 1

@@ -20,6 +20,7 @@ import (
 type scanTx struct {
 	*fakeTx
 	values []any
+	rows   map[string][]any // What one named statement answers instead.
 }
 type typedRow struct{ values []any }
 
@@ -38,8 +39,12 @@ func (tx *scanTx) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, erro
 }
 func (tx *scanTx) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	step := tx.take(sql, args)
+	tx.lastWrite = args
 	if step.err != nil {
 		return step
+	}
+	if row, own := tx.rows[step.name]; own {
+		return typedRow{row}
 	}
 	return typedRow{tx.values}
 }
