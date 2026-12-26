@@ -608,6 +608,9 @@ BEGIN
     IF FOUND AND run.policy_version IS DISTINCT FROM (SELECT max(p.version) FROM wallet_recon_policies p WHERE p.entity_id = NEW.entity_id) THEN
         RAISE EXCEPTION 'these are not the limits in force' USING ERRCODE = 'LP013';
     END IF;
+    IF run.phase = 'INTRADAY' AND run.business_day <> (NEW.confirmed_at AT TIME ZONE run.zone)::date THEN
+        RAISE EXCEPTION 'this day has gone by' USING ERRCODE = 'LP013';
+    END IF;
     NEW.as_of := (SELECT min(b.as_of) FROM wallet_recon_items i JOIN wallet_recon_pools(run) b
         ON (b.provider, b.provider_account, b.network, b.currency, b.vault) IS NOT DISTINCT FROM (i.provider, i.provider_account, i.network, i.currency, i.vault)
         WHERE (i.entity_id, i.business_day, i.check_code, i.version) = (NEW.entity_id, NEW.business_day, NEW.check_code, NEW.version) AND i.state <> 'MISSING');

@@ -548,6 +548,8 @@ func TestWalletReconConfirm(t *testing.T) {
 		{"balance that has grown old", "LP014 too old", amid(history("UPDATE channel_balance_heads SET as_of=now()-interval '12 hours 1 millisecond' WHERE provider='bank'"), confirm)},
 		{"pool that has appeared", "LP014 left out", amid("SELECT test_cut('pool-2',1,now(),'["+solPool+",\"posted\":1}]')", confirm)},
 		{"limits that have been replaced", "LP013 limits in force", amid(`SELECT test_policy_recon('{"statement_seconds":43200}')`, confirm)},
+		{"result of yesterday", "LP013 this day has gone by", amid(history(`UPDATE wallet_recon_runs SET business_day=business_day-1,cut_at=(cut_at AT TIME ZONE zone-interval '1 day') AT TIME ZONE zone;
+UPDATE wallet_recon_items SET business_day=business_day-1;UPDATE wallet_recon_heads SET business_day=business_day-1`), "SELECT test_confirm(test_today()-1,'INTRADAY')")},
 		{"time of a balance made up", "LP003", oneSnapshot + "UPDATE wallet_recon_heads SET as_of=now(),confirmed_at=now()"},
 		{"pool left out", "LP014 left out", reconRound(today, bankFine, found(""), found("", usdTrial))},
 		{"pool that is said not to be configured", "LP014 left out", reconRound(today, found(`"run":{"result":"NOT_CONFIGURED"},`), hotFine, found("", usdTrial))},
