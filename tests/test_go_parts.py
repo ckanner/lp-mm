@@ -17,6 +17,9 @@ REVISION = "a" * 40
 class TestGoParts(unittest.TestCase):
     def setUp(self):
         self.plan = go.plan("all")
+        patcher = patch.object(go.mutate_go, "baseline")
+        self.baseline = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_parts_cover_both_scripts_once(self):
         self.assertEqual(go.PARTS, ("first", "second", "third", "fourth", "fifth", "sixth"))
@@ -80,6 +83,14 @@ class TestGoParts(unittest.TestCase):
                     with self.subTest(part=part), self.assertRaises(ValueError):
                         parts.check(REVISION, wrong, work)
 
+    def test_no_fault_is_tried_before_its_tests_pass_without_one(self):
+        with patch.object(go.mutate_go, "detect") as detect:
+            self.baseline.side_effect = ValueError("without a fault")
+            with self.assertRaisesRegex(ValueError, "without a fault"):
+                go.run("third")
+            detect.assert_not_called()
+            self.baseline.assert_called_once_with(go.plan("third"))
+
     def test_failure_or_changed_inventory_has_no_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory) / "outputs"
@@ -140,12 +151,52 @@ class TestGoParts(unittest.TestCase):
             self.assertIn(gate, common)
         self.assertEqual(common.count("\nif [ "), 1)
         self.assertIn("go test -count=1 -run '^$' ./... && go test -tags=simulation -count=1 -run '^$' ./...", text.split(common)[0])
+        # The page program is built without C by its own tests, and gets no other time for it.
+        self.assertIn("CGO_ENABLED=0 go test -count=1 -trimpath -run '^$' ./internal/adapters/pageimage/render && CGO_ENABLED=0 go build", text.split(common)[0])
         # Each part of the workflow is a word that the script takes.
         self.assertIn("  1:" + "|1:".join(("checks", *go.PARTS)) + ") ;;\n", text)
         for args in (["all"], ["verify"], [""], ["seventh"], ["first", "second"]):
             result = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("expected no arguments", result.stderr)
+
+
+class TestBaseline(unittest.TestCase):
+    """The real tool on a module of its own, whose tests pass, fail, are missing or are skipped."""
+
+    def run_on(self, *tests, suite=None):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()) as out:
+            root = Path(directory).resolve() / "backend"
+            for place, tag in (("internal/a", ""), ("internal/b", ""), ("tests/integration", "//go:build integration\n\n")):
+                (root / place).mkdir(parents=True)
+                (root / place / "a.go").write_text("package a\n")
+                (root / place / "a_test.go").write_text(tag + """package a
+
+import "testing"
+
+func TestGood(t *testing.T) { t.Run("part", func(t *testing.T) {}) }
+func TestMixed(t *testing.T) {
+	t.Run("good", func(t *testing.T) {})
+	t.Run("bad", func(t *testing.T) { t.Error("broken before") })
+}
+func TestSkipped(t *testing.T) { t.Skip() }
+""")
+            (root / "internal/b/a_test.go").write_text('package a\n\nimport "testing"\n\nfunc TestGood(t *testing.T) { t.Error("broken before") }\n')
+            (root / "go.mod").write_text("module example.test/backend\n\ngo 1.27\n")
+            with patch.object(go.mutate_go, "BASE", root):
+                go.mutate_go.baseline([(place, "a.go", "old", "new", test, suite) for place, test in tests])
+            return out.getvalue()
+
+    def test_what_passes_without_a_fault(self):
+        good = (("internal/a", "TestGood"), ("internal/a", "TestGood/part"), ("internal/a", "TestMixed/good"))
+        self.assertIn("3 tests pass", self.run_on(*good, good[0]))
+        self.assertIn("1 tests pass", self.run_on(("internal/a", "TestGood"), suite="tests/integration"))
+        for place, test in (("internal/a", "TestMixed/bad"), ("internal/a", "TestMixed"), ("internal/b", "TestGood"),
+                            ("internal/a", "TestGood/gone"), ("internal/a", "TestSkipped")):
+            with self.subTest(place=place, test=test), self.assertRaisesRegex(ValueError, f"without a fault: {place} {test}\n"):
+                self.run_on(*good, (place, test))
+        with self.assertRaisesRegex(ValueError, "broken before"):
+            self.run_on(("internal/b", "TestGood"))
 
 
 if __name__ == "__main__":

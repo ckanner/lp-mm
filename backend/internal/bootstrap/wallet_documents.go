@@ -22,19 +22,34 @@ const (
 	documentIdle    = 5 * time.Second
 )
 
+// documentStore is one identity at the store.
+type documentStore struct {
+	Endpoint      string `json:"endpoint"`
+	Region        string `json:"region"`
+	AccessKey     string `json:"accessKey"`
+	SecretKey     string `json:"secretKey"`
+	AuthorityFile string `json:"authorityFile"`
+}
+
+// open connects to nothing yet.
+func (d documentStore) open() (*s3store.Store, error) {
+	trust, err := authorities(d.AuthorityFile)
+	if err != nil {
+		return nil, err
+	}
+	return s3store.New(s3store.Config{Endpoint: d.Endpoint, Region: d.Region, Access: ports.NewSecret(d.AccessKey), Secret: ports.NewSecret(d.SecretKey),
+		Authorities: trust, Largest: routes.BodyLimits[routes.UploadAttachmentMethod+" "+routes.UploadAttachmentPath] + kyc.Spare, Now: time.Now})
+}
+
 // documents opens the store and the scanner that the file names. It connects to
 // neither.
 func (s *walletSetup) documents(in walletFile) error {
 	if d := in.Documents; d != nil {
-		trust, err := authorities(d.AuthorityFile)
+		files, err := d.open()
 		if err != nil {
 			return err
 		}
-		largest := routes.BodyLimits[routes.UploadAttachmentMethod+" "+routes.UploadAttachmentPath] + kyc.Spare
-		if s.files, err = s3store.New(s3store.Config{Endpoint: d.Endpoint, Region: d.Region, Access: ports.NewSecret(d.AccessKey), Secret: ports.NewSecret(d.SecretKey),
-			Authorities: trust, Largest: largest, Now: time.Now}); err != nil {
-			return err
-		}
+		s.files = files
 	}
 	if c := in.Scanner; c != nil {
 		trust, err := authorities(c.AuthorityFile)

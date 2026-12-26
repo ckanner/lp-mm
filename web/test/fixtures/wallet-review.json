@@ -43,6 +43,20 @@
         "status": "UNSUBMITTED",
         "group": "UNSUBMITTED",
         "registeredAt": "2026-12-17T01:02:03.004Z"
+      },
+      {
+        "uid": "SYNTHETICUID0004",
+        "applicationId": "SYNTHETICAPPLICATION000004",
+        "version": "",
+        "kind": "BUSINESS",
+        "name": "",
+        "content": "NONE",
+        "country": "",
+        "email": "d***@example.net",
+        "balance": null,
+        "status": "UNSUBMITTED",
+        "group": "UNSUBMITTED",
+        "registeredAt": "2026-12-16T01:02:03.004Z"
       }
     ],
     "nextCursor": ""
@@ -72,21 +86,25 @@
       {
         "field": "firstName",
         "tier": "PII",
+        "section": "NAME",
         "value": "J***"
       },
       {
         "field": "lastName",
         "tier": "PII",
+        "section": "NAME",
         "value": "R***"
       },
       {
         "field": "nationality",
         "tier": "BASIC",
+        "section": "",
         "value": "SG"
       },
       {
         "field": "passportNumber",
         "tier": "SENSITIVE",
+        "section": "DOCUMENT",
         "value": "****5678"
       }
     ],
@@ -116,7 +134,9 @@
         "reference": "",
         "customerReason": "",
         "hasNote": false,
-        "pairId": ""
+        "pairId": "",
+        "checklistVersion": "",
+        "checklist": []
       }
     ],
     "reviews": [],
@@ -126,7 +146,36 @@
       "code": "",
       "lastCheckAt": null
     },
-    "actions": ["APPROVE", "REJECT"]
+    "actions": ["APPROVE", "REJECT"],
+    "disputed": false,
+    "checklist": {
+      "version": "1",
+      "confirmed": false,
+      "items": [
+        {
+          "checkId": "nameMatches",
+          "text": "姓名、出生日期与证件一致"
+        },
+        {
+          "checkId": "documentValid",
+          "text": "证件清晰、完整、在有效期内，号码与所填一致"
+        },
+        {
+          "checkId": "addressMatches",
+          "text": "居住地址与所附证明一致，或该地区不要求证明"
+        },
+        {
+          "checkId": "wealthPlausible",
+          "text": "资金来源与职业情况合理，所附证明可以支持"
+        },
+        {
+          "checkId": "exposureChecked",
+          "text": "已核对政治公众人物与受限地区关联的申报"
+        }
+      ]
+    },
+    "preview": "READY",
+    "unseen": []
   },
   "suspended": {
     "asOf": "2026-12-20T08:00:00.000Z",
@@ -153,11 +202,13 @@
       {
         "field": "companyName",
         "tier": "BASIC",
+        "section": "",
         "value": "Example Trading Ltd"
       },
       {
         "field": "registrationNumber",
         "tier": "SENSITIVE",
+        "section": "REGISTRATION",
         "value": "****0001"
       }
     ],
@@ -171,11 +222,13 @@
           {
             "field": "name",
             "tier": "PII",
+            "section": "OWNER",
             "value": "A***"
           },
           {
             "field": "idNumber",
             "tier": "SENSITIVE",
+            "section": "OWNER",
             "value": "****567D"
           }
         ]
@@ -206,7 +259,9 @@
         "reference": "",
         "customerReason": "",
         "hasNote": false,
-        "pairId": ""
+        "pairId": "",
+        "checklistVersion": "",
+        "checklist": []
       },
       {
         "revision": "8",
@@ -219,7 +274,9 @@
         "reference": "CASE-7",
         "customerReason": "",
         "hasNote": true,
-        "pairId": ""
+        "pairId": "",
+        "checklistVersion": "",
+        "checklist": []
       }
     ],
     "reviews": [
@@ -270,7 +327,40 @@
       "code": "UNCONFIGURED",
       "lastCheckAt": "2026-12-20T07:59:00.000Z"
     },
-    "actions": ["RESUME"]
+    "actions": ["RESUME"],
+    "disputed": false,
+    "checklist": {
+      "version": "1",
+      "confirmed": false,
+      "items": [
+        {
+          "checkId": "registrationMatches",
+          "text": "公司名称、注册号与登记文件一致"
+        },
+        {
+          "checkId": "principalMatches",
+          "text": "负责人与提交人身份、授权与所附文件一致"
+        },
+        {
+          "checkId": "ownersComplete",
+          "text": "受益人名单与股权文件一致，没有遗漏"
+        },
+        {
+          "checkId": "ownersIdentified",
+          "text": "每位受益人的姓名、出生日期与证件一致，证件在有效期内"
+        },
+        {
+          "checkId": "fundsPlausible",
+          "text": "业务说明与资金来源合理，所附文件可以支持"
+        },
+        {
+          "checkId": "exposureChecked",
+          "text": "已核对受限地区关联与监管处罚的申报"
+        }
+      ]
+    },
+    "preview": "READY",
+    "unseen": []
   },
   "decision": {
     "operationId": "wallet-reject-1",
@@ -282,7 +372,9 @@
     "reasonCode": "DOCUMENT_BLURRED",
     "reference": "CASE-8",
     "customerReason": "证件照片不清晰，请重新上传。",
-    "note": "护照照片边缘缺失"
+    "note": "护照照片边缘缺失",
+    "checklistVersion": "",
+    "checklist": []
   },
   "proposal": {
     "operationId": "wallet-resume-1",
@@ -294,7 +386,9 @@
     "reasonCode": "CHECK_CLEARED",
     "reference": "CASE-7",
     "customerReason": "",
-    "note": "核查已完成"
+    "note": "核查已完成",
+    "checklistVersion": "",
+    "checklist": []
   },
   "consent": {
     "operationId": "wallet-resume-2",
@@ -306,7 +400,9 @@
     "reasonCode": "CHECK_CLEARED",
     "reference": "CASE-7",
     "customerReason": "",
-    "note": "复核一致"
+    "note": "复核一致",
+    "checklistVersion": "",
+    "checklist": []
   },
   "decided": {
     "operationId": "wallet-reject-1",
@@ -380,6 +476,7 @@
     "userStatus": "ACTIVE",
     "kind": "LOST_TOTP",
     "status": "PENDING_REVIEW",
+    "revision": "2",
     "submittedAt": "2026-12-20T03:00:00.000Z",
     "dueAt": "2026-12-27T03:00:00.000Z",
     "papers": [
@@ -414,11 +511,14 @@
     "agreedBy": "compliance-a",
     "agreedAt": "2026-12-20T04:00:00.000Z",
     "agreedReason": "",
+    "agreementLapsed": false,
     "decidedBy": "",
     "decidedAt": null,
     "reason": "",
     "actions": ["REFUSE"],
-    "blocked": "APPROVAL_NOT_OPEN"
+    "blocked": "DOCUMENTS_NOT_VIEWED",
+    "preview": "READY",
+    "unseen": ["00000000-0000-4000-8000-000000000002"]
   },
   "released": {
     "asOf": "2026-12-20T08:00:00.000Z",
@@ -428,6 +528,7 @@
     "userStatus": "ACTIVE",
     "kind": "LOST_FUND_PASSWORD",
     "status": "APPROVED",
+    "revision": "2",
     "submittedAt": "2026-12-19T03:00:00.000Z",
     "dueAt": "2026-12-26T03:00:00.000Z",
     "papers": [],
@@ -438,19 +539,24 @@
     "agreedBy": "compliance-a",
     "agreedAt": "2026-12-19T04:00:00.000Z",
     "agreedReason": "资料一致",
+    "agreementLapsed": false,
     "decidedBy": "compliance-b",
     "decidedAt": "2026-12-19T05:00:00.000Z",
     "reason": "复核一致",
     "actions": [],
-    "blocked": ""
+    "blocked": "",
+    "preview": "READY",
+    "unseen": []
   },
   "agreement": {
     "operationId": "wallet-recovery-1",
+    "expectedVersion": "1",
     "consent": "AGREE",
     "reason": "证件与开户资料一致"
   },
   "refusal": {
     "operationId": "wallet-recovery-2",
+    "expectedVersion": "2",
     "consent": "REFUSE",
     "reason": "证件照片不清晰"
   },
@@ -488,6 +594,125 @@
       "version": "",
       "actor": "compliance-b",
       "reason": "AGREE"
+    }
+  },
+  "approval": {
+    "operationId": "wallet-approve-1",
+    "version": "2",
+    "expectedVersion": "1",
+    "action": "APPROVE",
+    "consent": "",
+    "pairId": "",
+    "reasonCode": "",
+    "reference": "CASE-8",
+    "customerReason": "",
+    "note": "",
+    "checklistVersion": "1",
+    "checklist": [
+      "nameMatches",
+      "documentValid",
+      "addressMatches",
+      "wealthPlausible",
+      "exposureChecked"
+    ]
+  },
+  "fieldView": {
+    "operationId": "wallet-look-1",
+    "applicationId": "SYNTHETICAPPLICATION000001",
+    "version": "2",
+    "ownerId": "",
+    "section": "NAME",
+    "reference": "CASE-8"
+  },
+  "fieldLook": {
+    "receipt": {
+      "operationId": "wallet-look-1",
+      "revision": "45",
+      "status": "APPLIED",
+      "audit": {
+        "section": "wallet",
+        "operationId": "wallet-look-1",
+        "currency": "",
+        "effectiveAt": "2026-12-20T08:00:01.000Z",
+        "resourceId": "SYNTHETICAPPLICATION000001",
+        "kind": "WALLET_VIEW_FIELDS",
+        "oldValue": "",
+        "newValue": "NAME",
+        "version": "2",
+        "actor": "compliance-a",
+        "reason": "CASE-8"
+      }
+    },
+    "disclosure": {
+      "section": "NAME",
+      "ownerId": "",
+      "fields": [
+        {
+          "field": "firstName",
+          "value": "SYNTHETIC"
+        },
+        {
+          "field": "lastName",
+          "value": "PERSON"
+        }
+      ],
+      "expiresAt": "2026-12-20T08:02:01.000Z"
+    }
+  },
+  "fieldAgain": {
+    "receipt": {
+      "operationId": "wallet-look-1",
+      "revision": "45",
+      "status": "APPLIED",
+      "audit": {
+        "section": "wallet",
+        "operationId": "wallet-look-1",
+        "currency": "",
+        "effectiveAt": "2026-12-20T08:00:01.000Z",
+        "resourceId": "SYNTHETICAPPLICATION000001",
+        "kind": "WALLET_VIEW_FIELDS",
+        "oldValue": "",
+        "newValue": "NAME",
+        "version": "2",
+        "actor": "compliance-a",
+        "reason": "CASE-8"
+      }
+    }
+  },
+  "paperView": {
+    "operationId": "wallet-look-2",
+    "applicationId": "SYNTHETICAPPLICATION000001",
+    "version": "2",
+    "recoveryId": "",
+    "attachmentId": "00000000-0000-4000-8000-000000000001",
+    "page": "1",
+    "reference": "CASE-8"
+  },
+  "proofView": {
+    "operationId": "wallet-look-3",
+    "applicationId": "",
+    "version": "",
+    "recoveryId": "SYNTHETICRECOVERY000000001",
+    "attachmentId": "00000000-0000-4000-8000-000000000002",
+    "page": "1",
+    "reference": "CASE-9"
+  },
+  "paperAgain": {
+    "operationId": "wallet-look-2",
+    "revision": "45",
+    "status": "APPLIED",
+    "audit": {
+      "section": "wallet",
+      "operationId": "wallet-look-2",
+      "currency": "",
+      "effectiveAt": "2026-12-20T08:00:01.000Z",
+      "resourceId": "SYNTHETICAPPLICATION000001",
+      "kind": "WALLET_VIEW_PAPER",
+      "oldValue": "",
+      "newValue": "00000000-0000-4000-8000-000000000001:1",
+      "version": "2",
+      "actor": "compliance-a",
+      "reason": "CASE-8"
     }
   }
 }

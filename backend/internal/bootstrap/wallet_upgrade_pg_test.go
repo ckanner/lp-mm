@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -93,8 +94,9 @@ func testWalletTablesUpgrade(t *testing.T) {
 			t.Errorf("%s: want a permission denial for %s, got %v", role, sql, err)
 		}
 	}
+	// A generated column is in the list of its trigger, but nobody writes it.
 	rows, err := owner.Query(ctx, `SELECT c.relname,a.attname,
-		 coalesce(position(quote_literal(a.attname) IN pg_get_triggerdef(t.oid))>0
+		 a.attgenerated='' AND coalesce(position(quote_literal(a.attname) IN pg_get_triggerdef(t.oid))>0
 		  -- With a digest that a later key may replace, and what was sealed beside it.
 		  -- The papers of a customer have none, and move to a later key as well.
 		  OR t.oid IS NOT NULL AND a.attname ~ '_(hmac|cipher|key_version)$' AND (c.relname ~ '^kyc_' OR EXISTS (SELECT FROM pg_attribute h WHERE h.attrelid=c.oid AND h.attname ~ '(_hmac|^secret_cipher)$')),false)
@@ -126,7 +128,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 59 {
+	if len(seen) != 61 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -438,6 +440,7 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	ctx := t.Context()
 	_, err := owner.Exec(ctx, `BEGIN; SET LOCAL session_replication_role=replica;
 		INSERT INTO access_users(entity_id,principal,revision,profile,salt,password_hash,encrypted_factor,enabled) VALUES ('issuer','ops-first',1,'{"Organization":"issuer","Principal":"ops-first","Role":"operator","Grants":["WALLET_COMPLIANCE"]}',decode(repeat('00',16),'hex'),sha256('x'),decode(repeat('00',60),'hex'),true);
+		INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) VALUES ('issuer','ops-first','P1',1,'WALLET_REVIEW_RESUME',repeat('0',64));
 		INSERT INTO kyc_applications(entity_id,application_id,version,uid,applicant_type,schema_version,client_submission_id,content_hmac,content_hmac_key_version,draft_revision,payload_cipher,payload_key_version,owner_count,attachment_count)
 		 VALUES ('issuer','A1',1,'u1','INDIVIDUAL',1,'S1',sha256('a'),1,1,decode(repeat('00',60),'hex'),1,0,1);
 		INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status) VALUES ('issuer','A1',1,1,'u1','CUSTOMER','UNSUBMITTED','PENDING_INTERNAL');
@@ -457,6 +460,9 @@ func testWalletReview(t *testing.T, owner, worker *pgxpool.Pool) {
 	decide := func(action kyc.Action, want string) {
 		t.Helper()
 		order := kyc.Order{RequestID: fmt.Sprint("R", revision), By: "ops-1", Reference: "case-1", ID: "A1", Version: 1, Revision: revision, Action: action, Code: "TEST", Note: "seen"}
+		if action == kyc.Approve {
+			order.Checklist, order.Checked = 1, "nameMatches"
+		}
 		if action.Paired() {
 			first := order
 			first.RequestID, first.By, order.Pair = "P1", "ops-first", "P1"
@@ -685,22 +691,34 @@ func testWalletSecurity(t *testing.T, owner, worker *pgxpool.Pool, service walle
 	_, err = owner.Exec(ctx, strings.NewReplacer("$1", pass.Session.UID, "$2", passport).Replace(`BEGIN; SET LOCAL session_replication_role=replica;
 		INSERT INTO kyc_applications(entity_id,application_id,version,uid,applicant_type,schema_version,client_submission_id,content_hmac,content_hmac_key_version,draft_revision,payload_cipher,payload_key_version,owner_count,attachment_count,revision,status)
 		 VALUES ('issuer','A0',1,'$1','INDIVIDUAL',1,'S0',sha256('a'),3,1,decode(repeat('00',60),'hex'),3,0,1,2,'APPROVED_INTERNAL');
-		INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status,request_id,reference) VALUES ('issuer','A0',1,2,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','R0','case-0');
+		INSERT INTO kyc_review_events(entity_id,application_id,version,revision,actor,source,from_status,to_status,request_id,reference,checklist_version,checklist_items) VALUES ('issuer','A0',1,2,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','R0','case-0',1,'nameMatches');
 		INSERT INTO kyc_attachments(entity_id,uid,attachment_id,slot,media_type,size_bytes,content_sha256,object_key,dek_cipher,dek_key_version,scan_status,scan_report,scanned_at)
 		 VALUES ('issuer','$1','$2','passport','image/png',10,sha256('a'),'paper-0',decode(repeat('00',60),'hex'),1,'CLEAN','test',now());
 		INSERT INTO kyc_application_attachments(entity_id,application_id,version,uid,attachment_id) VALUES ('issuer','A0',1,'$1','$2'); COMMIT`))
 	checkLocal(t, err)
 	console := postgres.New(worker)
+	console.ReviewWallet(nil, postgres.Reviewing{Views: kyc.StandardViews, Preview: true})
 	for i, by := range []string{"ops-1", "ops-2"} {
 		decide := walletReviewer(t, owner, console, by)
-		in := operations.RecoveryDecision{OperationID: "recovery-" + by, RecoveryID: asked.ID, Consent: "AGREE", Reason: "documents checked"}
+		in := operations.RecoveryDecision{OperationID: "recovery-" + by, RecoveryID: asked.ID, ExpectedVersion: strconv.Itoa(i + 1), Consent: "AGREE", Reason: "documents checked"}
 		var closed *operations.Failure
-		if err := decide(in); i == 0 && (!errors.As(err, &closed) || closed.Code != kyc.NotOpen) {
-			t.Fatal("open before anybody can see a document", err)
+		if err := decide(in); !errors.As(err, &closed) || closed.Code != operations.RecoveryUnseen {
+			t.Fatal("open before anybody has seen a document", err)
 		}
-		console.ReleaseAccounts(func(context.Context, *postgres.Facts, string, postgres.Comparison) (bool, error) { return true, nil })
+		// The service may record who looks, and when a page was drawn.
+		for n, what := range []string{"'" + document + "',NULL,NULL", "'" + passport + "','A0',1"} {
+			request, view := "look-"+by+strconv.Itoa(n), int64(0)
+			_, err = owner.Exec(ctx, strings.ReplaceAll("BEGIN; SET LOCAL session_replication_role=replica; INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) VALUES ('issuer','BY','ID',1,'WALLET_VIEW_PAPER',repeat('0',64)); COMMIT", "ID", request))
+			checkLocal(t, err)
+			checkLocal(t, worker.QueryRow(ctx, "INSERT INTO kyc_attachment_views(entity_id,uid,attachment_id,application_id,version,recovery_id,viewer,purpose,request_id,reference,page) VALUES($1,$2,"+what+",$3,$4,'RECOVERY_REVIEW',$5,'case-1',1) RETURNING view_id", issuer, pass.Session.UID, asked.ID, by, request).Scan(&view))
+			checkLocal(t, console.PaperShown(ctx, issuer, view, 1))
+		}
 		checkLocal(t, decide(in))
 	}
+	_, err = owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) VALUES ('issuer','ops-1','read-1',1,'WALLET_VIEW_FIELDS',repeat('0',64)); COMMIT")
+	checkLocal(t, err)
+	_, err = worker.Exec(ctx, "INSERT INTO kyc_field_views(entity_id,application_id,version,section,viewer,purpose,request_id,reference) VALUES('issuer','A0',1,'NAME','ops-1','RECHECK','read-1','case-1')")
+	checkLocal(t, err)
 
 	in.Recovery = false
 	pass = enter()

@@ -1,0 +1,139 @@
+{
+  "version": 1,
+  "confirmed": false,
+  "individual": {
+    "checklist": [
+      {
+        "id": "nameMatches",
+        "text": "姓名、出生日期与证件一致"
+      },
+      {
+        "id": "documentValid",
+        "text": "证件清晰、完整、在有效期内，号码与所填一致"
+      },
+      {
+        "id": "addressMatches",
+        "text": "居住地址与所附证明一致，或该地区不要求证明"
+      },
+      {
+        "id": "wealthPlausible",
+        "text": "资金来源与职业情况合理，所附证明可以支持"
+      },
+      {
+        "id": "exposureChecked",
+        "text": "已核对政治公众人物与受限地区关联的申报"
+      }
+    ],
+    "sections": [
+      {
+        "id": "NAME",
+        "fields": [
+          "firstName",
+          "middleName",
+          "lastName",
+          "nativeName",
+          "gender",
+          "birthDate"
+        ]
+      },
+      {
+        "id": "CONTACT",
+        "fields": [
+          "phone",
+          "email"
+        ]
+      },
+      {
+        "id": "ADDRESS",
+        "fields": [
+          "street",
+          "city",
+          "state",
+          "postalCode"
+        ]
+      },
+      {
+        "id": "DOCUMENT",
+        "fields": [
+          "passportNumber",
+          "chinaIdNumber",
+          "ssn"
+        ]
+      },
+      {
+        "id": "FUNDS",
+        "fields": [
+          "profile",
+          "wealthSource"
+        ]
+      },
+      {
+        "id": "EXPOSURE",
+        "fields": [
+          "politicallyExposed",
+          "restrictedCountryTies"
+        ]
+      }
+    ]
+  },
+  "business": {
+    "checklist": [
+      {
+        "id": "registrationMatches",
+        "text": "公司名称、注册号与登记文件一致"
+      },
+      {
+        "id": "principalMatches",
+        "text": "负责人与提交人身份、授权与所附文件一致"
+      },
+      {
+        "id": "ownersComplete",
+        "text": "受益人名单与股权文件一致，没有遗漏"
+      },
+      {
+        "id": "ownersIdentified",
+        "text": "每位受益人的姓名、出生日期与证件一致，证件在有效期内"
+      },
+      {
+        "id": "fundsPlausible",
+        "text": "业务说明与资金来源合理，所附文件可以支持"
+      },
+      {
+        "id": "exposureChecked",
+        "text": "已核对受限地区关联与监管处罚的申报"
+      }
+    ],
+    "sections": [
+      {
+        "id": "REGISTRATION",
+        "fields": [
+          "registrationNumber"
+        ]
+      },
+      {
+        "id": "PRINCIPAL",
+        "fields": [
+          "principalName",
+          "principalPhone",
+          "principalEmail"
+        ]
+      },
+      {
+        "id": "SUBMITTER",
+        "fields": [
+          "submitterName"
+        ]
+      }
+    ],
+    "ownerSections": [
+      {
+        "id": "OWNER",
+        "fields": [
+          "name",
+          "birthDate",
+          "idNumber"
+        ]
+      }
+    ]
+  }
+}

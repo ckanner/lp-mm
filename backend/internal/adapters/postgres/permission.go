@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -235,10 +236,12 @@ func (s *Store) WithAccess(ctx context.Context, r identity.Request, rules identi
 		if a.halt() {
 			return f.audit(ctx, a, ev)
 		}
+		// Each attempt has its own, and one that failed keeps what was asked for.
+		resource := cmp.Or(f.opened, ev.Resource)
 		written, err := f.q.AuditActiveAccess(ctx, db.AuditActiveAccessParams{
 			EntityID: ev.EntityID, RequestID: ev.RequestID, Site: ev.Site, Peer: ev.Peer,
 			Principal: ev.Principal, Revision: ev.Revision, Action: ev.Action, Target: ev.Target,
-			Resource: ev.Resource, ExpiresAt: g.ExpiresAt.UnixMilli(),
+			Resource: resource, ExpiresAt: g.ExpiresAt.UnixMilli(),
 		})
 		if err != nil {
 			return err

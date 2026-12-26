@@ -21,7 +21,7 @@ const grants = ["OPS_CONTEXT", "CONFIG_READ"];
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 afterEach(() => sessionStorage.clear());
 
-test("七组结构只展开已授权的实页，六个配置键和旧待查记录仍可定位", () => {
+test("八组结构只展开已授权的实页，六个配置键和旧待查记录仍可定位", () => {
   expect(Object.values(groups)).toEqual([
     "资金运营",
     "配置体检",
@@ -29,6 +29,7 @@ test("七组结构只展开已授权的实页，六个配置键和旧待查记�
     "规则和开关",
     "对账",
     "交易运营",
+    "钱包合规",
     "系统",
   ]);
   const routes = menu(operator());

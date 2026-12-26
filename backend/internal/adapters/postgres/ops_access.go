@@ -50,6 +50,10 @@ func (s *Store) RunOperations(ctx context.Context, r id.Request, rules id.Rules,
 			data, err = f.decideWallet(ctx, actor, s.reviews, input.Command.(ops.WalletDecision))
 		case ops.RecoveryDecision:
 			data, err = f.decideRecovery(ctx, actor, s.reviews, input.Command.(ops.RecoveryDecision))
+		case ops.FieldView:
+			data, err = f.viewFields(ctx, actor, s.reviews, input.Command.(ops.FieldView))
+		case ops.PaperView:
+			data, err = f.viewPaper(ctx, actor, s.reviews, input.Command.(ops.PaperView))
 		default:
 			if opWalletResource(input.Query.Resource) {
 				data, err = f.readWallet(ctx, actor, s.reviews, input.Query)

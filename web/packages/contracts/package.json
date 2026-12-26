@@ -12,6 +12,7 @@
     "./policyboard": "./src/policyboard.ts",
     "./registry": "./src/registry.ts",
     "./operations": "./src/operations.ts",
+    "./walletreview": "./src/walletReview.ts",
     "./orders": "./src/orders.ts",
     "./session": "./src/session.ts",
     "./wallet": "./src/wallet.ts",

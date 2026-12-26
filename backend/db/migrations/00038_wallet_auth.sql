@@ -713,6 +713,13 @@ CREATE TABLE wallet_recoveries (
     reviewed_by text CHECK (reviewed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reviewed_at timestamptz,
     review_reason text NOT NULL DEFAULT '' CHECK (length(review_reason) <= 500),
+    -- The request of the first person, and the version that he compared the
+    -- document with. 00039 adds the reference to it. How many versions of the
+    -- customer had passed the internal review by then says later whether another one has.
+    review_request text CHECK (review_request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    review_application text CHECK (review_application ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    review_version bigint CHECK (review_version > 0),
+    review_approvals bigint CHECK (review_approvals > 0),
     decided_by text CHECK (decided_by ~ '^(system:)?[a-z0-9][a-z0-9_.-]{0,119}$'),
     decided_at timestamptz,
     reason text NOT NULL DEFAULT '' CHECK (length(reason) <= 500),
@@ -721,7 +728,8 @@ CREATE TABLE wallet_recoveries (
     FOREIGN KEY (entity_id, uid, fund_revision) REFERENCES wallet_fund_passwords (entity_id, uid, revision),
     CONSTRAINT wallet_recovery_evidence CHECK (
         (kind = 'LOST_TOTP') = (attachment_id IS NOT NULL) AND (kind = 'LOST_FUND_PASSWORD') = (fund_revision IS NOT NULL)),
-    CONSTRAINT wallet_recovery_review CHECK ((reviewed_by IS NULL) = (reviewed_at IS NULL) AND (reviewed_by IS NULL) = (btrim(review_reason) = '')),
+    CONSTRAINT wallet_recovery_review CHECK (num_nonnulls(reviewed_by, reviewed_at, review_request) IN (0, 3) AND (reviewed_by IS NULL) = (btrim(review_reason) = '')),
+    CONSTRAINT wallet_recovery_compared CHECK (num_nonnulls(review_application, review_version, review_approvals) = CASE WHEN reviewed_by IS NOT NULL AND kind = 'LOST_TOTP' THEN 3 ELSE 0 END),
     CONSTRAINT wallet_recovery_decision CHECK (
         CASE status WHEN 'PENDING_REVIEW' THEN num_nonnulls(decided_by, decided_at) = 0 ELSE num_nonnulls(decided_by, decided_at) = 2 END),
     -- Two people release an account. One is enough to refuse. Each has a reason.
@@ -736,9 +744,11 @@ CREATE INDEX wallet_recoveries_attachment ON wallet_recoveries (entity_id, attac
 CREATE TRIGGER wallet_recoveries_clock BEFORE INSERT OR UPDATE ON wallet_recoveries
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'reviewed_at', 'decided_at');
 CREATE TRIGGER wallet_recoveries_columns BEFORE UPDATE OR DELETE ON wallet_recoveries
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'reviewed_by', 'reviewed_at', 'review_reason', 'decided_by', 'decided_at', 'reason');
-CREATE TRIGGER wallet_recoveries_once_reviewed_by BEFORE UPDATE OF reviewed_by, review_reason ON wallet_recoveries
-    FOR EACH ROW WHEN (OLD.reviewed_by IS NOT NULL) EXECUTE FUNCTION wallet_once();
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'reviewed_by', 'reviewed_at', 'review_reason', 'review_request', 'review_application', 'review_version', 'review_approvals', 'decided_by', 'decided_at', 'reason');
+-- Another agreement replaces one that does not hold any more. It has a request of
+-- its own, and leaves the decision to somebody else.
+CREATE TRIGGER wallet_recoveries_once_reviewed_by BEFORE UPDATE OF reviewed_by, reviewed_at, review_reason, review_request, review_application, review_version, review_approvals ON wallet_recoveries
+    FOR EACH ROW WHEN (OLD.reviewed_by IS NOT NULL AND (NEW.status <> 'PENDING_REVIEW' OR NEW.review_request IS NOT DISTINCT FROM OLD.review_request)) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_recoveries_once_decided_by BEFORE UPDATE OF decided_by ON wallet_recoveries
     FOR EACH ROW WHEN (OLD.decided_by IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_recoveries_state BEFORE INSERT OR UPDATE ON wallet_recoveries
@@ -748,6 +758,39 @@ CREATE TRIGGER wallet_recoveries_open BEFORE INSERT ON wallet_recoveries
     FOR EACH ROW EXECUTE FUNCTION wallet_current_identity();
 CREATE TRIGGER wallet_recoveries_use BEFORE UPDATE OF status ON wallet_recoveries
     FOR EACH ROW WHEN (OLD.status = 'PENDING_REVIEW' AND NEW.status = 'APPROVED') EXECUTE FUNCTION wallet_current_identity();
+
+-- Agreements that no second person has carried out. Each request still gets the
+-- answer that it got at first.
+CREATE TABLE wallet_recovery_lapses (
+    entity_id text NOT NULL,
+    review_request text NOT NULL CHECK (review_request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    recovery_id text NOT NULL,
+    reviewed_by text NOT NULL CHECK (reviewed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    reviewed_at timestamptz NOT NULL,
+    review_reason text NOT NULL CHECK (length(review_reason) <= 500),
+    review_application text CHECK (review_application ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    review_version bigint CHECK (review_version > 0),
+    lapsed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, review_request),
+    FOREIGN KEY (entity_id, recovery_id) REFERENCES wallet_recoveries (entity_id, recovery_id)
+);
+CREATE TRIGGER wallet_recovery_lapses_clock BEFORE INSERT ON wallet_recovery_lapses
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('lapsed_at');
+CREATE TRIGGER wallet_recovery_lapses_direct BEFORE INSERT ON wallet_recovery_lapses
+    FOR EACH ROW EXECUTE FUNCTION wallet_direct();
+CREATE TRIGGER wallet_recovery_lapses_facts BEFORE UPDATE OR DELETE ON wallet_recovery_lapses
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+-- +goose StatementBegin
+CREATE FUNCTION wallet_recovery_lapse() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO wallet_recovery_lapses (entity_id, review_request, recovery_id, reviewed_by, reviewed_at, review_reason, review_application, review_version)
+    VALUES (OLD.entity_id, OLD.review_request, OLD.recovery_id, OLD.reviewed_by, OLD.reviewed_at, OLD.review_reason, OLD.review_application, OLD.review_version);
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER wallet_recoveries_lapse AFTER UPDATE ON wallet_recoveries
+    FOR EACH ROW WHEN (OLD.review_request IS DISTINCT FROM NEW.review_request AND OLD.review_request IS NOT NULL) EXECUTE FUNCTION wallet_recovery_lapse();
 
 CREATE TABLE wallet_mail_outbox (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
@@ -808,14 +851,14 @@ $$;
 
 -- +goose Down
 -- The older schema has no place for these facts.
-LOCK TABLE wallet_key_versions, wallet_rekeys, wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_devices, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE wallet_key_versions, wallet_rekeys, wallet_users, wallet_login_credentials, wallet_fund_passwords, wallet_totp_factors, wallet_email_tokens, wallet_email_changes, wallet_sessions, wallet_devices, wallet_security_cooldowns, wallet_security_events, wallet_login_guards, wallet_recoveries, wallet_recovery_lapses, wallet_mail_outbox IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
     kept text;
     live boolean;
 BEGIN
-    FOREACH kept IN ARRAY ARRAY['wallet_key_versions', 'wallet_rekeys', 'wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_devices', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_mail_outbox'] LOOP
+    FOREACH kept IN ARRAY ARRAY['wallet_key_versions', 'wallet_rekeys', 'wallet_users', 'wallet_login_credentials', 'wallet_fund_passwords', 'wallet_totp_factors', 'wallet_email_tokens', 'wallet_email_changes', 'wallet_sessions', 'wallet_devices', 'wallet_security_cooldowns', 'wallet_security_events', 'wallet_login_guards', 'wallet_recoveries', 'wallet_recovery_lapses', 'wallet_mail_outbox'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
             RAISE EXCEPTION 'refusing to drop live wallet identities in %', kept USING ERRCODE = 'LP007';
@@ -825,7 +868,7 @@ END;
 $$;
 -- +goose StatementEnd
 ALTER TABLE wallet_users DROP CONSTRAINT wallet_users_login, DROP CONSTRAINT wallet_users_fund;
-DROP TABLE wallet_mail_outbox, wallet_recoveries, wallet_login_guards, wallet_security_events, wallet_security_cooldowns,
+DROP TABLE wallet_mail_outbox, wallet_recovery_lapses, wallet_recoveries, wallet_login_guards, wallet_security_events, wallet_security_cooldowns,
     wallet_devices, wallet_sessions, wallet_email_changes, wallet_email_tokens, wallet_totp_factors, wallet_fund_passwords,
     wallet_login_credentials, wallet_users, wallet_rekeys, wallet_key_versions;
-DROP FUNCTION wallet_rotates(jsonb, jsonb), wallet_direct(), wallet_clock(), wallet_columns(), wallet_once(), wallet_state(), wallet_append_version(), wallet_next_revision(), wallet_lease(), wallet_current_identity(), wallet_unexpired(), wallet_totp_step(), wallet_email_change_source(), wallet_email_change_proof(), wallet_token_target(), wallet_user_security(), wallet_lock_held();
+DROP FUNCTION wallet_rotates(jsonb, jsonb), wallet_direct(), wallet_clock(), wallet_columns(), wallet_once(), wallet_state(), wallet_append_version(), wallet_next_revision(), wallet_lease(), wallet_current_identity(), wallet_unexpired(), wallet_totp_step(), wallet_email_change_source(), wallet_email_change_proof(), wallet_token_target(), wallet_user_security(), wallet_lock_held(), wallet_recovery_lapse();

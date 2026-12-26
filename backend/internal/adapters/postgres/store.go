@@ -66,6 +66,8 @@ type Facts struct {
 	band           pegBand
 	profile        string
 	normalizedLots bool
+	// What the access record names, where that is only known after reading.
+	opened string
 }
 
 // ClockUS reads the primary clock on this transaction's connection, after

@@ -126,7 +126,7 @@ func (r Request) Access() (id.Access, error) {
 		a.Resource = "STAFF_ADMIN"
 	case UserChange:
 		a = id.Access{Action: id.UserAdmin, Account: c.Party, Resource: c.Principal}
-	case WalletDecision, RecoveryDecision:
+	case WalletDecision, RecoveryDecision, FieldView, PaperView:
 		a.Resource = id.WalletCompliance
 	case Change:
 		// Policy resource identifiers occupy a distinct namespace from role

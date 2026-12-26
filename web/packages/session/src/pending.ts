@@ -26,6 +26,8 @@ const pages = [
   "differences",
   "review",
   "settlement",
+  "walletCustomers",
+  "walletRecoveries",
 ] as const;
 export type Page = (typeof pages)[number];
 export type Pointer = Readonly<{ operationId: string; page: Page }>;

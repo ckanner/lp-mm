@@ -493,7 +493,7 @@
   "kyc.owner.confirm": "Confirm removal",
   "kyc.owner.stay": "Keep",
   "kyc.papers": "Documents",
-  "kyc.papers.hint": "JPEG, PNG or PDF, up to {size} MB each. Every document goes through a security check and has to pass before you can submit.",
+  "kyc.papers.hint": "JPEG, PNG or PDF, up to {size} MB each and no more than 20 pages for a PDF. Every document goes through a security check and has to pass before you can submit.",
   "kyc.papers.extra": "Documents no longer needed",
   "kyc.papers.extraHint": "These documents do not fit your current answers. Delete them before you submit.",
   "kyc.paper.missing": "Not uploaded",

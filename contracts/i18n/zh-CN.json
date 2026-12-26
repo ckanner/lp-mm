@@ -493,7 +493,7 @@
   "kyc.owner.confirm": "确认移除",
   "kyc.owner.stay": "不移除",
   "kyc.papers": "附件",
-  "kyc.papers.hint": "支持 JPEG、PNG 与 PDF，每份不超过 {size} MB。上传后会进行安全检查，全部通过后才能提交。",
+  "kyc.papers.hint": "支持 JPEG、PNG 与 PDF，每份不超过 {size} MB，PDF 不超过 20 页。上传后会进行安全检查，全部通过后才能提交。",
   "kyc.papers.extra": "不再需要的附件",
   "kyc.papers.extraHint": "这些附件与当前填写的内容不符，请删除后再提交。",
   "kyc.paper.missing": "尚未上传",
