@@ -14,7 +14,7 @@ JOIN market_books b ON (b.venue, b.pair, b.generation, b.sequence_no) = (h.venue
 WHERE (s.entity_id, s.pair, s.side) = (sqlc.arg(entity_id)::text, sqlc.arg(pair)::text, sqlc.arg(side)::text)
     AND s.usable_until_us > (extract(epoch FROM clock_timestamp()) * 1000000)::bigint;
 
--- name: MarkMarketLate :exec
+-- name: MarkMarketLate :one
 -- A commit that took this long may have left the row before it usable for some
--- time after it had ended.
-SELECT wallet_convert_watch(sqlc.arg(venue)::text, sqlc.arg(symbol)::text, 'LATE');
+-- time after it had ended. The answer is how many fences began.
+SELECT wallet_convert_watch(sqlc.arg(venue)::text, sqlc.arg(symbol)::text, 'LATE')::integer AS moved;

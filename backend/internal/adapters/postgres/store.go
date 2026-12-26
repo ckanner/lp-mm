@@ -44,7 +44,8 @@ type Store struct {
 	signals   ops.Signals
 	protector *registry.Protector
 	reviews   reviewDesk
-	// late holds the sources of the market whose fences still have to move on.
+	// late holds the sources of the market whose fences still have to move on, and
+	// how often that has failed.
 	late sync.Map
 }
 

@@ -25,7 +25,7 @@ const (
 	// then the fence moves on its own.
 	lateCommit = 400 * time.Millisecond
 	// lateNotice is how long the market may wait for that.
-	lateNotice = 2 * time.Second
+	lateNotice = time.Second
 )
 
 // ConvertPrice is what a quote is made from, and what it has to name.
@@ -69,21 +69,27 @@ func (f *Facts) ConvertPrice(ctx context.Context, entity string, side convert.Si
 	return out, nil
 }
 
-// lateMarket moves the fences on after a slow commit. Its failure goes no further
-// than the log, because nothing that concerns conversions may end the process that
-// publishes the market. The next book makes up for it.
-func (s *Store) lateMarket(ctx context.Context, key market.Source, took time.Duration) {
+// lateMarket moves the fences on after a slow commit, or after one for which that has
+// failed so often before. Its failure is counted and goes no further than the log,
+// because nothing that concerns conversions may stop the market. The next book makes
+// up for it. A market on which no terms depend has lost nothing.
+func (s *Store) lateMarket(ctx context.Context, key market.Source, took time.Duration, before int) {
 	about := []any{"venue", key.Venue, "pair", key.Pair, "took", took.Round(time.Millisecond)}
 	ctx, cancel := context.WithTimeout(ctx, lateNotice)
 	defer cancel()
-	if err := s.WithinFacts(ctx, func(f *Facts) error {
-		return f.q.MarkMarketLate(ctx, db.MarkMarketLateParams{Venue: key.Venue, Symbol: key.Pair})
+	var moved int32
+	if err := s.WithinFacts(ctx, func(f *Facts) (err error) {
+		moved, err = f.q.MarkMarketLate(ctx, db.MarkMarketLateParams{Venue: key.Venue, Symbol: key.Pair})
+		return err
 	}); err != nil {
-		s.late.Store(key, true)
-		slog.ErrorContext(ctx, "行情提交过慢，兑换围栏没有登记，下次写行情时补记", append(about, "error", err)...)
+		s.late.Store(key, before+1)
+		slog.ErrorContext(ctx, "行情提交过慢，兑换围栏没有登记，下次写行情时补记", append(about, "failures", before+1, "error", err)...)
 		return
 	}
-	slog.WarnContext(ctx, "行情提交过慢，此前的兑换报价作废", about...)
+	s.late.Delete(key)
+	if moved > 0 {
+		slog.WarnContext(ctx, "行情提交过慢，此前的兑换报价作废", append(about, "fences", moved)...)
+	}
 }
 
 // busy names a lock that was not given in time. The transaction is over then.

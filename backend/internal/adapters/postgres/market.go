@@ -43,11 +43,27 @@ func policy(data []byte) (market.Policy, error) {
 	return p, nil
 }
 
+// marketWait is how long the market waits for one lock. A reader of the testnet gives
+// up an observation after four seconds, and with it the generation and the hedges.
+const marketWait = time.Second
+
+// feed runs one change of the market. ErrBusy means that a lock was not given in
+// time and that nothing was stored. The caller may try again.
+func (s *Store) feed(ctx context.Context, apply func(*Facts) error) (time.Duration, error) {
+	return s.within(ctx, func(f *Facts) error {
+		err := f.q.LimitMarket(ctx, marketWait.String())
+		if err == nil {
+			err = apply(f)
+		}
+		return busy(err)
+	})
+}
+
 // The caller must treat a lost COMMIT acknowledgement as an unusable session.
 // A fresh open takes a new DB generation and starts with no visible book.
 func (s *Store) OpenFeed(ctx context.Context, key market.Source) (int64, error) {
 	var id int64
-	err := s.WithinFacts(ctx, func(f *Facts) error {
+	_, err := s.feed(ctx, func(f *Facts) error {
 		r, err := f.q.OpenMarket(ctx, db.OpenMarketParams{Venue: key.Venue, Symbol: key.Pair})
 		if err != nil {
 			return marketError(err)
@@ -70,9 +86,10 @@ func (s *Store) OpenFeed(ctx context.Context, key market.Source) (int64, error) 
 }
 
 func (s *Store) CloseFeed(ctx context.Context, key market.Source, id int64) error {
-	return s.WithinFacts(ctx, func(f *Facts) error {
+	_, err := s.feed(ctx, func(f *Facts) error {
 		return f.q.CloseMarket(ctx, db.CloseMarketParams{Venue: key.Venue, Symbol: key.Pair, Generation: id})
 	})
+	return err
 }
 
 type priceLevel struct{ Price, Quantity string }
@@ -148,46 +165,42 @@ func decodeLevels(rows []priceLevel) ([]market.Level, error) {
 // can swap either the generation or policy before the matching levels commit.
 //
 // ErrBusy means that this book was not stored, because somebody held its row or a
-// fence of the conversions for too long. The next one may be.
+// fence of the conversions for too long. The next one may be. Whatever concerns
+// only the conversions happens after the commit and cannot take the book back.
 func (s *Store) PublishBook(ctx context.Context, b market.Snapshot) error {
-	_, owed := s.late.Load(b.Source)
-	took, err := s.within(ctx, func(f *Facts) error {
-		err := f.publishBook(ctx, b)
-		if err == nil && owed {
-			err = f.q.MarkMarketLate(ctx, db.MarkMarketLateParams{Venue: b.Venue, Symbol: b.Pair})
-		}
-		return busy(err)
+	var watched bool
+	took, err := s.feed(ctx, func(f *Facts) (err error) {
+		watched, err = f.publishBook(ctx, b)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	if owed {
-		s.late.Delete(b.Source)
-	}
-	if took > lateCommit {
-		s.lateMarket(ctx, b.Source, took)
+	if failed, owed := s.late.Load(b.Source); watched && (owed || took > lateCommit) {
+		before, _ := failed.(int)
+		s.lateMarket(ctx, b.Source, took, before)
 	}
 	return nil
 }
 
-func (f *Facts) publishBook(ctx context.Context, b market.Snapshot) error {
+func (f *Facts) publishBook(ctx context.Context, b market.Snapshot) (watched bool, err error) {
 	r, err := f.q.AdvanceMarket(ctx, db.AdvanceMarketParams{Venue: b.Venue, Symbol: b.Pair, Generation: b.Session, Seq: b.Version, Captured: b.At.UnixMicro()})
 	if err != nil {
-		return marketError(err)
+		return false, marketError(err)
 	}
 	p, err := policy(r.Definition)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err = b.Validate(p, time.UnixMicro(r.OpenedUs), time.UnixMicro(r.DbTime)); err != nil {
-		return err
+		return false, err
 	}
 	levels := storedLevels{OriginSince: b.OriginSince, Origin: b.Origin, SandboxUntil: b.SandboxUntil, Peg: packPeg(b.Peg), Bids: asLevels(b.Bids), Asks: asLevels(b.Asks)}
 	if _, ok := knownOrigin(b.Origin); !ok {
-		return market.ErrInvalid
+		return false, market.ErrInvalid
 	}
 	if _, err = levels.peg(); err != nil {
-		return err
+		return false, err
 	}
 	data, _ := json.Marshal(levels)
 	return f.q.WriteMarketBook(ctx, db.WriteMarketBookParams{Venue: b.Venue, Pair: b.Pair, Generation: b.Session, SequenceNo: b.Version, Levels: data})

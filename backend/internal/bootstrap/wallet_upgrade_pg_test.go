@@ -13,12 +13,17 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
@@ -36,6 +41,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	port "github.com/ckanner/lp-mm/backend/internal/ports/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
+	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -195,6 +201,8 @@ func testWalletTablesUpgrade(t *testing.T) {
 		"GRANT INSERT ON wallet_key_versions TO lpmm_app",
 		"GRANT INSERT ON channel_requests TO lpmm_app",
 		"GRANT UPDATE(closed_at) ON wallet_key_versions TO lpmm_app",
+		"GRANT INSERT(pair) ON wallet_convert_policies TO lpmm_app",
+		"GRANT UPDATE(enabled) ON wallet_convert_policies TO lpmm_app",
 		"GRANT SELECT(email_cipher) ON wallet_users TO lpmm_receipt",
 		"GRANT SELECT ON kyc_drafts TO PUBLIC",
 		"ALTER TABLE wallet_payouts DISABLE TRIGGER USER",
@@ -1077,8 +1085,109 @@ func testWalletConvertUpgrade(t *testing.T) {
 	run(`UPDATE channel_health SET status='DISCONNECTED',error_code='TIMEOUT'`)
 	check(`(SELECT result='MISSING_EXTERNAL' FROM wallet_recon_current) AND (SELECT posted=10 FROM channel_balance_latest) AND (SELECT last_success_at<checked_at FROM channel_health)
 		AND (SELECT count(*)=0 FROM wallet_held_funds) AND lpmm_check_schema()`)
+	// A slow commit moves the fence with the worker's rights as well.
+	_, err = owner.Exec(ctx, `CREATE FUNCTION slow_book() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.45); RETURN NULL; END $$;
+		CREATE CONSTRAINT TRIGGER zz_slow AFTER INSERT OR UPDATE ON market_books DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION slow_book()`)
+	checkLocal(t, err)
+	next := snapshotOf("testnet", session, quietBook(uint64(session), 2))
+	next.Peg = market.Peg{Bid: fixed("1"), Ask: fixed("1"), At: next.At, Until: next.At.Add(market.PegTTL), Version: 2, Sources: "bitstamp,kraken"}
+	checkLocal(t, store.PublishBook(ctx, next))
+	check("(SELECT reason='LATE' AND open AND market_sequence=2 FROM wallet_convert_fences ORDER BY version DESC LIMIT 1) AND current_user='lpmm_app'")
+	_, err = owner.Exec(ctx, "DROP TRIGGER zz_slow ON market_books;DROP FUNCTION slow_book()")
+	checkLocal(t, err)
 	t.Run("busy", func(t *testing.T) { testMarketBusy(t, owner, worker) })
+	t.Run("held", func(t *testing.T) { testMarketHeld(t, owner, worker) })
 }
+
+// The exchange pushes a new book five times a second over a real socket. Somebody
+// holds what the market waits for, each time for longer than an observation counts.
+// The reader is the one of the testnet, with its own limit. Neither the generation
+// nor the hedges that run beside it may end.
+func testMarketHeld(t *testing.T, owner, worker *pgxpool.Pool) {
+	exchange := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		for n := 1; ; n++ {
+			if conn.WriteMessage(websocket.TextMessage, fmt.Appendf(nil, `{"stream":"btcusdt@depth5","data":{"lastUpdateId":%d,"bids":[["88.%06d","1"]],"asks":[["99","2"]]}}`, n, n)) != nil {
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}))
+	defer exchange.Close()
+	grant := filepath.Join(t.TempDir(), "grant.json")
+	checkLocal(t, os.WriteFile(grant, fmt.Appendf(nil, `{"Environment":"BINANCE_SPOT_TESTNET","APIKey":%q,"APISecret":%q,"Batch":"drill","MaxUSDT":"1","UID":1,"ExpiresAt":"2000-01-01T00:00:00Z","AllowOrders":false}`,
+		strings.Repeat("a", 64), strings.Repeat("b", 64)), 0600))
+	client, err := cex.NewSpotTestnet(grant)
+	checkLocal(t, err)
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, exchange.Listener.Addr().String())
+	}
+	store := postgres.New(worker)
+	r := persistentService{localSites: &localSites{source: localStore{store}}, mode: "testnet", sandbox: newFixture()}
+	session, err := store.OpenFeed(t.Context(), feed())
+	checkLocal(t, err)
+	stored := func() (out [2]int64) {
+		t.Helper()
+		checkLocal(t, owner.QueryRow(t.Context(), "SELECT generation,sequence_no FROM market_heads WHERE pair='BTC/USDT'").Scan(&out[0], &out[1]))
+		return out
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hedging, ended := make(chan struct{}), make(chan error, 1)
+	go func() {
+		ended <- r.streamBooks(ctx, session, func(ctx context.Context) error { close(hedging); <-ctx.Done(); return nil },
+			func(ctx context.Context, _ string, id uint64, send func(venue.Book) error) error {
+				return client.DepthOver(ctx, dial, silentExchange{}, id, send)
+			}, nil)
+	}()
+	running := func(when string) {
+		t.Helper()
+		select {
+		case err := <-ended:
+			t.Fatal("the market and the hedges ended", when, err)
+		default:
+		}
+	}
+	select {
+	case <-hedging:
+	case err := <-ended:
+		t.Fatal("nothing was published", err)
+	}
+	for _, lock := range []string{"SELECT FROM wallet_convert_states FOR UPDATE", "SELECT FROM market_heads WHERE pair='BTC/USDT' FOR UPDATE"} {
+		tx, err := owner.Begin(ctx)
+		checkLocal(t, err)
+		_, err = tx.Exec(ctx, lock)
+		checkLocal(t, err)
+		before := stored()
+		time.Sleep(5 * time.Second)
+		running(lock)
+		if stored() != before {
+			t.Error("stored behind a lock", lock, before, stored())
+		}
+		checkLocal(t, tx.Rollback(ctx))
+		for end := time.Now().Add(3 * time.Second); stored()[1] < before[1]+3; time.Sleep(20 * time.Millisecond) {
+			if running(lock); time.Now().After(end) {
+				t.Fatal("the market did not go on", lock, before, stored())
+			}
+		}
+		if stored()[0] != session {
+			t.Error("another generation", lock, session, stored())
+		}
+	}
+	cancel()
+	if err := <-ended; !errors.Is(err, errDepthDisconnected) {
+		t.Fatal(err)
+	}
+}
+
+// silentExchange never answers a question, so only the socket brings books.
+type silentExchange struct{}
+
+func (silentExchange) RoundTrip(*http.Request) (*http.Response, error) { return nil, errStep }
 
 // Somebody keeps a lock for longer than the worker waits. That book is lost as a whole,
 // and the worker goes on with the next one.
@@ -1107,7 +1216,7 @@ func testMarketBusy(t *testing.T, owner, worker *pgxpool.Pool) {
 			}
 			held, before := time.Now(), stored()
 			err = send(quietBook(id, 1))
-			if waited := time.Since(held); err != nil || waited < 5*time.Second || stored() != before {
+			if waited := time.Since(held); err != nil || waited < time.Second || waited > 2*time.Second || stored() != before {
 				t.Error("a book that could not be stored", lock, waited, before, stored(), err)
 			}
 			checkLocal(t, tx.Rollback(ctx))

@@ -55,6 +55,7 @@ type slowRun struct {
 	steps []step
 	took  time.Duration
 	fail  error
+	rows  map[string][]any
 }
 
 type slowTx struct {
@@ -70,7 +71,7 @@ func (s *slowMarket) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, e
 	s.runs = s.runs[1:]
 	b, _, p := marketExample()
 	at := b.At.UnixMicro()
-	x := &slowTx{&scanTx{fakeTx: &fakeTx{t: s.t, steps: run.steps, commitErr: run.fail}, values: []any{at, p, at}}, run}
+	x := &slowTx{&scanTx{fakeTx: &fakeTx{t: s.t, steps: run.steps, commitErr: run.fail}, values: []any{at, p, at}, rows: run.rows}, run}
 	_, err := x.BeginTx(ctx, opts)
 	return x, err
 }
@@ -88,43 +89,61 @@ func (x *slowTx) Commit(ctx context.Context) error {
 }
 
 // A commit that took too long moves the fences of the conversions on. If that
-// fails, the market goes on and the next book makes up for it.
+// fails, the market goes on and the next book makes up for it. Without terms
+// there is nothing to do and nothing to say.
 func TestConvertLateRetry(t *testing.T) {
 	var said bytes.Buffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&said, nil)))
 	defer slog.SetDefault(old)
 	b, _, _ := marketExample()
-	book := []step{{name: "AdvanceMarket"}, {name: "WriteMarketBook"}}
-	owing := append(book[:2:2], step{name: "MarkMarketLate"})
-	mark := []step{{name: "MarkMarketLate"}}
+	writes := []step{{name: "LimitMarket"}, {name: "AdvanceMarket"}, {name: "WriteMarketBook"}}
+	book := func(took time.Duration, fail error) slowRun {
+		return slowRun{writes, took, fail, map[string][]any{"WriteMarketBook": {true}}}
+	}
+	mark := func(fences int32, took time.Duration, fail error) slowRun {
+		return slowRun{[]step{{name: "MarkMarketLate"}}, took, fail, map[string][]any{"MarkMarketLate": {fences}}}
+	}
+	refused := slowRun{steps: []step{{name: "MarkMarketLate", err: io.EOF}}}
+	alone := slowRun{writes, time.Second, nil, noTerms}
+	const over = "此前的兑换报价作废"
 	synctest.Test(t, func(t *testing.T) {
 		for name, c := range map[string]struct {
 			runs     []slowRun
 			failures []error
-			log      string
+			logs     []string
 		}{
-			"in time":               {[]slowRun{{book, lateCommit, nil}, {book, 0, nil}}, []error{nil, nil}, ""},
-			"late":                  {[]slowRun{{book, lateCommit + time.Millisecond, nil}, {mark, 0, nil}, {book, 0, nil}}, []error{nil, nil}, "此前的兑换报价作废"},
-			"mark refused":          {[]slowRun{{book, time.Second, nil}, {[]step{{name: "MarkMarketLate", err: io.EOF}}, 0, nil}, {owing, 0, nil}, {book, 0, nil}}, []error{nil, nil, nil}, "下次写行情时补记"},
-			"mark not given time":   {[]slowRun{{book, time.Second, nil}, {mark, time.Minute, nil}, {owing, 0, nil}, {book, 0, nil}}, []error{nil, nil, nil}, "下次写行情时补记"},
-			"still owed afterwards": {[]slowRun{{book, time.Second, nil}, {mark, 0, io.EOF}, {owing, 0, io.EOF}, {owing, time.Second, nil}, {mark, 0, io.EOF}, {owing, 0, nil}}, []error{nil, ErrCommitUnknown, nil, nil}, "下次写行情时补记"},
+			"in time":                {[]slowRun{book(lateCommit, nil), book(0, nil)}, []error{nil, nil}, nil},
+			"late":                   {[]slowRun{book(lateCommit+time.Millisecond, nil), mark(2, 0, nil), book(0, nil)}, []error{nil, nil}, []string{over + " venue=alpha pair=BTC/USDT took=401ms fences=2"}},
+			"no terms":               {[]slowRun{alone, alone}, []error{nil, nil}, nil},
+			"terms on another":       {[]slowRun{book(time.Second, nil), mark(0, 0, nil), book(0, nil)}, []error{nil, nil}, nil},
+			"mark refused":           {[]slowRun{book(time.Second, nil), refused, book(0, nil), refused, book(0, nil), refused, book(0, nil), mark(2, 0, nil), book(0, nil)}, []error{nil, nil, nil, nil, nil}, []string{"failures=1", "failures=2", "failures=3", over}},
+			"mark not given time":    {[]slowRun{book(time.Second, nil), mark(2, time.Minute, nil), book(0, nil), mark(2, 0, nil), book(0, nil)}, []error{nil, nil, nil}, []string{"failures=1", over}},
+			"still owed afterwards":  {[]slowRun{book(time.Second, nil), mark(2, 0, io.EOF), book(0, io.EOF), book(time.Second, nil), mark(2, 0, io.EOF), book(0, nil), mark(2, 0, nil)}, []error{nil, ErrCommitUnknown, nil, nil}, []string{"failures=1", "failures=2", over}},
+			"counted from the start": {[]slowRun{book(time.Second, nil), refused, book(0, nil), mark(2, 0, nil), book(time.Second, nil), refused}, []error{nil, nil, nil}, []string{"failures=1", over, "failures=1"}},
 		} {
 			said.Reset()
 			db := &slowMarket{t: t, runs: c.runs}
 			s := New(db)
 			for i, want := range c.failures {
-				if err := s.PublishBook(t.Context(), b); !errors.Is(err, want) {
-					t.Fatal(name, i, err)
+				began := time.Now()
+				if err := s.PublishBook(t.Context(), b); !errors.Is(err, want) || time.Since(began) > 2*time.Second {
+					t.Fatal(name, i, err, time.Since(began))
 				}
 			}
-			if len(db.runs) != 0 || c.log == "" && said.Len() != 0 || !strings.Contains(said.String(), c.log) {
+			lines := strings.Split(strings.TrimSuffix(said.String(), "\n"), "\n")
+			if len(db.runs) != 0 || strings.Count(said.String(), "\n") != len(c.logs) {
 				t.Fatal(name, len(db.runs), said.String())
+			}
+			for i, want := range c.logs {
+				if !strings.Contains(lines[i], want) {
+					t.Error(name, i, lines[i])
+				}
 			}
 		}
 		// Another source owes nothing.
-		s := New(&slowMarket{t: t, runs: []slowRun{{book, 0, nil}}})
-		s.late.Store(market.Source{Venue: "other", Pair: b.Pair}, true)
+		s := New(&slowMarket{t: t, runs: []slowRun{book(0, nil)}})
+		s.late.Store(market.Source{Venue: "other", Pair: b.Pair}, 1)
 		if err := s.PublishBook(t.Context(), b); err != nil {
 			t.Fatal(err)
 		}
@@ -145,9 +164,29 @@ func TestPublishBookBusy(t *testing.T) {
 		"commit":            {[]step{{name: "AdvanceMarket"}, {name: "WriteMarketBook"}}, held, true},
 		"another failure":   {[]step{{name: "AdvanceMarket", err: &pgconn.PgError{Code: "57014"}}}, nil, false},
 	} {
-		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: c.steps, commitErr: c.commit}, values: []any{at, p, at}}
+		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: append([]step{{name: "LimitMarket"}}, c.steps...), commitErr: c.commit}, values: []any{at, p, at}, rows: noTerms}
 		if err := New(tx).PublishBook(t.Context(), b); err == nil || errors.Is(err, ErrBusy) != c.busy || errors.Is(err, ErrCommitUnknown) || tx.rollback != 1 {
 			t.Error(name, err)
+		}
+	}
+}
+
+// A session that could not begin or end is told apart in the same way, and one that
+// has no limit does not begin.
+func TestFeedBusy(t *testing.T) {
+	b, _, _ := marketExample()
+	held := &pgconn.PgError{Code: "55P03"}
+	for name, run := range map[string]func(*Store) error{
+		"OpenMarket":  func(s *Store) error { _, err := s.OpenFeed(t.Context(), b.Source); return err },
+		"CloseMarket": func(s *Store) error { return s.CloseFeed(t.Context(), b.Source, b.Session) },
+	} {
+		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: []step{{name: "LimitMarket"}, {name: name, err: held}}}}
+		if err := run(New(tx)); !errors.Is(err, ErrBusy) || tx.rollback != 1 {
+			t.Error(name, err)
+		}
+		tx = &scanTx{fakeTx: &fakeTx{t: t, steps: []step{{name: "LimitMarket", err: io.EOF}}}}
+		if err := run(New(tx)); !errors.Is(err, io.EOF) || tx.rollback != 1 {
+			t.Error(name, "without a limit", err)
 		}
 	}
 }

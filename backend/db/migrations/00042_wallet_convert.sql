@@ -205,24 +205,30 @@ $$;
 
 -- Every direction that depends on this row of the market, in one order for all.
 -- Whoever writes that row has locked it before, and nobody who holds a direction
--- ever waits for one, or two of them could wait for each other.
+-- ever waits for one, or two of them could wait for each other. The answer is how
+-- many directions there are.
 -- +goose StatementBegin
-CREATE FUNCTION wallet_convert_watch(at text, what text, because text) RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION wallet_convert_watch(at text, what text, because text) RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE
     s record;
+    many integer := 0;
 BEGIN
     FOR s IN SELECT t.entity_id, t.pair, t.side FROM wallet_convert_states t JOIN LATERAL (SELECT p.market_venue, p.market_pair FROM wallet_convert_policies p
             WHERE (p.entity_id, p.pair, p.side) = (t.entity_id, t.pair, t.side) ORDER BY p.version DESC LIMIT 1) p ON (p.market_venue, p.market_pair) = (at, what)
             ORDER BY t.entity_id, t.pair, t.side FOR NO KEY UPDATE OF t LOOP
         PERFORM wallet_convert_register(s.entity_id, s.pair, s.side, because);
+        many := many + 1;
     END LOOP;
+    RETURN many;
 END;
 $$;
 -- +goose StatementEnd
 
 -- Both look only when the transaction commits. A book that was good when it was
 -- written may have waited until it was not, and whoever publishes terms does not
--- hold up the market while the approval is still being written.
+-- hold up the market while the approval is still being written. The markets come
+-- before the directions here too, all of them at once: a book on its way is waited
+-- for, and nobody holds a direction who still waits for a market.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_convert_book() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -234,6 +240,8 @@ $$;
 -- +goose StatementBegin
 CREATE FUNCTION wallet_convert_published() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    PERFORM FROM market_heads h WHERE (h.venue, h.pair) IN (SELECT p.market_venue, p.market_pair FROM wallet_convert_policies p WHERE p.entity_id = NEW.entity_id)
+        ORDER BY h.venue, h.pair FOR SHARE;
     PERFORM FROM wallet_convert_states s WHERE s.entity_id = NEW.entity_id ORDER BY s.pair, s.side FOR NO KEY UPDATE;
     PERFORM wallet_convert_register(NEW.entity_id, NEW.pair, NEW.side, 'POLICY');
     RETURN NULL;
@@ -329,7 +337,8 @@ CREATE INDEX wallet_convert_quotes_recent ON wallet_convert_quotes (entity_id, w
 -- The caller computes the amounts and the policy decides whether they are right.
 -- The fee is rounded up. A quote never outlives its price, and never carries one
 -- that is older than its fence: the market could have broken and returned between
--- two reads.
+-- two reads. Nor is the price itself taken on trust. It is the end of the range in
+-- the row of now that this direction uses, and whoever read another reads again.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_convert_quote_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -343,12 +352,14 @@ BEGIN
     IF refused IS NOT NULL THEN
         RAISE EXCEPTION 'nothing can be quoted on these terms' USING ERRCODE = 'LP013', CONSTRAINT = refused;
     END IF;
-    IF NOT EXISTS (SELECT FROM wallet_convert_states s JOIN wallet_convert_fences f ON (f.entity_id, f.pair, f.side, f.version) = (s.entity_id, s.pair, s.side, s.fence_version)
-        WHERE (s.entity_id, s.pair, s.side, s.market_generation) = (NEW.entity_id, NEW.pair, NEW.side, NEW.market_generation)
-            AND NEW.market_sequence BETWEEN f.market_sequence AND s.market_sequence) THEN
-        RAISE EXCEPTION 'the price was read before this fence' USING ERRCODE = 'LP013', CONSTRAINT = 'wallet_convert_price';
-    END IF;
     SELECT * INTO STRICT rule FROM wallet_convert_policies p WHERE (p.entity_id, p.pair, p.side, p.version) = (NEW.entity_id, NEW.pair, NEW.side, NEW.policy_version);
+    IF NOT EXISTS (SELECT FROM wallet_convert_states s JOIN wallet_convert_fences f ON (f.entity_id, f.pair, f.side, f.version) = (s.entity_id, s.pair, s.side, s.fence_version)
+        JOIN market_books b ON (b.venue, b.pair, b.generation, b.sequence_no) = (rule.market_venue, rule.market_pair, s.market_generation, s.market_sequence)
+        WHERE NEW.reference_price = (b.levels->'Peg'->>CASE NEW.side WHEN 'BUY' THEN 'Ask' ELSE 'Bid' END)::numeric
+            AND (s.entity_id, s.pair, s.side, s.market_generation) = (NEW.entity_id, NEW.pair, NEW.side, NEW.market_generation)
+            AND NEW.market_sequence BETWEEN f.market_sequence AND s.market_sequence) THEN
+        RAISE EXCEPTION 'this is not the price of the market in this fence' USING ERRCODE = 'LP013', CONSTRAINT = 'wallet_convert_price';
+    END IF;
     share := (NEW.to_amount + NEW.fee_amount) * rule.fee_rate;
     IF NEW.from_amount NOT BETWEEN rule.min_from AND rule.max_from THEN
         RAISE EXCEPTION 'the amount is outside the limits' USING ERRCODE = 'LP014';
@@ -411,7 +422,8 @@ ALTER TABLE wallet_convert_quotes ADD CONSTRAINT wallet_quote_consumer FOREIGN K
     REFERENCES wallet_convert_orders (entity_id, quote_id, order_id);
 
 -- Whether a customer who still owes something may convert is not decided, so it
--- is refused.
+-- is refused. The account is locked as for everything else that moves its money, and
+-- before the terms, the fence and the stop, which this waits for at commit.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_convert_order_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -421,10 +433,11 @@ BEGIN
     IF quote.consumed_by IS NOT NULL THEN
         RAISE EXCEPTION 'this quote was already used' USING ERRCODE = 'LP013';
     END IF;
-    PERFORM wallet_no_recovery(NEW.entity_id, NEW.wallet_account_id);
-    IF NOT EXISTS (SELECT FROM wallet_accounts a WHERE a.entity_id = NEW.entity_id AND a.wallet_account_id = NEW.wallet_account_id AND a.status = 'ACTIVE') THEN
+    PERFORM FROM wallet_accounts a WHERE a.entity_id = NEW.entity_id AND a.wallet_account_id = NEW.wallet_account_id AND a.status = 'ACTIVE' FOR NO KEY UPDATE;
+    IF NOT FOUND THEN
         RAISE EXCEPTION 'the account is not open for conversions' USING ERRCODE = 'LP013';
     END IF;
+    PERFORM wallet_no_recovery(NEW.entity_id, NEW.wallet_account_id);
     RETURN NEW;
 END;
 $$;
@@ -444,7 +457,8 @@ $$;
 -- already. Then comes the fence, for which only a market that changes waits, and
 -- always last the stop, so that a market write that hangs does not delay it. Nobody
 -- else may share the lock of the stop. Whoever does holds the risk book, so there is
--- one at a time, and a stop never waits for a queue of them. The
+-- one at a time, and a stop never waits for a queue of them. A transaction that
+-- keeps to one snapshot would look at the state from before all this waiting. The
 -- journal and the leg say exactly what the order says. The desk takes what the
 -- customer gives and gives what the customer gets, with spread and fee inside.
 -- The gross of the bought currency leaves the inventory, and the fee of it is
@@ -460,6 +474,9 @@ DECLARE
     moment timestamptz;
     refused text;
 BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'a conversion has to see what was committed while it waited' USING ERRCODE = '25001';
+    END IF;
     PERFORM FROM journals j WHERE j.entity_id = NEW.entity_id AND j.id = NEW.journal_id AND j.event_kind = 'WALLET_CONVERT' AND j.reference = NEW.order_id
         AND j.line_count = (SELECT count(*) FROM entries e WHERE e.entity_id = NEW.entity_id AND e.journal_id = NEW.journal_id);
     IF NOT FOUND THEN

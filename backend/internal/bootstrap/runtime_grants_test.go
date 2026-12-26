@@ -20,6 +20,7 @@ var (
 	sqlColumns = regexp.MustCompile(`^\s*(?:(\w+)|\(([\w\s,]+)\))\s*=`)
 	sqlNext    = regexp.MustCompile(`(?i)^(?:FROM|WHERE|RETURNING)\b`)
 	grantLine  = regexp.MustCompile(`GRANT UPDATE\(([^)]*)\) ON (\w+) TO lpmm_app`)
+	ownerLine  = regexp.MustCompile(`REVOKE INSERT(?:,UPDATE)? ON (\w+) FROM lpmm_app`)
 	walletName = regexp.MustCompile(`^(?:wallet|kyc|channel|withdraw)_`)
 )
 
@@ -117,6 +118,20 @@ func TestUpdatedColumns(t *testing.T) {
 	} {
 		if found, err := updates(sql); err == nil {
 			t.Errorf("%s: not read and not said %v", sql, found)
+		}
+	}
+}
+
+// What the service role may not even append to is the owner's alone, and a right to
+// one column of it is enough to refuse the start.
+func TestOwnerTables(t *testing.T) {
+	tables := ownerLine.FindAllStringSubmatch(walletGrant, -1)
+	if len(tables) != 3 {
+		t.Fatal("tables of the owner", tables)
+	}
+	for _, m := range tables {
+		if !strings.Contains(walletPrivileges, "NOT has_any_column_privilege('lpmm_app','public."+m[1]+"','INSERT,UPDATE')") {
+			t.Error("a right to one column would go unnoticed:", m[1])
 		}
 	}
 }

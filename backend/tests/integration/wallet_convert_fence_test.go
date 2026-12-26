@@ -391,6 +391,59 @@ func TestConvertFenceRace(t *testing.T) {
 			return err
 		}))
 	})
+	// Terms that move to a market wait for the book that is on its way to it.
+	second := market.Source{Venue: "second", Pair: "BTC/USDT"}
+	apply(t.Context(), m.a, configureMarket(second, feedPolicy(), 0)).check(t, nil, false)
+	_, err := m.store.OpenFeed(t.Context(), second)
+	requireOK(t, err)
+	elsewhere := swapped(steadyBook, "venue='anchor'", "venue='second'")
+	m.run(t, elsewhere)
+	moved := func() string { return swapped(convertTerms("BUY", nextTerms), "'anchor'", "'second'") }
+	t.Run("terms beside a book", func(t *testing.T) {
+		m.fresh(t)
+		requireOK(t, m.waits(t, bookNow+elsewhere, m.second(t, moved()), nil))
+		expect(t, m.b, "(SELECT (s.market_generation,s.market_sequence)=(h.generation,h.sequence_no) FROM wallet_convert_states s,market_heads h WHERE s.side='BUY' AND h.venue='second')")
+		m.run(t, m.quoted(t, "moved"))
+		m.run(t, convertTerms("BUY", nextTerms))
+		// This one still has to look at the directions when it commits.
+		requireOK(t, m.waits(t, steadyBook, m.second(t, convertTerms("BUY", nextTerms)), nil))
+	})
+	t.Run("one order of markets", func(t *testing.T) {
+		m.fresh(t)
+		requireOK(t, m.waits(t, termsNow+moved(), m.second(t, steadyBook), func(tx pgx.Tx) error {
+			_, err := tx.Exec(t.Context(), swapped(convertTerms("SELL", "2"), ",'SELL',2,", ",'SELL',(SELECT max(version)+1 FROM wallet_convert_policies WHERE side='SELL'),"))
+			return err
+		}))
+		m.run(t, convertTerms("BUY", nextTerms))
+	})
+	// Whatever else moves money of this customer waits for the conversion, and one that
+	// waited sees what became of the account.
+	t.Run("one customer", func(t *testing.T) {
+		m.fresh(t)
+		first, second := m.quoted(t, "customer"), m.quoted(t, "suspended")
+		requireOK(t, m.waits(t, first, m.second(t, "SELECT FROM wallet_accounts WHERE wallet_account_id='w1' FOR SHARE"), nil))
+		if err := m.waits(t, "UPDATE wallet_accounts SET status='SUSPENDED' WHERE wallet_account_id='w1'", m.second(t, second), nil); !refusedBy(err, "LP013 not open for conversions") {
+			t.Fatal("a suspended customer converted", err)
+		}
+		m.run(t, "UPDATE wallet_accounts SET status='ACTIVE' WHERE wallet_account_id='w1'")
+	})
+	// One snapshot shows the market from before the wait, so it is not allowed.
+	t.Run("one snapshot", func(t *testing.T) {
+		for _, level := range []pgx.TxIsoLevel{pgx.RepeatableRead, pgx.Serializable} {
+			m.fresh(t)
+			order := m.quoted(t, strings.ReplaceAll(string(level), " ", "-"))
+			tx, err := m.a.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: level})
+			requireOK(t, err)
+			_, err = tx.Exec(t.Context(), "SELECT count(*) FROM market_heads")
+			requireOK(t, err)
+			requireOK(t, m.try(t.Context(), m.b, brokenBook))
+			_, err = tx.Exec(t.Context(), walletSQL(order))
+			requireOK(t, err)
+			if err = tx.Commit(t.Context()); !refusedBy(err, "25001 committed while it waited") {
+				t.Error(level, "converted on a market that had ended", err)
+			}
+		}
+	})
 	// A conversion that stood behind a stop looks at the clock after that.
 	t.Run("market that ends meanwhile", func(t *testing.T) {
 		m.fresh(t)
@@ -489,6 +542,8 @@ func TestConvertLatePublish(t *testing.T) {
 	was = m.moved(t, was, "LATE", true)
 	m.publish(t, "0.9995", "1.0005")
 	m.stays(t, was)
+	// Both directions depend on this market, and none on another.
+	expect(t, m.b, "wallet_convert_watch('anchor','BTC/USDT','LATE')=2 AND wallet_convert_watch('second','BTC/USDT','LATE')=0")
 }
 
 // insert writes the quote that this price gives.

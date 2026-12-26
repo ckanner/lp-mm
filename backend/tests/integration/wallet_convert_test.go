@@ -32,16 +32,16 @@ func convertTerms(side, version string) string {
 		" VALUES('issuer','USDT/USD','" + side + "'," + version + ",'ANCHORED_FIXED',0.002,0.002,10,5000,'anchor','BTC/USDT',100,1,5,60000,90000,100000,0.8,true,'admin','terms');"
 }
 
-// A quote with the amounts that the terms give at a synthetic price.
+// A quote with the amounts that the terms give at the price of steadyBook.
 func convertQuote(id, account, side, from string) string {
-	sign, gross, unit, digits := "+", "trunc("+from+"/r,6)", "1000000", "6"
+	sign, price, gross, unit, digits := "+", "1.0005", "trunc("+from+"/r,6)", "1000000", "6"
 	if side == "SELL" {
-		sign, gross, unit, digits = "-", "trunc("+from+"*r,2)", "100", "2"
+		sign, price, gross, unit, digits = "-", "0.9995", "trunc("+from+"*r,2)", "100", "2"
 	}
 	return "INSERT INTO wallet_convert_quotes(entity_id,quote_id,wallet_account_id,pair,side,policy_version,halt_version,fence_version,market_generation,market_sequence,price_source,price_version,price_observed_at,reference_price,rate,from_amount,fee_amount,to_amount)" +
 		" SELECT 'issuer','" + id + "','" + account + "','USDT/USD','" + side + "',(SELECT max(version) FROM wallet_convert_policies WHERE side='" + side + "'),(SELECT max(revision) FROM execution_controls)," +
 		"(SELECT fence_version FROM wallet_convert_states WHERE side='" + side + "'),(SELECT market_generation FROM wallet_convert_states WHERE side='" + side + "'),(SELECT market_sequence FROM wallet_convert_states WHERE side='" + side + "')," +
-		"'sim-market','17',clock_timestamp(),p,r," + from + ",fee,gross-fee FROM (VALUES (1.0005)) a(p),LATERAL (SELECT p*(1" + sign + "0.002)) b(r),LATERAL (SELECT " + gross +
+		"'sim-market','17',clock_timestamp(),p,r," + from + ",fee,gross-fee FROM (VALUES (" + price + ")) a(p),LATERAL (SELECT p*(1" + sign + "0.002)) b(r),LATERAL (SELECT " + gross +
 		") c(gross),LATERAL (SELECT round(ceil(gross*0.002*" + unit + ")/" + unit + "," + digits + ")) f(fee);"
 }
 
@@ -155,8 +155,8 @@ func TestWalletConvertTables(t *testing.T) {
 	d := openConversions(t)
 	buy := convertQuote("q1", "w1", "BUY", "200")
 	d.run(t, buy, convertQuote("q2", "w1", "SELL", "200"), convertQuote("q3", "w1", "BUY", "10"), convertQuote("q4", "w2", "SELL", "5000"), convertQuote("q5", "w1", "BUY", "300"))
-	// 200 / 1.002501 rounded down, and 200 * 0.998499 rounded down.
-	expect(t, d.b, `(SELECT array_agg((rate,to_amount+fee_amount,fee_amount)::text ORDER BY quote_id)=ARRAY['(1.002501,199.501047,0.399003)','(0.998499,199.69,0.40)'] FROM (
+	// 200 / 1.002501 rounded down, and 200 * 0.997501 rounded down.
+	expect(t, d.b, `(SELECT array_agg((rate,to_amount+fee_amount,fee_amount)::text ORDER BY quote_id)=ARRAY['(1.002501,199.501047,0.399003)','(0.997501,199.50,0.40)'] FROM (
   SELECT quote_id,trim_scale(rate) AS rate,to_amount,fee_amount FROM wallet_convert_quotes WHERE quote_id IN ('q1','q2')) q)
  AND (SELECT bool_and(expires_at-created_at BETWEEN interval '60 seconds' AND interval '60.1 seconds' AND consumed_by IS NULL) FROM wallet_convert_quotes)`)
 	first := convert("C1", "q1", "w1")
@@ -166,7 +166,7 @@ func TestWalletConvertTables(t *testing.T) {
  AND (SELECT count(*)=1 FROM position_lots WHERE instrument='USDT/USD') AND (SELECT net=(SELECT sum(quantity) FROM risk_legs) FROM position_heads WHERE instrument='USDT/USD')
  AND NOT EXISTS(SELECT FROM position_events) AND NOT EXISTS(SELECT FROM capacity_holds) AND NOT EXISTS(SELECT FROM obligations) AND NOT EXISTS(SELECT FROM hedge_tasks) AND NOT EXISTS(SELECT FROM customer_trades)
  AND (SELECT sum(balance)=0 FROM ledger_accounts WHERE currency='USD') AND (SELECT sum(balance)=0 FROM ledger_accounts WHERE currency='USDT')`)
-	walletBalance(t, d.database, "wallet:inventory", "USD", "-0.31") // -200 paid in, 199.69 paid out
+	walletBalance(t, d.database, "wallet:inventory", "USD", "-0.50") // -200 paid in, 199.50 paid out
 	d.sharedRounding(t)
 	terms := convertTerms("BUY", "2")
 	d.refuse(t, []refusal{
@@ -197,6 +197,9 @@ func TestWalletConvertTables(t *testing.T) {
 		{"terms without a reason", "23514 wallet_convert_policies_reason", swapped(terms, "'terms'", "' '")},
 	})
 	open := convertQuote("q6", "w1", "BUY", "200")
+	asked := func(price string) string {
+		return swapped(steadyBook, "'1.0005'", "'"+price+"'") + ";SET CONSTRAINTS wallet_convert_book IMMEDIATE;"
+	}
 	d.refuse(t, []refusal{
 		{"quote below the limit", "LP014 outside the limits", convertQuote("q6", "w1", "BUY", "9.99")},
 		{"quote above the limit", "LP014 outside the limits", convertQuote("q6", "w1", "BUY", "5000.01")},
@@ -212,14 +215,19 @@ func TestWalletConvertTables(t *testing.T) {
 		{"purchase in parts of a unit", "23514 wallet_convert_quotes_to_amount", swapped(open, ",fee,gross-fee", ",fee,gross-fee+0.0000001")},
 		{"fee in parts of a unit", "23514 wallet_convert_quotes_fee_amount", swapped(open, ",fee,gross-fee", ",fee+0.00000001,gross-fee")},
 		{"sale that pays out nothing", "23514 wallet_convert_quotes_to_amount", swapped(convertTerms("SELL", "2"), ",10,5000,", ",0.000001,5000,") + convertQuote("q6", "w1", "SELL", "0.000001")},
-		{"price of nothing", "23514 wallet_convert_quotes_rate", swapped(open, "(1.0005)", "(0)", "trunc(200/r,6)", "0")},
+		{"price of nothing", "23514 wallet_convert_quotes_rate", asked("0") + swapped(open, "(1.0005)", "(0)", "trunc(200/r,6)", "0")},
 		{"payment in parts of a cent", "23514 wallet_convert_quotes_from_amount_amount", convertQuote("q6", "w1", "BUY", "200.001")},
+		{"price of exactly one", "LP013 wallet_convert_price", swapped(open, "(1.0005)", "(1)")},
+		{"purchase at the other end", "LP013 wallet_convert_price", swapped(open, "(1.0005)", "(0.9995)")},
+		{"sale at the other end", "LP013 wallet_convert_price", swapped(convertQuote("q6", "w1", "SELL", "200"), "(0.9995)", "(1.0005)")},
+		{"price that nobody saw", "LP013 wallet_convert_price", swapped(open, "(1.0005)", "(0.5)")},
+		{"price that has moved", "LP013 wallet_convert_price", asked("1.0006") + open},
 		{"price without a source", "23502", swapped(open, "'sim-market'", "NULL")},
 		{"price without a version", "23502", swapped(open, "'17'", "NULL")},
 		{"price without a time", "23502", swapped(open, "clock_timestamp(),p", "NULL,p")},
 		{"price older than the terms allow", "LP015 too old", swapped(open, "clock_timestamp(),p", "clock_timestamp()-interval '90 seconds',p")},
 		{"price from the future", "23514 wallet_quote_price_time", swapped(open, "clock_timestamp(),p", "clock_timestamp()+interval '2 seconds',p")},
-		{"price too precise", "LP014 more decimal places", swapped(open, "(1.0005)", "(1.000001)")},
+		{"price too precise", "LP014 more decimal places", asked("1.000001") + swapped(open, "(1.0005)", "(1.000001)")},
 		{"quote for nobody", "23503", swapped(open, "'w1'", "'w9'")},
 		{"quote on other terms", "LP013 wallet_convert_policy", swapped(open, "(SELECT max(version) FROM wallet_convert_policies WHERE side='BUY')", "2")},
 		{"quote before a stop that never was", "LP013 wallet_convert_halt", swapped(open, "(SELECT max(revision) FROM execution_controls)", "2")},

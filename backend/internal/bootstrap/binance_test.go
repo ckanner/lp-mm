@@ -220,6 +220,42 @@ func busyMarket(t *testing.T) {
 	}
 }
 
+// heldMarket has a row that somebody else keeps locked.
+type heldMarket struct{ *seedTrace }
+
+func (heldMarket) OpenFeed(context.Context, market.Source) (int64, error) {
+	return 0, errors.Join(postgres.ErrBusy, errStep)
+}
+
+// A session that finds the row locked is tried again after a pause, like one that
+// lost its connection. The end of one is tried again for as long as it has time.
+func TestHeldFeed(t *testing.T) {
+	r := persistentService{localSites: testSites(t, &seedTrace{t: t}), mode: "binance"}
+	r.source = heldMarket{}
+	if err := r.runFeed(t.Context(), nil, nil); err != errDepthDisconnected {
+		t.Fatal("the worker ended", err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		for name, c := range map[string]struct {
+			errs  []error
+			calls int
+		}{
+			"free":            {[]error{nil}, 1},
+			"another failure": {[]error{errStep}, 1},
+			"free later":      {[]error{postgres.ErrBusy, errors.Join(postgres.ErrBusy, errStep), nil}, 3},
+			"never free":      {[]error{postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy}, 0},
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			began, calls := time.Now(), 0
+			closeFeed(ctx, func() error { calls++; return c.errs[min(calls, len(c.errs))-1] })
+			if c.calls > 0 && calls != c.calls || c.calls == 0 && (time.Since(began) != 5*time.Second || calls < 3 || calls > 6) {
+				t.Error(name, calls, time.Since(began))
+			}
+			cancel()
+		}
+	})
+}
+
 func TestTestnetBookAuthorization(t *testing.T) {
 	trace := &seedTrace{t: t}
 	r := persistentService{localSites: testSites(t, trace), mode: "testnet", sandbox: newFixture()}

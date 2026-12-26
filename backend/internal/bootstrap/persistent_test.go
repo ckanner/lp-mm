@@ -274,6 +274,7 @@ func (d *persistentDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.Com
 		d.signal.Lock()
 		d.signals++
 		d.signal.Unlock()
+	case strings.HasPrefix(sql, "-- name: LimitMarket "):
 	case strings.Contains(sql, "UPDATE market_heads SET active=false"):
 		d.closed = true
 		d.closedAt = time.Now()

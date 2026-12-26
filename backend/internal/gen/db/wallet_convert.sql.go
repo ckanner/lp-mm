@@ -65,8 +65,8 @@ func (q *Queries) ConvertPrice(ctx context.Context, arg ConvertPriceParams) (Con
 	return i, err
 }
 
-const markMarketLate = `-- name: MarkMarketLate :exec
-SELECT wallet_convert_watch($1::text, $2::text, 'LATE')
+const markMarketLate = `-- name: MarkMarketLate :one
+SELECT wallet_convert_watch($1::text, $2::text, 'LATE')::integer AS moved
 `
 
 type MarkMarketLateParams struct {
@@ -75,8 +75,10 @@ type MarkMarketLateParams struct {
 }
 
 // A commit that took this long may have left the row before it usable for some
-// time after it had ended.
-func (q *Queries) MarkMarketLate(ctx context.Context, arg MarkMarketLateParams) error {
-	_, err := q.db.Exec(ctx, markMarketLate, arg.Venue, arg.Symbol)
-	return err
+// time after it had ended. The answer is how many fences began.
+func (q *Queries) MarkMarketLate(ctx context.Context, arg MarkMarketLateParams) (int32, error) {
+	row := q.db.QueryRow(ctx, markMarketLate, arg.Venue, arg.Symbol)
+	var moved int32
+	err := row.Scan(&moved)
+	return moved, err
 }
