@@ -1780,6 +1780,8 @@ def register(probe):
     probe('internal/gen/db', 'policy_board.sql.go', "set_config('transaction_timeout',", "set_config('application_name',", 'TestBoardResumeLimits')
     probe('internal/gen/db', 'wallet_rekey.sql.go', "'wallet_convert_orders', count(*), 0", "'wallet_convert_orders', 0, count(*)", 'TestWalletNewKeyConversions')
     probe('internal/adapters/postgres', 'wallet_rekey.go', '\t{[]string{"wallet_convert_orders"}, []string{"wallet_convert_orders.intent_hmac_key_version"}, (*WalletAuth).rekeyConversion},\n', '', 'TestWalletNewKeyConversions')
+    # The testnet's own price of the coin values nothing.
+    probe('internal/adapters/postgres', 'ops_risk.go', '\t\t\tb = orders.DollarBook(b)\n', '\t\t\tif c.Route.Pair != market.StableDollar {\n\t\t\t\tb = orders.DollarBook(b)\n\t\t\t}\n', 'TestExposureTotal')
 
 
 if __name__ == "__main__":

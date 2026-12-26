@@ -46,6 +46,9 @@ type seedTrace struct {
 	due       bool
 	ttl       time.Duration // One minute unless a test says otherwise.
 	authority board.Approval
+	// The USDT/USD market of the testnet. It is no step of the institutions.
+	coins  []market.Snapshot
+	opened func() (int64, error)
 }
 
 func (s *seedTrace) step(name string) error {
@@ -112,6 +115,12 @@ func (s *seedTrace) PutBudget(_ context.Context, b postgres.BudgetEdit, rule any
 	return postgres.Result{}, s.step("budget")
 }
 func (s *seedTrace) PutSource(_ context.Context, k market.Source, p market.Policy, n int64, a string) (postgres.Result, error) {
+	if k == dollarFeed() {
+		if !p.Valid() || p.TTL != 5*time.Second || p.MaxLevels != 20 || !p.Hours.Always || n != 0 || a != enrollment {
+			s.t.Fatal("dollar source", p)
+		}
+		return postgres.Result{}, s.step("dollars")
+	}
 	if k != feed() || !p.Valid() || p.TTL != cmp.Or(s.ttl, time.Minute) || n != 0 || a != enrollment {
 		s.t.Fatal("source")
 	}

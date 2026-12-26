@@ -150,6 +150,10 @@ func (c *Client) Snapshots(ctx context.Context, pair string, consume func(venue.
 }
 
 func decodeBook(data []byte, pair, stream string, session uint64, at time.Time) (venue.Book, error) {
+	return decodeDepth(data, pair, stream, 5, session, at)
+}
+
+func decodeDepth(data []byte, pair, stream string, limit int, session uint64, at time.Time) (venue.Book, error) {
 	var raw struct {
 		Stream string
 		Data   struct {
@@ -161,15 +165,17 @@ func decodeBook(data []byte, pair, stream string, session uint64, at time.Time) 
 		return venue.Book{}, venue.ErrUnknown
 	}
 	book := venue.Book{Pair: pair, Session: session, Version: raw.Data.LastUpdateID, At: at,
-		Bids: levels(raw.Data.Bids), Asks: levels(raw.Data.Asks)}
+		Bids: bestLevels(raw.Data.Bids, limit), Asks: bestLevels(raw.Data.Asks, limit)}
 	if !spot.ValidBook(book) {
 		return venue.Book{}, venue.ErrUnknown
 	}
 	return book, nil
 }
 
-func levels(raw [][]string) []venue.Level {
-	if len(raw) > 5 {
+func levels(raw [][]string) []venue.Level { return bestLevels(raw, 5) }
+
+func bestLevels(raw [][]string, limit int) []venue.Level {
+	if len(raw) > limit {
 		return nil
 	}
 	out := make([]venue.Level, 0, len(raw))

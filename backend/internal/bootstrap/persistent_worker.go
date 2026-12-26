@@ -70,6 +70,9 @@ func (r persistentService) runFeed(ctx context.Context, ready func(context.Conte
 	if r.mode != synthetic {
 		r.pegs = watchPeg(watching, quotes, &readers)
 	}
+	if r.sandbox != nil {
+		readers.Go(func() { r.followDollars(watching) })
+	}
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

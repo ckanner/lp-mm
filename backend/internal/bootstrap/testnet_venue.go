@@ -36,6 +36,8 @@ type testnetVenue interface {
 	// Depth is the public book of the same exchange. It needs no key, but
 	// shares the request allowance of this address.
 	Depth(context.Context, uint64, func(venue.Book) error) error
+	// DollarDepth is that of USDT/USD, as long as the exchange lists the pair.
+	DollarDepth(context.Context, uint64, func(venue.Book) error) error
 }
 
 // tradeWatch remembers when a signed call last got a usable answer. It is the

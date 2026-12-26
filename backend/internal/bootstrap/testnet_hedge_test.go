@@ -38,6 +38,7 @@ type testnetFixture struct {
 	snapshots       int
 	refuseAt        int // the number of the account call that gets a 429
 	statement       func(context.Context, time.Time) (recon.Sheet, error)
+	dollars         func(context.Context, uint64, func(venue.Book) error) error
 }
 
 func newFixture() *testnetFixture {
@@ -143,6 +144,13 @@ func (s *testnetFixture) SendOnce(_ context.Context, o venue.Order) (venue.Evide
 }
 func (s *testnetFixture) Depth(_ context.Context, session uint64, send func(venue.Book) error) error {
 	return send(venue.Book{Pair: symbol, Session: session})
+}
+func (s *testnetFixture) DollarDepth(ctx context.Context, session uint64, send func(venue.Book) error) error {
+	if s.dollars != nil {
+		return s.dollars(ctx, session, send)
+	}
+	<-ctx.Done()
+	return venue.ErrUnavailable
 }
 func (s *testnetFixture) Lookup(_ context.Context, k venue.Key) (venue.Evidence, error) {
 	s.lookups++

@@ -48,6 +48,7 @@ func persistentScenario(cfg persistentConfig, extra ...registry.Command) (*local
 			return nil, errConfig
 		}
 		x.resize(testnetSizes)
+		x.dollars = true
 		x.approval.UntilUS = cfg.Testnet.UntilUS
 		s := &x.approval.Sources[0]
 		s.FeeBasis, s.FeeRate, s.TTLMS = "RECEIVED", cfg.Testnet.FeeRate, "5000"

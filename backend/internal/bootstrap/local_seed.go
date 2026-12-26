@@ -88,6 +88,7 @@ type demoUser struct {
 type localScenario struct {
 	simulatedInput
 	sizes      deskSizes
+	dollars    bool // the venue has a USDT/USD market
 	opening    []postgres.Stock
 	client     postgres.ClientAccounts
 	auth       *password.Vault
@@ -299,6 +300,11 @@ func (x *localScenario) terms(ctx context.Context, f localFacts) error {
 	}
 	if _, err := f.PutSource(ctx, feed(), x.approval.Sources[0].Market(), 0, enrollment); err != nil {
 		return err
+	}
+	if x.dollars {
+		if _, err := f.PutSource(ctx, dollarFeed(), dollarPolicy(), 0, enrollment); err != nil {
+			return err
+		}
 	}
 	for _, party := range []string{"client", "internal"} {
 		if err := x.openParty(ctx, f, party); err != nil {

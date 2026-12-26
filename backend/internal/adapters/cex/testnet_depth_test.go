@@ -107,8 +107,22 @@ func (x *testnetExchange) dial(_ context.Context, network, addr string) (net.Con
 	return client, nil
 }
 
+// upgraded accepts one socket and tells what was asked for.
+func upgraded(t *testing.T, server net.Conn) (*websocket.Conn, string) {
+	r, err := http.ReadRequest(bufio.NewReader(server))
+	if err != nil {
+		t.Error(err)
+		return nil, ""
+	}
+	conn, err := (&websocket.Upgrader{}).Upgrade(hijacker{httptest.NewRecorder(), server}, r, nil)
+	if err != nil {
+		t.Error(err)
+	}
+	return conn, r.URL.RequestURI()
+}
+
 func (x *testnetExchange) follow(ctx context.Context, consume func(venue.Book) error) error {
-	err := x.client.state.follow(ctx, x.dial, x, 7, consume)
+	err := x.client.bitcoin.follow(ctx, x.dial, x, 7, consume)
 	x.ended = time.Now()
 	x.wg.Wait()
 	return err
@@ -402,7 +416,7 @@ func TestTestnetDepthAllowance(t *testing.T) {
 			}
 		}
 		// The clock was an hour ahead at the last question.
-		x.client.state.polled.Store(time.Now().Add(time.Hour).UnixMicro())
+		x.client.bitcoin.polled.Store(time.Now().Add(time.Hour).UnixMicro())
 		at := time.Now()
 		if err := x.follow(t.Context(), func(venue.Book) error { return stop }); err != stop || x.ended.Sub(at) != testnetSpacing {
 			t.Fatal(err, x.ended.Sub(at))

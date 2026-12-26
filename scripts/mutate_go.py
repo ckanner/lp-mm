@@ -3835,6 +3835,35 @@ def testnet_book():
     ]:
         detect(package, file, old, new, test)
 
+    # The USDT/USD market of the testnet stands by itself and permits nothing.
+    for package, file, old, new, test in [
+        ("internal/adapters/cex", "testnet_depth.go", "if err := t.trades(ctx); err != nil {", "if err := t.trades(ctx); false && err != nil {", "TestDollarRules"),
+        ("internal/adapters/cex", "testnet_depth.go", "if err := t.trades(c); err != nil {", "if err := t.trades(c); false && err != nil {", "TestDollarHalt"),
+        ("internal/adapters/cex", "testnet_depth.go", "testnetRecheck = time.Minute", "testnetRecheck = time.Hour", "TestDollarHalt"),
+        ("internal/adapters/cex", "testnet_depth.go", "symbolRules(raw, t.pair, true)\n\tif err != nil {", "symbolRules(raw, t.pair, true)\n\tif false && err != nil {", "TestDollarRules"),
+        ("internal/adapters/cex", "testnet_depth.go", "if rules != t.terms {", "if true {", "TestDollarHalt"),
+        ("internal/adapters/cex", "testnet.go", "market.StableDollar, 20)", "market.StableDollar, 5)", "TestDollarDepth"),
+        ("internal/adapters/cex", "testnet.go", "newReader(state, market.StableDollar", "newReader(state, market.StableDollar[:0]+testnetPair", "TestDollarDepth"),
+        ("internal/adapters/cex", "market.go", "if len(raw) > limit {", "if false && len(raw) > limit {", "TestDollarDepth"),
+        ("internal/bootstrap", "testnet_dollar.go", "\t\tv.Version = version\n", "", "TestDollarSession"),
+        ("internal/bootstrap", "testnet_dollar.go", "\t\tb.Source = dollarFeed()\n", "", "TestDollarSession"),
+        ("internal/bootstrap", "testnet_dollar.go", "\t\tb.Source = dollarFeed()\n", "\t\tb.Source, b.SandboxUntil = dollarFeed(), r.sandbox.OrderExpiryUS()\n", "TestDollarSession"),
+        ("internal/bootstrap", "testnet_dollar.go", "b.Peg = r.pegs.current(time.Now())", "_ = r.pegs.current(time.Now())", "TestDollarSession"),
+        ("internal/bootstrap", "testnet_dollar.go", "if errors.Is(err, postgres.ErrBusy) {", "if false && errors.Is(err, postgres.ErrBusy) {", "TestDollarSession"),
+        ("internal/bootstrap", "testnet_dollar.go", "if errors.Is(err, postgres.ErrBusy) {", "if err != nil || errors.Is(err, postgres.ErrBusy) {", "TestDollarSession"),
+        ("internal/bootstrap", "testnet_dollar.go", "closeFeed(clean, func() error { return r.trading.CloseFeed(clean, dollarFeed(), generation) })", "_ = clean", "TestDollarSession"),
+        ("internal/bootstrap", "testnet_dollar.go", "r.source.OpenFeed(ctx, dollarFeed())\n\tif err != nil {", "r.source.OpenFeed(ctx, dollarFeed())\n\tif false && err != nil {", "TestDollarSession"),
+        ("internal/bootstrap", "testnet_dollar.go", "\t\treturn errDepthDisconnected\n", "\t\treturn err\n", "TestDollarOutage"),
+        ("internal/bootstrap", "testnet_dollar.go", "time.Since(told) >= dollarRemind", "(true || time.Since(told) >= dollarRemind)", "TestDollarOutage"),
+        ("internal/bootstrap", "testnet_dollar.go", "dollarRemind = 5 * time.Minute", "dollarRemind = time.Hour", "TestDollarOutage"),
+        ("internal/bootstrap", "testnet_dollar.go", "MaxLevels: 20", "MaxLevels: 5", "TestDollarSource"),
+        ("internal/bootstrap", "persistent_worker.go", "if r.sandbox != nil {\n\t\treaders.Go(", "if false {\n\t\treaders.Go(", "TestDollarOutage"),
+        ("internal/bootstrap", "local_seed.go", "if x.dollars {", "if false && x.dollars {", "TestDollarSource"),
+        ("internal/bootstrap", "local_seed.go", "if x.dollars {", "if true || x.dollars {", "TestDollarSource"),
+        ("internal/bootstrap", "local_seed.go", "dollarPolicy(), 0, enrollment); err != nil {", "dollarPolicy(), 0, enrollment); false && err != nil {", "TestDollarSource"),
+    ]:
+        detect(package, file, old, new, test)
+
 
 if __name__ == "__main__":
     main()

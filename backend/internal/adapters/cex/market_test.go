@@ -299,7 +299,7 @@ func TestCanceledBeforeDial(t *testing.T) {
 	if err := s.Read(ctx, "BTC/USDT", 1, nilBook(t)); err != venue.ErrUnavailable || dialed != 0 {
 		t.Fatal("stream", err, dialed)
 	}
-	if err := newExchange(t, nil, nil).client.state.follow(ctx, dial, nil, 1, nilBook(t)); err != venue.ErrUnavailable || dialed != 0 {
+	if err := newExchange(t, nil, nil).client.bitcoin.follow(ctx, dial, nil, 1, nilBook(t)); err != venue.ErrUnavailable || dialed != 0 {
 		t.Fatal("testnet", err, dialed)
 	}
 }

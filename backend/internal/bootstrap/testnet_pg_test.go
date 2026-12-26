@@ -95,6 +95,7 @@ func TestSpotTestnetPostgres(t *testing.T) {
 	t.Run("upgrade_00043", testWalletConvertUpgrade)
 	t.Run("unknown_inventory", func(t *testing.T) { testUnknownInventory(t, base) })
 	t.Run("public_seed", func(t *testing.T) { testPublicSeed(t, base) })
+	t.Run("dollar_market", func(t *testing.T) { testDollarMarket(t, base) })
 	for _, trial := range []struct {
 		name     string
 		side     venue.Side
