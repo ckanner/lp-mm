@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/halts"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
@@ -81,7 +82,7 @@ func (f *Facts) ApproveBoardResume(ctx context.Context, v board.ResumeProof) (Re
 			!validCommand(hedge.Command{Entity: v.Entity, ID: "check", Actor: v.Verifier, Expected: v.Revision, Writer: v.Writer, Required: nodes, CanResume: true, Reconciled: true}) {
 			return Result{}, ErrInvalid
 		}
-		if err := f.q.LockResumeFacts(ctx, v.Entity); err != nil {
+		if err := f.lockResume(ctx, v.Entity); err != nil {
 			return Result{}, err
 		}
 		return changed(f.q.AddResumeProof(ctx, db.AddResumeProofParams{Entity: v.Entity, Verifier: v.Verifier, Proof: v.Proof, Writer: v.Writer,
@@ -89,11 +90,20 @@ func (f *Facts) ApproveBoardResume(ctx context.Context, v board.ResumeProof) (Re
 	})
 }
 
+// lockResume keeps new facts away until the resume is decided. The transaction has
+// the time of a stop and no more, or a resume that hangs would hold up everybody.
+func (f *Facts) lockResume(ctx context.Context, entity string) error {
+	if err := f.q.LimitResume(ctx, db.LimitResumeParams{Waiting: haltConnect.String(), Altogether: halts.Expiry.String()}); err != nil {
+		return err
+	}
+	return f.q.LockResumeFacts(ctx, entity)
+}
+
 func (f *Facts) boardSwitch(ctx context.Context, s ops.Operator, p board.Prepared) (board.Result, error) {
 	c := hedge.Command{Entity: s.Entity, Actor: s.Actor, ID: p.CommandID(), Reason: "MANUAL_HALT", CanHalt: true, Halt: true}
 	var until int64
 	if v, ok := p.Command().(board.Resume); ok {
-		if e := f.q.LockResumeFacts(ctx, s.Entity); e != nil {
+		if e := f.lockResume(ctx, s.Entity); e != nil {
 			return board.Result{}, e
 		}
 		proof, e := f.q.FindResumeProof(ctx, db.FindResumeProofParams{EntityID: s.Entity, Revision: p.Expected(), Proof: v.Proof, Actor: s.Actor})

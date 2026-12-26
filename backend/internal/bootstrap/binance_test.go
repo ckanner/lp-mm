@@ -5,12 +5,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -163,6 +167,55 @@ func TestLiveWorker(t *testing.T) {
 			if len(trace.stocks) != 0 {
 				t.Fatal("public depth renewed a balance nobody reported", trace.stocks)
 			}
+		}
+	}
+}
+
+// lockedMarket refuses the books of some versions.
+type lockedMarket struct {
+	*seedTrace
+	refuse map[int64]error
+}
+
+func (s lockedMarket) PublishBook(ctx context.Context, b market.Snapshot) error {
+	if err := s.refuse[b.Version]; err != nil {
+		return err
+	}
+	return s.seedTrace.PublishBook(ctx, b)
+}
+
+// A book that found its row locked is left out and ends nothing. Only one that was
+// stored starts the hedges. Every other failure still ends the worker.
+func TestBusyMarket(t *testing.T) { synctest.Test(t, busyMarket) }
+
+func busyMarket(t *testing.T) {
+	for name, last := range map[string]error{"busy again": postgres.ErrBusy, "another failure": errStep} {
+		trace := &seedTrace{t: t}
+		r := persistentService{localSites: testSites(t, trace), mode: "testnet", sandbox: newFixture()}
+		r.source = lockedMarket{trace, map[int64]error{1: errors.Join(postgres.ErrBusy, errStep), 3: last}}
+		var started atomic.Int32
+		err := r.streamBooks(t.Context(), 1, func(ctx context.Context) error { started.Add(1); <-ctx.Done(); return nil }, func(_ context.Context, _ string, id uint64, send func(venue.Book) error) error {
+			for i := range uint64(4) {
+				if err := send(quietBook(id, i)); err != nil {
+					return err
+				}
+				// Whatever the first book set going has run by now.
+				if synctest.Wait(); i == 0 && started.Load() != 0 {
+					t.Error("hedging without a book")
+				}
+			}
+			return errLeader
+		}, nil)
+		want, stored := errLeader, []int64{2, 4}
+		if last == errStep {
+			want, stored = errStep, []int64{2}
+		}
+		var got []int64
+		for _, b := range trace.books {
+			got = append(got, b.Version)
+		}
+		if err != want || !slices.Equal(got, stored) {
+			t.Error(name, err, got)
 		}
 	}
 }

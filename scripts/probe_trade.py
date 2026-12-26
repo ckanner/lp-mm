@@ -189,6 +189,8 @@ CASES = [
     ('apps/platform/src/live/DealerHost.tsx', 'feed.halt(id ?? crypto.randomUUID(), signal)', 'feed.halt("wrong-command", signal)', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
     ('apps/platform/src/live/DealerHost.tsx', 'if (!document.hidden) read();', '', 'apps/platform/test/unit/dealerHost.test.tsx', '初读 503'),
     # 急停结果未知后的重发与重新急停
+    ('TraderDesk.tsx', '，请按尚未停发处理', '', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
+    ('apps/ops/src/live/Emergency.tsx', '，请按尚未停发处理', '', 'apps/ops/test/unit/policyBoard.test.tsx', '停发结果未知时可以原编号原原因'),
     ('packages/session/src/pending.ts', 'if (read() && scope !== "controls")', 'if (read())', 'packages/session/test/unit/pending.test.ts', '控制指令与运营操作'),
     ('packages/session/src/pending.ts', 'if (read() && scope !== "controls")', 'if (read() && false)', 'packages/session/test/unit/pending.test.ts', '只存原操作号'),
     ('TraderDesk.tsx', 'onClick={() => stop(control.commandId)}', 'onClick={() => stop()}', 'trader.test.tsx', '停发结果未知时可以原编号重发'),
@@ -2107,7 +2109,7 @@ CASES = [
 
 PARTS = ("first", "second", "third", "fourth")
 # Update only after reviewing the inventory.
-EXPECTED = 2018
+EXPECTED = 2020
 
 
 def plan(part):

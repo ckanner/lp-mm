@@ -146,8 +146,28 @@ func decodeLevels(rows []priceLevel) ([]market.Level, error) {
 
 // AdvanceMarket locks and checks the authority row. No concurrent receiver
 // can swap either the generation or policy before the matching levels commit.
+//
+// ErrBusy means that this book was not stored, because somebody held its row or a
+// fence of the conversions for too long. The next one may be.
 func (s *Store) PublishBook(ctx context.Context, b market.Snapshot) error {
-	return s.WithinFacts(ctx, func(f *Facts) error { return f.publishBook(ctx, b) })
+	_, owed := s.late.Load(b.Source)
+	took, err := s.within(ctx, func(f *Facts) error {
+		err := f.publishBook(ctx, b)
+		if err == nil && owed {
+			err = f.q.MarkMarketLate(ctx, db.MarkMarketLateParams{Venue: b.Venue, Symbol: b.Pair})
+		}
+		return busy(err)
+	})
+	if err != nil {
+		return err
+	}
+	if owed {
+		s.late.Delete(b.Source)
+	}
+	if took > lateCommit {
+		s.lateMarket(ctx, b.Source, took)
+	}
+	return nil
 }
 
 func (f *Facts) publishBook(ctx context.Context, b market.Snapshot) error {

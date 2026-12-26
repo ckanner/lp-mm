@@ -1,6 +1,8 @@
 -- +goose Up
--- Only operators share this lock. Quotes, claims, senders and probes never
--- hold it, so a backlog of ordinary traffic cannot queue an emergency stop.
+-- Operators take this lock alone. Quotes, claims, senders and probes never hold
+-- it, so a backlog of ordinary traffic cannot queue an emergency stop. Only a
+-- conversion of the wallet shares it, while it commits and as its last lock, and
+-- it must hold the risk book by then, so there is never more than one.
 CREATE TABLE execution_locks (
     entity_id text PRIMARY KEY CHECK(entity_id<>'')
 );

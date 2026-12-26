@@ -3161,6 +3161,7 @@ def main():
         ('internal/adapters/postgres', 'orders_gate.go', '!o.At.After(g.At) && ', '', 'TestAllLegControlsBeforePortfolio'),
         ('internal/adapters/postgres', 'orders_gate.go', '&& g.At.Before(o.Until)', '', 'TestAllLegControlsBeforePortfolio'),
         ('internal/adapters/postgres', 'orders_gate.go', 'g.marks[asset+"/USD"]', 'g.marks[asset]', 'TestAllLegControlsBeforePortfolio'),
+        ('internal/adapters/postgres', 'orders_gate.go', 'Long: o.Price, Short: o.High', 'Long: o.High, Short: o.Price', 'TestAllLegControlsBeforePortfolio'),
         ('internal/adapters/postgres', 'risk_control.go', 'risk.ErrUnpriced', 'risk.ErrInvalid', 'TestEvaluateTransaction'),
         ('internal/bootstrap', 'local_seed.go', 'market.StableDollar: stable', '"USDT": stable', 'TestLiveControlWindow'),
         ('internal/domain/orders', 'routes.go', 'Price: b.Peg.Bid', 'Price: b.Peg.Ask', 'TestBookMarkDirections'),
@@ -3784,6 +3785,44 @@ def testnet_book():
         ("internal/adapters/postgres", "wallet_payees.go", " || !s.matches(row.TargetHmacKeyVersion,", " || false && !s.matches(row.TargetHmacKeyVersion,", "TestWalletRekeyPayees"),
         ("internal/adapters/postgres", "wallet_payees.go", "\t\tif !s.matches(row.IntentHmacKeyVersion,", "\t\tif false && !s.matches(row.IntentHmacKeyVersion,", "TestWalletRekeyPayees"),
         ("internal/adapters/postgres", "wallet_payees.go", "\tif row.IntentHmac != nil {", "\tif true {", "TestWalletRekeyPayees"),
+    ]:
+        detect(package, file, old, new, test)
+
+    # What a customer gets, from which price, and whether that price still counts.
+    for package, file, old, new, test in [
+        ("internal/domain/convert", "convert.go", "return seen.Ask, nil", "return seen.Bid, nil", "TestConvertPriceSides"),
+        ("internal/domain/convert", "convert.go", "return seen.Bid, nil", "return seen.Ask, nil", "TestConvertPriceSides"),
+        ("internal/domain/convert", "convert.go", "return seen.Ask, nil", "return amount.ParsePositive(\"1\", 0)", "TestConvertPriceSides"),
+        ("internal/domain/convert", "convert.go", "spread = spread.Neg()", "_ = spread", "TestConvertRounding"),
+        ("internal/domain/convert", "convert.go", "paid.Div(rate, out, amount.Floor)", "paid.Div(rate, out, amount.HalfEven)", "TestConvertRounding"),
+        ("internal/domain/convert", "convert.go", "gross.Round(out, amount.Floor)", "gross.Round(out, amount.HalfEven)", "TestConvertRounding"),
+        ("internal/domain/convert", "convert.go", "share.Round(out, amount.Ceiling)", "share.Round(out, amount.Floor)", "TestConvertRounding"),
+        ("internal/domain/convert", "convert.go", "reference.Round(t.PriceScale, amount.Exact); err != nil {", "reference.Round(t.PriceScale, amount.Exact); false {", "TestConvertScale"),
+        ("internal/domain/convert", "convert.go", "rate.Round(RateScale, amount.Exact)", "rate.Round(RateScale+1, amount.Exact)", "TestConvertScale"),
+        ("internal/domain/convert", "convert.go", "paid.Cmp(t.Min) < 0 ||", "paid.Cmp(t.Min) <= 0 ||", "TestConvertScale"),
+        ("internal/domain/convert", "convert.go", "paid.Cmp(t.Min) < 0 ||", "", "TestConvertScale"),
+        ("internal/domain/convert", "convert.go", "|| paid.Cmp(t.Max) > 0", "", "TestConvertScale"),
+        ("internal/domain/convert", "convert.go", "net.Sign() <= 0", "net.Sign() < 0", "TestConvertScale"),
+        ("internal/domain/convert", "convert.go", "|| rate.Sign() <= 0", "", "TestConvertScale"),
+        ("internal/domain/convert", "convert.go", "_, err = paid.Round(in, amount.Exact); err != nil", "_, err = paid.Round(in, amount.Exact); false", "TestConvertScale"),
+        ("internal/domain/convert", "convert.go", "\t\tmode = amount.Floor", "\t\t_ = mode", "TestConvertAverage"),
+        ("internal/domain/convert", "convert.go", "left.Min(l.Quantity)", "left", "TestConvertAverage"),
+        ("internal/adapters/postgres", "wallet_convert.go", "strconv.FormatInt(p.MarketSession, 10) + \".\" + ", "", "TestConvertPriceRead"),
+        ("internal/adapters/postgres", "wallet_convert.go", "\"peg:\" + strings.ReplaceAll(p.Seen.Sources, \",\", \"/\")", "\"peg:\" + strings.ReplaceAll(p.Seen.Sources, \",\", \",\")", "TestConvertPriceRead"),
+        ("internal/adapters/postgres", "wallet_convert.go", "if errors.Is(err, pgx.ErrNoRows) {", "if false && errors.Is(err, pgx.ErrNoRows) {", "TestConvertPriceRead"),
+        ("internal/adapters/postgres", "wallet_convert.go", "context.WithTimeout(ctx, lateNotice)", "context.WithCancel(ctx)", "TestConvertLateRetry"),
+        ("internal/adapters/postgres", "wallet_convert.go", "entity, account, number, quote)", "entity, account, number)", "TestRekeyConversion"),
+        ("internal/adapters/postgres", "wallet_convert.go", "entity, account, number, quote)", "entity, number, quote)", "TestRekeyConversion"),
+        ("internal/adapters/postgres", "wallet_convert.go", "if !s.matches(", "if false && !s.matches(", "TestRekeyConversion"),
+        ("internal/adapters/postgres", "market.go", "if err == nil && owed {", "if err == nil && owed && false {", "TestConvertLateRetry"),
+        ("internal/adapters/postgres", "market.go", "\tif owed {\n\t\ts.late.Delete(b.Source)", "\tif false {\n\t\ts.late.Delete(b.Source)", "TestConvertLateRetry"),
+        ("internal/adapters/postgres", "market.go", "if took > lateCommit {", "if took >= lateCommit {", "TestConvertLateRetry"),
+        ("internal/adapters/postgres", "market.go", "if took > lateCommit {", "if false {", "TestConvertLateRetry"),
+        ("internal/adapters/postgres", "market.go", "\t\treturn busy(err)", "\t\treturn err", "TestPublishBookBusy"),
+        ("internal/adapters/postgres", "store.go", " || dbErr.Code == \"55P03\")", ")", "TestPublishBookBusy"),
+        ("internal/adapters/postgres", "store.go", "return errors.Join(ErrBusy, err)", "return err", "TestPublishBookBusy"),
+        ("internal/bootstrap", "binance.go", "errors.Is(err, postgres.ErrBusy) {", "false && errors.Is(err, postgres.ErrBusy) {", "TestBusyMarket"),
+        ("internal/bootstrap", "binance.go", "\"version\", b.Version, \"error\", err)\n\t\t\t\treturn nil", "\"version\", b.Version, \"error\", err)", "TestBusyMarket"),
     ]:
         detect(package, file, old, new, test)
 

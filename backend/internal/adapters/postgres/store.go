@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
@@ -24,8 +25,10 @@ var (
 	ErrUnbalanced = errors.New("incomplete or unbalanced journal")
 	// ErrNoAccount means that an account was never opened. Nothing is posted until
 	// somebody opens it.
-	ErrNoAccount     = fmt.Errorf("an account is not open: %w", ErrUnbalanced)
-	ErrOverdraft     = errors.New("insufficient wallet balance")
+	ErrNoAccount = fmt.Errorf("an account is not open: %w", ErrUnbalanced)
+	ErrOverdraft = errors.New("insufficient wallet balance")
+	// ErrBusy means that a lock was not given in time. Nothing was stored.
+	ErrBusy          = errors.New("busy: nothing was stored")
 	ErrCommitUnknown = errors.New("unknown commit result: look up original business key")
 )
 
@@ -41,6 +44,8 @@ type Store struct {
 	signals   ops.Signals
 	protector *registry.Protector
 	reviews   reviewDesk
+	// late holds the sources of the market whose fences still have to move on.
+	late sync.Map
 }
 
 // ObserveSystem updates only the process-local read model. It never checks
@@ -79,10 +84,16 @@ func (f *Facts) ClockUS(ctx context.Context) (int64, error) {
 // WithinFacts only returns nil after COMMIT, including deferred SQL checks.
 // Discard ALL provisional results on error. Never retry an unknown commit
 // blindly: read the primary under the original identity first.
-func (s *Store) WithinFacts(ctx context.Context, apply func(*Facts) error) (err error) {
+func (s *Store) WithinFacts(ctx context.Context, apply func(*Facts) error) error {
+	_, err := s.within(ctx, apply)
+	return err
+}
+
+// within also tells how long the commit took, from sending it to its answer.
+func (s *Store) within(ctx context.Context, apply func(*Facts) error) (took time.Duration, err error) {
 	tx, err := s.source.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	committed := false
 	defer func() {
@@ -96,29 +107,31 @@ func (s *Store) WithinFacts(ctx context.Context, apply func(*Facts) error) (err 
 	}()
 	facts := &Facts{tx: tx, q: db.New(tx), signals: &s.signals}
 	if err = apply(facts); err != nil {
-		return err
+		return 0, err
 	}
 	if facts.failure != nil {
-		return facts.failure
+		return 0, facts.failure
 	}
 	if facts.lease != nil {
 		if err = facts.checkMarketLease(ctx); err != nil {
-			return err
+			return 0, err
 		}
 	}
+	sent := time.Now()
 	if err = tx.Commit(ctx); err != nil {
 		var dbErr *pgconn.PgError
 		// Only explicit server-side rejection proves nothing committed. A
-		// disconnect or SQLSTATE 40003/08007 still requires a lookup.
+		// disconnect or SQLSTATE 40003/08007 still requires a lookup. 55P03 is a
+		// deferred check that waited too long, before anything became visible.
 		if errors.Is(err, pgx.ErrTxCommitRollback) || (errors.As(err, &dbErr) &&
 			(strings.HasPrefix(dbErr.Code, "LP") || strings.HasPrefix(dbErr.Code, "23") ||
-				dbErr.Code == "40001" || dbErr.Code == "40P01")) {
-			return classify(err)
+				dbErr.Code == "40001" || dbErr.Code == "40P01" || dbErr.Code == "55P03")) {
+			return 0, classify(err)
 		}
-		return errors.Join(ErrCommitUnknown, err)
+		return 0, errors.Join(ErrCommitUnknown, err)
 	}
 	committed = true
-	return nil
+	return time.Since(sent), nil
 }
 
 // settle gives the work after a transaction a time of its own, also when the caller has
@@ -150,6 +163,8 @@ func classify(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
+		case "55P03":
+			return errors.Join(ErrBusy, err)
 		case "LP001":
 			return errors.Join(ErrCapacity, err)
 		// LP016 is an order that disagrees with its own events or actions.

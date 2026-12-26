@@ -7,11 +7,11 @@
 | 作业 | 内容 | 项数 | 作业上限 |
 |---|---|---:|---:|
 | `go-checks` | 生成与格式核对、vet、lint、门禁自检、逐包覆盖率、构建与发布程序检查、竞态、进程启动、回环预检、`govulncheck` | 不含反例 | 20 分钟 |
-| `go-first` 至 `go-sixth` | `mutate_go` 3221 项后接 `mutate_routing` 11 项，按登记顺序轮转。先在未改动的代码上跑一遍本段反例所指的用例，有一条不通过就停，不进入反例。只有测试程序才有的代码或用例带 `simulation` 标签运行，其余在发布版中运行 | 前四段各 539、后两段各 538 | 30 分钟 |
-| `go` | 要求以上全部成功，核对 6 份回执 | 3232 | 5 分钟 |
-| `postgres-suite`、`postgres-repeat`、`postgres-again` | 各跑一遍完整集成套件、信号存储、监控收件、后台场景与拒写检查。套件每遍随机分两组，依次用两个进程执行，分组和顺序各不相同 | 每遍 646 个顶层测试 | 40 分钟 |
-| `postgres-first` 至 `postgres-twelfth` | 代码或查询反例与迁移反例，各自按登记顺序轮转 | 前六段各 106、后六段各 105，迁移前四段各 70、后八段各 69 | 40 分钟 |
-| `postgres` | 要求以上全部成功，核对 15 份回执 | 1266 + 832 | 5 分钟 |
+| `go-first` 至 `go-sixth` | `mutate_go` 3255 项后接 `mutate_routing` 11 项，按登记顺序轮转。先在未改动的代码上跑一遍本段反例所指的用例，有一条不通过就停，不进入反例。只有测试程序才有的代码或用例带 `simulation` 标签运行，其余在发布版中运行 | 前两段各 545、后四段各 544 | 30 分钟 |
+| `go` | 要求以上全部成功，核对 6 份回执 | 3266 | 5 分钟 |
+| `postgres-suite`、`postgres-repeat`、`postgres-again` | 各跑一遍完整集成套件、信号存储、监控收件、后台场景与拒写检查。套件每遍随机分两组，依次用两个进程执行，分组和顺序各不相同 | 每遍 655 个顶层测试 | 40 分钟 |
+| `postgres-first` 至 `postgres-twelfth` | 代码或查询反例与迁移反例，各自按登记顺序轮转 | 前三段各 107、后九段各 106，迁移前两段各 74、后十段各 73 | 40 分钟 |
+| `postgres` | 要求以上全部成功，核对 15 份回执 | 1275 + 878 | 5 分钟 |
 
 - **完整套件仍跑三遍，单独成段。** 此前它与反例共用三个作业，每段因此多用 8 至 11 分钟。核对合并提交 `3011869` 的三份归档，每份都是相同的 438 个顶层测试。三遍的随机顺序不同，依赖先后次序的问题较难漏过，所以保留遍数，只与反例分开。每遍现已分成两组，发现机会因此变小，见[分组的代价](#完整套件分两组执行)。
 - **聚合作业能确认套件真的跑过。** 三个套件段各自在全部检查结束后，从源码的构建标签列出应有的测试名，与日志中的通过项逐一相等才写回执。汇合时从检出的源码重新计算。
@@ -23,7 +23,7 @@
 
 一次提交的检查总数由 15 项变为 38 项。质量工作流 35 项：`plan`、`go-checks`、`go-first`、`go-second`、`go-third`、`go-fourth`、`go-fifth`、`go-sixth`、`go`、`postgres-suite`、`postgres-repeat`、`postgres-again`、`postgres-first`、`postgres-second`、`postgres-third`、`postgres-fourth`、`postgres-fifth`、`postgres-sixth`、`postgres-seventh`、`postgres-eighth`、`postgres-ninth`、`postgres-tenth`、`postgres-eleventh`、`postgres-twelfth`、`postgres`、`web`、`web-probes-first`、`web-probes-second`、`web-probes-third`、`web-probes-fourth`、`web-probes`、`web-firefox`、`web-webkit`、`connected`、`contracts`。另有 `staging-network`、`staging-release` 和 `pgrestart`。
 
-**前端反例分四段。** `web-probes` 单作业近几次用时 25 至 35 分钟，2026-12-24 一次超过 40 分钟上限被取消。分成两段后，较慢的一段在 2026-12-25 仍用了 39 分钟。现按测试文件分成 `web-probes-first` 至 `web-probes-fourth`，同一测试文件的反例不拆开，时限不变。`web-probes` 汇合四份回执，规则与上文相同。清单 2,018 项，增删须修改 `scripts/probe_trade.py` 的 `EXPECTED`。
+**前端反例分四段。** `web-probes` 单作业近几次用时 25 至 35 分钟，2026-12-24 一次超过 40 分钟上限被取消。分成两段后，较慢的一段在 2026-12-25 仍用了 39 分钟。现按测试文件分成 `web-probes-first` 至 `web-probes-fourth`，同一测试文件的反例不拆开，时限不变。`web-probes` 汇合四份回执，规则与上文相同。清单 2,020 项，增删须修改 `scripts/probe_trade.py` 的 `EXPECTED`。
 
 本机不带参数仍执行全部内容。也可以只跑一段，本机运行不产生回执。
 

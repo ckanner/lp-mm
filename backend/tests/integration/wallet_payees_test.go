@@ -522,7 +522,7 @@ func TestWalletPayeeKeys(t *testing.T) {
 	d.past(t, "DELETE FROM wallet_beneficiaries WHERE beneficiary_id='typed'")
 	got, err = next.store.Rekey(ctx, owner, "owner", "case-1")
 	requireOK(t, err)
-	rekeyed(t, got[13:], "wallet_beneficiaries 0 0 0;")
+	rekeyed(t, got[13:], "wallet_beneficiaries 0 0 0;wallet_convert_orders 0 0 0;")
 	alone := openCustomers(t, d.b, walletKey(2))
 	if moved := add(alone, "N1", payeeACH, ports.Secret{}, ""); moved != first {
 		t.Error("another record after the change")

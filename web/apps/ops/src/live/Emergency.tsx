@@ -70,7 +70,8 @@ function Station({ access, children }: Props) {
               <div className="ops-heading">
                 {unknown ? (
                   <p role="alert">
-                    停发结果未知，发出后 60 秒内仍可能生效，发送端状态待确认。原申请{" "}
+                    停发结果未知，发出后 60
+                    秒内仍可能生效，请按尚未停发处理，发送端状态待确认。原申请{" "}
                     {outcome.pointer.operationId}
                     {outcome.note && `　${outcome.note}`}
                     {outcome.declined &&

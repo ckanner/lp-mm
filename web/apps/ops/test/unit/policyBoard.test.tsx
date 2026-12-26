@@ -336,7 +336,7 @@ test("停发结果未知时可以原编号原原因重发，也可以新编号�
   const pointer = () => pending(access.profile, "controls").read()?.operationId;
   access.request.mockResolvedValueOnce(reply({}, 503));
   fireEvent.click(reviewHalt());
-  await screen.findByText(/停发结果未知，发出后 60 秒内仍可能生效/);
+  await screen.findByText(/停发结果未知，发出后 60 秒内仍可能生效，请按尚未停发处理/);
   const first = pointer();
   const refused = reply({ code: "INVALID_CONFIG", requestId: "R-1" }, 422);
   access.request.mockResolvedValueOnce(refused);
