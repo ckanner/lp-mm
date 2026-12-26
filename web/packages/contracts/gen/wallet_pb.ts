@@ -1634,7 +1634,9 @@ export const WithdrawalPreviewSchema: GenMessage<WithdrawalPreview> = /*@__PURE_
  * payout method.
  * A new destination always gets a record of its own, with the holder and bank typed for
  * this withdrawal, and the payout uses that record only. "Saved" is a mark on a record: a
- * list shows saved ones that are not deleted, and one destination has one of them at most.
+ * list shows saved ones that neither the customer has deleted nor we have closed, and one
+ * destination has one of them at most. A destination that we have closed is TARGET_INVALID,
+ * also when it is typed again.
  * When save_beneficiary meets a saved one with the same holder and bank, that one is used.
  * With another holder or bank it is BENEFICIARY_EXISTS, once all secrets have passed: the
  * customer may leave out the saving, or delete the older one first.
