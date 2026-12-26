@@ -643,7 +643,7 @@ SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
     UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer OR evidence_key_version <> $1::integer OR counterparty_key_version <> $1::integer
     UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer
     UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> $1::integer
-    UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer
+    UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer OR request_key_version <> $1::integer
     UNION ALL SELECT 'wallet_payouts', count(*) FROM wallet_payouts WHERE target_key_version <> $1::integer
     UNION ALL SELECT 'wallet_convert_orders', count(*) FROM wallet_convert_orders WHERE intent_hmac_key_version <> $1::integer
 ) other WHERE other.rows > 0 ORDER BY other.table_name

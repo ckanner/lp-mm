@@ -370,13 +370,21 @@ $$;
 -- While a reversed deposit has not been recovered, or money left twice, the
 -- customer pays nothing out.
 -- +goose StatementBegin
-CREATE FUNCTION wallet_no_recovery(org text, account text) RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION wallet_owes(org text, account text) RETURNS boolean LANGUAGE plpgsql STABLE AS $$
 BEGIN
-    PERFORM FROM wallet_accounts a WHERE a.entity_id = org AND a.wallet_account_id = account FOR SHARE;
-    IF EXISTS (SELECT FROM wallet_deposits d WHERE d.entity_id = org AND d.wallet_account_id = account
+    RETURN EXISTS (SELECT FROM wallet_deposits d WHERE d.entity_id = org AND d.wallet_account_id = account
         AND d.recovery_due > 0 AND d.status <> 'REVERSED')
        OR EXISTS (SELECT FROM wallet_overpayments o WHERE o.entity_id = org AND o.wallet_account_id = account
-        GROUP BY o.currency HAVING sum(CASE o.kind WHEN 'OWED' THEN o.amount ELSE -o.amount END) > 0) THEN
+        GROUP BY o.currency HAVING sum(CASE o.kind WHEN 'OWED' THEN o.amount ELSE -o.amount END) > 0);
+END;
+$$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+CREATE FUNCTION wallet_no_recovery(org text, account text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    -- Whoever goes on to post to the account needs this lock, so nobody shares it first.
+    PERFORM FROM wallet_accounts a WHERE a.entity_id = org AND a.wallet_account_id = account FOR NO KEY UPDATE;
+    IF wallet_owes(org, account) THEN
         RAISE EXCEPTION 'what the customer owes has to be recovered first' USING ERRCODE = 'LP013';
     END IF;
 END;
@@ -646,6 +654,7 @@ CREATE FUNCTION wallet_policy_lock(kind text, org text, item text, alone boolean
 DECLARE
     name bigint := hashtextextended(CASE kind
         WHEN 'WITHDRAW_LIMITS' THEN 'withdraw/quota/' || org || '/' || item
+        WHEN 'WITHDRAW_CLIENT' THEN 'withdraw/client/' || org || '/' || item
         WHEN 'WITHDRAW_FEES' THEN 'withdraw/fees/' || org
         WHEN 'RECON_LIMITS' THEN 'recon/limits/' || org
         WHEN 'WALLET_CONTROL' THEN 'wallet/halt/' || org || '/' || item END, 0);
@@ -765,6 +774,20 @@ CREATE TRIGGER withdraw_auto_policies_publish AFTER INSERT ON withdraw_auto_poli
     FOR EACH ROW EXECUTE FUNCTION wallet_policy_publish('WITHDRAW_LIMITS', 'version', '{"single_limit":"0","client_day_limit":"0","global_hour_limit":"0","global_day_limit":"0"}', 'currency');
 CREATE TRIGGER withdraw_auto_policies_facts BEFORE UPDATE OR DELETE ON withdraw_auto_policies
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+-- The limits that a request is judged by. They stay the newest ones, and nobody else
+-- takes a share of them, until the end of the transaction. The lock is taken alone at
+-- once: two that had it shared could not both go on to have it alone.
+-- +goose StatementBegin
+CREATE FUNCTION withdraw_limits_now(org text, asset text) RETURNS withdraw_auto_policies LANGUAGE plpgsql AS $$
+DECLARE
+    found withdraw_auto_policies;
+BEGIN
+    PERFORM wallet_policy_lock('WITHDRAW_LIMITS', org, asset, true);
+    SELECT * INTO found FROM withdraw_auto_policies l WHERE l.entity_id = org AND l.currency = asset ORDER BY l.version DESC LIMIT 1;
+    RETURN found;
+END;
+$$;
+-- +goose StatementEnd
 
 -- What the customer pays for a withdrawal: a fixed part and a share of the amount,
 -- rounded up to the smallest unit.
@@ -814,18 +837,25 @@ CREATE TRIGGER withdraw_fee_policies_facts BEFORE UPDATE OR DELETE ON withdraw_f
 -- settled is what the recipient was paid, without the fee.
 CREATE TABLE wallet_withdrawals (
     entity_id text NOT NULL,
-    withdrawal_id text NOT NULL CHECK (withdrawal_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- The prefix keeps the numbers of all kinds of movements apart.
+    withdrawal_id text NOT NULL CHECK (withdrawal_id ~ '^W-[a-zA-Z0-9]{1,62}$'),
     wallet_account_id text NOT NULL,
     client_withdrawal_id text NOT NULL CHECK (client_withdrawal_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'),
     -- Keyed digest of the whole request. The same number with other content is a
     -- conflict and never a second withdrawal.
     intent_hmac bytea NOT NULL CHECK (octet_length(intent_hmac) = 32),
     intent_hmac_key_version integer NOT NULL CHECK (intent_hmac_key_version > 0),
+    -- What was asked for, with the whole target and the address for questions, under a key
+    -- that the staff who review payments have as well. No password, code or token.
+    request_cipher bytea NOT NULL CHECK (octet_length(request_cipher) BETWEEN 29 AND 16384),
+    request_key_version integer NOT NULL CHECK (request_key_version > 0),
+    -- For the lists of the staff.
+    contact_email_masked text NOT NULL CHECK (contact_email_masked ~ '^[!-?A-~]?[*]{3}@[a-z0-9.-]{1,253}$'),
     beneficiary_id text NOT NULL,
     rail text NOT NULL,
     currency text NOT NULL,
     charge_bearer text CHECK (charge_bearer IN ('SHA', 'OUR')),
-    fee_revision text NOT NULL CHECK (fee_revision ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    fee_revision bigint NOT NULL,
     requested numeric NOT NULL CONSTRAINT wallet_withdrawals_requested_amount CHECK (valid_wallet_amount(currency, requested)),
     fee numeric NOT NULL CONSTRAINT wallet_withdrawals_fee_amount CHECK (valid_wallet_amount(currency, fee)),
     settled numeric NOT NULL DEFAULT 0 CONSTRAINT wallet_withdrawals_settled_amount CHECK (valid_wallet_amount(currency, settled)),
@@ -850,6 +880,7 @@ CREATE TABLE wallet_withdrawals (
     -- The target belongs to the same customer and account.
     CONSTRAINT wallet_withdrawal_target FOREIGN KEY (entity_id, wallet_account_id, beneficiary_id, rail, currency)
         REFERENCES wallet_beneficiaries (entity_id, wallet_account_id, beneficiary_id, rail, currency),
+    CONSTRAINT wallet_withdrawal_terms FOREIGN KEY (entity_id, rail, fee_revision) REFERENCES withdraw_fee_policies (entity_id, rail, revision),
     FOREIGN KEY (entity_id, freeze_journal_id) REFERENCES journals (entity_id, id),
     CONSTRAINT wallet_withdrawal_bearer CHECK ((rail = 'USD_SWIFT') = (charge_bearer IS NOT NULL)),
     CONSTRAINT wallet_withdrawal_net CHECK (fee < requested AND settled <= requested - fee AND charged_fee <= fee),
@@ -869,6 +900,11 @@ CREATE TABLE wallet_withdrawals (
         THEN failure_reason IS NOT NULL ELSE failure_reason IS NULL OR returned > 0 END)
 );
 CREATE INDEX wallet_withdrawals_account ON wallet_withdrawals (entity_id, wallet_account_id, created_at DESC);
+-- What counts towards the limits of a day: what was asked for in it, what ended in it,
+-- and whatever has not ended, however old it is.
+CREATE INDEX wallet_withdrawals_asked ON wallet_withdrawals (entity_id, wallet_account_id, currency, created_at) INCLUDE (requested, status);
+CREATE INDEX wallet_withdrawals_ended ON wallet_withdrawals (entity_id, currency, completed_at) INCLUDE (wallet_account_id, requested, status) WHERE completed_at IS NOT NULL;
+CREATE INDEX wallet_withdrawals_unended ON wallet_withdrawals (entity_id, currency, wallet_account_id) INCLUDE (requested) WHERE completed_at IS NULL;
 CREATE INDEX wallet_withdrawals_open ON wallet_withdrawals (status, status_at)
     WHERE status NOT IN ('COMPLETED', 'REJECTED_REFUNDED', 'FAILED_REFUNDED', 'PARTIAL_REFUNDED');
 -- One external instruction for one source. dispatched_at is the only permission
@@ -1502,6 +1538,7 @@ CREATE FUNCTION wallet_withdrawal_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     payments record;
     paid numeric;
+    terms withdraw_fee_policies;
     closed boolean := NEW.status IN ('COMPLETED', 'REJECTED_REFUNDED', 'FAILED_REFUNDED', 'PARTIAL_REFUNDED');
 BEGIN
     IF TG_OP = 'INSERT' THEN
@@ -1513,17 +1550,39 @@ BEGIN
         IF NOT FOUND THEN
             RAISE EXCEPTION 'withdrawals are stopped' USING ERRCODE = 'LP013';
         END IF;
+        -- The customer has agreed to the fee of now. Its number is of the rail, and the
+        -- reference does not see who bears the charges.
+        PERFORM wallet_policy_lock('WITHDRAW_FEES', NEW.entity_id, '', false);
+        SELECT * INTO terms FROM withdraw_fee_policies f WHERE f.entity_id = NEW.entity_id AND f.rail = NEW.rail
+            AND f.charge_bearer IS NOT DISTINCT FROM NEW.charge_bearer ORDER BY f.revision DESC LIMIT 1;
+        IF terms.revision IS DISTINCT FROM NEW.fee_revision THEN
+            RAISE EXCEPTION 'this is not the fee of now' USING ERRCODE = 'LP013', CONSTRAINT = 'wallet_withdrawal_terms';
+        END IF;
+        IF NEW.requested NOT BETWEEN terms.min_amount AND terms.max_amount THEN
+            RAISE EXCEPTION 'this rail does not take such an amount' USING ERRCODE = 'LP013', CONSTRAINT = 'wallet_withdrawal_range';
+        END IF;
+        IF NEW.fee <> withdraw_fee(NEW.currency, NEW.requested, terms.fixed_fee, terms.fee_rate) THEN
+            RAISE EXCEPTION 'the published fee is another one' USING ERRCODE = 'LP014';
+        END IF;
         PERFORM FROM wallet_beneficiaries b JOIN wallet_accounts a USING (entity_id, wallet_account_id)
         WHERE b.entity_id = NEW.entity_id AND b.wallet_account_id = NEW.wallet_account_id AND b.beneficiary_id = NEW.beneficiary_id
-          AND b.deleted_at IS NULL AND b.revoked_at IS NULL AND a.status = 'ACTIVE' FOR SHARE;
+          AND b.deleted_at IS NULL AND b.revoked_at IS NULL AND a.status = 'ACTIVE' FOR SHARE OF b FOR NO KEY UPDATE OF a;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'the account or the target is not open for withdrawals' USING ERRCODE = 'LP013';
         END IF;
-        PERFORM wallet_no_recovery(NEW.entity_id, NEW.wallet_account_id);
+        IF wallet_owes(NEW.entity_id, NEW.wallet_account_id) THEN
+            RAISE EXCEPTION 'what the customer owes has to be recovered first' USING ERRCODE = 'LP013';
+        END IF;
         RETURN NEW;
     END IF;
     IF NEW.settled < OLD.settled OR NEW.charged_fee < OLD.charged_fee OR NEW.released < OLD.released OR NEW.returned < OLD.returned THEN
         RAISE EXCEPTION 'a recorded amount cannot be taken back' USING ERRCODE = 'LP013';
+    END IF;
+    -- What goes out by itself has its share of the limits, and what a person decides has
+    -- none. So the approval of a person takes nothing from the other customers.
+    IF OLD.status = 'FROZEN_EVALUATING' AND NEW.status <> OLD.status AND (NEW.status = 'PENDING_PAYOUT') <> EXISTS (
+        SELECT FROM withdraw_quota_reservations q WHERE q.entity_id = NEW.entity_id AND q.withdrawal_id = NEW.withdrawal_id) THEN
+        RAISE EXCEPTION 'a share of the limits belongs to what goes out by itself' USING ERRCODE = 'LP013';
     END IF;
     -- The reports of the payments decide what was settled, and an open or
     -- disputed payment keeps the rest frozen. What two payments paid beyond the
@@ -1597,8 +1656,17 @@ CREATE TABLE wallet_withdrawal_events (
     actor text NOT NULL CHECK (actor ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     reason_code text NOT NULL DEFAULT '' CHECK (reason_code ~ '^([A-Z][A-Z0-9_]{0,63})?$'),
     source_reference text CHECK (source_reference ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    -- Every reason why a person has to look, and the limits that it was judged by. The
+    -- limits for everybody that were not looked at are named too, not passed over.
+    reasons text[] NOT NULL DEFAULT '{}' CHECK (reasons <@ ARRAY['SINGLE_LIMIT', 'CLIENT_DAY_LIMIT',
+        'GLOBAL_HOUR_LIMIT', 'GLOBAL_DAY_LIMIT', 'GLOBAL_NOT_ASSESSED', 'NO_LIMITS', 'TARGET_UNVERIFIED', 'TARGET_COOLDOWN', 'TARGET_IS_OURS']),
+    policy_version bigint CHECK (policy_version > 0),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, withdrawal_id, revision),
+    CONSTRAINT wallet_withdrawal_event_judged CHECK (CASE WHEN from_status IS DISTINCT FROM 'FROZEN_EVALUATING' THEN reasons = '{}' AND policy_version IS NULL
+        WHEN to_status = 'PENDING_PAYOUT' THEN reasons = '{}' AND policy_version IS NOT NULL
+        WHEN policy_version IS NULL THEN reasons @> '{NO_LIMITS,GLOBAL_NOT_ASSESSED}'
+        ELSE reasons <> '{}' AND NOT reasons && '{NO_LIMITS,GLOBAL_NOT_ASSESSED}' END),
     CONSTRAINT wallet_withdrawal_event_journal UNIQUE (entity_id, journal_id),
     FOREIGN KEY (entity_id, withdrawal_id) REFERENCES wallet_withdrawals (entity_id, withdrawal_id),
     FOREIGN KEY (entity_id, journal_id) REFERENCES journals (entity_id, id),
@@ -1671,6 +1739,22 @@ CREATE TRIGGER wallet_withdrawal_events_journal BEFORE INSERT ON wallet_withdraw
     FOR EACH ROW WHEN (NEW.journal_id IS NOT NULL) EXECUTE FUNCTION wallet_withdrawal_event_journal();
 CREATE CONSTRAINT TRIGGER wallet_withdrawal_events_commit_journal AFTER INSERT ON wallet_withdrawal_events
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.journal_id IS NOT NULL) EXECUTE FUNCTION wallet_withdrawal_event_journal();
+-- Nobody is judged by limits that others have replaced since, or finds none while there are some.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_withdrawal_judged() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    limits withdraw_auto_policies := withdraw_limits_now(NEW.entity_id, (SELECT w.currency FROM wallet_withdrawals w
+        WHERE w.entity_id = NEW.entity_id AND w.withdrawal_id = NEW.withdrawal_id));
+BEGIN
+    IF limits.version IS DISTINCT FROM NEW.policy_version THEN
+        RAISE EXCEPTION 'these are not the limits of now' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER wallet_withdrawal_events_judged BEFORE INSERT ON wallet_withdrawal_events
+    FOR EACH ROW WHEN (NEW.from_status = 'FROZEN_EVALUATING') EXECUTE FUNCTION wallet_withdrawal_judged();
 CREATE TRIGGER wallet_withdrawal_events_facts BEFORE UPDATE OR DELETE ON wallet_withdrawal_events
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 CREATE CONSTRAINT TRIGGER wallet_withdrawals_ledger AFTER INSERT OR UPDATE ON wallet_withdrawals
@@ -1678,7 +1762,9 @@ CREATE CONSTRAINT TRIGGER wallet_withdrawals_ledger AFTER INSERT OR UPDATE ON wa
 CREATE CONSTRAINT TRIGGER wallet_withdrawal_events_ledger AFTER INSERT ON wallet_withdrawal_events
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_withdrawal_ledger();
 
--- Automatic quota. The windows of one hour and one day slide over reserved_at.
+-- What goes out without a person, and its share of the limits for everybody. A share
+-- counts while it was taken or paid out within the hour or the day, and for as long as
+-- the withdrawal has not ended. The limit of one customer counts his withdrawals instead.
 CREATE TABLE withdraw_quota_reservations (
     entity_id text NOT NULL,
     withdrawal_id text NOT NULL,
@@ -1694,7 +1780,22 @@ CREATE TABLE withdraw_quota_reservations (
     FOREIGN KEY (entity_id, currency, policy_version) REFERENCES withdraw_auto_policies (entity_id, currency, version)
 );
 CREATE INDEX withdraw_quota_global ON withdraw_quota_reservations (entity_id, currency, reserved_at) INCLUDE (amount) WHERE released_at IS NULL;
-CREATE INDEX withdraw_quota_client ON withdraw_quota_reservations (entity_id, wallet_account_id, currency, reserved_at) INCLUDE (amount) WHERE released_at IS NULL;
+-- +goose StatementBegin
+CREATE FUNCTION withdraw_quota_taken() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    limits withdraw_auto_policies := withdraw_limits_now(NEW.entity_id, NEW.currency);
+BEGIN
+    IF NOT EXISTS (SELECT FROM wallet_withdrawals w WHERE w.entity_id = NEW.entity_id AND w.withdrawal_id = NEW.withdrawal_id AND w.status = 'FROZEN_EVALUATING') THEN
+        RAISE EXCEPTION 'this withdrawal is not being judged' USING ERRCODE = 'LP013';
+    END IF;
+    -- A stop sets every limit to nothing, and then nothing goes out by itself.
+    IF (limits.version = NEW.policy_version AND NEW.amount <= limits.single_limit) IS NOT TRUE THEN
+        RAISE EXCEPTION 'the limits of now do not allow this' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
 -- +goose StatementBegin
 CREATE FUNCTION withdraw_quota_release() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -1717,6 +1818,8 @@ CREATE TRIGGER withdraw_quota_reservations_once_released_at BEFORE UPDATE OF rel
     FOR EACH ROW WHEN (OLD.released_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER withdraw_quota_reservations_release BEFORE INSERT OR UPDATE OF released_at ON withdraw_quota_reservations
     FOR EACH ROW WHEN (NEW.released_at IS NOT NULL) EXECUTE FUNCTION withdraw_quota_release();
+CREATE TRIGGER withdraw_quota_reservations_taken BEFORE INSERT ON withdraw_quota_reservations
+    FOR EACH ROW EXECUTE FUNCTION withdraw_quota_taken();
 
 -- +goose StatementBegin
 CREATE FUNCTION wallet_payout_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1892,13 +1995,13 @@ DROP TRIGGER channel_lookups_lost ON channel_lookups;
 DROP INDEX journals_one_wallet_deposit;
 ALTER TABLE wallet_payouts DROP CONSTRAINT wallet_payout_unpaid_fact;
 ALTER TABLE wallet_hold_actions DROP CONSTRAINT wallet_hold_bounce, DROP CONSTRAINT wallet_hold_late_payout;
-DROP FUNCTION wallet_payouts_of(text, text, text, text), wallet_paid(wallet_payouts);
+DROP FUNCTION wallet_payouts_of(text, text, text, text), wallet_paid(wallet_payouts), withdraw_limits_now(text, text);
 DROP TABLE wallet_overpayments, wallet_payout_bounces, wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
     withdraw_auto_policies, withdraw_fee_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, wallet_deposit_policies, channel_transfers,
     wallet_control_events, wallet_controls, wallet_policy_proposals;
-DROP FUNCTION channel_transfer_guard(), channel_transfer_adopted(), channel_lookup_lost(), wallet_high_risk(text, text), wallet_deposit_known(), wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
+DROP FUNCTION channel_transfer_guard(), channel_transfer_adopted(), channel_lookup_lost(), wallet_high_risk(text, text), wallet_deposit_known(), wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_owes(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
     wallet_hold_action_guard(), wallet_hold_journal(), wallet_deposit_ledger(),
-    wallet_withdrawal_guard(), wallet_withdrawal_journal(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
+    wallet_withdrawal_guard(), wallet_withdrawal_journal(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), wallet_withdrawal_judged(), withdraw_quota_release(), withdraw_quota_taken(),
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text, text, text), wallet_payment_route(text, text, text, text),
     wallet_overpaid(text, text, text, text, text), wallet_overpaid_payment(), wallet_overpaid_source(), wallet_overpayment_guard(),
     wallet_bounce_guard(), wallet_bounce_journal(), wallet_bounce_ledger(), wallet_control_log(), withdraw_fee(text, numeric, numeric, numeric),

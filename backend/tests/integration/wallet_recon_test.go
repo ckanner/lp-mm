@@ -714,18 +714,18 @@ func TestWalletHeldFunds(t *testing.T) {
 	d.hold(t, "h3", "w2", "USDT", "TRC20", "100")
 	d.hold(t, "h4", "w2", "USDT", "TRC20", "70")
 	d.hold(t, "u1", "w2", "USDT", "TRC20", "30")
-	d.sent(t, "x1")
-	full, fullID := walletSettle("x1", "settle", "WALLET_WITHDRAW_SETTLE", "998", "2", "1000")
+	d.sent(t, "W-x1")
+	full, fullID := walletSettle("W-x1", "settle", "WALLET_WITHDRAW_SETTLE", "998", "2", "1000")
 	d.run(t,
 		walletAction("a2", "h1", "USD", "RELEASE", "100"), "UPDATE wallet_hold_actions SET status='CANCELLED' WHERE action_id='a2'",
 		walletAction("a3", "h3", "USDT", "RETURN", "100")+walletStep("deposit", "h3", "RETURNING", ""),
 		walletAction("a4", "h4", "USDT", "RELEASE", "70")+postWallet("WALLET_HOLD_RELEASE", "a4", "release", "USDT", "D wallet:w2:hold 70", "C wallet:w2 70")+
 			"UPDATE wallet_hold_actions SET status='COMPLETED',settled=70,journal_id="+journalOf("WALLET_HOLD_RELEASE", "a4", "release")+" WHERE action_id='a4';"+walletStep("deposit", "h4", "AVAILABLE", "released=70,remaining=0"),
 		walletFact("p-x1", "1", "998", "SUCCEEDED", "998", "0")+";UPDATE wallet_payouts SET status='SUCCEEDED' WHERE payout_id='p-x1'",
-		full+walletStep("withdrawal", "x1", "COMPLETED", "settled=998,charged_fee=2,remaining_frozen=0,completed_at=now()", "settled=998", "charged_fee=2", "journal_id="+fullID),
+		full+walletStep("withdrawal", "W-x1", "COMPLETED", "settled=998,charged_fee=2,remaining_frozen=0,completed_at=now()", "settled=998", "charged_fee=2", "journal_id="+fullID),
 		// The payment that came back carries the number of a deposit.
 		strings.NewReplacer("'t-u1'", "'k-u1'", "'tx-u1'", "'tx-k1'").Replace(walletBounce("u1", "p-x1", "'w1'", "wallet:w1:hold", "500", "0", "500"))+
-			walletStep("withdrawal", "x1", "COMPLETED", "returned=500,failure_reason='RETURNED_TO_SENDER'", "returned=500", "journal_id="+journalOf("WALLET_PAYOUT_BOUNCE", "u1", "bounce")),
+			walletStep("withdrawal", "W-x1", "COMPLETED", "returned=500,failure_reason='RETURNED_TO_SENDER'", "returned=500", "journal_id="+journalOf("WALLET_PAYOUT_BOUNCE", "u1", "bounce")),
 		strings.Replace(walletAction("a5", "u1", "USDT", "RETURN", "500"), "deposit_id", "bounce_id", 1),
 	)
 	var list string

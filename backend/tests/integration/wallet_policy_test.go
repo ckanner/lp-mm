@@ -217,13 +217,16 @@ func TestPolicyLocks(t *testing.T) {
 	has := func(lock, mode, sql string) refusal {
 		return refusal{lock + " as " + mode, "P0001 has its lock", sql + ";DO $a$ BEGIN IF EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory' AND granted AND mode='" + mode + "' AND (classid::bigint<<32|objid::bigint)=hashtextextended('" + lock + "',0)) THEN RAISE EXCEPTION 'has its lock'; END IF; END $a$"}
 	}
-	request := strings.TrimSuffix(walletRequest("x1", "client-x1"), ";")
+	request := strings.TrimSuffix(walletRequest("W-x1", "client-x1"), ";")
 	d.refuse(t, []refusal{
 		has("withdraw/quota/issuer/USD", "ExclusiveLock", "SELECT test_publish('a1','WITHDRAW_LIMITS','USD',"+limitsOf("900")+")"),
 		has("withdraw/fees/issuer", "ExclusiveLock", "SELECT test_publish('a2','WITHDRAW_FEES','SOL',"+policyFees("1", "0.001", "10", "50000")+")"),
 		has("wallet/halt/issuer/WITHDRAWAL", "ExclusiveLock", halted("a3", "WITHDRAWAL")), has("wallet/halt/issuer/PAYOUT", "ExclusiveLock", halted("a4", "PAYOUT")),
-		has("wallet/halt/issuer/WITHDRAWAL", "ShareLock", request),
-		has("wallet/halt/issuer/PAYOUT", "ShareLock", strings.Join([]string{request, walletStep("withdrawal", "x1", "PENDING_PAYOUT", ""), walletPayout("p1", "x1"), walletStep("withdrawal", "x1", "DISPATCHING", ""), walletSend("p1")}, ";")),
+		has("wallet/halt/issuer/WITHDRAWAL", "ShareLock", request), has("withdraw/fees/issuer", "ShareLock", request),
+		has("withdraw/quota/issuer/USDT", "ExclusiveLock", request+";"+walletManual("W-x1")),
+		has("withdraw/quota/issuer/USDT", "ExclusiveLock", request+";"+walletQuota+"'W-x1','w1','USDT',1000,1)"),
+		has("withdraw/client/issuer/w1/USDT", "ExclusiveLock", "SELECT wallet_policy_lock('WITHDRAW_CLIENT','issuer','w1/USDT',true)"),
+		has("wallet/halt/issuer/PAYOUT", "ShareLock", strings.Join([]string{request, walletAuto("W-x1"), walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""), walletSend("p1")}, ";")),
 	})
 }
 
@@ -232,8 +235,8 @@ func TestPolicyLocks(t *testing.T) {
 func TestPolicySnapshot(t *testing.T) {
 	d := openTables(t, "00041_wallet_cashflows")
 	d.cashflows(t)
-	d.run(t, walletRequest("x1", "client-x1"), walletStep("withdrawal", "x1", "PENDING_PAYOUT", ""), walletPayout("p1", "x1"), walletStep("withdrawal", "x1", "DISPATCHING", ""))
-	for control, act := range map[string]string{"WITHDRAWAL": walletRequest("x2", "client-x2"), "PAYOUT": walletSend("p1")} {
+	d.run(t, walletRequest("W-x1", "client-x1"), walletAuto("W-x1"), walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""))
+	for control, act := range map[string]string{"WITHDRAWAL": walletRequest("W-x2", "client-x2"), "PAYOUT": walletSend("p1")} {
 		tx, err := d.a.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 		requireOK(t, err)
 		var open bool
@@ -818,9 +821,9 @@ func TestPolicyTakesEffect(t *testing.T) {
 func TestPolicyFeeKeepsAccepted(t *testing.T) {
 	d := openTables(t, "00041_wallet_cashflows")
 	d.cashflows(t)
-	d.run(t, walletRequest("x1", "client-x1"), "SELECT test_publish('fees-9','WITHDRAW_FEES','TRC20',"+policyFees("500", "0.5", "2000", "3000")+")", "SELECT test_publish('limits-9','WITHDRAW_LIMITS','USDT',"+policyLimits("1", "1", "1", "1", "1", "NULL")+")",
-		walletStep("withdrawal", "x1", "PENDING_PAYOUT", ""), walletPayout("p1", "x1"), walletStep("withdrawal", "x1", "DISPATCHING", ""), walletSend("p1"))
-	expect(t, d.b, "(SELECT fee=2 AND requested=1000 AND fee_revision='fee-1' FROM wallet_withdrawals WHERE withdrawal_id='x1') AND (SELECT amount=998 FROM wallet_payouts WHERE payout_id='p1')")
+	d.run(t, walletRequest("W-x1", "client-x1"), "SELECT test_publish('fees-9','WITHDRAW_FEES','TRC20',"+policyFees("500", "0.5", "2000", "3000")+")",
+		walletAuto("W-x1"), "SELECT test_publish('limits-9','WITHDRAW_LIMITS','USDT',"+policyLimits("1", "1", "1", "1", "1", "NULL")+")", walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""), walletSend("p1"))
+	expect(t, d.b, "(SELECT fee=2 AND requested=1000 AND fee_revision=1 FROM wallet_withdrawals WHERE withdrawal_id='W-x1') AND (SELECT amount=998 FROM wallet_payouts WHERE payout_id='p1')")
 }
 
 // A lost answer comes again under the same number, and nobody else gets it.
