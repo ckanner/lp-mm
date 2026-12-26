@@ -24,6 +24,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/app/withdrawals"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
@@ -317,8 +318,23 @@ func TestWithdrawalClosedPlace(t *testing.T) {
 	one, two := d.submitters(t)
 	tron := payeeChain("TRC20", payeeTron)
 	// Both have saved it, and neither has heard of the other.
+	one.saves(t, "T0", payeeACH)
+	two.saves(t, "T0", payeeACH)
 	b1, b2 := one.trusts(t, "T1", tron), two.trusts(t, "T1", tron)
-	expect(t, d.a, "(SELECT count(*)=2 AND count(DISTINCT target_hmac)=1 AND count(DISTINCT intent_hmac)=2 FROM wallet_beneficiaries)")
+	expect(t, d.a, "(SELECT count(*)=2 AND count(DISTINCT target_hmac)=1 AND count(DISTINCT intent_hmac)=2 FROM wallet_beneficiaries WHERE rail='TRC20')")
+	// The first of a list, and whether there are more.
+	first := func(who *client) (string, error) {
+		page, err := who.payees().List(ctx, who.pass.Session, "", 1)
+		if err != nil || len(page.Items) != 1 {
+			return "", err
+		}
+		return page.Items[0].Number + map[bool]string{true: "", false: " and more"}[page.Next == ""], nil
+	}
+	for _, who := range []*client{one, two} {
+		if got, err := first(who); err != nil || got != "T1 and more" {
+			t.Error("the list before", got, err)
+		}
+	}
 	mine, theirs := one.accepted(t, one.wants(t, "N1", "100", b1)).ID, two.accepted(t, two.wants(t, "N1", "100", b2)).ID
 	once := one.accepted(t, one.typed(t, "N2", "100", tron)).ID
 	blocks := func(id string) (string, error) {
@@ -341,6 +357,13 @@ func TestWithdrawalClosedPlace(t *testing.T) {
 			}
 			_, err := who.payees().Add(ctx, from(who.n), who.pass.Session, who.asks(t, "C1", tron, who.confirmed(t, tron)))
 			answered(t, err, "TARGET_INVALID")
+			// Its own record was never closed, and the customer sees no difference.
+			if got, err := first(who); err != nil || got != "T0" {
+				t.Error(name, "the list", got, err)
+			}
+			if got, err := who.payees().Lookup(ctx, who.pass.Session, "T1"); err != nil || got.ID != payee || !got.DeletedAt.IsZero() {
+				t.Error(name, "the number", got, err)
+			}
 		}
 		for _, id := range []string{mine, theirs, once} {
 			if got, err := blocks(id); err != nil || got != "TARGET_REVOKED" {
@@ -368,13 +391,15 @@ func TestWithdrawalClosedPlace(t *testing.T) {
 	change("revoked_at=now(),revoked_by='lead',revoke_reference='case-2'")
 	two.customers = openCustomers(t, d.b, walletKey(1))
 	sol := payeeChain("SOL", payeeSol)
-	d.run(t, "SELECT test_publish('fees-7','WITHDRAW_FEES','SOL',"+policyFees("1", "0", "10", "50000")+")")
+	d.run(t, "SELECT test_publish('fees-7','WITHDRAW_FEES','SOL',"+policyFees("1", "0", "10", "50000")+"),test_publish('fees-8','WITHDRAW_FEES','USD_ABA',"+policyFees("1", "0", "10", "50000")+")")
 	_, err := two.submit(t, two.typed(t, "N3", "100", sol))
 	answered(t, err, "UNAVAILABLE")
 	if text := out.String(); !strings.Contains(text, "what=\"closed targets\"") || !strings.Contains(text, "version=2") || strings.Contains(text, payeeSol) {
 		t.Error("nobody hears of the key", text)
 	}
 	_, err = two.payees().Add(ctx, from(two.n), two.pass.Session, two.asks(t, "N3", sol, two.confirmed(t, sol)))
+	answered(t, err, "UNAVAILABLE")
+	_, err = first(two)
 	answered(t, err, "UNAVAILABLE")
 	change("revoked_at=NULL,revoked_by=NULL,revoke_reference=NULL")
 
@@ -388,6 +413,22 @@ func TestWithdrawalClosedPlace(t *testing.T) {
 		t.Error("another place is closed too", got, err)
 	}
 	two.accepted(t, two.typed(t, "N3", "100", sol))
+
+	// Another name than that of the saved one does not come before what is closed.
+	d.past(t, "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='lead',revoke_reference='case-3' WHERE rail='USD_ABA' AND wallet_account_id='w1'")
+	renamed := payeeACH
+	renamed.Holder = "A. Example"
+	for payee, who := range map[string]*client{b1: one, b2: two} {
+		link := who.confirmed(t, renamed)
+		in := who.typed(t, "C2", "100", renamed)
+		in.Save, in.Label, in.Token = true, "mine", link
+		_, err := who.submit(t, in)
+		answered(t, err, "TARGET_INVALID")
+		if got, err := first(who); err != nil || got != "" {
+			t.Error("nothing is left to show", got, err)
+		}
+		requireOK(t, who.payees().Delete(ctx, from(who.n), who.pass.Session, payee))
+	}
 }
 
 // An order that hangs holds the switch for three seconds at most. Whoever stops the
@@ -421,9 +462,20 @@ func TestWithdrawalHangs(t *testing.T) {
 			return err
 		}))
 	}
+	// Whoever looks at an order and then hangs loses the transaction as well.
+	start := time.Now()
+	if err := store.WithinFacts(ctx, func(f *postgres.Facts) error {
+		_, err := f.WithdrawalBlocks(ctx, "issuer", old, withdrawals.ToSend)
+		requireOK(t, err)
+		d.gone(t, 5*time.Second)
+		return nil
+	}); err == nil || time.Since(start) < 2*time.Second {
+		t.Error("a look holds the switch for", time.Since(start), err)
+	}
 	_, err := d.a.Exec(ctx, "CREATE FUNCTION slow_order() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(7),pg_sleep(12); RETURN NULL; END $$;CREATE TRIGGER slow_order AFTER INSERT ON wallet_withdrawals FOR EACH ROW EXECUTE FUNCTION slow_order()")
 	requireOK(t, err)
-	slow, done, start := one.process(t), make(chan error, 1), time.Now()
+	slow, done := one.process(t), make(chan error, 1)
+	start = time.Now()
 	go func() {
 		_, err := slow.sends(in, ctx)
 		done <- err
@@ -435,6 +487,19 @@ func TestWithdrawalHangs(t *testing.T) {
 		t.Error("the order holds the switch for", took)
 	}
 	expect(t, d.a, "(SELECT count(*)=1 FROM wallet_withdrawals) AND (SELECT -balance=9900 FROM ledger_accounts WHERE account_key='wallet:w1' AND currency='USDT')")
+}
+
+// gone waits until nobody holds the switch for sending any more.
+func (d *walletTables) gone(t *testing.T, most time.Duration) {
+	t.Helper()
+	_, err := d.a.Exec(t.Context(), fmt.Sprintf("SET lock_timeout=%d", most.Milliseconds()))
+	requireOK(t, err)
+	_, err = d.a.Exec(t.Context(), policyRung("WALLET_CONTROL", "PAYOUT").alone)
+	if err != nil {
+		t.Error("the switch is still held", err)
+	}
+	_, err = d.a.Exec(t.Context(), "RESET lock_timeout")
+	requireOK(t, err)
 }
 
 // limited publishes the limits of USDT, with a day for a target to settle.
@@ -1042,6 +1107,37 @@ func TestWithdrawalBlocks(t *testing.T) {
 	blocks("several", "HALTED TARGET_REVOKED ACCOUNT_SUSPENDED", "HALTED TARGET_REVOKED ACCOUNT_SUSPENDED")
 	d.past(t, "DELETE FROM wallet_controls")
 	blocks("no switch at all", "HALTED TARGET_REVOKED ACCOUNT_SUSPENDED", "HALTED TARGET_REVOKED ACCOUNT_SUSPENDED")
+
+	// The target gets its next key while somebody waits for it. What was compared before
+	// says nothing then, although nothing is closed.
+	d.past(t, "UPDATE wallet_beneficiaries SET revoked_at=NULL,revoked_by=NULL,revoke_reference=NULL")
+	result := make(chan error, 1)
+	requireOK(t, pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), "SET LOCAL session_replication_role=replica;UPDATE wallet_beneficiaries SET target_hmac=sha256(target_hmac),target_hmac_key_version=2"); err != nil {
+			return err
+		}
+		go func() {
+			result <- store.WithinFacts(t.Context(), func(f *postgres.Facts) error {
+				_, err := f.WithdrawalBlocks(t.Context(), "issuer", id, withdrawals.ToSend)
+				return err
+			})
+		}()
+		return waitsFor(t, tx, result, someoneWaits)
+	}))
+	if err := <-result; err == nil || !strings.Contains(err.Error(), "a closed target is under another key") {
+		t.Error("an old digest was compared", err)
+	}
+	// It is held by its number too, whatever digest it has by now.
+	other := d.another(t)
+	requireOK(t, pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
+		if err := db.New(tx).HoldWalletPlace(t.Context(), db.HoldWalletPlaceParams{EntityID: "issuer", Digests: [][]byte{[]byte("before")}, Own: b1}); err != nil {
+			return err
+		}
+		if _, err := other.Exec(t.Context(), "SELECT FROM wallet_beneficiaries WHERE beneficiary_id='"+b1+"' FOR NO KEY UPDATE NOWAIT"); !refusedBy(err, "55P03 ") {
+			t.Error("the target of the order is not held", err)
+		}
+		return nil
+	}))
 }
 
 // The command moves what was asked for and its digest, also of an order that is over, and

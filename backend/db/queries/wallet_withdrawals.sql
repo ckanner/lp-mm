@@ -88,7 +88,7 @@ UPDATE wallet_withdrawals SET status = sqlc.arg(status), revision = revision + 1
 
 -- name: WithdrawalTarget :one
 -- The targets come before the order itself. Which one it has never changes.
-SELECT w.wallet_account_id, b.target_hmac, b.target_hmac_key_version FROM wallet_withdrawals w JOIN wallet_beneficiaries b USING (entity_id, wallet_account_id, beneficiary_id)
+SELECT w.wallet_account_id, b.beneficiary_id, b.target_hmac, b.target_hmac_key_version FROM wallet_withdrawals w JOIN wallet_beneficiaries b USING (entity_id, wallet_account_id, beneficiary_id)
 WHERE w.entity_id = sqlc.arg(entity_id) AND w.withdrawal_id = sqlc.arg(withdrawal_id);
 
 -- name: HoldWithdrawal :exec

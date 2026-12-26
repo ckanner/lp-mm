@@ -77,17 +77,19 @@ func (q *Queries) DeleteWalletPayee(ctx context.Context, arg DeleteWalletPayeePa
 }
 
 const holdWalletPlace = `-- name: HoldWalletPlace :exec
-SELECT FROM wallet_beneficiaries b WHERE b.entity_id = $1 AND b.target_hmac = ANY($2::bytea[]) ORDER BY b.beneficiary_id FOR SHARE
+SELECT FROM wallet_beneficiaries b WHERE b.entity_id = $1 AND (b.target_hmac = ANY($2::bytea[]) OR b.beneficiary_id = $3::text) ORDER BY b.beneficiary_id FOR SHARE
 `
 
 type HoldWalletPlaceParams struct {
 	EntityID string
 	Digests  [][]byte
+	Own      string
 }
 
-// Every target of one place, whichever customer has it. Whoever closes one of them waits.
+// Every target of one place, whichever customer has it, and one by its own number, in case
+// it has just got another digest. Whoever closes one of them waits.
 func (q *Queries) HoldWalletPlace(ctx context.Context, arg HoldWalletPlaceParams) error {
-	_, err := q.db.Exec(ctx, holdWalletPlace, arg.EntityID, arg.Digests)
+	_, err := q.db.Exec(ctx, holdWalletPlace, arg.EntityID, arg.Digests, arg.Own)
 	return err
 }
 
@@ -218,7 +220,7 @@ func (q *Queries) WalletPayeePlace(ctx context.Context, arg WalletPayeePlacePara
 const walletPayees = `-- name: WalletPayees :many
 SELECT b.wallet_account_id, b.beneficiary_id, b.client_beneficiary_id, b.rail, b.target_cipher, b.target_key_version, b.display_target, b.created_at, (b.verified_at IS NOT NULL)::boolean AS verified
 FROM wallet_beneficiaries b JOIN wallet_accounts a USING (entity_id, wallet_account_id)
-WHERE b.entity_id = $1 AND a.uid = $2 AND b.saved AND b.deleted_at IS NULL AND b.revoked_at IS NULL
+WHERE b.entity_id = $1 AND a.uid = $2 AND b.saved AND b.deleted_at IS NULL
     AND ($3::text = '' OR (b.created_at, b.beneficiary_id) < (SELECT l.created_at, l.beneficiary_id FROM wallet_beneficiaries l
         WHERE l.entity_id = b.entity_id AND l.wallet_account_id = b.wallet_account_id AND l.beneficiary_id = $3))
 ORDER BY b.created_at DESC, b.beneficiary_id DESC LIMIT $4
@@ -243,7 +245,8 @@ type WalletPayeesRow struct {
 	Verified            bool
 }
 
-// The newest first. The cursor is the last one of the page before, deleted or not.
+// The newest first. The cursor is the last one of the page before, deleted or not. Whether
+// the staff have closed the place of one is not known here: its other digests are needed.
 func (q *Queries) WalletPayees(ctx context.Context, arg WalletPayeesParams) ([]WalletPayeesRow, error) {
 	rows, err := q.db.Query(ctx, walletPayees,
 		arg.EntityID,
@@ -319,28 +322,28 @@ func (q *Queries) WalletPayer(ctx context.Context, arg WalletPayerParams) (Walle
 	return i, err
 }
 
-const walletPlaceClosed = `-- name: WalletPlaceClosed :one
-SELECT coalesce(bool_or(b.target_hmac = ANY($1::bytea[])), false)::boolean AS closed,
+const walletPlacesClosed = `-- name: WalletPlacesClosed :one
+SELECT coalesce(array_agg(DISTINCT b.target_hmac) FILTER (WHERE b.target_hmac = ANY($1::bytea[])), '{}')::bytea[] AS closed,
     coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL($2::bigint[])), 0)::integer AS unreadable
 FROM wallet_beneficiaries b WHERE b.entity_id = $3 AND b.revoked_at IS NOT NULL
 `
 
-type WalletPlaceClosedParams struct {
+type WalletPlacesClosedParams struct {
 	Digests  [][]byte
 	Held     []int64
 	EntityID string
 }
 
-type WalletPlaceClosedRow struct {
-	Closed     bool
+type WalletPlacesClosedRow struct {
+	Closed     [][]byte
 	Unreadable int32
 }
 
-// The staff close a place for everybody. It comes after the locks, so that it sees what
-// they have waited for. A closed one under a key that is not at hand might be this place.
-func (q *Queries) WalletPlaceClosed(ctx context.Context, arg WalletPlaceClosedParams) (WalletPlaceClosedRow, error) {
-	row := q.db.QueryRow(ctx, walletPlaceClosed, arg.Digests, arg.Held, arg.EntityID)
-	var i WalletPlaceClosedRow
+// Which of these digests the staff have closed, for everybody. After locks it sees what
+// they have waited for. A closed one under a key that is not at hand might be any of them.
+func (q *Queries) WalletPlacesClosed(ctx context.Context, arg WalletPlacesClosedParams) (WalletPlacesClosedRow, error) {
+	row := q.db.QueryRow(ctx, walletPlacesClosed, arg.Digests, arg.Held, arg.EntityID)
+	var i WalletPlacesClosedRow
 	err := row.Scan(&i.Closed, &i.Unreadable)
 	return i, err
 }

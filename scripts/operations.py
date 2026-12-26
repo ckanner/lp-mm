@@ -153,14 +153,14 @@ WRITE = {
     "PaperView": ("查看开户或恢复附件的一页图像，逐次记录", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "PolicyProposal": ("提议钱包策略的新版本，不改变当前生效的版本。内容须写全该类的每一列。与当前版本相同答 POLICY_SAME，expectedVersion 已变答 VERSION_CONFLICT。7 天内无人批准即过期", "WALLET_POLICY_ADMIN，操作人编号须为小写"),
     "PolicyDecision": ("决定一份提议。另一人同意即发布并立即生效，任一人可驳回，提议人驳回自己的提议即撤回。提议人不能批准自己的提议，答 SAME_PERSON。FIRST_REVIEW_LAPSED 表示提议人在提出之后曾离职或失去授权，重新授权也不恢复，须重新提议。提出之后版本已变，或该序列已被停用，批准答 VERSION_CONFLICT", "WALLET_POLICY_ADMIN，操作人编号须为小写"),
-    "PolicyStop": ("由一人立即停用，不等第二人，也不核对页面所见的版本。阈值归零后全部提现转人工，其余字段保持不变。已停用或没有版本时以成功结果答 UNCHANGED。该序列此前未决的提议一律随之作废。恢复须重新提议并由另一人批准", "WALLET_STOP，操作人编号须为小写"),
+    "PolicyStop": ("由一人立即停用，不等第二人，也不核对页面所见的版本。阈值归零后全部提现转人工，其余字段保持不变。已停用或没有版本时以成功结果答 UNCHANGED。该序列此前未决的提议一律随之作废。恢复须重新提议并由另一人批准。答 503 且错误码为 STOP_NOT_TAKEN 时确定没有停用，应显示“没有停用”并用原操作号立即重发，不得当作结果未知", "WALLET_STOP，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
     "400": "请求字段、路径或类型不合法", "401": "会话失效", "403": "未授权或跨站请求",
     "404": "授权范围内未找到", "409": "版本冲突、歧义或重复事实",
     "422": "配置、证据或核销数量不符合约束", "429": "请求超过限制",
-    "503": "服务不可用或提交结果未知。只允许查询原操作号",
+    "503": "服务不可用或提交结果未知。只允许查询原操作号。错误码为 STOP_NOT_TAKEN 时例外，确定没有停用，用原操作号立即重发",
 }
 FIAT_CODES = ["AUD", "CAD", "CHF", "EUR", "GBP", "HKD", "JPY", "SGD", "USD"]
 WALLET_ACTIONS = ["APPROVE", "REJECT", "SUSPEND", "RESUME", "CLOSE", "RETRY", "RELEASE"]

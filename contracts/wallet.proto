@@ -412,9 +412,10 @@ message WithdrawalPreview {
 // payout method.
 // A new destination always gets a record of its own, with the holder and bank typed for
 // this withdrawal, and the payout uses that record only. "Saved" is a mark on a record: a
-// list shows saved ones that neither the customer has deleted nor we have closed, and one
-// destination has one of them at most. A destination that we have closed is TARGET_INVALID,
-// also when it is typed again.
+// list shows saved ones that the customer has not deleted, and one destination has one of
+// them at most. We close a destination for every customer at once: a list leaves it out, and
+// it is TARGET_INVALID, saved or typed again, also under another name. No answer tells whose
+// record it was. The lookups and the deletion go on as before.
 // When save_beneficiary meets a saved one with the same holder and bank, that one is used.
 // With another holder or bank it is BENEFICIARY_EXISTS, once all secrets have passed: the
 // customer may leave out the saving, or delete the older one first.

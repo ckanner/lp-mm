@@ -86,9 +86,14 @@ func (f freezing) writes() []sqlStep {
 
 func (f freezing) all() []sqlStep { return slices.Concat(f.before(), f.writes()) }
 
-// placeIs is what is known about a destination.
-func placeIs(closed bool, unreadable int32) []sqlStep {
-	return []sqlStep{countOf("HoldWalletPlace", 2), rowOf("WalletPlaceClosed", closed, unreadable)}
+// placeIs is what is known about the destination of payeeContent.
+func placeIs(t *testing.T, closed bool, unreadable int32) []sqlStep {
+	t.Helper()
+	var digests [][]byte
+	if closed {
+		digests = authFor(t, nil).places(payeeContent).all
+	}
+	return []sqlStep{countOf("HoldWalletPlace", 2), rowOf("WalletPlacesClosed", digests, unreadable)}
 }
 
 func freezes(t *testing.T) freezing {
@@ -101,7 +106,7 @@ func freezes(t *testing.T) freezing {
 		open:    []sqlStep{hold, rowOf("WithdrawalsOpen", true)},
 		price:   []sqlStep{hold, rowOf("WithdrawalTerms", int64(7), "2.5", "0", "10", "1000")},
 		place:   []sqlStep{rowOf("WalletPayeePlace", "", int32(0))},
-		targets: placeIs(false, 0),
+		targets: placeIs(t, false, 0),
 		ours:    []sqlStep{rowOf("OwnWalletAddress", false)},
 		limits:  []sqlStep{rowOf("WithdrawLimitsNow", int64(3), "1000", "2000", "3000", "4000", int32(24)), hold, rowOf("WithdrawUsed", "0", "0", "0")},
 		account: []sqlStep{rowOf("HoldWalletAccount", "ACTIVE"), rowOf("WalletOwes", false), rowOf("WithdrawalAccounts", "wallet:w1", "wallet:w1:frozen"), countOf("LockLedgerAccounts", 2), rowOf("AvailableBalance", "100")},
@@ -197,7 +202,7 @@ func TestWalletOrderAdd(t *testing.T) {
 	refused("other fees", upTo(named, "WithdrawalTerms", rowOf("WithdrawalTerms", int64(8), "2.5", "0", "10", "1000")), withdrawals.ErrFeeChanged)
 	refused("too little", upTo(named, "WithdrawalTerms", rowOf("WithdrawalTerms", int64(7), "2.5", "0", "100.01", "1000")), walletauth.Refusal{Code: "AMOUNT_BELOW_MINIMUM", Limit: "100.01", Currency: "USD"})
 	refused("deleted meanwhile", upTo(named, "WalletPayeeNow", rowOf("WalletPayeeNow", true, true, true)), walletauth.ErrMissing)
-	refused("closed by the staff", upTo(named, "HoldWalletPlace", placeIs(true, 9)...), payees.ErrTarget)
+	refused("closed by the staff", upTo(named, "HoldWalletPlace", placeIs(t, true, 9)...), payees.ErrTarget)
 	refused("suspended meanwhile", upTo(named, "HoldWalletAccount", rowOf("HoldWalletAccount", "SUSPENDED")), errSuspended)
 	refused("owing", upTo(named, "WalletOwes", rowOf("WalletOwes", true)), withdrawals.ErrOwing)
 	refused("no account for the frozen", upTo(named, "WithdrawalAccounts", rowOf("WithdrawalAccounts", "wallet:w1", "")), withdrawals.ErrBalance)
@@ -213,7 +218,7 @@ func TestWalletOrderAdd(t *testing.T) {
 	if !strings.Contains(out.String(), "没有发布自动放行额度，提现一律转人工 currency=USD\n") {
 		t.Error("nobody hears that there are no limits", out)
 	}
-	refused("a closed place that cannot be compared", upTo(named, "HoldWalletPlace", placeIs(false, 9)...), walletauth.ErrUnavailable)
+	refused("a closed place that cannot be compared", upTo(named, "HoldWalletPlace", placeIs(t, false, 9)...), walletauth.ErrUnavailable)
 	if !strings.Contains(out.String(), "密钥版本读不到 what=\"closed targets\" record=\"\" version=9\n") {
 		t.Error("nobody hears of the key", out)
 	}
@@ -236,11 +241,14 @@ func TestWalletOrderAdd(t *testing.T) {
 	numberedPath(t, "no looks at links left", 3, append(slices.Clone(good.who), further(soon), further(notLocked)), walletauth.Limited(soon.Time), add)
 	refused("no link", slices.Concat(good.who, good.link[:2], []sqlStep{rowOf("WalletTargetToken", "")}, counted(notLocked, false), counted(notLocked, false)), walletauth.ErrToken)
 	refused("used code", append(slices.Clone(good.who[:4]), rowOf("WalletCodeFresh", false)), walletauth.ErrCode)
-	refused("typed, and closed by the staff", upTo(good, "HoldWalletPlace", placeIs(true, 0)...), payees.ErrTarget)
+	refused("typed, and closed by the staff", upTo(good, "HoldWalletPlace", placeIs(t, true, 0)...), payees.ErrTarget)
 	{
 		old := payeeContent
 		old.Full = ports.NewSecret("another name")
-		refused("saved with another name", upTo(good, "WalletPayeePlace", reused.place[0], storedTarget(t, 1, "USD_ABA", "****6789", old)), payees.ErrSaved)
+		refused("saved with another name", upTo(good, "WalletPayeePlace", reused.place[0], storedTarget(t, 1, "USD_ABA", "****6789", old), good.limits[0], good.limits[1], good.limits[2], good.targets[0], good.targets[1]), payees.ErrSaved)
+		// Whoever has the target that was closed, the name does not count any more.
+		closed := placeIs(t, true, 0)
+		refused("saved with another name, and closed", upTo(good, "WalletPayeePlace", reused.place[0], storedTarget(t, 1, "USD_ABA", "****6789", old), good.limits[0], good.limits[1], good.limits[2], closed[0], closed[1]), payees.ErrTarget)
 	}
 	e.Typed.Wrong = payees.ErrTarget
 	refused("no such place", upTo(good, "WalletPayeePlace"), payees.ErrTarget)
@@ -347,8 +355,15 @@ func TestWithdrawalBlocks(t *testing.T) {
 	}
 	hold := countOf("LockWalletPolicy", 1)
 	bound := countOf("BoundTransaction", 1)
+	target := func(version int32) sqlStep {
+		return rowOf("WithdrawalTarget", "W1", "B1", []byte("place"), version)
+	}
 	steps := func(revoked bool, status string, halted, owes, cooling bool) []sqlStep {
-		return []sqlStep{bound, hold, rowOf("WithdrawalTarget", "W1", []byte("place"), int32(2)), placeIs(revoked, 0)[0], placeIs(revoked, map[bool]int32{true: 1}[revoked])[1], countOf("HoldWithdrawal", 1), rowOf("HoldWalletAccount", status), rowOf("WithdrawalHolds", halted, owes, cooling)}
+		digests, unreadable := [][]byte(nil), int32(0)
+		if revoked {
+			digests, unreadable = [][]byte{[]byte("place")}, 1
+		}
+		return []sqlStep{bound, hold, target(2), countOf("HoldWalletPlace", 2), target(2), rowOf("WalletPlacesClosed", digests, unreadable), countOf("HoldWithdrawal", 1), rowOf("HoldWalletAccount", status), rowOf("WithdrawalHolds", halted, owes, cooling)}
 	}
 	for name, c := range map[string]struct {
 		steps []sqlStep
@@ -376,9 +391,15 @@ func TestWithdrawalBlocks(t *testing.T) {
 			t.Error("a failure passes", k.name, got, err)
 		}
 	}
-	// A closed target under another key might be this place. Nobody goes on by guessing.
-	out := textLog(t)
-	if err := walletRun(t, append(slices.Clone(all[:5]), placeIs(false, 1)[1]), nil, look); !errors.Is(err, errPlaceKeys) || got != nil || !strings.Contains(out.String(), "无法核对，须先完成换密钥 withdrawal=W-1 version=1\n") {
-		t.Error("a target that cannot be compared passes", got, err, out)
+	// A closed target under another key might be this place. Nobody goes on by guessing, nor
+	// with what was compared before the target itself got its next key.
+	for says, last := range map[string][]sqlStep{
+		"version=1\n": {target(2), rowOf("WalletPlacesClosed", [][]byte{[]byte("elsewhere")}, int32(1))},
+		"version=3\n": {target(3), rowOf("WalletPlacesClosed", [][]byte{[]byte("place")}, int32(0))},
+	} {
+		out := textLog(t)
+		if err := walletRun(t, append(slices.Clone(all[:5]), last...), nil, look); !errors.Is(err, errPlaceKeys) || got != nil || !strings.Contains(out.String(), "无法核对，须先完成换密钥 withdrawal=W-1 "+says) {
+			t.Error("a target that cannot be compared passes", got, err, out)
+		}
 	}
 }

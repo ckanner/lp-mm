@@ -1,5 +1,5 @@
 {
   "gen/trading_pb.ts": "10e35ecbc74654b637492b0fa7e776e5cf22a3d3deef0bef2e03326d1787a85c",
-  "gen/wallet_pb.ts": "7e85082af568be3fd1258c078a38f7f106f78a3bc50c0d4eb0742acb9764e4e2",
+  "gen/wallet_pb.ts": "ac8620cff0103244f7e45bf26b2a21be9accccd3c9f87ef8dad221d35b685075",
   "gen/wallet_spec.ts": "c3ddf878fe858ec2567ff8f3190cda3211e6781033d85c48418293698c28572a"
 }

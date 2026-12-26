@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -98,6 +99,11 @@ type payeeRow struct {
 
 // payee reads one record for the use that is named in the log if that fails.
 func (s *WalletAuth) payee(ctx context.Context, what string, r payeeRow) (payees.Payee, error) {
+	out, _, err := s.payeeContent(ctx, what, r)
+	return out, err
+}
+
+func (s *WalletAuth) payeeContent(ctx context.Context, what string, r payeeRow) (payees.Payee, payees.Content, error) {
 	var c payees.Content
 	raw, err := s.vault.unseal(r.version, payeePlace(s.entity, r.account, r.id, r.rail, r.shown), r.content)
 	if err == nil {
@@ -105,10 +111,10 @@ func (s *WalletAuth) payee(ctx context.Context, what string, r payeeRow) (payees
 	}
 	if err != nil {
 		s.unread(ctx, payeeNoun, what, r.id, r.version, err)
-		return payees.Payee{}, err
+		return payees.Payee{}, c, err
 	}
 	return payees.Payee{ID: r.id, Number: r.number.String, Label: c.Label, Rail: r.rail, Currency: c.Target.Currency(), Holder: c.Target.Holder, Bank: c.Target.Bank, Shown: r.shown,
-		Verified: r.verified, CreatedAt: moment(r.created), DeletedAt: moment(r.deleted)}, nil
+		Verified: r.verified, CreatedAt: moment(r.created), DeletedAt: moment(r.deleted)}, c, nil
 }
 
 // numbers are those that customers give to one kind of request.
@@ -344,29 +350,45 @@ func (s *WalletAuth) judge(ctx context.Context, f *Facts, from subject, who wall
 	return about, granted, nil
 }
 
-// closed holds every target of one place until the end, and tells whether the staff have
-// closed it for whichever customer. A version is one that is not at hand: a closed target
-// under it might be this place.
-func (f *Facts) closed(ctx context.Context, entity string, digests [][]byte, held []int64) (closed bool, version int32, err error) {
-	if err = f.q.HoldWalletPlace(ctx, db.HoldWalletPlaceParams{EntityID: entity, Digests: digests}); err != nil {
-		return false, 0, err
-	}
-	row, err := f.q.WalletPlaceClosed(ctx, db.WalletPlaceClosedParams{EntityID: entity, Digests: digests, Held: held})
-	return row.Closed, row.Unreadable, err
+// closed tells which digests are of places that the staff have closed for whichever
+// customer. A version is one that is not at hand: a closed target under it might be any of
+// these places. Nothing else decides this, so that a customer sees and hears the same
+// whoever had the target that was closed.
+func (f *Facts) closed(ctx context.Context, entity string, digests [][]byte, held []int64) (func([][]byte) bool, int32, error) {
+	row, err := f.q.WalletPlacesClosed(ctx, db.WalletPlacesClosedParams{EntityID: entity, Digests: digests, Held: held})
+	return func(of [][]byte) bool {
+		return slices.ContainsFunc(of, func(d []byte) bool {
+			return slices.ContainsFunc(row.Closed, func(c []byte) bool { return hmac.Equal(c, d) })
+		})
+	}, row.Unreadable, err
 }
 
-// reachable refuses a place that the staff have closed, or that cannot be compared.
+// places gives the digests of one place under every key.
+func (s *WalletAuth) places(c payees.Content) digests {
+	return s.vault.digests(func(key []byte) []byte { return payeeWhere(key, s.entity, c) })
+}
+
+// uncertain leaves a trace of a closed target whose key is not at hand.
+func (s *WalletAuth) uncertain(ctx context.Context, version int32) {
+	_, err := s.vault.key(version)
+	s.unread(ctx, payeeNoun, "closed targets", "", version, err)
+}
+
+// reachable holds every target of one place until the end, and refuses one that the staff
+// have closed, or that cannot be compared.
 func (s *WalletAuth) reachable(ctx context.Context, f *Facts, c payees.Content) (string, walletauth.Refusal, error) {
-	places := s.vault.digests(func(key []byte) []byte { return payeeWhere(key, s.entity, c) })
-	closed, version, err := f.closed(ctx, s.entity, places.all, s.vault.versions())
+	places := s.places(c).all
+	if err := f.q.HoldWalletPlace(ctx, db.HoldWalletPlaceParams{EntityID: s.entity, Digests: places}); err != nil {
+		return "", granted, err
+	}
+	closed, version, err := f.closed(ctx, s.entity, places, s.vault.versions())
 	switch {
 	case err != nil:
 		return "", granted, err
-	case closed:
+	case closed(places):
 		return "TARGET_REVOKED", payees.ErrTarget, nil
 	case version != 0:
-		_, err = s.vault.key(version)
-		s.unread(ctx, payeeNoun, "closed targets", "", version, err)
+		s.uncertain(ctx, version)
 		return noKey, walletauth.ErrUnavailable, nil
 	}
 	return "", granted, nil
@@ -381,8 +403,7 @@ func (s *WalletAuth) placed(ctx context.Context, f *Facts, account string, e pay
 	if !saves {
 		return "", "", granted, nil
 	}
-	places := s.vault.digests(func(key []byte) []byte { return payeeWhere(key, s.entity, e.Content) })
-	row, err := f.q.WalletPayeePlace(ctx, db.WalletPayeePlaceParams{EntityID: s.entity, WalletAccountID: account, Digests: places.all, Held: s.vault.versions()})
+	row, err := f.q.WalletPayeePlace(ctx, db.WalletPayeePlaceParams{EntityID: s.entity, WalletAccountID: account, Digests: s.places(e.Content).all, Held: s.vault.versions()})
 	switch {
 	case err != nil:
 		return "", "", granted, err
@@ -512,24 +533,56 @@ func (s *WalletAuth) MailPayee(ctx context.Context, from walletauth.Origin, who 
 	return again, err
 }
 
-// Payees implements payees.Store.
+// Payees implements payees.Store. It leaves out every place that the staff have closed, and
+// goes on until the page is full: a short one would tell that something is missing.
 func (s *WalletAuth) Payees(ctx context.Context, uid, after string, most int) (out []payees.Payee, err error) {
 	err = s.decide(ctx, "list targets", func(f *Facts) (walletauth.Refusal, error) {
 		out = nil
-		rows, err := f.q.WalletPayees(ctx, db.WalletPayeesParams{EntityID: s.entity, Uid: uid, After: after, Most: int32(most)})
-		if err != nil {
-			return granted, err
-		}
-		for _, r := range rows {
-			p, err := s.payee(ctx, "list", payeeRow{r.WalletAccountID, r.BeneficiaryID, r.Rail, r.DisplayTarget, r.ClientBeneficiaryID, r.TargetCipher, r.TargetKeyVersion, r.Verified, r.CreatedAt, pgtype.Timestamptz{}})
+		for next, more := after, true; more; {
+			rows, err := f.q.WalletPayees(ctx, db.WalletPayeesParams{EntityID: s.entity, Uid: uid, After: next, Most: int32(most)})
 			if err != nil {
 				return granted, err
 			}
-			out = append(out, p)
+			if len(rows) == 0 {
+				break
+			}
+			part, refusal, err := s.openPayees(ctx, f, rows)
+			if err != nil || refusal != granted {
+				return refusal, err
+			}
+			out = append(out, part...)
+			next, more = rows[len(rows)-1].BeneficiaryID, len(rows) == most && len(out) < most
 		}
+		out = out[:min(len(out), most)]
 		return granted, nil
 	})
 	return out, err
+}
+
+// openPayees reads some records, without those of closed places. All of them are looked up
+// at once, whoever had the target that was closed.
+func (s *WalletAuth) openPayees(ctx context.Context, f *Facts, rows []db.WalletPayeesRow) ([]payees.Payee, walletauth.Refusal, error) {
+	var out []payees.Payee
+	var all [][]byte
+	of := make([][][]byte, len(rows))
+	for i, r := range rows {
+		p, c, err := s.payeeContent(ctx, "list", payeeRow{r.WalletAccountID, r.BeneficiaryID, r.Rail, r.DisplayTarget, r.ClientBeneficiaryID, r.TargetCipher, r.TargetKeyVersion, r.Verified, r.CreatedAt, pgtype.Timestamptz{}})
+		if err != nil {
+			return nil, granted, err
+		}
+		of[i] = s.places(c).all
+		out, all = append(out, p), append(all, of[i]...)
+	}
+	closed, version, err := f.closed(ctx, s.entity, all, s.vault.versions())
+	if err != nil {
+		return nil, granted, err
+	}
+	if version != 0 {
+		s.uncertain(ctx, version)
+		return nil, walletauth.ErrUnavailable, nil
+	}
+	n := 0
+	return slices.DeleteFunc(out, func(payees.Payee) bool { n++; return closed(of[n-1]) }), granted, nil
 }
 
 // PayeeByNumber implements payees.Store. Nothing limits it, and it compares nothing.

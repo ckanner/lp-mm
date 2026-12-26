@@ -481,7 +481,7 @@ func (q *Queries) WithdrawalPayee(ctx context.Context, arg WithdrawalPayeeParams
 }
 
 const withdrawalTarget = `-- name: WithdrawalTarget :one
-SELECT w.wallet_account_id, b.target_hmac, b.target_hmac_key_version FROM wallet_withdrawals w JOIN wallet_beneficiaries b USING (entity_id, wallet_account_id, beneficiary_id)
+SELECT w.wallet_account_id, b.beneficiary_id, b.target_hmac, b.target_hmac_key_version FROM wallet_withdrawals w JOIN wallet_beneficiaries b USING (entity_id, wallet_account_id, beneficiary_id)
 WHERE w.entity_id = $1 AND w.withdrawal_id = $2
 `
 
@@ -492,6 +492,7 @@ type WithdrawalTargetParams struct {
 
 type WithdrawalTargetRow struct {
 	WalletAccountID      string
+	BeneficiaryID        string
 	TargetHmac           []byte
 	TargetHmacKeyVersion int32
 }
@@ -500,7 +501,12 @@ type WithdrawalTargetRow struct {
 func (q *Queries) WithdrawalTarget(ctx context.Context, arg WithdrawalTargetParams) (WithdrawalTargetRow, error) {
 	row := q.db.QueryRow(ctx, withdrawalTarget, arg.EntityID, arg.WithdrawalID)
 	var i WithdrawalTargetRow
-	err := row.Scan(&i.WalletAccountID, &i.TargetHmac, &i.TargetHmacKeyVersion)
+	err := row.Scan(
+		&i.WalletAccountID,
+		&i.BeneficiaryID,
+		&i.TargetHmac,
+		&i.TargetHmacKeyVersion,
+	)
 	return i, err
 }
 

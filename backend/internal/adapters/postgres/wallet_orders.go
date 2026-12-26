@@ -137,6 +137,7 @@ type payout struct {
 	hours             int32 // How long a verified target has to wait.
 	to                withdrawals.Aim
 	available, frozen string // Accounts of the ledger.
+	renamed           bool   // The saved target of the same place has another holder or bank.
 }
 
 func refused(r walletauth.Refusal) (string, walletauth.Refusal, error) { return r.Code, r, nil }
@@ -219,7 +220,8 @@ func (p *payout) price(ctx context.Context) (string, walletauth.Refusal, error) 
 }
 
 // aim looks at a typed target. Whoever saves the same one again gets the old record, and
-// a person looks all the same. Under other names it is not the same.
+// a person looks all the same. Under other names it is not the same, which counts only when
+// the place is not closed.
 func (p *payout) aim(ctx context.Context) (string, walletauth.Refusal, error) {
 	if p.e.Content.Payee != "" {
 		return "", granted, nil
@@ -232,9 +234,7 @@ func (p *payout) aim(ctx context.Context) (string, walletauth.Refusal, error) {
 	refusal, err = p.named(ctx, saved)
 	old := p.e.Content.Target.Full
 	p.e.Content.Target = typed
-	if err == nil && old != typed.Full {
-		return "SAVED_BEFORE", payees.ErrSaved, nil
-	}
+	p.renamed = old != typed.Full
 	return refusal.Code, refusal, err
 }
 
@@ -264,6 +264,9 @@ func (p *payout) limits(ctx context.Context) (string, walletauth.Refusal, error)
 func (p *payout) hold(ctx context.Context) (string, walletauth.Refusal, error) {
 	if reason, refusal, err := p.reachable(ctx, p.f, p.e.Content.Target); err != nil || refusal != granted {
 		return reason, refusal, err
+	}
+	if p.renamed {
+		return "SAVED_BEFORE", payees.ErrSaved, nil
 	}
 	if p.target != p.e.Typed.ID {
 		row, err := p.f.q.WalletPayeeNow(ctx, db.WalletPayeeNowParams{EntityID: p.entity, BeneficiaryID: p.target, Hours: p.hours})
@@ -396,6 +399,7 @@ func (p *payout) judged(ctx context.Context, reasons []string) error {
 
 // WithdrawalBlocks tells everything that keeps an accepted order back, and holds it as it
 // is until the end of the transaction, which is bounded like a submission from here on.
+// The caller must not have set a transaction_timeout: the database keeps the first one.
 //
 // The locks come in this order: the switches, every target of the same place by its
 // number, the order, the account. Whoever locks the customer does so before the call, and
@@ -405,7 +409,10 @@ func (p *payout) judged(ctx context.Context, reasons []string) error {
 // It does not look at the state of the order, at whether anybody can pay on the rail, or
 // at whether the target in the request is the one of the record. The caller does. That the
 // customer has deleted the target since does not matter, nor do fees that nobody publishes
-// any more. While the keys are changed it fails if it cannot compare a closed target.
+// any more. While the keys are changed it fails if it cannot compare a closed target, or
+// if the target of the order gets its next key in between. It then does not hold targets
+// of the same place under the other key that are still open. Nor does it ever hold one
+// that is written later. Whoever closes a place therefore looks for its orders afterwards.
 func (f *Facts) WithdrawalBlocks(ctx context.Context, entity, id string, use withdrawals.Use) ([]string, error) {
 	if err := f.bound(ctx, orderWait, orderWhole); err != nil {
 		return nil, err
@@ -423,13 +430,25 @@ func (f *Facts) WithdrawalBlocks(ctx context.Context, entity, id string, use wit
 	if err != nil {
 		return nil, err
 	}
-	closed, version, err := f.closed(ctx, entity, [][]byte{target.TargetHmac}, []int64{int64(target.TargetHmacKeyVersion)})
-	if err == nil && !closed && version != 0 {
-		slog.ErrorContext(ctx, "已撤销的收款方式属于另一密钥版本，无法核对，须先完成换密钥", "withdrawal", id, "version", version)
-		err = errPlaceKeys
+	place := [][]byte{target.TargetHmac}
+	if err = f.q.HoldWalletPlace(ctx, db.HoldWalletPlaceParams{EntityID: entity, Digests: place, Own: target.BeneficiaryID}); err != nil {
+		return nil, err
 	}
+	now, err := f.q.WithdrawalTarget(ctx, db.WithdrawalTargetParams{EntityID: entity, WithdrawalID: id})
 	if err != nil {
 		return nil, err
+	}
+	shut, version, err := f.closed(ctx, entity, place, []int64{int64(target.TargetHmacKeyVersion)})
+	if err != nil {
+		return nil, err
+	}
+	closed := shut(place)
+	if now.TargetHmacKeyVersion != target.TargetHmacKeyVersion {
+		version, closed = now.TargetHmacKeyVersion, false
+	}
+	if !closed && version != 0 {
+		slog.ErrorContext(ctx, "已撤销的收款方式属于另一密钥版本，无法核对，须先完成换密钥", "withdrawal", id, "version", version)
+		return nil, errPlaceKeys
 	}
 	if err = f.q.HoldWithdrawal(ctx, db.HoldWithdrawalParams{EntityID: entity, WithdrawalID: id}); err != nil {
 		return nil, err

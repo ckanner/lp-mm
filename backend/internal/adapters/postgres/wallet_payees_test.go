@@ -139,7 +139,7 @@ func addSteps(t *testing.T) (before, writes []sqlStep) {
 	s := authFor(t, nil)
 	before = []sqlStep{userRow("ACTIVE", 3, 1, true), sqlError("WalletPayeeByNumber", pgx.ErrNoRows), payerRow("ACTIVE", true, true, noTime), rowOf("WalletCodeFresh", true), further(notLocked), further(notLocked),
 		rowOf("WalletTargetToken", s.linkFor(1, "W1", payeeContent))}
-	before = append(append(before, placeIs(false, 0)...), rowOf("WalletPayeePlace", "", int32(0)))
+	before = append(append(before, placeIs(t, false, 0)...), rowOf("WalletPayeePlace", "", int32(0)))
 	return before, []sqlStep{countOf("SpendWalletCode", 1), countOf("UseWalletToken", 1), rowOf("AddWalletPayee", stamp(walletAt)), countOf("AddWalletEvent", 1)}
 }
 
@@ -205,9 +205,9 @@ func TestWalletPayeeAdd(t *testing.T) {
 		return append(slices.Clone(before[:9]), rowOf("WalletPayeePlace", saved, unreadable))
 	}
 	refused("saved", place("B0", 0), payees.ErrSaved)
-	refused("closed by the staff", append(slices.Clone(before[:7]), placeIs(true, 9)...), payees.ErrTarget)
+	refused("closed by the staff", append(slices.Clone(before[:7]), placeIs(t, true, 9)...), payees.ErrTarget)
 	// It might be the same place.
-	refused("closed under a key that is gone", append(slices.Clone(before[:7]), placeIs(false, 9)...), walletauth.ErrUnavailable)
+	refused("closed under a key that is gone", append(slices.Clone(before[:7]), placeIs(t, false, 9)...), walletauth.ErrUnavailable)
 	if !strings.Contains(out.String(), "密钥版本读不到 what=\"closed targets\" record=\"\" version=9\n") {
 		t.Error("nobody hears of the key", out)
 	}
@@ -271,11 +271,37 @@ func TestWalletPayeeReads(t *testing.T) {
 		items, err = s.Payees(t.Context(), "U1", "", 3)
 		return err
 	}
-	walletPath(t, "list", []sqlStep{rowOf("WalletPayees", listed, listed)}, nil, list)
-	if err := walletRun(t, []sqlStep{rowOf("WalletPayees", listed, listed)}, nil, list); err != nil || len(items) != 2 {
+	open, closed := placeIs(t, false, 0)[1], placeIs(t, true, 0)[1]
+	page := []sqlStep{rowOf("WalletPayees", listed, listed), open}
+	walletPath(t, "list", page, nil, list)
+	if err := walletRun(t, page, nil, list); err != nil || len(items) != 2 {
 		t.Fatal("list", len(items), err)
 	}
 	isPayee(t, "list", items[1], true, false)
+	// What the staff have closed is left out, and more is read until the page is full.
+	other := payeeContent
+	other.Place = ports.NewSecret("elsewhere")
+	free := slices.Clone(listed)
+	free[1], free[4] = "B2", authFor(t, nil).vault.seal(payeePlace("issuer", "W1", "B2", "USD_ABA", "****6789"), other.Bytes())
+	for name, c := range map[string]struct {
+		steps []sqlStep
+		want  int
+	}{
+		"nothing":             {[]sqlStep{rowOf("WalletPayees")}, 0},
+		"only closed ones":    {[]sqlStep{rowOf("WalletPayees", listed, listed, listed), closed, rowOf("WalletPayees")}, 0},
+		"a page of others":    {[]sqlStep{rowOf("WalletPayees", listed, free, listed), closed, rowOf("WalletPayees", free, listed, free), closed}, 3},
+		"more than a page":    {[]sqlStep{rowOf("WalletPayees", listed, free, free), closed, rowOf("WalletPayees", free, free, free), closed}, 3},
+		"the end of a page":   {[]sqlStep{rowOf("WalletPayees", free, listed, free), closed, rowOf("WalletPayees", listed), closed}, 2},
+		"a full page at once": {[]sqlStep{rowOf("WalletPayees", free, free, free), closed}, 3},
+	} {
+		if err := walletRun(t, c.steps, nil, list); err != nil || len(items) != c.want || slices.ContainsFunc(items, func(p payees.Payee) bool { return p.ID != "B2" }) {
+			t.Error(name, items, err)
+		}
+	}
+	quiet := textLog(t)
+	if err := walletRun(t, []sqlStep{rowOf("WalletPayees", listed), placeIs(t, false, 9)[1]}, nil, list); err != walletauth.ErrUnavailable || items != nil || !strings.Contains(quiet.String(), "密钥版本读不到 what=\"closed targets\" record=\"\" version=9\n") {
+		t.Error("a list that cannot be compared", items, err, quiet)
+	}
 	var one payees.Payee
 	look := func(s *WalletAuth) (err error) {
 		one, err = s.PayeeByNumber(t.Context(), "U1", "N1")
