@@ -656,7 +656,9 @@ $$;
 -- +goose StatementEnd
 
 -- Bank, custody and coverage are found together or not at all, by the same rules, and
--- the coverage says of each pool what its own check says.
+-- the coverage says of each pool what its own check says. It has one line for every
+-- currency with a pool, and counts there what the books say of these pools, with what
+-- was booked for the next day. Without a proper balance of each pool it counts nothing.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_recon_round() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -677,9 +679,11 @@ BEGIN
         EXISTS (SELECT FROM below i WHERE i.provider IS NOT NULL AND i.level <> 'LINE' GROUP BY i.provider, i.provider_account, i.network, i.currency, i.vault
             HAVING count(*) FILTER (WHERE i.level = 'ACCOUNT') <> 1 OR count(*) <> 2 OR count(DISTINCT (i.state, i.book, i.outside)) <> 1)
         OR EXISTS (SELECT FROM absent w WHERE w.result = 'FAILED' AND NOT EXISTS (SELECT FROM below i WHERE i.kind = 'EXISTENCE' AND i.subject = w.check_code))
-        OR EXISTS (SELECT FROM below c WHERE c.kind = 'COVERAGE' AND c.state <> 'MISSING' AND (
+        OR EXISTS (SELECT FROM below i WHERE i.level = 'ACCOUNT' OR i.kind = 'COVERAGE' GROUP BY i.currency HAVING count(*) FILTER (WHERE i.kind = 'COVERAGE') <> 1)
+        OR EXISTS (SELECT FROM below c WHERE c.kind = 'COVERAGE' AND c.outside IS DISTINCT FROM CASE WHEN NOT (
             EXISTS (SELECT FROM below i WHERE i.level = 'ACCOUNT' AND i.currency = c.currency AND i.state IN ('MISSING', 'DIFFERENT'))
-            OR EXISTS (SELECT FROM absent w WHERE w.check_code = CASE c.currency WHEN 'USD' THEN 'RECON-W1' ELSE 'RECON-W2' END)))) INTO apart;
+            OR EXISTS (SELECT FROM absent w WHERE w.check_code = CASE c.currency WHEN 'USD' THEN 'RECON-W1' ELSE 'RECON-W2' END))
+            THEN (SELECT coalesce(sum(i.book), 0) FROM below i WHERE i.currency = c.currency AND (i.level = 'ACCOUNT' OR i.reason = 'NEXT_DAY')) END)) INTO apart;
     IF apart THEN
         RAISE EXCEPTION 'the coverage is not that of the pools' USING ERRCODE = 'LP014';
     END IF;

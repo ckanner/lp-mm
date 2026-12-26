@@ -20,7 +20,7 @@ var (
 
 // A round as its job will write it: the results, all rows below them, then the heads.
 // Whatever a case names replaces the right value, and the coverage repeats each pool
-// unless a case does it by hand. ZONE has a midnight long ago and
+// and counts each currency unless a case does it by hand. ZONE has a midnight long ago and
 // another one far ahead, whenever the test runs.
 const reconFunctions = `CREATE FUNCTION test_today() RETURNS date LANGUAGE sql AS $$SELECT (now() AT TIME ZONE 'ZONE')::date$$;
 CREATE FUNCTION test_zone() RETURNS text LANGUAGE sql AS $$SELECT 'ZONE'$$;
@@ -90,10 +90,13 @@ BEGIN
  END IF;
 END$$;
 CREATE FUNCTION test_cover(cover jsonb,bank jsonb,custody jsonb) RETURNS jsonb LANGUAGE sql AS $$
- SELECT CASE WHEN cover ? 'manual' THEN cover ELSE cover||jsonb_build_object('items',coalesce(cover->'items','[]')||coalesce((
-  SELECT jsonb_agg(i||'{"level":"INDICATOR","kind":"EXISTENCE"}'||CASE WHEN coalesce(i->>'state','MATCHED')='MATCHED' THEN '{}' ELSE jsonb_build_object('reason',coalesce(i->>'reason','POOL_RESULT')) END)
-  FROM (VALUES (bank),(custody)) w(want),jsonb_array_elements(want->'items') i WHERE coalesce(i->>'level','ACCOUNT')='ACCOUNT'),'[]')||coalesce((
-  SELECT jsonb_agg(jsonb_build_object('level','INDICATOR','kind','EXISTENCE','subject',chk,'state','MISSING','reason','POOL_RESULT')) FROM (VALUES (bank,'RECON-W1'),(custody,'RECON-W2')) w(want,chk) WHERE want->'run'->>'result'='FAILED'),'[]')) END$$;
+ WITH pools AS (SELECT i,coalesce(i->>'state','MATCHED') AS state,coalesce(i->>'level','ACCOUNT')='ACCOUNT' AS pool FROM (VALUES (bank),(custody)) w(want),jsonb_array_elements(want->'items') i)
+ SELECT cover||jsonb_build_object('items',coalesce(cover->'items','[]')||coalesce((
+  SELECT jsonb_agg(i||'{"level":"INDICATOR","kind":"EXISTENCE"}'||CASE WHEN state='MATCHED' THEN '{}' ELSE jsonb_build_object('reason',coalesce(i->>'reason','POOL_RESULT')) END) FROM pools WHERE pool AND NOT cover ? 'manual'),'[]')||coalesce((
+  SELECT jsonb_agg(jsonb_build_object('level','INDICATOR','kind','EXISTENCE','subject',chk,'state','MISSING','reason','POOL_RESULT')) FROM (VALUES (bank,'RECON-W1'),(custody,'RECON-W2')) w(want,chk) WHERE want->'run'->>'result'='FAILED' AND NOT cover ? 'manual'),'[]')||coalesce((
+  SELECT jsonb_agg('{"level":"INDICATOR","kind":"COVERAGE","book":0}'||jsonb_build_object('currency',currency)||CASE WHEN barred THEN '{"state":"MISSING","reason":"POOL_RESULT"}' ELSE jsonb_build_object('outside',assets) END ORDER BY currency)
+  FROM (SELECT i->>'currency' AS currency,bool_or(pool AND state IN ('MISSING','DIFFERENT')) AS barred,sum((i->>'book')::numeric) AS assets FROM pools WHERE pool OR i->>'reason'='NEXT_DAY' GROUP BY 1) p
+  WHERE NOT cover ? 'bare' AND NOT EXISTS (SELECT FROM jsonb_array_elements(cover->'items') c WHERE c->>'kind'='COVERAGE' AND c->>'currency'=currency)),'[]'))$$;
 CREATE FUNCTION test_round(day date,bank jsonb,custody jsonb,cover jsonb) RETURNS void LANGUAGE sql AS $$
  SELECT test_result(day,'RECON-W1',bank) WHERE bank IS NOT NULL;
  SELECT test_result(day,'RECON-W2',custody) WHERE custody IS NOT NULL;
@@ -237,7 +240,7 @@ func TestWalletReconTables(t *testing.T) {
 			{"round without custody", "LP016 a round", reconRound(today, bankFine, "", coverFine)},
 			{"limits that were replaced", "LP013 limits in force", reconRound(today, bankFine, hotFine, found(`"run":{"policy_version":1},`, usdTrial))},
 			{"limits left out", "LP013 limits in force", fault(`"policy_version":null`, bankEqual)},
-			{"round in two environments", "LP016 a round", reconRound(today, bankFine, hotFine, found(`"manual":1,"run":{"environment":"OTHER"},`, usdTrial))},
+			{"round in two environments", "LP016 a round", reconRound(today, bankFine, hotFine, found(`"manual":1,"bare":1,"run":{"environment":"OTHER"},`, usdTrial))},
 		})
 	})
 
@@ -319,12 +322,12 @@ func TestWalletReconTables(t *testing.T) {
 		found("", waiting, line, `{"level":"LINE",`+bankPool+`,"kind":"PAYOUT","transfer_id":"t-1","book":0,"outside":-2,"state":"UNBOOKED","reason":"PAYOUT_LISTED"}`),
 		found("", `{"provider":"cobo","provider_account":"pool","network":"TRC20","currency":"TRX","vault":"HOT","book":0,"state":"MISSING","reason":"NOT_LISTED"}`, hotEqual),
 		found(`"run":{"digest":"`+strings.Repeat("0", 64)+`"},"debts":[{"kind":"WALLET_RECOVERY","currency":"USD","amount":7.5,"customers":2},{"kind":"OVERPAID","currency":"USD","amount":1,"customers":1,"booked":false}],`, usdTrial,
-			strings.Replace(usdCovered, `,"outside":100.25`, `,"state":"MISSING","reason":"POOL_RESULT"`, 1), `{"level":"INDICATOR","kind":"EXISTENCE","subject":"RECON-W1","state":"MISSING","reason":"POOL_RESULT"}`,
+			`{"level":"INDICATOR","kind":"COVERAGE","currency":"TRX","book":0,"state":"MISSING","reason":"POOL_RESULT"}`, `{"level":"INDICATOR","kind":"EXISTENCE","subject":"RECON-W1","state":"MISSING","reason":"POOL_RESULT"}`,
 			`{"level":"INDICATOR","kind":"ENTRIES","subject":"wallet:w1","currency":"USD","book":1,"outside":2,"state":"DIFFERENT","reason":"ENTRIES_BROKEN"}`),
 	}
 	d.run(t, walletTransfer("t-1", "USD", "USD_ABA", "tx-1", "2", "PAYOUT"), reconRound(today, busy[0], busy[1], busy[2]))
 	expect(t, d.b, `(SELECT string_agg(concat_ws(' ',check_code,version,result,compared,differences,missing,unbooked,items,debts),',' ORDER BY check_code)
-  ='RECON-W1 1 UNBOOKED 1 0 0 2 3 0,RECON-W2 1 MISSING_EXTERNAL 1 0 1 0 2 0,RECON-W3 1 MISSING_EXTERNAL 4 1 3 1 7 2' FROM wallet_recon_current)
+  ='RECON-W1 1 UNBOOKED 1 0 0 2 3 0,RECON-W2 1 MISSING_EXTERNAL 1 0 1 0 2 0,RECON-W3 1 MISSING_EXTERNAL 6 1 3 1 9 2' FROM wallet_recon_current)
  AND (SELECT bool_and(confirmed_at=cut_at AND finished_at>=cut_at AND cluster=(SELECT system_identifier FROM pg_control_system())) AND count(DISTINCT snapshot::text)=1 FROM wallet_recon_current)`)
 	var before, after time.Time
 	requireOK(t, d.b.QueryRow(t.Context(), "SELECT min(confirmed_at) FROM wallet_recon_heads").Scan(&before))
@@ -467,7 +470,8 @@ func TestWalletReconClosing(t *testing.T) {
 		{"zone that came after the day", "LP014 too late", limits("zone='Asia/Hong_Kong'", publish)},
 	})
 	next := `{"level":"LINE",` + bankPool + `,"kind":"PAYOUT","subject":"p1","book":-1,"outside":-1,"reason":"NEXT_DAY"}`
-	d.run(t, round(day, equal), reconRound("test_today()", found("", "{"+bankPool+`,"book":90,"outside":90}`), hotFine, found("", usdTrial)), round(day, closing(found("", bankEqual, next))))
+	d.refuse(t, []refusal{{"covered without the next day", "LP014 the coverage", round(day, closing(found("", bankEqual, next)))}})
+	d.run(t, round(day, equal), reconRound("test_today()", found("", "{"+bankPool+`,"book":90,"outside":90}`), hotFine, found("", usdTrial)), reconRound(day, closing(found("", bankEqual, next)), closing(hotFine), closing(found("", usdTrial, strings.Replace(usdCovered, "100.25", "99.25", 1)))))
 	expect(t, d.b, `(SELECT string_agg(concat_ws(' ',phase,version,cut_no,trim_scale(posted)),',' ORDER BY phase,version)='CLOSING 1 2 100.25,CLOSING 2 2 100.25,INTRADAY 1 3 90' FROM wallet_recon_bases WHERE check_code='RECON-W1')
  AND (SELECT count(*)=3 FROM wallet_recon_bases WHERE provider='cobo' OR version=2)`)
 
@@ -507,7 +511,7 @@ func TestWalletReconClosing(t *testing.T) {
 		}
 		d.run(t, publish[1:])
 	}
-	expect(t, d.b, "(SELECT string_agg(concat_ws(' ',check_code,phase,version),',' ORDER BY check_code)='RECON-W1 CLOSING 2,RECON-W2 CLOSING 1,RECON-W3 CLOSING 1' FROM wallet_recon_current WHERE business_day=test_day())")
+	expect(t, d.b, "(SELECT string_agg(concat_ws(' ',check_code,phase,version),',' ORDER BY check_code)='RECON-W1 CLOSING 2,RECON-W2 CLOSING 1,RECON-W3 CLOSING 2' FROM wallet_recon_current WHERE business_day=test_day())")
 }
 
 // A round that finds nothing new speaks of the balances of its own time all the same,
@@ -528,6 +532,7 @@ func TestWalletReconConfirm(t *testing.T) {
 	gap := "{" + bankPool + `,"book":99,"outside":100.25,"state":"DIFFERENT","reason":"BALANCE_GAP"}`
 	broken := `"run":{"result":"FAILED","failure":"no answer"},`
 	noCover := strings.Replace(usdCovered, `,"outside":100.25`, `,"state":"MISSING","reason":"POOL_RESULT"`, 1)
+	covered := func(assets string) string { return strings.Replace(usdCovered, "100.25", assets, 1) }
 	hand := func(items ...string) string { return found(`"manual":1,`, items...) }
 	exists := func(item, state string) string {
 		return `{"level":"INDICATOR","kind":"EXISTENCE",` + strings.TrimSuffix(item[1:], "}") + state + "}"
@@ -553,11 +558,17 @@ func TestWalletReconConfirm(t *testing.T) {
 		{"coverage that says less", "LP014 the coverage", reconRound(today, found("", gap), hotFine, hand(exists(strings.Replace(gap, `,"state":"DIFFERENT","reason":"BALANCE_GAP"`, "", 1), `,"state":"UNBOOKED","reason":"POOL_RESULT"`), exists(hotEqual, "")))},
 		{"coverage with other figures", "LP014 the coverage", reconRound(today, found("", gap), hotFine, hand(exists(strings.Replace(gap, "99", "98", 1), ""), exists(hotEqual, "")))},
 		{"covered by money that is missing", "LP014 the coverage", reconRound(today, found("", stale(bankEqual)), hotFine, coverFine)},
-		{"covered by money that differs", "LP014 the coverage", reconRound(today, found("", gap), hotFine, coverFine)},
-		{"covered by a check that failed", "LP014 the coverage", reconRound(today, found(broken), hotFine, coverFine)},
+		{"covered by money that differs", "LP014 the coverage", reconRound(today, found("", gap), hotFine, found("", usdTrial, covered("99")))},
+		{"covered by a check that failed", "LP014 the coverage", reconRound(today, found(broken), hotFine, found("", usdTrial, strings.Replace(covered("0"), "90", "0", 1)))},
+		{"currency without its coverage", "LP014 the coverage", reconRound(today, bankFine, hotFine, found(`"bare":1,`, usdTrial, usdCovered))},
+		{"currency covered twice", "LP014 the coverage", reconRound(today, bankFine, hotFine, found("", usdCovered, usdCovered))},
+		{"covered by money that is not there", "LP014 the coverage", reconRound(today, bankFine, hotFine, found("", covered("101")))},
+		{"covered by one pool of two", "LP014 the coverage", amid("SELECT test_cut('pool-2',1,now(),'[{\"network\":\"TRC20\",\"currency\":\"USDT\",\"vault\":\"HOT\",\"posted\":1}]')",
+			reconRound(today, bankFine, found("", hotEqual, strings.NewReplacer(`"pool"`, `"pool-2"`, "50", "1").Replace(hotEqual)), found("", strings.NewReplacer("USD", "USDT", "90", "0").Replace(covered("50")))))},
+		{"no coverage without a reason", "LP014 the coverage", reconRound(today, bankFine, hotFine, found("", noCover))},
 		{"failed check that nobody mentions", "LP014 the coverage", reconRound(today, found(broken), hotFine, hand(exists(hotEqual, ""), noCover))},
 	})
-	d.run(t, reconRound(today, found("", gap), hotFine, found("", usdTrial, noCover)), reconRound(today, found(broken), hotFine, found("", noCover)), reconRound(today, bankFine, hotFine, found(`"manual":1,`+broken)))
+	d.run(t, reconRound(today, found("", gap), hotFine, found("", usdTrial, noCover)), reconRound(today, found(broken), hotFine, found("", noCover)), reconRound(today, bankFine, hotFine, found(`"manual":1,"bare":1,`+broken)))
 	expect(t, d.b, "(SELECT string_agg(result,',' ORDER BY check_code)='MATCHED,MATCHED,FAILED' FROM wallet_recon_current)")
 
 	// Before anything is published every balance is too old, and one zone holds for all.

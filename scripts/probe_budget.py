@@ -1370,6 +1370,18 @@ CASES = (
      "TestChannelDayCut/day_before_any_limits", "want LP014 time zone in force"),
     ("00043_wallet_recon", " AND i.kind IS DISTINCT FROM 'EXISTENCE'", "",
      "TestWalletReconTables/notes", "FROM wallet_recon_unexplained"),
+    ("00043_wallet_recon", "HAVING count(*) FILTER (WHERE i.kind = 'COVERAGE') <> 1)", "HAVING count(*) FILTER (WHERE i.kind = 'COVERAGE') > 1)",
+     "TestWalletReconConfirm/currency_without_its_coverage", "want LP014 the coverage"),
+    ("00043_wallet_recon", "HAVING count(*) FILTER (WHERE i.kind = 'COVERAGE') <> 1)", "HAVING count(*) FILTER (WHERE i.kind = 'COVERAGE') < 1)",
+     "TestWalletReconConfirm/currency_covered_twice", "want LP014 the coverage"),
+    ("00043_wallet_recon", "coalesce(sum(i.book), 0) FROM below i", "coalesce(sum(i.book), 0) * 0 + c.outside FROM below i",
+     "TestWalletReconConfirm/covered_by_money_that_is_not_there", "want LP014 the coverage"),
+    ("00043_wallet_recon", "coalesce(sum(i.book), 0) FROM below i", "coalesce(max(i.book), 0) FROM below i",
+     "TestWalletReconConfirm/covered_by_one_pool_of_two", "want LP014 the coverage"),
+    ("00043_wallet_recon", "c.outside IS DISTINCT FROM CASE", "c.outside <> CASE",
+     "TestWalletReconConfirm/no_coverage_without_a_reason", "want LP014 the coverage"),
+    ("00043_wallet_recon", "(i.level = 'ACCOUNT' OR i.reason = 'NEXT_DAY')", "i.level = 'ACCOUNT'",
+     "TestWalletReconClosing/covered_without_the_next_day", "want LP014 the coverage"),
     # An ended hedge stays open until a current receipt names it. Late fills may
     # only add to it, and hedges that never leave stop business.
     ('00044_hedge_endings', ' FOR EACH ROW WHEN (NEW.outcome<>\'DUPLICATE\')', ' FOR EACH ROW',
