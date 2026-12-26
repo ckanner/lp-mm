@@ -50,8 +50,9 @@ func payeeLink(key []byte, entity, account string, c payees.Content) string {
 	return hex.EncodeToString(keyed(key, "payee link", entity, account, c.Full.Reveal()))
 }
 
-func payeeWhere(key []byte, entity, account string, c payees.Content) []byte {
-	return keyed(key, "payee place", entity, account, c.Place.Reveal())
+// payeeWhere is the same for every customer, because the staff close a place for all.
+func payeeWhere(key []byte, entity string, c payees.Content) []byte {
+	return keyed(key, "payee place", entity, c.Place.Reveal())
 }
 
 // mistakes count for one customer: those of one window and those of a day.
@@ -330,6 +331,9 @@ func (s *WalletAuth) judge(ctx context.Context, f *Facts, from subject, who wall
 	if err != nil || refusal != granted {
 		return about, refusal, err
 	}
+	if reason, refusal, err := s.reachable(ctx, f, e.Content); err != nil || refusal != granted {
+		return reason, refusal, err
+	}
 	saved, reason, refusal, err := s.placed(ctx, f, account, e, true)
 	if err != nil || refusal != granted {
 		return reason, refusal, err
@@ -340,20 +344,48 @@ func (s *WalletAuth) judge(ctx context.Context, f *Facts, from subject, who wall
 	return about, granted, nil
 }
 
-// placed looks at where a typed target goes, and gives the saved one of the same place
-// to whoever wants to save it. Nobody goes to a place that the staff have closed. A
-// target that cannot be compared might be such a one.
+// closed holds every target of one place until the end, and tells whether the staff have
+// closed it for whichever customer. A version is one that is not at hand: a closed target
+// under it might be this place.
+func (f *Facts) closed(ctx context.Context, entity string, digests [][]byte, held []int64) (closed bool, version int32, err error) {
+	if err = f.q.HoldWalletPlace(ctx, db.HoldWalletPlaceParams{EntityID: entity, Digests: digests}); err != nil {
+		return false, 0, err
+	}
+	row, err := f.q.WalletPlaceClosed(ctx, db.WalletPlaceClosedParams{EntityID: entity, Digests: digests, Held: held})
+	return row.Closed, row.Unreadable, err
+}
+
+// reachable refuses a place that the staff have closed, or that cannot be compared.
+func (s *WalletAuth) reachable(ctx context.Context, f *Facts, c payees.Content) (string, walletauth.Refusal, error) {
+	places := s.vault.digests(func(key []byte) []byte { return payeeWhere(key, s.entity, c) })
+	closed, version, err := f.closed(ctx, s.entity, places.all, s.vault.versions())
+	switch {
+	case err != nil:
+		return "", granted, err
+	case closed:
+		return "TARGET_REVOKED", payees.ErrTarget, nil
+	case version != 0:
+		_, err = s.vault.key(version)
+		s.unread(ctx, payeeNoun, "closed targets", "", version, err)
+		return noKey, walletauth.ErrUnavailable, nil
+	}
+	return "", granted, nil
+}
+
+// placed looks at a typed target, and gives the one that this customer has saved for the
+// same place to whoever wants to save it.
 func (s *WalletAuth) placed(ctx context.Context, f *Facts, account string, e payees.Entry, saves bool) (saved, reason string, _ walletauth.Refusal, _ error) {
 	if wrong, ok := errors.AsType[walletauth.Refusal](e.Wrong); ok {
 		return "", wrong.Code, wrong, nil
 	}
-	places := s.vault.digests(func(key []byte) []byte { return payeeWhere(key, s.entity, account, e.Content) })
-	row, err := f.q.WalletPayeePlace(ctx, db.WalletPayeePlaceParams{EntityID: s.entity, WalletAccountID: account, Digests: places.all, Held: s.vault.versions(), Saves: saves})
+	if !saves {
+		return "", "", granted, nil
+	}
+	places := s.vault.digests(func(key []byte) []byte { return payeeWhere(key, s.entity, e.Content) })
+	row, err := f.q.WalletPayeePlace(ctx, db.WalletPayeePlaceParams{EntityID: s.entity, WalletAccountID: account, Digests: places.all, Held: s.vault.versions()})
 	switch {
 	case err != nil:
 		return "", "", granted, err
-	case row.Revoked:
-		return "", "TARGET_REVOKED", payees.ErrTarget, nil
 	case row.Unreadable != 0:
 		_, err = s.vault.key(row.Unreadable)
 		s.unread(ctx, payeeNoun, "saved targets", "", row.Unreadable, err)
@@ -434,7 +466,7 @@ func (s *WalletAuth) savePayee(ctx context.Context, f *Facts, from subject, who 
 func (s *WalletAuth) writePayee(ctx context.Context, f *Facts, account string, e payees.Entry, saved bool) (pgtype.Timestamptz, error) {
 	key := s.vault.keys[s.vault.current].digest
 	in := db.AddWalletPayeeParams{EntityID: s.entity, BeneficiaryID: e.ID, WalletAccountID: account, Saved: saved, KeyVersion: s.vault.current, Currency: e.Currency, Rail: e.Rail,
-		TargetCipher: s.vault.seal(payeePlace(s.entity, account, e.ID, e.Rail, e.Shown), e.Content.Bytes()), TargetHmac: payeeWhere(key, s.entity, account, e.Content), DisplayTarget: e.Shown}
+		TargetCipher: s.vault.seal(payeePlace(s.entity, account, e.ID, e.Rail, e.Shown), e.Content.Bytes()), TargetHmac: payeeWhere(key, s.entity, e.Content), DisplayTarget: e.Shown}
 	if e.Number != "" {
 		in.ClientBeneficiaryID, in.IntentHmac = pgtype.Text{String: e.Number, Valid: true}, payeeIntent(key, s.entity, account, e.Content)
 	}
@@ -552,7 +584,7 @@ func (s *WalletAuth) rekeyPayee(ctx context.Context, f *Facts, after string) (st
 	raw, sealed, ok := s.vault.again(row.TargetKeyVersion, payeePlace(s.entity, row.WalletAccountID, row.BeneficiaryID, row.Rail, row.DisplayTarget), row.TargetCipher)
 	c, broken := payees.ReadContent(raw)
 	// Only digests that belong to this very text are made again.
-	if !ok || broken != nil || !s.matches(row.TargetHmacKeyVersion, row.TargetHmac, func(key []byte) []byte { return payeeWhere(key, s.entity, row.WalletAccountID, c) }) {
+	if !ok || broken != nil || !s.matches(row.TargetHmacKeyVersion, row.TargetHmac, func(key []byte) []byte { return payeeWhere(key, s.entity, c) }) {
 		return row.BeneficiaryID, nil, nil
 	}
 	var intent []byte
@@ -564,7 +596,7 @@ func (s *WalletAuth) rekeyPayee(ctx context.Context, f *Facts, after string) (st
 		intent = payeeIntent(key, s.entity, row.WalletAccountID, c)
 	}
 	return row.BeneficiaryID, []int64{1}, f.q.RekeyWalletPayee(ctx, db.RekeyWalletPayeeParams{EntityID: s.entity, BeneficiaryID: row.BeneficiaryID, KeyVersion: s.vault.current,
-		TargetCipher: sealed, TargetHmac: payeeWhere(key, s.entity, row.WalletAccountID, c), IntentHmac: intent})
+		TargetCipher: sealed, TargetHmac: payeeWhere(key, s.entity, c), IntentHmac: intent})
 }
 
 // matches tells whether a digest is what this key makes of it.

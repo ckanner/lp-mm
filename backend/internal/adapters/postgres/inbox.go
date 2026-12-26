@@ -82,7 +82,7 @@ func retry(ctx context.Context, lookup bool, run func() error) error {
 	for try := 1; ; try++ {
 		err := run()
 		var refused *pgconn.PgError
-		again := errors.As(err, &refused) && (refused.Code == "40001" || refused.Code == "40P01" || refused.ConstraintName == receiverChanged) || lookup && errors.Is(err, ErrCommitUnknown)
+		again := errors.As(err, &refused) && (refused.Code == "40001" || refused.Code == "40P01" || refused.ConstraintName == receiverChanged) || lookup && errors.Is(err, ErrCommitUnknown) || try < stopTries && errors.Is(err, errStopHeld)
 		if !again || try == inboxTries {
 			return err
 		}

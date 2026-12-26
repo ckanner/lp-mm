@@ -1,5 +1,9 @@
 -- The orders of customers to be paid out.
 
+-- name: BoundTransaction :exec
+-- In milliseconds, until the end of the transaction. Zero is no bound.
+SELECT set_config('lock_timeout', sqlc.arg(wait)::bigint::text, true), set_config('transaction_timeout', sqlc.arg(whole)::bigint::text, true);
+
 -- name: WithdrawalsOpen :one
 SELECT EXISTS (SELECT FROM wallet_controls WHERE entity_id = sqlc.arg(entity_id) AND control = 'WITHDRAWAL' AND NOT halted)::boolean AS open;
 
@@ -25,11 +29,11 @@ WHERE a.entity_id = sqlc.arg(entity_id) AND a.uid = sqlc.arg(uid) AND (w.withdra
 SELECT b.rail, b.display_target, b.target_cipher, b.target_key_version FROM wallet_beneficiaries b
 WHERE b.entity_id = sqlc.arg(entity_id) AND b.wallet_account_id = sqlc.arg(wallet_account_id) AND b.beneficiary_id = sqlc.arg(beneficiary_id) AND b.saved AND b.deleted_at IS NULL;
 
--- name: HoldWalletPayee :one
--- As it stays until the end. The cooldown runs by the clock of the database.
-SELECT (b.deleted_at IS NOT NULL)::boolean AS deleted, (b.revoked_at IS NOT NULL)::boolean AS revoked, (b.verified_at IS NOT NULL)::boolean AS verified,
+-- name: WalletPayeeNow :one
+-- As it stays until the end, since its place is held. The cooldown runs by the clock of the database.
+SELECT (b.deleted_at IS NOT NULL)::boolean AS deleted, (b.verified_at IS NOT NULL)::boolean AS verified,
     coalesce(b.verified_at <= clock_timestamp() - make_interval(hours => sqlc.arg(hours)::integer), false)::boolean AS settled
-FROM wallet_beneficiaries b WHERE b.entity_id = sqlc.arg(entity_id) AND b.beneficiary_id = sqlc.arg(beneficiary_id) FOR SHARE;
+FROM wallet_beneficiaries b WHERE b.entity_id = sqlc.arg(entity_id) AND b.beneficiary_id = sqlc.arg(beneficiary_id);
 
 -- name: WithdrawLimitsNow :one
 -- The version is 0 when nobody has published any. The lock goes first, so the shares of
@@ -55,8 +59,11 @@ FROM ledger_accounts o WHERE o.entity_id = sqlc.arg(entity_id) AND o.business_sc
 SELECT trim_scale(-o.balance)::text AS available FROM ledger_accounts o WHERE o.entity_id = sqlc.arg(entity_id) AND o.account_key = sqlc.arg(account_key) AND o.currency = sqlc.arg(currency);
 
 -- name: OwnWalletAddress :one
--- Where customers pay in, and the places of our own, also after their end.
-SELECT (EXISTS (SELECT FROM wallet_crypto_addresses a WHERE a.entity_id = sqlc.arg(entity_id) AND a.network = sqlc.arg(network)::text
+-- Where customers pay in, and the places of our own, also after their end. A bank account
+-- has no network, and is found only where the provider names an account by its number.
+SELECT (EXISTS (SELECT FROM wallet_virtual_accounts v WHERE v.entity_id = sqlc.arg(entity_id) AND sqlc.arg(network)::text = '' AND v.provider_reference = sqlc.arg(address)::text)
+    OR EXISTS (SELECT FROM channel_own_receivers r WHERE r.network IS NULL AND sqlc.arg(network)::text = '' AND r.location = sqlc.arg(address)::text)
+    OR EXISTS (SELECT FROM wallet_crypto_addresses a WHERE a.entity_id = sqlc.arg(entity_id) AND a.network = sqlc.arg(network)::text
         AND CASE WHEN a.network = 'ERC20' THEN lower(a.address) ELSE a.address END = sqlc.arg(address)::text)
     OR EXISTS (SELECT FROM channel_own_receivers r WHERE channel_place(r.network, r.provider, r.location) = channel_place(sqlc.arg(network)::text, '', sqlc.arg(address)::text)))::boolean AS ours;
 
@@ -79,10 +86,10 @@ VALUES (sqlc.arg(entity_id), sqlc.arg(withdrawal_id), sqlc.arg(wallet_account_id
 -- The guards of the table compare this with the events when the transaction ends.
 UPDATE wallet_withdrawals SET status = sqlc.arg(status), revision = revision + 1 WHERE entity_id = sqlc.arg(entity_id) AND withdrawal_id = sqlc.arg(withdrawal_id) AND status = 'FROZEN_EVALUATING';
 
--- name: HoldWithdrawalTarget :one
--- The target of an order comes before the order itself. Which one it is never changes.
-SELECT w.wallet_account_id, (b.revoked_at IS NOT NULL)::boolean AS revoked FROM wallet_withdrawals w JOIN wallet_beneficiaries b USING (entity_id, wallet_account_id, beneficiary_id)
-WHERE w.entity_id = sqlc.arg(entity_id) AND w.withdrawal_id = sqlc.arg(withdrawal_id) FOR SHARE OF b;
+-- name: WithdrawalTarget :one
+-- The targets come before the order itself. Which one it has never changes.
+SELECT w.wallet_account_id, b.target_hmac, b.target_hmac_key_version FROM wallet_withdrawals w JOIN wallet_beneficiaries b USING (entity_id, wallet_account_id, beneficiary_id)
+WHERE w.entity_id = sqlc.arg(entity_id) AND w.withdrawal_id = sqlc.arg(withdrawal_id);
 
 -- name: HoldWithdrawal :exec
 SELECT FROM wallet_withdrawals WHERE entity_id = sqlc.arg(entity_id) AND withdrawal_id = sqlc.arg(withdrawal_id) FOR NO KEY UPDATE;

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -237,6 +238,7 @@ func TestWithdrawalRefused(t *testing.T) {
 		{"no address", "EMAIL_UNVERIFIED", "", "UPDATE wallet_users SET email_verified_at=NULL", "UPDATE wallet_users SET email_verified_at=now()"},
 		{"owing", "OUTSTANDING_DUE", "OUTSTANDING_DUE", "INSERT INTO wallet_overpayments(entity_id,payout_id,wallet_account_id,currency,kind,amount) VALUES('issuer','p-x','w1','USD','OWED',5)", "DELETE FROM wallet_overpayments"},
 		{"stopped", "WITHDRAWALS_HALTED", "WITHDRAWALS_HALTED", "UPDATE wallet_controls SET halted=true WHERE control='WITHDRAWAL'", "UPDATE wallet_controls SET halted=false WHERE control='WITHDRAWAL'"},
+		{"nothing booked in this currency yet", "INSUFFICIENT_BALANCE", "INSUFFICIENT_BALANCE", "UPDATE ledger_accounts SET owner_key='w9' WHERE account_key='wallet:w1:frozen' AND currency='USDT'", "UPDATE ledger_accounts SET owner_key='w1' WHERE account_key='wallet:w1:frozen' AND currency='USDT'"},
 		{"deleted", "NOT_FOUND", "NOT_FOUND", "UPDATE wallet_beneficiaries SET deleted_at=now() WHERE beneficiary_id='" + b1 + "'", "UPDATE wallet_beneficiaries SET deleted_at=NULL WHERE beneficiary_id='" + b1 + "'"},
 		{"closed by the staff", "TARGET_INVALID", "TARGET_REVOKED", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='lead',revoke_reference='case-1' WHERE beneficiary_id='" + b1 + "'", ""},
 	} {
@@ -255,8 +257,9 @@ func TestWithdrawalRefused(t *testing.T) {
 	if requireOK(t, err); len(list.Items) != 1 || list.Items[0].ID != b2 {
 		t.Error("a closed target is offered", len(list.Items))
 	}
-	// Somebody else may still go there.
-	two.accepted(t, two.wants(t, "N1", "100", theirs))
+	// Nobody else goes there either, and nobody is told more than that.
+	_, err = two.submit(t, two.wants(t, "N1", "100", theirs))
+	answered(t, err, "TARGET_INVALID")
 
 	// Whatever takes a write back takes everything back with it.
 	for _, table := range []string{"wallet_beneficiaries", "journals", "entries", "wallet_withdrawals", "wallet_withdrawal_events", "wallet_security_events"} {
@@ -268,6 +271,170 @@ func TestWithdrawalRefused(t *testing.T) {
 	}
 	// After all of this the very same request is still good.
 	one.accepted(t, typed(func(*withdrawals.Request) {}))
+}
+
+// Every rail takes an order. A saved target is the same one in whichever way its names are
+// written, and without limits somebody hears of it.
+func TestWithdrawalRails(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	one, _ := d.submitters(t)
+	d.run(t, "SELECT test_publish('fees-7','WITHDRAW_FEES','USD_ABA',"+policyFees("1", "0", "10", "50000")+"),test_publish('fees-8','WITHDRAW_FEES','SOL',"+policyFees("1", "0", "10", "50000")+")")
+	out := logs(t)
+	for i, to := range []payees.Target{payeeACH, payeeWire, payeeChain("ERC20", payeeEther), payeeChain("TRC20", payeeTron), payeeChain("SOL", payeeSol)} {
+		in := one.wants(t, fmt.Sprint("N", i), "200", one.trusts(t, fmt.Sprint("T", i), to))
+		want := "PENDING_PAYOUT  1"
+		if in.FeeRevision = d.fees(t, to.Rail, ""); to.Currency() == "USD" {
+			want = "PENDING_REVIEW NO_LIMITS,GLOBAL_NOT_ASSESSED 0"
+		}
+		if to.Rail == "USD_SWIFT" {
+			in.Bearer, in.FeeRevision = "OUR", d.fees(t, to.Rail, "OUR")
+		}
+		got := one.accepted(t, in)
+		if judged := d.judgement(t, got.ID); judged != want || got.Rail != to.Rail || got.Currency != to.Currency() {
+			t.Error(to.Rail, judged)
+		}
+	}
+	if n := strings.Count(out.String(), "没有发布自动放行额度"); n != 2 {
+		t.Error("nobody hears that USD has no limits", n)
+	}
+	jose := payeeACH
+	jose.Holder, jose.Number = "Jos\u00e9 Example", "00987654321"
+	old := one.trusts(t, "T9", jose)
+	for i, name := range []string{"Jose\u0301 Example", "Jos\u00e9  Example"} {
+		jose.Holder = name
+		link := one.confirmed(t, jose)
+		in := one.typed(t, fmt.Sprint("J", i), "200", jose)
+		in.Save, in.Label, in.Token = true, "mine", link
+		expect(t, d.a, "(SELECT beneficiary_id=$2 FROM wallet_withdrawals WHERE withdrawal_id=$1)", one.accepted(t, in).ID, old)
+	}
+}
+
+// The staff close a place for everybody, by whichever record they have found it, and under
+// whichever key. Until it can be compared nobody is paid.
+func TestWithdrawalClosedPlace(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	one, two := d.submitters(t)
+	tron := payeeChain("TRC20", payeeTron)
+	// Both have saved it, and neither has heard of the other.
+	b1, b2 := one.trusts(t, "T1", tron), two.trusts(t, "T1", tron)
+	expect(t, d.a, "(SELECT count(*)=2 AND count(DISTINCT target_hmac)=1 AND count(DISTINCT intent_hmac)=2 FROM wallet_beneficiaries)")
+	mine, theirs := one.accepted(t, one.wants(t, "N1", "100", b1)).ID, two.accepted(t, two.wants(t, "N1", "100", b2)).ID
+	once := one.accepted(t, one.typed(t, "N2", "100", tron)).ID
+	blocks := func(id string) (string, error) {
+		var got []string
+		err := postgres.New(d.b).WithinFacts(ctx, func(f *postgres.Facts) (err error) {
+			got, err = f.WithdrawalBlocks(ctx, "issuer", id, withdrawals.ToSend)
+			return err
+		})
+		return strings.Join(got, " "), err
+	}
+	// The one that was typed for once.
+	d.past(t, "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='lead',revoke_reference='case-1' WHERE beneficiary_id=(SELECT beneficiary_id FROM wallet_withdrawals WHERE withdrawal_id='"+once+"')")
+	closed := func(name string) {
+		t.Helper()
+		for payee, who := range map[string]*client{b1: one, b2: two} {
+			for _, in := range []withdrawals.Request{who.wants(t, "C1", "100", payee), who.typed(t, "C1", "100", tron)} {
+				_, err := who.submit(t, in)
+				answered(t, err, "TARGET_INVALID")
+				expect(t, d.a, "(SELECT kind='WITHDRAWAL_REQUEST' AND reason_code='TARGET_REVOKED' FROM wallet_security_events ORDER BY event_id DESC LIMIT 1)")
+			}
+			_, err := who.payees().Add(ctx, from(who.n), who.pass.Session, who.asks(t, "C1", tron, who.confirmed(t, tron)))
+			answered(t, err, "TARGET_INVALID")
+		}
+		for _, id := range []string{mine, theirs, once} {
+			if got, err := blocks(id); err != nil || got != "TARGET_REVOKED" {
+				t.Error(name, got, err)
+			}
+		}
+	}
+	closed("the same key")
+
+	// The next key makes other digests, and the older ones still count.
+	both := openCustomers(t, d.b, walletKey(2), walletKey(1))
+	one.customers, two.customers = both, both
+	closed("two keys")
+	fresh := two.accepted(t, two.typed(t, "N2", "100", payeeChain("ERC20", payeeEther))).ID
+	expect(t, d.a, "(SELECT target_hmac_key_version=2 FROM wallet_beneficiaries WHERE rail='ERC20')")
+	out := logs(t)
+	if got, err := blocks(fresh); err == nil || got != "" || !strings.Contains(out.String(), "无法核对，须先完成换密钥") {
+		t.Error("it goes out although a closed target cannot be compared", got, err)
+	}
+	// Whoever lacks the key of a closed one cannot tell, and says so.
+	change := func(sql string) {
+		t.Helper()
+		d.past(t, "UPDATE wallet_beneficiaries SET "+sql+" WHERE rail='ERC20'")
+	}
+	change("revoked_at=now(),revoked_by='lead',revoke_reference='case-2'")
+	two.customers = openCustomers(t, d.b, walletKey(1))
+	sol := payeeChain("SOL", payeeSol)
+	d.run(t, "SELECT test_publish('fees-7','WITHDRAW_FEES','SOL',"+policyFees("1", "0", "10", "50000")+")")
+	_, err := two.submit(t, two.typed(t, "N3", "100", sol))
+	answered(t, err, "UNAVAILABLE")
+	if text := out.String(); !strings.Contains(text, "what=\"closed targets\"") || !strings.Contains(text, "version=2") || strings.Contains(text, payeeSol) {
+		t.Error("nobody hears of the key", text)
+	}
+	_, err = two.payees().Add(ctx, from(two.n), two.pass.Session, two.asks(t, "N3", sol, two.confirmed(t, sol)))
+	answered(t, err, "UNAVAILABLE")
+	change("revoked_at=NULL,revoked_by=NULL,revoke_reference=NULL")
+
+	d.past(t, "DELETE FROM wallet_users WHERE uid NOT IN (SELECT uid FROM wallet_totp_factors);DELETE FROM wallet_virtual_accounts") // Theirs never opened.
+	_, err = both.store.Rekey(ctx, postgres.New(d.a), "owner", "case-1")
+	requireOK(t, err)
+	alone := openCustomers(t, d.b, walletKey(2))
+	one.customers, two.customers = alone, alone
+	closed("the keys are changed")
+	if got, err := blocks(fresh); err != nil || got != "" {
+		t.Error("another place is closed too", got, err)
+	}
+	two.accepted(t, two.typed(t, "N3", "100", sol))
+}
+
+// An order that hangs holds the switch for three seconds at most. Whoever stops the
+// withdrawals gets through, and nothing of the order is left.
+func TestWithdrawalHangs(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings")
+	ctx := t.Context()
+	one, _ := d.submitters(t)
+	guard := d.staff(t, postgres.New(inboxPool(t, d.cfg.RuntimeParams["search_path"])), "duty", id.Operator, id.WalletStops)
+	b1 := one.trusts(t, "T1", payeeChain("TRC20", payeeTron))
+	old, wait := one.accepted(t, one.wants(t, "N0", "100", b1)).ID, one.wants(t, "N1", "100", b1)
+	in := wait
+	other := one.process(t)
+	store := postgres.New(other.d.another(t))
+	for name, do := range map[string]func() error{"an order": func() error {
+		_, err := other.sends(wait, ctx)
+		answered(t, err, "UNAVAILABLE")
+		return err
+	}, "a look at one": func() error {
+		return store.WithinFacts(ctx, func(f *postgres.Facts) error {
+			_, err := f.WithdrawalBlocks(ctx, "issuer", old, withdrawals.ToSend)
+			return err
+		})
+	}} {
+		requireOK(t, pgx.BeginFunc(ctx, d.a, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "SELECT FROM wallet_accounts WHERE wallet_account_id='w1' FOR NO KEY UPDATE")
+			start := time.Now()
+			if do() == nil || time.Since(start) > 2500*time.Millisecond {
+				t.Error(name, "waits for one lock", time.Since(start))
+			}
+			return err
+		}))
+	}
+	_, err := d.a.Exec(ctx, "CREATE FUNCTION slow_order() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(7),pg_sleep(12); RETURN NULL; END $$;CREATE TRIGGER slow_order AFTER INSERT ON wallet_withdrawals FOR EACH ROW EXECUTE FUNCTION slow_order()")
+	requireOK(t, err)
+	slow, done, start := one.process(t), make(chan error, 1), time.Now()
+	go func() {
+		_, err := slow.sends(in, ctx)
+		done <- err
+	}()
+	d.taken(t, 7)
+	guard.does(t, stopOf(controlKind, "WITHDRAWAL"), ops.PolicyPublished)
+	answered(t, <-done, "UNAVAILABLE")
+	if took := time.Since(start); took < 2*time.Second || took > 6*time.Second {
+		t.Error("the order holds the switch for", took)
+	}
+	expect(t, d.a, "(SELECT count(*)=1 FROM wallet_withdrawals) AND (SELECT -balance=9900 FROM ledger_accounts WHERE account_key='wallet:w1' AND currency='USDT')")
 }
 
 // limited publishes the limits of USDT, with a day for a target to settle.
@@ -327,6 +494,26 @@ func TestWithdrawalReasons(t *testing.T) {
 	if got := d.judgement(t, ether.ID); got != "PENDING_REVIEW TARGET_UNVERIFIED,TARGET_IS_OURS 5" {
 		t.Error("the letters of ERC20 count", got)
 	}
+	// A bank account is found where the provider names one by its number.
+	d.run(t, "SELECT test_publish('fees-7','WITHDRAW_FEES','USD_ABA',"+policyFees("1", "0", "10", "50000")+")")
+	bank := one.trusts(t, "T2", payeeACH)
+	wired := func(name, want string) {
+		t.Helper()
+		n++
+		in := one.wants(t, fmt.Sprint("N", n), "10", bank)
+		in.FeeRevision = d.fees(t, "USD_ABA", "")
+		if got := d.judgement(t, one.accepted(t, in).ID); got != "PENDING_REVIEW NO_LIMITS,GLOBAL_NOT_ASSESSED"+want+" 0" {
+			t.Error(name, got)
+		}
+	}
+	wired("a bank account", "")
+	d.past(t, "UPDATE wallet_virtual_accounts SET provider_reference='"+payeeACH.Number+"' WHERE wallet_account_id='w1'")
+	wired("the bank account of a customer", ",TARGET_IS_OURS")
+	d.past(t, "UPDATE wallet_virtual_accounts SET entity_id='other' WHERE wallet_account_id='w1'")
+	wired("of a customer of somebody else", "")
+	d.past(t, "DELETE FROM wallet_virtual_accounts WHERE entity_id='other'")
+	d.run(t, ownBank+"'R2','"+payeeACH.Number+"','USD','BANK','wallet:bank')")
+	wired("our bank account", ",TARGET_IS_OURS")
 }
 
 // One number means one request, and a mistake with it counts apart from those with the
@@ -499,7 +686,7 @@ func TestWithdrawalRaces(t *testing.T) {
 func TestWithdrawalOvertaken(t *testing.T) {
 	d := openTables(t, "00043_wallet_recon")
 	ctx := t.Context()
-	one, _ := d.submitters(t)
+	one, two := d.submitters(t)
 	b1 := one.trusts(t, "T1", payeeChain("TRC20", payeeTron))
 	slow := one.process(t)
 	n := 0
@@ -530,6 +717,9 @@ func TestWithdrawalOvertaken(t *testing.T) {
 	overtaken("the balance", "INSUFFICIENT_BALANCE", "SELECT FROM ledger_accounts WHERE account_key='wallet:w1' FOR NO KEY UPDATE", "SET LOCAL session_replication_role=replica;UPDATE ledger_accounts SET balance=-99 WHERE account_key='wallet:w1' AND currency='USDT'")
 	d.past(t, "UPDATE ledger_accounts SET balance=-10000 WHERE account_key='wallet:w1' AND currency='USDT'")
 	overtaken("the target", "TARGET_INVALID", "SELECT FROM wallet_beneficiaries WHERE beneficiary_id='"+b1+"' FOR NO KEY UPDATE", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='lead',revoke_reference='case-1' WHERE beneficiary_id='"+b1+"'")
+	d.past(t, "UPDATE wallet_beneficiaries SET revoked_at=NULL,revoked_by=NULL,revoke_reference=NULL")
+	theirs := two.trusts(t, "T1", payeeChain("TRC20", payeeTron))
+	overtaken("the same place of somebody else", "TARGET_INVALID", "SELECT FROM wallet_beneficiaries WHERE beneficiary_id='"+theirs+"' FOR NO KEY UPDATE", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='lead',revoke_reference='case-1' WHERE beneficiary_id='"+theirs+"'")
 	d.past(t, "UPDATE wallet_beneficiaries SET revoked_at=NULL,revoked_by=NULL,revoke_reference=NULL")
 	overtaken("the switch", "WITHDRAWALS_HALTED", "SELECT wallet_policy_lock('WALLET_CONTROL','issuer','WITHDRAWAL',true)", halted("stop-7", "WITHDRAWAL"))
 }
@@ -588,14 +778,14 @@ func TestWithdrawalStop(t *testing.T) {
 	expect(t, d.a, "(SELECT count(*)=$1 AND max(w.created_at)<(SELECT changed_at FROM wallet_controls WHERE entity_id='issuer' AND control='WITHDRAWAL') FROM wallet_withdrawals w)", accepted)
 }
 
-// The first request holds the customer for six seconds. Whoever comes with the same number
-// must not call it free, and finds the order afterwards.
+// The first request holds the customer for two seconds. Whoever comes with the same number
+// waits for it and finds the order.
 func TestWithdrawalWaits(t *testing.T) {
 	d := openTables(t, "00043_wallet_recon")
 	ctx := t.Context()
 	one, _ := d.submitters(t)
 	in := one.wants(t, "N1", "100", one.trusts(t, "T1", payeeChain("TRC20", payeeTron)))
-	_, err := d.a.Exec(ctx, "CREATE FUNCTION slow_order() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(7),pg_sleep(6); RETURN NULL; END $$;CREATE TRIGGER slow_order AFTER INSERT ON wallet_withdrawals FOR EACH ROW EXECUTE FUNCTION slow_order()")
+	_, err := d.a.Exec(ctx, "CREATE FUNCTION slow_order() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(7),pg_sleep(2); RETURN NULL; END $$;CREATE TRIGGER slow_order AFTER INSERT ON wallet_withdrawals FOR EACH ROW EXECUTE FUNCTION slow_order()")
 	requireOK(t, err)
 	slow, fast := one.process(t), one.process(t)
 	type answer struct {
@@ -608,11 +798,9 @@ func TestWithdrawalWaits(t *testing.T) {
 		done <- answer{got, err}
 	}()
 	d.taken(t, 7)
-	_, err = fast.sends(in, ctx)
-	answered(t, err, "RESULT_UNKNOWN")
+	again, err := fast.sends(in, ctx)
 	first := <-done
 	answered(t, first.err, "")
-	again, err := fast.sends(in, ctx)
 	if answered(t, err, ""); again != first.Order {
 		t.Error("another order")
 	}
@@ -773,21 +961,24 @@ func (d *walletTables) climbs(t *testing.T, ladder []rung, do func(n int) error)
 
 func TestWithdrawalLockOrder(t *testing.T) {
 	d := openTables(t, "00043_wallet_recon")
-	one, _ := d.submitters(t)
+	one, two := d.submitters(t)
 	b1 := one.trusts(t, "T1", payeeChain("TRC20", payeeTron))
 	row := func(table, where, strength string) rung {
 		return rung{table, "SELECT FROM " + table + " WHERE " + where + " FOR " + strength}
 	}
 	control, account := policyRung("WALLET_CONTROL", "WITHDRAWAL"), row("wallet_accounts", "wallet_account_id='w1'", "NO KEY UPDATE")
-	target := row("wallet_beneficiaries", "beneficiary_id='"+b1+"'", "NO KEY UPDATE")
+	// The same place of two customers, in the order of the numbers.
+	places := []string{b1, two.trusts(t, "T1", payeeChain("TRC20", payeeTron))}
+	slices.Sort(places)
+	low, high := row("wallet_beneficiaries", "beneficiary_id='"+places[0]+"'", "NO KEY UPDATE"), row("wallet_beneficiaries", "beneficiary_id='"+places[1]+"'", "NO KEY UPDATE")
 	var asks []withdrawals.Request
-	for i := range 8 {
+	for i := range 9 {
 		asks = append(asks, one.wants(t, fmt.Sprint("N", i), "10", b1))
 	}
 	d.anyCode(t)
 	slow := one.process(t)
 	d.climbs(t, []rung{row("wallet_users", "uid='"+one.pass.Session.UID+"'", "NO KEY UPDATE"), control, policyRung("WITHDRAW_FEES", ""), policyRung("WITHDRAW_LIMITS", "USDT"), policyRung("WITHDRAW_CLIENT", "w1/USDT"),
-		target, account, row("ledger_accounts", "account_key='wallet:w1' AND currency='USDT'", "NO KEY UPDATE")}, func(n int) error {
+		low, high, account, row("ledger_accounts", "account_key='wallet:w1' AND currency='USDT'", "NO KEY UPDATE")}, func(n int) error {
 		_, err := slow.sends(asks[n], t.Context())
 		return err
 	})
@@ -795,7 +986,7 @@ func TestWithdrawalLockOrder(t *testing.T) {
 	id := one.accepted(t, one.wants(t, "last", "10", b1)).ID
 	order, payout := row("wallet_withdrawals", "withdrawal_id='"+id+"'", "NO KEY UPDATE"), policyRung("WALLET_CONTROL", "PAYOUT")
 	store := postgres.New(slow.d.another(t))
-	for use, ladder := range map[withdrawals.Use][]rung{withdrawals.ToApprove: {control, payout, target, order, account}, withdrawals.ToSend: {payout, target, order, account}} {
+	for use, ladder := range map[withdrawals.Use][]rung{withdrawals.ToApprove: {control, payout, low, high, order, account}, withdrawals.ToSend: {payout, low, high, order, account}} {
 		d.climbs(t, ladder, func(int) error {
 			return store.WithinFacts(t.Context(), func(f *postgres.Facts) error {
 				_, err := f.WithdrawalBlocks(t.Context(), "issuer", id, use)
@@ -811,6 +1002,8 @@ func TestWithdrawalBlocks(t *testing.T) {
 	one, two := d.submitters(t)
 	b1 := one.trusts(t, "T1", payeeChain("TRC20", payeeTron))
 	id := one.accepted(t, one.wants(t, "N1", "100", b1)).ID
+	two.trusts(t, "T1", payeeChain("TRC20", payeeTron))
+	two.trusts(t, "T2", payeeChain("ERC20", payeeEther))
 	store := postgres.New(d.b)
 	blocks := func(name, approve, send string) {
 		t.Helper()
@@ -831,6 +1024,8 @@ func TestWithdrawalBlocks(t *testing.T) {
 		{"no payments", "UPDATE wallet_controls SET halted=true WHERE control='PAYOUT'", "UPDATE wallet_controls SET halted=false", "HALTED", "HALTED"},
 		{"stopped somewhere else", "UPDATE wallet_controls SET entity_id='other' WHERE control='PAYOUT'", "UPDATE wallet_controls SET entity_id='issuer'", "HALTED", "HALTED"},
 		{"closed by the staff", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='lead',revoke_reference='case-1'", "UPDATE wallet_beneficiaries SET revoked_at=NULL,revoked_by=NULL,revoke_reference=NULL", "TARGET_REVOKED", "TARGET_REVOKED"},
+		{"closed for somebody else", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='lead',revoke_reference='case-1' WHERE wallet_account_id='w2'", "UPDATE wallet_beneficiaries SET revoked_at=NULL,revoked_by=NULL,revoke_reference=NULL", "TARGET_REVOKED", "TARGET_REVOKED"},
+		{"another place closed", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='lead',revoke_reference='case-1' WHERE rail='ERC20'", "UPDATE wallet_beneficiaries SET revoked_at=NULL,revoked_by=NULL,revoke_reference=NULL", "", ""},
 		{"suspended", "UPDATE wallet_accounts SET status='SUSPENDED' WHERE wallet_account_id='w1'", "UPDATE wallet_accounts SET status='ACTIVE'", "ACCOUNT_SUSPENDED", "ACCOUNT_SUSPENDED"},
 		{"owing", "INSERT INTO wallet_overpayments(entity_id,payout_id,wallet_account_id,currency,kind,amount) VALUES('issuer','p-x','w1','USD','OWED',5)", "DELETE FROM wallet_overpayments", "OUTSTANDING_DUE", "OUTSTANDING_DUE"},
 		{"somebody else owes", "INSERT INTO wallet_overpayments(entity_id,payout_id,wallet_account_id,currency,kind,amount) VALUES('issuer','p-x','w2','USD','OWED',5)", "DELETE FROM wallet_overpayments", "", ""},

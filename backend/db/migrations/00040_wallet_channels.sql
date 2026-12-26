@@ -310,7 +310,7 @@ CREATE TABLE wallet_beneficiaries (
     -- The label too: a customer may write a name or a number into it.
     target_cipher bytea NOT NULL CHECK (octet_length(target_cipher) BETWEEN 29 AND 16384),
     target_key_version integer NOT NULL CHECK (target_key_version > 0),
-    -- Keyed digest of rail and normalized destination.
+    -- Keyed digest of rail and normalized destination. It is the same for every customer.
     target_hmac bytea NOT NULL CHECK (octet_length(target_hmac) = 32),
     target_hmac_key_version integer NOT NULL CHECK (target_hmac_key_version > 0),
     -- Of a bank account no more than the end of its number.
@@ -337,6 +337,8 @@ CREATE TABLE wallet_beneficiaries (
 -- It cannot see a target that is still under an older key. Whoever saves one looks
 -- under every key first, while the customer is locked.
 CREATE UNIQUE INDEX wallet_beneficiary_target ON wallet_beneficiaries (entity_id, wallet_account_id, target_hmac) WHERE saved AND deleted_at IS NULL;
+-- Whoever is about to pay looks for the same destination of every customer.
+CREATE INDEX wallet_beneficiary_destination ON wallet_beneficiaries (entity_id, target_hmac);
 CREATE TRIGGER wallet_beneficiaries_clock BEFORE INSERT OR UPDATE ON wallet_beneficiaries
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at', 'verified_at', 'deleted_at', 'revoked_at');
 CREATE TRIGGER wallet_beneficiaries_columns BEFORE UPDATE OR DELETE ON wallet_beneficiaries
@@ -351,6 +353,7 @@ CREATE TRIGGER wallet_beneficiaries_once_revoked BEFORE UPDATE OF revoked_at, re
     FOR EACH ROW WHEN (OLD.revoked_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_beneficiaries_once_verified BEFORE UPDATE OF verified_at, verified_by ON wallet_beneficiaries
     FOR EACH ROW WHEN (OLD.verified_at IS NOT NULL OR OLD.revoked_at IS NOT NULL) EXECUTE FUNCTION wallet_once();
+CREATE INDEX wallet_beneficiary_closed ON wallet_beneficiaries (entity_id) WHERE revoked_at IS NOT NULL;
 
 -- The provider's message is stored before anybody acts on it. The digest is
 -- keyed: a plain one would let a reader guess the account number inside.

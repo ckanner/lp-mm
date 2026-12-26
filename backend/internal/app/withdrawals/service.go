@@ -115,7 +115,14 @@ type Service struct {
 	Gate   *walletauth.Gate // The one of the payout targets.
 }
 
+// Preview shares the room of the numbered requests. It is no reason to turn away an order of
+// the same customer that comes meanwhile.
 func (s Service) Preview(ctx context.Context, who walletauth.Session, a Ask) (Quote, error) {
+	leave := s.Gate.Enter("preview/" + who.UID)
+	if leave == nil {
+		return Quote{}, walletauth.ErrUnavailable
+	}
+	defer leave()
 	return s.Store.Quote(ctx, who, a, s.Rails[a.Rail])
 }
 

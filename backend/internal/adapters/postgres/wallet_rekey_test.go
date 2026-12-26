@@ -91,7 +91,7 @@ func TestWalletRekey(t *testing.T) {
 		return []any{id, "TRANSFER_DIVERGENT", "T1", caseDigest(review.keys[1].digest, "issuer", "TRANSFER_DIVERGENT", "T1", []byte("{}")), int32(1), review.seal(casePlace("evidence", "issuer", "TRANSFER_DIVERGENT", "T1"), []byte("{}")), int32(1), replaced, version}
 	}
 	target := []any{"B1", "W1", "USD_ABA", "****6789", payeeIntent(old.vault.keys[1].digest, "issuer", "W1", payeeContent), int32(1), old.vault.seal(payeePlace("issuer", "W1", "B1", "USD_ABA", "****6789"), payeeContent.Bytes()), int32(1),
-		payeeWhere(old.vault.keys[1].digest, "issuer", "W1", payeeContent), int32(1)}
+		payeeWhere(old.vault.keys[1].digest, "issuer", payeeContent), int32(1)}
 	payee := func(due int64) []any { return []any{use("wallet_beneficiaries", due, 0)} }
 	asked := withdrawals.Content{Amount: "100", FeeRevision: 7, Contact: "ann@example.test", Target: payeeContent}
 	request := func(digest []byte, version int32, place []byte) []any {

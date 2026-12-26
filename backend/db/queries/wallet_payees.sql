@@ -28,15 +28,24 @@ WHERE b.entity_id = sqlc.arg(entity_id) AND a.uid = sqlc.arg(uid) AND b.saved AN
 ORDER BY b.created_at DESC, b.beneficiary_id DESC LIMIT sqlc.arg(most);
 
 -- name: WalletPayeePlace :one
--- One place has another digest under every key. A target under a key that this
--- process has not got might be the same one. Whoever wants to save a target asks for
--- the saved one of the same place, and nobody may be paid where a revoked one was.
-SELECT coalesce(max(b.beneficiary_id) FILTER (WHERE b.revoked_at IS NULL AND b.target_hmac = ANY(sqlc.arg(digests)::bytea[])), '')::text AS saved,
-    coalesce(bool_or(b.revoked_at IS NOT NULL AND b.target_hmac = ANY(sqlc.arg(digests)::bytea[])), false)::boolean AS revoked,
+-- The target that this customer has saved for the same place. Nobody hears that somebody
+-- else has it too. One place has another digest under every key, and a target under a key
+-- that this process has not got might be the same one.
+SELECT coalesce(max(b.beneficiary_id) FILTER (WHERE b.target_hmac = ANY(sqlc.arg(digests)::bytea[])), '')::text AS saved,
     coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL(sqlc.arg(held)::bigint[])), 0)::integer AS unreadable
 FROM wallet_beneficiaries b
-WHERE b.entity_id = sqlc.arg(entity_id) AND b.wallet_account_id = sqlc.arg(wallet_account_id)
-    AND (b.revoked_at IS NOT NULL OR sqlc.arg(saves)::boolean AND b.saved AND b.deleted_at IS NULL);
+WHERE b.entity_id = sqlc.arg(entity_id) AND b.wallet_account_id = sqlc.arg(wallet_account_id) AND b.saved AND b.deleted_at IS NULL;
+
+-- name: HoldWalletPlace :exec
+-- Every target of one place, whichever customer has it. Whoever closes one of them waits.
+SELECT FROM wallet_beneficiaries b WHERE b.entity_id = sqlc.arg(entity_id) AND b.target_hmac = ANY(sqlc.arg(digests)::bytea[]) ORDER BY b.beneficiary_id FOR SHARE;
+
+-- name: WalletPlaceClosed :one
+-- The staff close a place for everybody. It comes after the locks, so that it sees what
+-- they have waited for. A closed one under a key that is not at hand might be this place.
+SELECT coalesce(bool_or(b.target_hmac = ANY(sqlc.arg(digests)::bytea[])), false)::boolean AS closed,
+    coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL(sqlc.arg(held)::bigint[])), 0)::integer AS unreadable
+FROM wallet_beneficiaries b WHERE b.entity_id = sqlc.arg(entity_id) AND b.revoked_at IS NOT NULL;
 
 -- name: AddWalletPayee :one
 -- One that a withdrawal has written has no number of the customer.

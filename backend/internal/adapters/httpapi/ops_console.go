@@ -195,6 +195,8 @@ func opsProblem(c *app.RequestContext, r id.Request, err error) {
 		status = 409
 	case kyc.ManyViews, kyc.PreviewBusy:
 		status = 429
+	case ops.PolicyHeld:
+		status = 503
 	}
 	body, _ := json.Marshal(struct {
 		ops.Failure

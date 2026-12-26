@@ -98,7 +98,7 @@ func (s *shelf) Order(_ context.Context, uid, id, number string) (Order, error) 
 func TestReads(t *testing.T) {
 	who := walletauth.Session{UID: "U1"}
 	store := &shelf{}
-	s := Service{Store: store, Rails: map[string]bool{"SOL": true, "TRC20": false}}
+	s := Service{Store: store, Rails: map[string]bool{"SOL": true, "TRC20": false}, Gate: walletauth.NewGate(1)}
 	for _, k := range []struct {
 		rail   string
 		served bool
@@ -108,6 +108,20 @@ func TestReads(t *testing.T) {
 			t.Error("preview", k.rail, store.asked, err)
 		}
 	}
+	// It has a place of its own beside the order of the same customer, and not beside others.
+	s.Gate = walletauth.NewGate(1)
+	leave := s.Gate.Enter("U2")
+	store.asked = nil
+	if _, err := s.Preview(t.Context(), who, Ask{Rail: "SOL"}); err != walletauth.ErrUnavailable || store.asked != nil {
+		t.Error("no room", store.asked, err)
+	}
+	leave()
+	s.Gate = walletauth.NewGate(2)
+	leave = s.Gate.Enter("U1")
+	if _, err := s.Preview(t.Context(), who, Ask{Rail: "SOL"}); err != errStore {
+		t.Error("an order is in the way of its preview", err)
+	}
+	leave()
 	if out, err := s.Read(t.Context(), who, "W-1"); err != errStore || out.ID != "W-1" || !slices.Equal(store.asked, []any{"U1", "W-1", ""}) {
 		t.Error("read", store.asked, err)
 	}

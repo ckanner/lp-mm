@@ -832,6 +832,9 @@ func testWalletOrders(t *testing.T, owner, worker *pgxpool.Pool, accounts wallet
 		t.Fatal("this program pays nobody yet", err)
 	}
 	desk.Rails = map[string]bool{"TRC20": true}
+	if quote, err := desk.Preview(ctx, who, withdrawals.Ask{Rail: "TRC20", Amount: "20"}); err != nil || quote.Net.String() != "19" {
+		t.Fatal("nobody tells what it costs", err)
+	}
 	first, err := desk.Submit(ctx, from, who, ask)
 	if checkLocal(t, err); first.Status != "PENDING_REVIEW" {
 		t.Fatal("nobody has verified this target", first.Status)
@@ -845,6 +848,9 @@ func testWalletOrders(t *testing.T, owner, worker *pgxpool.Pool, accounts wallet
 		t.Fatal("within every limit", second.Status)
 	}
 	if found, err := desk.Lookup(ctx, who, "order-2"); err != nil || found != second {
+		t.Fatal("the order is lost", err)
+	}
+	if found, err := desk.Read(ctx, who, second.ID); err != nil || found != second {
 		t.Fatal("the order is lost", err)
 	}
 	var blocks []string

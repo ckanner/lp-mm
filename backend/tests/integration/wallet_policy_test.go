@@ -646,6 +646,38 @@ func TestPolicyStop(t *testing.T) {
 	expect(t, d.b, "(SELECT version=4 AND single_limit=0 AND target_cooldown_hours=48 AND review_single_limit=5 FROM withdraw_auto_policies ORDER BY version DESC LIMIT 1)")
 }
 
+// Somebody else has the series for longer than one try. The second one stops it, and when
+// that fails too, whoever stops hears that nothing is stopped.
+func TestPolicyStopHeld(t *testing.T) {
+	d := openPolicies(t)
+	d.publishes(t, controlKind, "WITHDRAWAL", "0", openJSON)
+	for _, c := range []struct {
+		held, least time.Duration
+		want        string
+		halted      bool
+	}{{9 * time.Second, 7 * time.Second, ops.PolicyHeld, false}, {5 * time.Second, 5 * time.Second, "", true}} {
+		type answer struct {
+			err  error
+			took time.Duration
+		}
+		done, start := make(chan answer, 1), time.Now()
+		requireOK(t, pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
+			_, err := tx.Exec(t.Context(), "SELECT wallet_policy_lock('WALLET_CONTROL','issuer','WITHDRAWAL',false)")
+			go func() {
+				_, err := d.guard.send(t, ops.Request{Command: stopOf(controlKind, "WITHDRAWAL")})
+				done <- answer{err, time.Since(start)}
+			}()
+			time.Sleep(c.held)
+			return err
+		}))
+		got := <-done
+		if got.err != nil && consoleCode(got.err) != c.want || (got.err == nil) != (c.want == "") || got.took < c.least || got.took > 8*time.Second {
+			t.Error(c.held, got.err, got.took)
+		}
+		expect(t, d.b, "(SELECT halted=$1 FROM wallet_controls WHERE control='WITHDRAWAL')", c.halted)
+	}
+}
+
 // A stop ends whatever was proposed until then, also where nothing was open. Starting
 // again takes a new proposal.
 func TestPolicyStopEnds(t *testing.T) {

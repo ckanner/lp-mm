@@ -76,6 +76,21 @@ func (q *Queries) DeleteWalletPayee(ctx context.Context, arg DeleteWalletPayeePa
 	return result.RowsAffected(), nil
 }
 
+const holdWalletPlace = `-- name: HoldWalletPlace :exec
+SELECT FROM wallet_beneficiaries b WHERE b.entity_id = $1 AND b.target_hmac = ANY($2::bytea[]) ORDER BY b.beneficiary_id FOR SHARE
+`
+
+type HoldWalletPlaceParams struct {
+	EntityID string
+	Digests  [][]byte
+}
+
+// Every target of one place, whichever customer has it. Whoever closes one of them waits.
+func (q *Queries) HoldWalletPlace(ctx context.Context, arg HoldWalletPlaceParams) error {
+	_, err := q.db.Exec(ctx, holdWalletPlace, arg.EntityID, arg.Digests)
+	return err
+}
+
 const walletCodeFresh = `-- name: WalletCodeFresh :one
 SELECT EXISTS (SELECT FROM wallet_totp_factors WHERE entity_id = $1 AND uid = $2 AND factor_id = $3 AND status = 'ACTIVE' AND last_step < $4::bigint)::boolean AS fresh
 `
@@ -167,12 +182,10 @@ func (q *Queries) WalletPayeeDeleted(ctx context.Context, arg WalletPayeeDeleted
 }
 
 const walletPayeePlace = `-- name: WalletPayeePlace :one
-SELECT coalesce(max(b.beneficiary_id) FILTER (WHERE b.revoked_at IS NULL AND b.target_hmac = ANY($1::bytea[])), '')::text AS saved,
-    coalesce(bool_or(b.revoked_at IS NOT NULL AND b.target_hmac = ANY($1::bytea[])), false)::boolean AS revoked,
+SELECT coalesce(max(b.beneficiary_id) FILTER (WHERE b.target_hmac = ANY($1::bytea[])), '')::text AS saved,
     coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL($2::bigint[])), 0)::integer AS unreadable
 FROM wallet_beneficiaries b
-WHERE b.entity_id = $3 AND b.wallet_account_id = $4
-    AND (b.revoked_at IS NOT NULL OR $5::boolean AND b.saved AND b.deleted_at IS NULL)
+WHERE b.entity_id = $3 AND b.wallet_account_id = $4 AND b.saved AND b.deleted_at IS NULL
 `
 
 type WalletPayeePlaceParams struct {
@@ -180,28 +193,25 @@ type WalletPayeePlaceParams struct {
 	Held            []int64
 	EntityID        string
 	WalletAccountID string
-	Saves           bool
 }
 
 type WalletPayeePlaceRow struct {
 	Saved      string
-	Revoked    bool
 	Unreadable int32
 }
 
-// One place has another digest under every key. A target under a key that this
-// process has not got might be the same one. Whoever wants to save a target asks for
-// the saved one of the same place, and nobody may be paid where a revoked one was.
+// The target that this customer has saved for the same place. Nobody hears that somebody
+// else has it too. One place has another digest under every key, and a target under a key
+// that this process has not got might be the same one.
 func (q *Queries) WalletPayeePlace(ctx context.Context, arg WalletPayeePlaceParams) (WalletPayeePlaceRow, error) {
 	row := q.db.QueryRow(ctx, walletPayeePlace,
 		arg.Digests,
 		arg.Held,
 		arg.EntityID,
 		arg.WalletAccountID,
-		arg.Saves,
 	)
 	var i WalletPayeePlaceRow
-	err := row.Scan(&i.Saved, &i.Revoked, &i.Unreadable)
+	err := row.Scan(&i.Saved, &i.Unreadable)
 	return i, err
 }
 
@@ -306,6 +316,32 @@ func (q *Queries) WalletPayer(ctx context.Context, arg WalletPayerParams) (Walle
 		&i.TwoFactor,
 		&i.CooldownUntil,
 	)
+	return i, err
+}
+
+const walletPlaceClosed = `-- name: WalletPlaceClosed :one
+SELECT coalesce(bool_or(b.target_hmac = ANY($1::bytea[])), false)::boolean AS closed,
+    coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL($2::bigint[])), 0)::integer AS unreadable
+FROM wallet_beneficiaries b WHERE b.entity_id = $3 AND b.revoked_at IS NOT NULL
+`
+
+type WalletPlaceClosedParams struct {
+	Digests  [][]byte
+	Held     []int64
+	EntityID string
+}
+
+type WalletPlaceClosedRow struct {
+	Closed     bool
+	Unreadable int32
+}
+
+// The staff close a place for everybody. It comes after the locks, so that it sees what
+// they have waited for. A closed one under a key that is not at hand might be this place.
+func (q *Queries) WalletPlaceClosed(ctx context.Context, arg WalletPlaceClosedParams) (WalletPlaceClosedRow, error) {
+	row := q.db.QueryRow(ctx, walletPlaceClosed, arg.Digests, arg.Held, arg.EntityID)
+	var i WalletPlaceClosedRow
+	err := row.Scan(&i.Closed, &i.Unreadable)
 	return i, err
 }
 

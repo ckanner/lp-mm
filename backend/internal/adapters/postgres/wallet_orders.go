@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -20,7 +22,17 @@ const (
 	orderActor = "wallet-withdrawals"
 	orderAdded = "WITHDRAWAL_REQUEST" // In the security log.
 	evaluating = "FROZEN_EVALUATING"
+
+	// Every order holds the switch that stops them all. Nobody has decided these numbers
+	// for the business: whoever stops waits for stopWait, so an order must be over by then,
+	// and two tries of a stop end before the page gives up on it.
+	orderWait  = time.Second // For one lock.
+	orderWhole = 3 * time.Second
+	stopWait   = 3500 * time.Millisecond
 )
+
+// errPlaceKeys keeps an order back until the keys are changed everywhere.
+var errPlaceKeys = errors.New("a closed target is under another key")
 
 // orderNumbers count apart from those of the payout targets.
 var orderNumbers = numbers{"WITHDRAWAL_NUMBER", "wallet_withdrawal_request", orderAdded, "提现单"}
@@ -68,7 +80,10 @@ func (s *WalletAuth) AddWithdrawal(ctx context.Context, from walletauth.Origin, 
 	err := s.once(ctx, "submit withdrawal", by, who.UID, orderNumbers, func(f *Facts, free *bool) (walletauth.Refusal, error) {
 		var account string
 		var refusal walletauth.Refusal
-		var err error
+		err := f.bound(ctx, orderWait, orderWhole)
+		if err != nil {
+			return granted, err
+		}
 		if out, account, found, refusal, err = claim(ctx, s, f, who, free, func() (withdrawals.Order, bool, walletauth.Refusal, error) {
 			return s.replayOrder(ctx, f, by, who.UID, e)
 		}); err != nil || found || refusal != granted {
@@ -96,9 +111,15 @@ func (s *WalletAuth) AddWithdrawal(ctx context.Context, from walletauth.Origin, 
 	return out, found, nil
 }
 
+// bound limits how long this transaction waits for one lock, and how long it takes in all.
+// The database ends it then, also when this process does not answer any more.
+func (f *Facts) bound(ctx context.Context, wait, whole time.Duration) error {
+	return f.q.BoundTransaction(ctx, db.BoundTransactionParams{Wait: wait.Milliseconds(), Whole: whole.Milliseconds()})
+}
+
 // payout is one try to freeze money. The steps come in the order of their locks: the
-// customer, the switch, the fees, the limits of everybody and of the customer, the target,
-// the account, the ledger. Each gives a refusal with its reason for the security log, or
+// customer, the switch, the fees, the limits of everybody and of the customer, every target
+// of the place, the account, the ledger. Each gives a refusal with its reason for the security log, or
 // passes. None of them writes anything but mistakes.
 type payout struct {
 	*WalletAuth
@@ -209,9 +230,9 @@ func (p *payout) aim(ctx context.Context) (string, walletauth.Refusal, error) {
 	}
 	typed := p.e.Content.Target
 	refusal, err = p.named(ctx, saved)
-	old := p.e.Content.Target.Target
+	old := p.e.Content.Target.Full
 	p.e.Content.Target = typed
-	if err == nil && (old.Holder != typed.Target.Holder || old.Bank != typed.Target.Bank) {
+	if err == nil && old != typed.Full {
 		return "SAVED_BEFORE", payees.ErrSaved, nil
 	}
 	return refusal.Code, refusal, err
@@ -239,27 +260,30 @@ func (p *payout) limits(ctx context.Context) (string, walletauth.Refusal, error)
 	return "", granted, n.err
 }
 
-// hold takes the rows that this order depends on: the target, the account, the ledger.
+// hold takes the rows that this order depends on: the targets, the account, the ledger.
 func (p *payout) hold(ctx context.Context) (string, walletauth.Refusal, error) {
+	if reason, refusal, err := p.reachable(ctx, p.f, p.e.Content.Target); err != nil || refusal != granted {
+		return reason, refusal, err
+	}
 	if p.target != p.e.Typed.ID {
-		row, err := p.f.q.HoldWalletPayee(ctx, db.HoldWalletPayeeParams{EntityID: p.entity, BeneficiaryID: p.target, Hours: p.hours})
+		row, err := p.f.q.WalletPayeeNow(ctx, db.WalletPayeeNowParams{EntityID: p.entity, BeneficiaryID: p.target, Hours: p.hours})
 		switch {
 		case err != nil:
 			return "", granted, err
 		case row.Deleted:
 			return refused(walletauth.ErrMissing)
-		case row.Revoked:
-			return "TARGET_REVOKED", payees.ErrTarget, nil
 		}
 		p.to.Verified, p.to.Settled = row.Verified && p.e.Content.Payee != "", row.Settled
 	}
-	if p.ask.Currency() != "USD" {
-		ours, err := p.f.q.OwnWalletAddress(ctx, db.OwnWalletAddressParams{EntityID: p.entity, Network: p.ask.Rail, Address: address.Spelling(p.ask.Rail, p.e.Content.Target.Target.Number)})
-		if err != nil {
-			return "", granted, err
-		}
-		p.to.Ours = ours
+	network := p.ask.Rail
+	if p.ask.Currency() == "USD" {
+		network = ""
 	}
+	ours, err := p.f.q.OwnWalletAddress(ctx, db.OwnWalletAddressParams{EntityID: p.entity, Network: network, Address: address.Spelling(network, p.e.Content.Target.Target.Number)})
+	if err != nil {
+		return "", granted, err
+	}
+	p.to.Ours = ours
 	status, err := p.f.q.HoldWalletAccount(ctx, db.HoldWalletAccountParams{EntityID: p.entity, WalletAccountID: p.account})
 	if err != nil {
 		return "", granted, err
@@ -284,7 +308,10 @@ func (p *payout) covered(ctx context.Context) (string, walletauth.Refusal, error
 	if err != nil {
 		return "", granted, err
 	}
-	p.available, p.frozen = accounts.Available, accounts.Frozen // Without one of them nothing can be locked.
+	if accounts.Available == "" || accounts.Frozen == "" {
+		return refused(withdrawals.ErrBalance) // Nothing has ever been booked in this currency.
+	}
+	p.available, p.frozen = accounts.Available, accounts.Frozen
 	if err = p.f.lockAccounts(ctx, []Journal{p.journal()}); err != nil {
 		return "", granted, err
 	}
@@ -352,6 +379,9 @@ func (p *payout) judged(ctx context.Context, reasons []string) error {
 		return err
 	}
 	at.Revision, at.FromStatus, at.ToStatus, at.Reasons, at.PolicyVersion = 2, evaluating, "PENDING_REVIEW", reasons, p.now.Version
+	if p.now.Version == 0 {
+		slog.WarnContext(ctx, "没有发布自动放行额度，提现一律转人工", "currency", p.ask.Currency())
+	}
 	if len(reasons) == 0 {
 		at.ToStatus = "PENDING_PAYOUT"
 		if err := p.f.q.TakeWithdrawQuota(ctx, db.TakeWithdrawQuotaParams{EntityID: p.entity, WithdrawalID: p.e.ID, WalletAccountID: p.account, Currency: p.ask.Currency(), Amount: p.quote.Requested.String(), PolicyVersion: p.now.Version}); err != nil {
@@ -365,11 +395,21 @@ func (p *payout) judged(ctx context.Context, reasons []string) error {
 }
 
 // WithdrawalBlocks tells everything that keeps an accepted order back, and holds it as it
-// is until the end of the transaction. The locks are those of a submission, in the same
-// order: the switches, the target, the order, the account. The caller may have stronger
-// ones of the same rows already. That the customer has deleted the target since does not
-// matter, nor do fees that nobody publishes any more.
+// is until the end of the transaction, which is bounded like a submission from here on.
+//
+// The locks come in this order: the switches, every target of the same place by its
+// number, the order, the account. Whoever locks the customer does so before the call, and
+// has to when a new cooldown must not come in between. Whoever has other rows of these
+// already took them in this order too.
+//
+// It does not look at the state of the order, at whether anybody can pay on the rail, or
+// at whether the target in the request is the one of the record. The caller does. That the
+// customer has deleted the target since does not matter, nor do fees that nobody publishes
+// any more. While the keys are changed it fails if it cannot compare a closed target.
 func (f *Facts) WithdrawalBlocks(ctx context.Context, entity, id string, use withdrawals.Use) ([]string, error) {
+	if err := f.bound(ctx, orderWait, orderWhole); err != nil {
+		return nil, err
+	}
 	controls := []string{"PAYOUT"}
 	if use == withdrawals.ToApprove {
 		controls = []string{"WITHDRAWAL", "PAYOUT"}
@@ -379,7 +419,15 @@ func (f *Facts) WithdrawalBlocks(ctx context.Context, entity, id string, use wit
 			return nil, err
 		}
 	}
-	target, err := f.q.HoldWithdrawalTarget(ctx, db.HoldWithdrawalTargetParams{EntityID: entity, WithdrawalID: id})
+	target, err := f.q.WithdrawalTarget(ctx, db.WithdrawalTargetParams{EntityID: entity, WithdrawalID: id})
+	if err != nil {
+		return nil, err
+	}
+	closed, version, err := f.closed(ctx, entity, [][]byte{target.TargetHmac}, []int64{int64(target.TargetHmacKeyVersion)})
+	if err == nil && !closed && version != 0 {
+		slog.ErrorContext(ctx, "已撤销的收款方式属于另一密钥版本，无法核对，须先完成换密钥", "withdrawal", id, "version", version)
+		err = errPlaceKeys
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +446,7 @@ func (f *Facts) WithdrawalBlocks(ctx context.Context, entity, id string, use wit
 	for _, x := range []struct {
 		is     bool
 		reason string
-	}{{holds.Halted, withdrawals.Halted}, {target.Revoked, withdrawals.Revoked}, {status != "ACTIVE", withdrawals.Suspended}, {holds.Owes, withdrawals.Owing}, {holds.Cooling, withdrawals.Unsafe}} {
+	}{{holds.Halted, withdrawals.Halted}, {closed, withdrawals.Revoked}, {status != "ACTIVE", withdrawals.Suspended}, {holds.Owes, withdrawals.Owing}, {holds.Cooling, withdrawals.Unsafe}} {
 		if x.is {
 			out = append(out, x.reason)
 		}

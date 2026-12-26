@@ -16,7 +16,13 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
 
-const policyLife = 7 * 24 * time.Hour
+const (
+	policyLife = 7 * 24 * time.Hour
+	stopTries  = 2
+)
+
+// errStopHeld says that somebody else has the series for too long. Nothing is stopped.
+var errStopHeld = opError(ops.PolicyHeld)
 
 // appliedPolicy is the version of a series that applies. Zero is none.
 type appliedPolicy struct {
@@ -209,7 +215,10 @@ func (f *Facts) stopPolicy(ctx context.Context, s ops.Operator, c ops.PolicyStop
 		return ops.Receipt{}, opInvalid()
 	}
 	intent := c.Intent(s.Entity)
-	return f.writePolicy(ctx, s, intent, func(ctx context.Context) (ops.Receipt, error) {
+	out, err := f.writePolicy(ctx, s, intent, func(ctx context.Context) (ops.Receipt, error) {
+		if err := f.bound(ctx, stopWait, 0); err != nil {
+			return ops.Receipt{}, err
+		}
 		now, err := f.heldPolicy(ctx, s.Entity, c.Kind, c.Key, true)
 		if err != nil {
 			return ops.Receipt{}, err
@@ -231,6 +240,11 @@ func (f *Facts) stopPolicy(ctx context.Context, s ops.Operator, c ops.PolicyStop
 		version, err := f.publishPolicy(ctx, s.Entity, c.OperationID, c.Kind, false)
 		return policyReceipt(ops.PolicyPublished, intent.Action(), c.Kind, c.Key, version, now.text(), content.Text()), err
 	})
+	if sqlState(err) == "55P03" {
+		slog.ErrorContext(ctx, "停用钱包策略没有生效，等锁超时", "kind", c.Kind, "key", c.Key)
+		err = errStopHeld
+	}
+	return out, err
 }
 
 // walletPolicies gives every series that this program knows, in one order.
