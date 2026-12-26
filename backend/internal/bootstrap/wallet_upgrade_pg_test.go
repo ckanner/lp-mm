@@ -1079,7 +1079,7 @@ func testWalletConvertUpgrade(t *testing.T) {
 	value, err := amount.ParseSigned("-45", 2)
 	checkLocal(t, err)
 	key := risk.Key{Entity: "issuer", Instrument: "USDT/USD"}
-	move := risk.Conversion{Key: key, Order: "C1", Quantity: fixed("50"), Value: value, Price: fixed("1"), At: time.Now(),
+	move := risk.Conversion{Key: key, Order: "C1", Quantity: fixed("50"), Value: value, Price: fixed("1"), At: time.Now().Truncate(time.Microsecond),
 		Window: risk.Window{Key: key, Revision: 1, LongWait: time.Second, ShortWait: time.Second}}
 	convert := func(order string) error {
 		return pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error {
@@ -1154,8 +1154,8 @@ func testWalletConvertUpgrade(t *testing.T) {
 	check("(SELECT reason='LATE' AND open AND market_sequence=2 FROM wallet_convert_fences ORDER BY version DESC LIMIT 1) AND current_user='lpmm_app'")
 	_, err = owner.Exec(ctx, "DROP TRIGGER zz_slow ON market_books;DROP FUNCTION slow_book()")
 	checkLocal(t, err)
-	t.Run("busy", func(t *testing.T) { testMarketBusy(t, owner, worker) })
-	t.Run("held", func(t *testing.T) { testMarketHeld(t, owner, worker) })
+	testMarketBusy(t, owner, worker)
+	testMarketHeld(t, owner, worker)
 }
 
 // The exchange pushes a new book five times a second over a real socket. Somebody
@@ -1237,8 +1237,9 @@ func testMarketHeld(t *testing.T, owner, worker *pgxpool.Pool) {
 			t.Error("another generation", lock, session, stored())
 		}
 	}
+	// The end may come while a book is being committed. Nobody knows then what became of it.
 	cancel()
-	if err := <-ended; !errors.Is(err, errDepthDisconnected) {
+	if err := <-ended; !errors.Is(err, errDepthDisconnected) && !errors.Is(err, postgres.ErrCommitUnknown) {
 		t.Fatal(err)
 	}
 }
