@@ -34,10 +34,15 @@ func fixtureRecovery(t *testing.T, store *postgres.Store, r postgres.HedgeReques
 
 func nextProbe(t *testing.T, w hedge.Recovery) hedge.ProbeResult {
 	t.Helper()
+	return nextProbeOf(t, w, demoDesk(btcRisk.Entity))
+}
+
+func nextProbeOf(t *testing.T, w hedge.Recovery, desk hedge.Scope) hedge.ProbeResult {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	for {
-		result, err := w.RunOne(ctx, btcRisk.Entity, "recovery-1")
+		result, err := w.RunOne(ctx, desk, "recovery-1")
 		requireOK(t, err)
 		if result.ID != 0 {
 			return result
@@ -72,20 +77,20 @@ func TestHedgeRecoveryAfterKill(t *testing.T) {
 			// Upgrade an existing interrupted order before the new worker starts.
 			_, down := extendSchema(t, d, "00015_recovery")
 			fresh := postgres.New(connect(t, d.cfg))
-			list, err := fresh.UnsentHedges(ctx, btcRisk.Entity, 0, 1)
+			list, err := fresh.UnsentHedges(ctx, demoDesk(btcRisk.Entity), 0, 1)
 			requireOK(t, err)
 			worker := fixtureRecovery(t, fresh, r, sim)
 			if phase == "pending" {
 				if len(list) != 1 || list[0].Intent != r.Intent {
 					t.Fatal(list)
 				}
-				tail, err := fresh.UnsentHedges(ctx, btcRisk.Entity, list[0].ID, 1)
+				tail, err := fresh.UnsentHedges(ctx, demoDesk(btcRisk.Entity), list[0].ID, 1)
 				if err != nil || len(tail) > 0 {
 					t.Fatal(tail, err)
 				}
 				apply(ctx, d.a, withdrawHedge(r)).check(t, nil, false)
 				assertPending(t, d.a, btcRisk, "0", "0")
-				if x, e := worker.RunOne(ctx, btcRisk.Entity, "recovered"); e != nil || x.ID != 0 {
+				if x, e := worker.RunOne(ctx, demoDesk(btcRisk.Entity), "recovered"); e != nil || x.ID != 0 {
 					t.Fatal(x, e)
 				}
 				expect(t, d.b, "(SELECT held=0 AND spent=0 FROM hedge_holds) AND NOT EXISTS(SELECT FROM hedge_probes)")
@@ -124,7 +129,7 @@ func TestHedgeRecoveryAfterKill(t *testing.T) {
  AND (SELECT count(*)=3 FROM hedge_probe_results) AND (SELECT count(*)=1 FROM venue_fills)
  AND (SELECT count(*)=1 FROM journals WHERE event_kind='VENUE_FILL')
  AND (SELECT held=0 AND spent=20.02 FROM hedge_holds) AND (SELECT net=-0.1 FROM positions)`)
-			if x, e := worker.RunOne(ctx, btcRisk.Entity, "done"); e != nil || x.ID != 0 {
+			if x, e := worker.RunOne(ctx, demoDesk(btcRisk.Entity), "done"); e != nil || x.ID != 0 {
 				t.Fatal(x, e)
 			}
 			e, fills, err := rWithClock(r).Recover(ctx, sim, got.Order)
@@ -164,7 +169,7 @@ func TestHasOpenProbes(t *testing.T) {
 	check := func(phase string, want bool) {
 		t.Helper()
 		for entity, expected := range map[string]bool{r.Intent.Entity: want, "other": false} {
-			if open, err := observer.HasOpenProbes(ctx, entity); err != nil || open != expected {
+			if open, err := observer.HasOpenProbes(ctx, demoDesk(entity)); err != nil || open != expected {
 				t.Fatalf("%s entity=%s open=%v want=%v err=%v", phase, entity, open, expected, err)
 			}
 		}
@@ -177,7 +182,7 @@ func TestHasOpenProbes(t *testing.T) {
 	for index, phase := range []string{"backoff", "manual", "terminal"} {
 		attempt := int64(index + 1)
 		execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
-		p, err := writer.ClaimProbe(ctx, r.Intent.Entity, "owner", time.Minute)
+		p, err := writer.ClaimProbe(ctx, demoDesk(r.Intent.Entity), "owner", time.Minute)
 		requireOK(t, err)
 		if p.Attempt != attempt {
 			t.Fatal(p)
@@ -194,7 +199,7 @@ func TestHasOpenProbes(t *testing.T) {
 		if result.Manual != (attempt == 2) {
 			t.Fatal(result)
 		}
-		if other, err := writer.ClaimProbe(ctx, r.Intent.Entity, "other", time.Second); err != nil || other.ID != 0 {
+		if other, err := writer.ClaimProbe(ctx, demoDesk(r.Intent.Entity), "other", time.Second); err != nil || other.ID != 0 {
 			t.Fatal(other, err)
 		}
 		check(phase, attempt != 3)
@@ -217,7 +222,7 @@ func TestHedgeProbeLeaseAndRollback(t *testing.T) {
 	expect(t, d.b, "(SELECT attempt=0 AND NOT closed FROM hedge_recovery_queue)")
 	// Advance only the mutable test wake-up. Actual lease comparisons use PG.
 	execute(t, d.a, "UPDATE hedge_recovery_queue SET due_us=1")
-	lost, err := s1.ClaimProbe(ctx, r.Intent.Entity, "lost", time.Microsecond)
+	lost, err := s1.ClaimProbe(ctx, demoDesk(r.Intent.Entity), "lost", time.Microsecond)
 	requireOK(t, err)
 	if lost.Attempt != 1 {
 		t.Fatal(lost)
@@ -228,7 +233,7 @@ func TestHedgeProbeLeaseAndRollback(t *testing.T) {
 	for _, s := range []*postgres.Store{s1, s2} {
 		go func() {
 			<-barrier
-			p, e := s.ClaimProbe(ctx, r.Intent.Entity, "reader", 5*time.Second)
+			p, e := s.ClaimProbe(ctx, demoDesk(r.Intent.Entity), "reader", 5*time.Second)
 			results <- p
 			failed <- e
 		}()

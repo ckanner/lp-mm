@@ -85,6 +85,7 @@ test("空数组、可空事实和显式零分开处理，数值精度与版本�
     { revision: "0" },
     { revision: "01" },
     { aggregate: { asset: "USDT", limit: "0" } },
+    { aggregate: { asset: "USDT", exposure: null, limit: "0" } },
     { halted: "false" },
     { asOf: "?" },
   ])

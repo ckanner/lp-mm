@@ -77,7 +77,7 @@ func riskWire(r operations.Risk) *pb.RiskSnapshot {
 	// Operations alerts, discrepancies and internal references are not a
 	// platform contract. Unknown valuations must stay absent, never zero.
 	m := &pb.RiskSnapshot{Revision: r.Revision, ServerTime: r.ServerTime, AsOf: r.AsOf, ExpiresAt: r.ExpiresAt,
-		Aggregate: &pb.RiskTotal{Asset: r.Aggregate.Asset, Exposure: r.Aggregate.Exposure, Limit: r.Aggregate.Limit}}
+		Aggregate: &pb.RiskTotal{Asset: r.Aggregate.Asset, Exposure: r.Aggregate.Exposure, Limit: r.Aggregate.Limit, Combined: r.Aggregate.Combined}}
 	for _, p := range r.Positions {
 		row := &pb.RiskPosition{Pair: p.Pair, Net: p.Net, Band: p.Band, Pending: p.Pending, Side: p.Side, Sendable: p.Sendable, AveragePrice: p.AveragePrice,
 			Realized: p.Realized, Unrealized: p.Unrealized, Limit: p.Limit, Reason: p.Reason, Since: p.Since, DueAt: p.DueAt}

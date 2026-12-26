@@ -20,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"unsafe"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/pageimage"
 )
@@ -67,7 +68,8 @@ func try(what string) int {
 		return k.run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
 	what, sealed := strings.CutPrefix(what, "sealed ")
-	parent := uintptr(os.Getppid()) // Asking for it later would end the process before it tries.
+	// Asked for later, either would end the process before it tries.
+	parent, name, none := uintptr(os.Getppid()), []byte("/none\x00"), [1]uintptr{}
 	if sealed {
 		if err := (kernel{os: "linux", arch: "amd64", call: raw}).seal(); err != nil {
 			fmt.Println(err)
@@ -82,7 +84,10 @@ func try(what string) int {
 	case "file":
 		_, err = os.ReadFile("/etc/hostname")
 	case "program":
-		err = syscall.Exec("/bin/true", []string{"true"}, nil)
+		_, _, errno := syscall.RawSyscall(syscall.SYS_EXECVE, uintptr(unsafe.Pointer(&name[0])), uintptr(unsafe.Pointer(&none)), uintptr(unsafe.Pointer(&none))) //nolint:gosec // Go's own Exec asks for limits first.
+		if errno != syscall.ENOENT {                                                                                                                             // A program that is there would run, and end at its own first call.
+			err = errno
+		}
 	case "process":
 		_, _, errno := syscall.RawSyscall(syscall.SYS_CLONE, uintptr(syscall.SIGCHLD), 0, 0)
 		if errno != 0 {

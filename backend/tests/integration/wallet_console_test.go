@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -762,6 +763,26 @@ func TestWalletConsoleList(t *testing.T) {
 	}
 	store := d.console(t, 1)
 	rich, poor := d.staff(t, store, "rich", id.OpsReader, id.WalletCustomers, "BALANCE_READ"), d.staff(t, store, "poor", id.OpsReader, id.WalletCustomers)
+	// The page reads the same sample. Who has only registered has nothing, and a draft
+	// has its number and its kind already.
+	var sample struct{ Customers ops.WalletCustomerPage }
+	raw, err := os.ReadFile("../../../web/test/fixtures/wallet-review.json")
+	requireOK(t, err)
+	requireOK(t, json.Unmarshal(raw, &sample))
+	shape := func(x ops.WalletCustomer) ops.WalletCustomer {
+		for _, own := range []*string{&x.UID, &x.ApplicationID, &x.Email, &x.RegisteredAt} {
+			if *own != "" {
+				*own = "given"
+			}
+		}
+		return x
+	}
+	for uid, like := range map[string]string{"u6": "SYNTHETICUID0003", "u7": "SYNTHETICUID0004"} {
+		i := slices.IndexFunc(sample.Customers.Items, func(x ops.WalletCustomer) bool { return x.UID == like })
+		if got := poor.list(t, ops.Query{Search: uid}).Items[0]; i < 0 || !reflect.DeepEqual(shape(got), shape(sample.Customers.Items[i])) {
+			t.Errorf("%s is not like %s: %+v", uid, like, got)
+		}
+	}
 	uids := func(page ops.WalletCustomerPage) string {
 		var out []string
 		for _, x := range page.Items {

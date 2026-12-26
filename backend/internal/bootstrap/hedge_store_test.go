@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -118,20 +119,24 @@ func (d *hedgeDB) PublishBook(_ context.Context, b market.Snapshot) error {
 	d.books = append(d.books, b)
 	return d.stage("depth", false)
 }
-func (d *hedgeDB) DueRisk(_ context.Context, entity string, at time.Time, after postgres.RiskWake, max int32) ([]postgres.RiskWake, error) {
-	if entity != issuer || at.IsZero() || after != (postgres.RiskWake{}) || max != 2 {
+func (d *hedgeDB) DueRisk(_ context.Context, entity string, desk risk.Desk, at time.Time, after postgres.RiskWake, max int32) ([]postgres.RiskWake, error) {
+	if entity != issuer || desk != risk.TradingDesk || at.IsZero() || after != (postgres.RiskWake{}) || max != 2 {
 		d.t.Fatal("due scope")
 	}
 	return d.dueList, d.stage("due", false)
 }
-func (d *hedgeDB) UnsentHedges(_ context.Context, entity string, after int64, max int32) ([]hedge.Unsent, error) {
-	if entity != issuer || after != 0 || max != 2 {
+
+// ownScope accepts the account of the institutions' hedges and no other.
+func ownScope(s hedge.Scope) bool { return reflect.DeepEqual(s, tradingDesk()) }
+
+func (d *hedgeDB) UnsentHedges(_ context.Context, scope hedge.Scope, after int64, max int32) ([]hedge.Unsent, error) {
+	if !ownScope(scope) || after != 0 || max != 2 {
 		d.t.Fatal("queue scope")
 	}
 	return d.queue, d.stage("unsent", false)
 }
-func (d *hedgeDB) HasOpenProbes(_ context.Context, entity string) (bool, error) {
-	if entity != issuer {
+func (d *hedgeDB) HasOpenProbes(_ context.Context, scope hedge.Scope) (bool, error) {
+	if !ownScope(scope) {
 		d.t.Fatal("probe scope")
 	}
 	return d.open, d.stage("pending", false)
@@ -199,8 +204,8 @@ func (d *hedgeDB) AcquireHedge(_ context.Context, r postgres.HedgeRequest) (hedg
 	}
 	return d.permit, nil
 }
-func (d *hedgeDB) ClaimProbe(_ context.Context, entity, id string, lease time.Duration) (hedge.Probe, error) {
-	if entity != issuer || lease != 3*time.Second {
+func (d *hedgeDB) ClaimProbe(_ context.Context, scope hedge.Scope, id string, lease time.Duration) (hedge.Probe, error) {
+	if !ownScope(scope) || lease != 3*time.Second {
 		d.t.Fatal("lease")
 	}
 	if err := d.stage("lease", false); err != nil {

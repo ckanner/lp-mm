@@ -163,9 +163,14 @@ func (q *Queries) CreateQuote(ctx context.Context, arg CreateQuoteParams) (strin
 }
 
 const currentUSD = `-- name: CurrentUSD :one
-SELECT trim_scale(coalesce((SELECT net FROM currency_exposures WHERE entity_id=$1 AND currency='USD'),0))::text AS net_usd
+SELECT trim_scale(coalesce(sum(balance),0))::text AS net_usd FROM ledger_accounts
+WHERE entity_id=$1 AND currency='USD' AND left(account_key,7)<>'wallet:'
+ AND category IN ('BANK','BROKER','VENUE','CLIENT','MARGIN','CUSTODY')
 `
 
+// The dollars of the institutions, in the same categories as currency_exposures.
+// Every account of the wallet has this prefix and no journal mixes the books, so
+// both sides of a conversion stay out, whichever way it moves the dollars.
 func (q *Queries) CurrentUSD(ctx context.Context, entityID string) (string, error) {
 	row := q.db.QueryRow(ctx, currentUSD, entityID)
 	var net_usd string

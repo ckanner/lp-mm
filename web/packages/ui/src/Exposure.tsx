@@ -34,7 +34,14 @@ export type RiskSnapshot = Readonly<{
   revision: string;
   serverTime: string;
   asOf: string;
-  aggregate: Readonly<{ asset: string; exposure: string | null; limit: string | null }>;
+  // The limit covers the exposure of the institutions. Combined adds the
+  // conversions of the wallet.
+  aggregate: Readonly<{
+    asset: string;
+    exposure: string | null;
+    limit: string | null;
+    combined: string | null;
+  }>;
   expiresAt: string;
   positions: readonly Position[];
   balances: readonly Balance[];
@@ -75,8 +82,11 @@ export function Exposure({
         <span>最后可信时点　{at(snapshot.asOf)}</span>
         <span>修订 {snapshot.revision}</span>
         <span>
-          合计风险占用 / 限额　{fact(snapshot.aggregate.exposure)} /{" "}
+          机构风险占用 / 限额　{fact(snapshot.aggregate.exposure)} /{" "}
           {fact(snapshot.aggregate.limit)} {snapshot.aggregate.asset}
+        </span>
+        <span>
+          含兑换合计敞口　{fact(snapshot.aggregate.combined)} {snapshot.aggregate.asset}
         </span>
       </div>
       {stale && (

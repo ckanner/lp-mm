@@ -9,7 +9,7 @@ const refused = (decode: (value: unknown) => unknown, value: unknown) =>
   expect(() => decode(value), JSON.stringify(value).slice(0, 200)).toThrow();
 
 test("服务端样例逐项通过，名单、详情与恢复申请原样保留", () => {
-  expect(wire.walletCustomers(sample.customers).items).toHaveLength(3);
+  expect(wire.walletCustomers(sample.customers).items).toHaveLength(4);
   expect(wire.walletCustomers(sample.customers)).toEqual(sample.customers);
   expect(wire.walletApplication(sample.application)).toEqual(sample.application);
   expect(wire.walletApplication(sample.suspended)).toEqual(sample.suspended);
@@ -23,12 +23,15 @@ test("服务端样例逐项通过，名单、详情与恢复申请原样保留",
   expect(wire.walletReceipt(sample.paperAgain)).toEqual(sample.paperAgain);
 });
 
-test("名单重号、有申请却说没有资料、没有申请却有版本，一律拒绝", () => {
+test("名单重号、有版本却说没有资料、没有版本却说已提交，一律拒绝", () => {
   const [first, , third] = sample.customers.items as unknown as [Row, Row, Row];
   const page = (...items: Row[]) => ({ ...sample.customers, items });
   for (const row of [
     but(first, { content: "NONE" }),
     but(first, { version: "" }),
+    but(first, { status: "UNSUBMITTED" }),
+    but(first, { applicationId: "", kind: "" }),
+    but(third, { kind: "BUSINESS" }),
     but(third, { version: "1" }),
     but(third, { content: "SHOWN" }),
     but(first, { status: "OPEN" }),

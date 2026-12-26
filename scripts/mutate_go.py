@@ -732,7 +732,7 @@ def quote_rejections():
 
 
 def dollar_warnings():
-    detect('internal/adapters/postgres', 'ops_risk.go', 'b.Asset == "USD"', 'b.Asset == "USDT"', 'TestDollarWarnings')
+    detect('internal/adapters/postgres', 'ops_risk.go', 'amount.ParseSigned(*own, amount.MaxScale)', 'amount.ParseSigned(*r.Balances[0].Net, amount.MaxScale)', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'hit = hit || alarm', 'hit = alarm', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'if invalid {', 'if invalid && !hit {', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'net.Abs().String()', 'net.String()', 'TestDollarWarnings')
@@ -3150,17 +3150,17 @@ def main():
         ('internal/adapters/postgres', 'recon.go', '|| !t.Charge.exact(t.Pair, a.Amount)', '', 'TestReconciliationRebuild'),
         ('internal/adapters/postgres', 'ops_risk.go', 'if x.Unrealized = nil; profit != nil {', 'if profit != nil {', 'TestFrameValuation'),
         ('internal/adapters/postgres', 'ops_risk.go', 'p.Cmp(*profit) < 0', 'p.Cmp(*profit) > 0', 'TestFrameValuation'),
-        ('internal/adapters/postgres', 'ops_risk.go', 'v.Cmp(*gross) > 0', 'v.Cmp(*gross) < 0', 'TestFrameValuation'),
-        ('internal/adapters/postgres', 'ops_risk.go', 'if priced = priced && gross != nil; priced {', 'if gross != nil {', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', '	if !h.Shared {', '	if h.Shared {', 'TestEndedHedgeAlert'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'if risk.DeskOf(h.Pair) == risk.ConversionDesk {', 'if risk.DeskOf(h.Pair) != risk.ConversionDesk {', 'TestEndedHedgeAlert'),
         ('internal/adapters/postgres', 'ops_risk.go', 'net.Mul(b.Asks[0].Price)', 'net.Mul(b.Bids[0].Price)', 'TestFrameValuation'),
         ('internal/adapters/postgres', 'ops_risk.go', '&& c.Route.Pair != x.Pair', '&& false', 'TestFrameValuation'),
         ('internal/adapters/postgres', 'ops_risk.go', '!time.UnixMicro(us).Before(b.Peg.Until)', 'false', 'TestFrameValuation'),
         ('internal/adapters/postgres', 'ops_risk.go', 'x.Sendable = new("0")', 'x.Sendable = &x.Net', 'TestFrameValuation'),
-        ('internal/adapters/postgres', 'ops_risk.go', 'if x.Net != "0" {', 'if false {', 'TestFrameValuation'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'if x.Net == "0" {', 'if false {', 'TestFrameDesks'),
         ('internal/adapters/postgres', 'orders_gate.go', 'errors.Is(err, risk.ErrUnpriced)', 'false', 'TestQuoteRejectionFacts'),
         ('internal/adapters/postgres', 'orders_gate.go', '!o.At.After(g.At) && ', '', 'TestAllLegControlsBeforePortfolio'),
         ('internal/adapters/postgres', 'orders_gate.go', '&& g.At.Before(o.Until)', '', 'TestAllLegControlsBeforePortfolio'),
-        ('internal/adapters/postgres', 'orders_gate.go', 'g.marks[asset+"/USD"]', 'g.marks[asset]', 'TestQuoteRejectionFacts'),
+        ('internal/adapters/postgres', 'orders_gate.go', 'g.marks[asset+"/USD"]', 'g.marks[asset]', 'TestAllLegControlsBeforePortfolio'),
         ('internal/adapters/postgres', 'risk_control.go', 'risk.ErrUnpriced', 'risk.ErrInvalid', 'TestEvaluateTransaction'),
         ('internal/bootstrap', 'local_seed.go', 'market.StableDollar: stable', '"USDT": stable', 'TestLiveControlWindow'),
         ('internal/domain/orders', 'routes.go', 'Price: b.Peg.Bid', 'Price: b.Peg.Ask', 'TestBookMarkDirections'),
@@ -3317,7 +3317,7 @@ def testnet_book():
         ('internal/adapters/cex', 'testnet_depth.go', 'age >= testnetRemind', 'age > testnetRemind', 'TestTestnetPastLimits'),
         ('internal/adapters/cex', 'testnet_depth.go', 'testnetRemind = 5 * time.Minute', 'testnetRemind = time.Hour', 'TestTestnetDepthBehind'),
         ('internal/bootstrap', 'testnet_hedge.go', 'if err := checkVenueLedger(ctx, f, rows); err != nil {', 'if err := checkVenueLedger(ctx, f, rows); err != nil && !initial {', 'TestTestnetResetRestart'),
-        ('internal/bootstrap', 'testnet_hedge.go', 'if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open {\n\t\treturn err\n\t}\n\t// Only a', 'if open, err := w.db.HasOpenProbes(ctx, issuer); err != nil || open && !initial {\n\t\treturn err\n\t}\n\t// Only a', 'TestTestnetResetRestart'),
+        ('internal/bootstrap', 'testnet_hedge.go', 'if open, err := w.db.HasOpenProbes(ctx, tradingDesk()); err != nil || open {\n\t\treturn err\n\t}\n\t// Only a', 'if open, err := w.db.HasOpenProbes(ctx, tradingDesk()); err != nil || open && !initial {\n\t\treturn err\n\t}\n\t// Only a', 'TestTestnetResetRestart'),
         # A 429 or 418 pauses the worker, also after a restart. It never looks ready.
         ('internal/adapters/cex', 'testnet.go', 'extend(&s.state.blockedUntil, end.UnixMilli())', 's.state.blockedUntil.Store(end.UnixMilli())', 'TestTestnetPausedUntil'),
         ('internal/bootstrap', 'testnet_hedge.go', 'if !w.client.PausedUntil().After(now) {', 'if true {', 'TestTestnetPauseRunning'),
@@ -3419,6 +3419,31 @@ def testnet_book():
         ('internal/netguard', 'netguard.go', 'strings.Contains(goroutine, "/lp-mm/backend/")', 'strings.Contains(goroutine, "goroutine")', 'TestReport'),
         ('internal/netguard', 'netguard.go', 'strings.HasSuffix(found[1], ".TestMain")', 'strings.HasSuffix(found[1], ".TestOther")', 'TestReport'),
         ('internal/netguard', 'netguard.go', 'slices.Compact(tests)', 'tests', 'TestReport'),
+        # Conversions have a desk, a limit and hedge accounts of their own.
+        ('internal/domain/risk', 'position.go', 'if instrument == market.StableDollar {', 'if false && instrument == market.StableDollar {', 'TestDesks'),
+        ('internal/domain/risk', 'position.go', 'return d == TradingDesk || d == ConversionDesk', 'return d != ""', 'TestDesks'),
+        ('internal/adapters/postgres', 'risk_control.go', 'if risk.DeskOf(r.Instrument) != risk.DeskOf(k.Instrument) {', 'if false {', 'TestEvaluateTransaction'),
+        ('internal/adapters/postgres', 'risk_control.go', '\t\t\tif mark.Valid() {\n', '\t\t\tif true {\n', 'TestEvaluateTransaction'),
+        ('internal/adapters/postgres', 'risk_control.go', 'mark.For(q).String()', 'mark.Long.String()', 'TestEvaluateTransaction'),
+        ('internal/adapters/postgres', 'risk_control.go', '!desk.Valid() || ', '', 'TestRiskWakeAndReplay'),
+        ('internal/app/hedge', 'recovery.go', 'len(s.Accounts) > 0 &&', 'true &&', 'TestScope'),
+        ('internal/app/hedge', 'recovery.go', '!token.MatchString(a.Venue) || ', '', 'TestScope'),
+        ('internal/app/hedge', 'recovery.go', ' || !token.MatchString(a.Name)', '', 'TestScope'),
+        ('internal/app/hedge', 'recovery.go', '!scope.Valid() || ', '', 'TestScope'),
+        ('internal/adapters/postgres', 'recovery.go', 'if !scope.Valid() {', 'if false {', 'TestRecoveryClaims'),
+        ('internal/adapters/postgres', 'recovery.go', 'if !scope.Valid() || after', 'if after', 'TestRecoveryClaims'),
+        ('internal/adapters/postgres', 'recovery.go', 'if !scope.Valid() || !identifier', 'if !identifier', 'TestRecoveryClaims'),
+        ('internal/bootstrap', 'routing.go', 'Name: l.route.Account})', 'Name: l.route.Inventory})', 'TestRoutingLocks'),
+        ('internal/bootstrap', 'local_seed.go', 'Name: hedgeAccount}', 'Name: "coin"}', 'TestTradingDesk'),
+        ('internal/adapters/postgres', 'desk.go', 'account: d.LeasedAccount, ', '', 'TestDeskMarketLease'),
+        ('internal/app/hedge', 'recovery.go', 's.Desk.Valid() && ', '', 'TestScope'),
+        ('internal/bootstrap', 'local_seed.go', 'Desk: risk.TradingDesk, Accounts', 'Desk: risk.ConversionDesk, Accounts', 'TestTradingDesk'),
+        ('internal/bootstrap', 'routing.go', 'Desk: risk.DeskOf(x.key.Instrument)', 'Desk: risk.ConversionDesk', 'TestRoutingLocks'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'x.Limit = &u.InventoryLimit', 'x.Limit = new(u.InventoryLimit + "0")', 'TestFrameDesks'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'if words := convertState[u.State]; words != "" {', 'if words := convertState[u.State]; false {', 'TestFrameDesks'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'if u.InventoryLimit == "" {', 'if false {', 'TestFrameDesks'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'ObservedOnly: x.Since == nil', 'ObservedOnly: true', 'TestFrameDesks'),
+        ('internal/adapters/httpapi', 'desk_reply.go', ', Combined: r.Aggregate.Combined', '', 'TestRiskTotals'),
         # What leaves for the provider of identity reviews, what counts as its answer, and who may ask.
         ('internal/adapters/sumsub', 'adapter.go', '!strings.HasPrefix(token, mark) || ', '', 'TestSettings'),
         ('internal/adapters/sumsub', 'adapter.go', 'slices.Contains(cfg.Webhooks, ports.Secret{})', 'false', 'TestSettings'),

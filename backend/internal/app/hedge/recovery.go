@@ -3,12 +3,39 @@ package hedge
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
+
+// Scope names the desk and the accounts at venues that one hedger answers for. It
+// looks up what was sent from its accounts and leaves the rest to others. But an
+// unresolved order for its own desk is an obstacle wherever it was sent.
+type Scope struct {
+	Entity   string
+	Desk     risk.Desk
+	Accounts []Account
+}
+
+type Account struct{ Venue, Name string }
+
+func (s Scope) Valid() bool {
+	return token.MatchString(s.Entity) && s.Desk.Valid() && len(s.Accounts) > 0 &&
+		!slices.ContainsFunc(s.Accounts, func(a Account) bool { return !token.MatchString(a.Venue) || !token.MatchString(a.Name) })
+}
+
+// Keys are the accounts in one word each. No name contains a space.
+func (s Scope) Keys() []string {
+	keys := make([]string, len(s.Accounts))
+	for i, a := range s.Accounts {
+		keys[i] = a.Venue + " " + a.Name
+	}
+	return keys
+}
 
 type Unsent struct {
 	ID int64
@@ -93,7 +120,7 @@ type ProbeResult struct {
 	Next       time.Time
 }
 type ProbeStore interface {
-	ClaimProbe(context.Context, string, string, time.Duration) (Probe, error)
+	ClaimProbe(context.Context, Scope, string, time.Duration) (Probe, error)
 	FinishProbe(context.Context, Probe, Observation) (ProbeResult, error)
 }
 type Recovery struct {
@@ -104,11 +131,11 @@ type Recovery struct {
 
 // RunOne never borrows a Sender. A lost lease, process exit or lost commit
 // can at most cause another read. An empty queue returns a zero ProbeResult.
-func (r Recovery) RunOne(ctx context.Context, entity, worker string) (ProbeResult, error) {
-	if r.Store == nil || r.Resolve == nil || !r.Policy.Valid() || !token.MatchString(entity) || !token.MatchString(worker) {
+func (r Recovery) RunOne(ctx context.Context, scope Scope, worker string) (ProbeResult, error) {
+	if r.Store == nil || r.Resolve == nil || !r.Policy.Valid() || !scope.Valid() || !token.MatchString(worker) {
 		return ProbeResult{}, venue.ErrInvalid
 	}
-	p, err := r.Store.ClaimProbe(ctx, entity, worker, r.Policy.Lease)
+	p, err := r.Store.ClaimProbe(ctx, scope, worker, r.Policy.Lease)
 	if err != nil || p.ID == 0 {
 		return ProbeResult{}, err
 	}

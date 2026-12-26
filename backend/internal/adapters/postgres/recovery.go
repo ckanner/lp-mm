@@ -14,15 +14,16 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
-// HasOpenProbes includes unresolved orders even when no query is due.
-func (s *Store) HasOpenProbes(ctx context.Context, entity string) (bool, error) {
-	if !identifier.MatchString(entity) {
+// HasOpenProbes includes unresolved orders even when no query is due. It asks what
+// TradeAllowed asks before a quote, so hedging and quoting stop together.
+func (s *Store) HasOpenProbes(ctx context.Context, scope hedge.Scope) (bool, error) {
+	if !scope.Valid() {
 		return false, ErrInvalid
 	}
 	var open bool
 	err := s.WithinFacts(ctx, func(f *Facts) error {
 		var err error
-		open, err = f.q.HasOpenProbes(ctx, entity)
+		open, err = f.q.HasOpenProbes(ctx, db.HasOpenProbesParams{Entity: scope.Entity, Conversion: scope.Desk == risk.ConversionDesk, Accounts: scope.Keys()})
 		return err
 	})
 	return open && err == nil, err
@@ -30,18 +31,18 @@ func (s *Store) HasOpenProbes(ctx context.Context, entity string) (bool, error) 
 
 // UnsentHedges pages reserved plans lacking a committed send. The caller
 // must still re-evaluate each plan, or withdraw the never-sent reservation.
-func (s *Store) UnsentHedges(ctx context.Context, entity string, after int64, limit int32) ([]hedge.Unsent, error) {
-	if !identifier.MatchString(entity) || after < 0 || limit < 1 || limit > 1000 {
+func (s *Store) UnsentHedges(ctx context.Context, scope hedge.Scope, after int64, limit int32) ([]hedge.Unsent, error) {
+	if !scope.Valid() || after < 0 || limit < 1 || limit > 1000 {
 		return nil, ErrInvalid
 	}
 	var out []hedge.Unsent
 	err := s.WithinFacts(ctx, func(f *Facts) error {
-		rows, err := f.q.UnsentHedges(ctx, db.UnsentHedgesParams{Entity: entity, AfterID: after, PageSize: limit})
+		rows, err := f.q.UnsentHedges(ctx, db.UnsentHedgesParams{Entity: scope.Entity, Accounts: scope.Keys(), AfterID: after, PageSize: limit})
 		if err != nil {
 			return err
 		}
 		for _, row := range rows {
-			out = append(out, hedge.Unsent{ID: row.ID, Intent: hedge.Intent{Key: risk.Key{Entity: entity, Instrument: row.Instrument}, Trigger: row.TriggerRef}})
+			out = append(out, hedge.Unsent{ID: row.ID, Intent: hedge.Intent{Key: risk.Key{Entity: scope.Entity, Instrument: row.Instrument}, Trigger: row.TriggerRef}})
 		}
 		return nil
 	})
@@ -51,13 +52,13 @@ func (s *Store) UnsentHedges(ctx context.Context, entity string, after int64, li
 	return out, nil
 }
 
-func (s *Store) ClaimProbe(ctx context.Context, entity, worker string, lease time.Duration) (hedge.Probe, error) {
+func (s *Store) ClaimProbe(ctx context.Context, scope hedge.Scope, worker string, lease time.Duration) (hedge.Probe, error) {
 	var p hedge.Probe
-	if !identifier.MatchString(entity) || !identifier.MatchString(worker) || lease < time.Microsecond || lease%time.Microsecond != 0 {
+	if !scope.Valid() || !identifier.MatchString(worker) || lease < time.Microsecond || lease%time.Microsecond != 0 {
 		return p, ErrInvalid
 	}
 	err := s.WithinFacts(ctx, func(f *Facts) error {
-		x, err := f.q.ClaimProbe(ctx, db.ClaimProbeParams{Entity: entity, Worker: worker, Lease: lease.Microseconds()})
+		x, err := f.q.ClaimProbe(ctx, db.ClaimProbeParams{Entity: scope.Entity, Accounts: scope.Keys(), Worker: worker, Lease: lease.Microseconds()})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -68,9 +69,9 @@ func (s *Store) ClaimProbe(ctx context.Context, entity, worker string, lease tim
 		price, e2 := amount.ParsePositive(x.Price, amount.MaxScale)
 		p = hedge.Probe{ID: x.ID, OrderID: x.OrderID, Attempt: x.Attempt, Worker: worker,
 			Dispatched: time.UnixMicro(x.ClaimedUs).UTC(), Started: time.UnixMicro(x.StartedUs).UTC(), Until: time.UnixMicro(x.LeaseUs).UTC(),
-			Intent: hedge.Intent{Key: risk.Key{Entity: entity, Instrument: x.Instrument}, Trigger: x.TriggerRef},
+			Intent: hedge.Intent{Key: risk.Key{Entity: scope.Entity, Instrument: x.Instrument}, Trigger: x.TriggerRef},
 			Order:  venue.Order{Key: venue.Key{Venue: x.Venue, Account: x.VenueAccount, Pair: x.Instrument, ClientID: x.ClientOrderID}, Side: venue.Side(x.Side), Quantity: q, Limit: price}}
-		if e1 != nil || e2 != nil || !validOrder(entity, p.Order) || !p.Valid() || p.ClientID() != x.ClientOrderID {
+		if e1 != nil || e2 != nil || !validOrder(scope.Entity, p.Order) || !p.Valid() || p.ClientID() != x.ClientOrderID {
 			return ErrInvalid
 		}
 		return nil
