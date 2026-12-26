@@ -14,7 +14,8 @@ import (
 
 // The statuses are arbitrary here. Bootstrap tests check the shared table.
 func walletFor(b Browser) Wallet {
-	return Wallet{Browser: b, Problem: func(code, requestID, _ string, _ []string) (int, []byte) {
+	return Wallet{Browser: b, Problem: func(p Trouble) (int, []byte) {
+		code, requestID := p.Code, p.RequestID
 		status := map[string]int{"UNAVAILABLE": 503, "RESULT_UNKNOWN": 503, "FORBIDDEN": 403, "INVALID_REQUEST": 400, "ATTACHMENT_TOO_LARGE": 413}[code]
 		return status, fmt.Appendf(nil, "{\"code\":%q,\"requestId\":%q}", code, requestID)
 	}}

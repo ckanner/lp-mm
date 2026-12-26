@@ -25,6 +25,7 @@ type Accounts interface {
 	Register(context.Context, auth.Origin, auth.Registration) (time.Time, error)
 	SignIn(context.Context, auth.Origin, auth.SignIn) (auth.Pass, error)
 	Read(context.Context, authn.Ticket) (auth.Session, error)
+	Peek(context.Context, authn.Ticket) (auth.Session, error)
 	Renew(context.Context, auth.Origin, authn.Ticket) (authn.Ticket, auth.Session, error)
 	SignOut(context.Context, auth.Origin, authn.Ticket) error
 	SendVerification(context.Context, auth.Origin, auth.Session) (time.Time, error)
@@ -52,6 +53,10 @@ var openRoutes = []string{registerRoute, signInRoute,
 // and conversions join with their use cases.
 var numbered = []string{submitRoute, addPayeeRoute}
 
+// quietRoutes are those that a page asks over and over while the customer waits, or has
+// gone away. They keep no session alive.
+var quietRoutes = []string{readWithdrawalRoute, findWithdrawalRoute}
+
 func instant(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -73,9 +78,9 @@ func (w Wallet) reply(c *app.RequestContext, r id.Request, out proto.Message, er
 	var incomplete kyc.Refusal
 	switch {
 	case errors.As(err, &refusal):
-		w.explain(c, r, refusal.Code, refusal.RetryAt, nil)
+		w.explain(c, r, Trouble{Code: refusal.Code, RetryAt: instant(refusal.RetryAt), Limit: refusal.Limit, Currency: refusal.Currency})
 	case errors.As(err, &incomplete):
-		w.explain(c, r, incomplete.Code, time.Time{}, incomplete.Fields)
+		w.explain(c, r, Trouble{Code: incomplete.Code, Fields: incomplete.Fields})
 	case errors.Is(err, id.ErrLogin):
 		w.refuse(c, r, "UNAUTHENTICATED")
 	case errors.Is(err, id.ErrDenied):
@@ -108,7 +113,11 @@ func (w Wallet) signedIn(ctx context.Context, c *app.RequestContext, route strin
 	if ticket, err = w.ticket(c, route == readRoute); err != nil || route == signOutRoute {
 		return ticket, who, err
 	}
-	if who, err = w.Accounts.Read(ctx, ticket); err == nil && !ScopeAllows(who.Scope, route) {
+	read := w.Accounts.Read
+	if slices.Contains(quietRoutes, route) {
+		read = w.Accounts.Peek
+	}
+	if who, err = read(ctx, ticket); err == nil && !ScopeAllows(who.Scope, route) {
 		err = id.ErrDenied
 	}
 	return ticket, who, err
@@ -146,6 +155,7 @@ func (w Wallet) calls() map[string]walletCall {
 		localeRoute: w.setLocale, readDraftRoute: w.readDraft, saveDraftRoute: w.saveDraft, dropPaperRoute: w.dropPaper,
 		submitRoute: w.submit, progressRoute: w.readProgress,
 		payeeMailRoute: w.mailPayee, addPayeeRoute: w.addPayee, payeesRoute: w.listPayees, findPayeeRoute: w.findPayee, deletePayeeRoute: w.deletePayee,
+		previewRoute: w.previewWithdrawal, readWithdrawalRoute: w.readWithdrawal, findWithdrawalRoute: w.findWithdrawal,
 	}
 }
 

@@ -228,14 +228,23 @@ func (s *WalletAuth) payer(ctx context.Context, f *Facts, user db.LockWalletUser
 		return "", walletauth.ErrNoFundPassword, nil
 	case saves && !row.TwoFactor:
 		return "", walletauth.ErrNoFactor, nil
-	case row.Status == "SUSPENDED":
-		return "", errSuspended, nil
-	case row.Status != "ACTIVE":
-		return "", errKYC, nil
+	case unopened(row.Status) != granted:
+		return "", unopened(row.Status), nil
 	case saves && row.CooldownUntil.Valid:
 		return "", walletauth.Cooling(moment(row.CooldownUntil)), nil
 	}
 	return row.Account, granted, nil
+}
+
+// unopened refuses an account that cannot pay anything yet, or not any more.
+func unopened(status string) walletauth.Refusal {
+	switch status {
+	case "ACTIVE":
+		return granted
+	case "SUSPENDED":
+		return errSuspended
+	}
+	return errKYC
 }
 
 // FindPayee implements payees.Store.

@@ -596,14 +596,15 @@ func (s *WalletAuth) session(ctx context.Context, f *Facts, e walletauth.Entry) 
 		RegisteredAt: moment(row.RegisteredAt), ExpiresAt: moment(row.ExpiresAt), CooldownUntil: moment(row.CooldownUntil)}, row.Unseen, nil
 }
 
-func (s *WalletAuth) Read(ctx context.Context, e walletauth.Entry) (walletauth.Session, error) {
+// Read implements walletauth.Store. A quiet one leaves the session as idle as it was.
+func (s *WalletAuth) Read(ctx context.Context, e walletauth.Entry, quiet bool) (walletauth.Session, error) {
 	var out walletauth.Session
 	err := s.decide(ctx, "read", func(f *Facts) (walletauth.Refusal, error) {
 		found, unseen, err := s.session(ctx, f, e)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return walletauth.ErrUnauthenticated, nil
 		}
-		if err == nil && unseen {
+		if err == nil && unseen && !quiet {
 			err = f.q.TouchWalletSession(ctx, e.Digest)
 		}
 		out = found

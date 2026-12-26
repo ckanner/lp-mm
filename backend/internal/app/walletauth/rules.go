@@ -17,6 +17,8 @@ import (
 type Refusal struct {
 	Code    string
 	RetryAt time.Time
+	// The limit that an amount broke, both or neither.
+	Limit, Currency string
 }
 
 func (r Refusal) Error() string { return "wallet request refused: " + r.Code }

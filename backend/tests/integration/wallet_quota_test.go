@@ -172,6 +172,8 @@ func TestWithdrawJudged(t *testing.T) {
 		{"without the lock of the limits", "LP014 locked first", unlocked + walletAuto("W-n1")},
 		{"with the lock shared", "LP014 locked first", strings.Replace(quotaLock, "true", "false", 1) + unlocked + walletAuto("W-n1")},
 		{"with the lock of another currency", "LP014 locked first", strings.Replace(quotaLock, "'USDT'", "'USD'", 1) + unlocked + walletAuto("W-n1")},
+		// Two numbers of 32 bits name another lock, though they read like one of 64.
+		{"with a lock of two halves", "LP014 locked first", "SELECT pg_advisory_xact_lock((n>>32)::int,(n<<32>>32)::int) FROM wallet_policy_name('WITHDRAW_LIMITS','issuer','USDT') n;" + unlocked + walletAuto("W-n1")},
 		{"requested by an old view", "LP014 committed now", old + request},
 		{"judged by an old view", "LP014 committed now", old + "SELECT withdraw_limits_now('issuer','USDT')"},
 		{"a reason given twice", "LP014 given once", request + walletStep("withdrawal", "W-n1", "PENDING_REVIEW", "", "policy_version=1", twice)},

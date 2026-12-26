@@ -1191,6 +1191,24 @@ def wallet_payees(probe):
     probe(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "errors.Is(err, ErrCommitUnknown) {", "TestWalletPayeeWaits")
 
 
+def wallet_withdrawals(probe):
+    """OC09: what a withdrawal costs now, and who sees it."""
+    for case in [
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "control = 'WITHDRAWAL' AND NOT halted", "control = 'WITHDRAWAL'", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "entity_id = $1 AND control = 'WITHDRAWAL'", "$1::text <> '' AND control = 'WITHDRAWAL'", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "ORDER BY revision DESC", "ORDER BY revision", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "WHERE entity_id = $1 AND rail = $2", "WHERE $1::text <> '' AND rail = $2", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "AND charge_bearer IS NOT DISTINCT FROM $3::text", "AND ($3::text IS NULL OR true)", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "AND a.uid = $2 AND", "AND $2::text <> '' AND", "TestWithdrawalReads"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "(w.withdrawal_id = $3::text OR", "($3::text IN (w.withdrawal_id, w.client_withdrawal_id) OR", "TestWithdrawalReads"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "OR w.client_withdrawal_id = $4::text)", "OR $4::text IN (w.withdrawal_id, w.client_withdrawal_id))", "TestWithdrawalReads"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "trim_scale(w.charged_fee)::text AS charged_fee", "trim_scale(w.fee)::text AS charged_fee", "TestWithdrawalReads"),
+        ("internal/adapters/postgres", "wallet_auth.go", " && unseen && !quiet {", " && unseen {", "TestWalletSignIn"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "WHERE a.entity_id = $1 AND a.uid", "WHERE $1::text <> '' AND a.uid", "TestWithdrawalReads"),
+    ]:
+        probe(*case)
+
+
 def wallet_console(probe):
     """OC07: the list, one application, and a decision with everything that belongs to it."""
     store, ops, sql = "internal/adapters/postgres", "internal/app/operations", "internal/gen/db"
@@ -1366,6 +1384,7 @@ def register(probe):
     wallet_decisions(probe)
     wallet_reports(probe)
     wallet_payees(probe)
+    wallet_withdrawals(probe)
     wallet_console(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")

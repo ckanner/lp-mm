@@ -180,6 +180,10 @@ func TestWalletSignIn(t *testing.T) {
 	answered(t, err, "UNAUTHENTICATED")
 	d.past(t, "UPDATE wallet_sessions SET created_at=created_at+interval '12 hours',expires_at=expires_at+interval '12 hours'")
 	d.past(t, "UPDATE wallet_sessions SET seen_at=seen_at-interval '29 minutes'")
+	// A page that asks by itself keeps nobody signed in.
+	_, err = c.Peek(ctx, next)
+	answered(t, err, "")
+	expect(t, d.b, "(SELECT seen_at<now()-interval '28 minutes' FROM wallet_sessions WHERE revoked_at IS NULL)")
 	_, err = c.Read(ctx, next)
 	answered(t, err, "")
 	expect(t, d.b, "(SELECT seen_at>now()-interval '1 minute' FROM wallet_sessions WHERE revoked_at IS NULL)")

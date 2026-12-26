@@ -800,7 +800,7 @@ def wallet_signin():
     detect(http, "wallet_accounts.go", "err != nil || route == signOutRoute {", "err != nil {", "TestWalletSession")
     detect(http, "wallet_accounts.go", "; Secure; HttpOnly;", "; Secure;", "TestWalletEntry")
     detect(http, "wallet_accounts.go", "auth.Origin{Address: r.Address,", 'auth.Origin{Address: string(c.GetHeader("X-Lpmm-Client-IP")),', "TestWalletEntry")
-    detect(http, "wallet_accounts.go", "w.explain(c, r, refusal.Code, refusal.RetryAt, nil)", "w.refuse(c, r, refusal.Code)", "TestWalletRefusals")
+    detect(http, "wallet_accounts.go", "RetryAt: instant(refusal.RetryAt), Limit:", "Limit:", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", "	case err != nil:\n		w.refuse(c, r, \"RESULT_UNKNOWN\")", "	case err != nil:\n		w.refuse(c, r, \"UNAVAILABLE\")", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", "len(c.URI().QueryString()) != 0 && routes.Queries[route] == nil || ", "", "TestWalletRefusals")
     detect(http, "wallet_accounts.go", '!c.IsGet() && string(c.Method()) != "DELETE" && !sentJSON(c)', "false", "TestWalletRefusals")
@@ -922,7 +922,7 @@ def wallet_kyc():
     detect(engine, "draft.go", "wrong != nil {", "false {", "TestDraftRefusals")
     detect(engine, "draft.go", "if len(content) > mostContent {", "if false {", "TestDraftRefusals")
     detect(engine, "draft.go", "s.Matrix.Current(Form{Type: r.Type, Fields: in.Fields, Owners: in.Owners})", "Form{Type: r.Type, Fields: in.Fields, Owners: in.Owners}", "TestDraft")
-    detect(http, "wallet_accounts.go", "time.Time{}, incomplete.Fields)", "time.Time{}, nil)", "TestWalletDraft")
+    detect(http, "wallet_accounts.go", "Code: incomplete.Code, Fields: incomplete.Fields}", "Code: incomplete.Code}", "TestWalletDraft")
     detect(http, "wallet_kyc.go", "int32(min(in.SchemaVersion, 1<<31-1))", "int32(in.SchemaVersion)", "TestWalletDraft")
     detect(store, "wallet_kyc.go", "user.Status != \"ACTIVE\" || ", "", "TestWalletSaveDraft")
     detect(store, "wallet_kyc.go", " || user.IdentityRevision != who.Revision:", ":", "TestWalletSaveDraft")
@@ -3784,6 +3784,35 @@ def testnet_book():
         ("internal/adapters/postgres", "wallet_payees.go", " || !s.matches(row.TargetHmacKeyVersion,", " || false && !s.matches(row.TargetHmacKeyVersion,", "TestWalletRekeyPayees"),
         ("internal/adapters/postgres", "wallet_payees.go", "\t\tif !s.matches(row.IntentHmacKeyVersion,", "\t\tif false && !s.matches(row.IntentHmacKeyVersion,", "TestWalletRekeyPayees"),
         ("internal/adapters/postgres", "wallet_payees.go", "\tif row.IntentHmac != nil {", "\tif true {", "TestWalletRekeyPayees"),
+        ("internal/app/walletauth", "service.go", "entry(t, \"\"), true)", "entry(t, \"\"), false)", "TestSessions"),
+        ("internal/app/walletauth", "service.go", "entry(t, \"\"), false)", "entry(t, \"\"), true)", "TestSessions"),
+        ("internal/adapters/postgres", "wallet_auth.go", " && unseen && !quiet {", " && unseen {", "TestWalletSessions"),
+        ("internal/adapters/httpapi", "wallet.go", " || w.Withdrawals == nil", "", "TestWalletAccountsBinding"),
+        ("internal/adapters/httpapi", "wallet_accounts.go", "{readWithdrawalRoute, findWithdrawalRoute}", "{readWithdrawalRoute}", "TestWalletWithdrawals"),
+        ("internal/adapters/httpapi", "wallet_accounts.go", "{readWithdrawalRoute, findWithdrawalRoute}", "{findWithdrawalRoute}", "TestWalletWithdrawals"),
+        ("internal/adapters/httpapi", "wallet_accounts.go", "{readWithdrawalRoute, findWithdrawalRoute}", "{readWithdrawalRoute, findWithdrawalRoute, readRoute}", "TestWalletWithdrawals"),
+        ("internal/adapters/httpapi", "wallet_accounts.go", ", Limit: refusal.Limit, Currency: refusal.Currency}", "}", "TestWalletWithdrawals"),
+        ("internal/adapters/httpapi", "wallet_withdrawals.go", "w.named(\"withdrawalId\", c, &in); err != nil {", "w.named(\"withdrawalId\", c, &in); false {", "TestWalletWithdrawals"),
+        ("internal/adapters/httpapi", "wallet_withdrawals.go", "w.named(\"clientWithdrawalId\", c, &in); err != nil {", "w.named(\"clientWithdrawalId\", c, &in); false {", "TestWalletWithdrawals"),
+        ("internal/adapters/httpapi", "wallet_withdrawals.go", "Bearer: in.GetChargeBearer()}", "Bearer: \"\"}", "TestWalletWithdrawals"),
+        ("internal/adapters/httpapi", "wallet_withdrawals.go", "FailureReasonCode: known(o.Failure)", "FailureReasonCode: &o.Failure", "TestWalletWithdrawals"),
+        ("internal/adapters/httpapi", "wallet_withdrawals.go", "ChargedFeeAmount: o.Charged.String()", "ChargedFeeAmount: o.Fee.String()", "TestWalletWithdrawals"),
+        ("internal/app/withdrawals", "service.go", "asked.Cmp(t.Least) < 0", "asked.Cmp(t.Least) <= 0", "TestPrice"),
+        ("internal/app/withdrawals", "service.go", "asked.Cmp(t.Most) > 0", "asked.Cmp(t.Most) >= 0", "TestPrice"),
+        ("internal/app/withdrawals", "service.go", " || net.Sign() <= 0 {", " {", "TestPrice"),
+        ("internal/app/withdrawals", "service.go", "amount.CashScale(currency)", "amount.MaxScale", "TestPrice"),
+        ("internal/app/withdrawals", "service.go", " && o.Returned.Sign() > 0 {", " {", "TestStates"),
+        ("internal/app/withdrawals", "service.go", "o.Status == \"COMPLETED\" && o.Returned", "o.Returned", "TestStates"),
+        ("internal/app/withdrawals", "service.go", "case \"COMPLETED\", \"PARTIAL_REFUNDED\":", "case \"COMPLETED\":", "TestStates"),
+        ("internal/app/withdrawals", "service.go", "s.Rails[a.Rail]", "true", "TestReads"),
+        ("internal/adapters/postgres", "wallet_withdrawals.go", "!open || !served {", "!open {", "TestWalletWithdrawalQuote"),
+        ("internal/adapters/postgres", "wallet_withdrawals.go", "!open || !served {", "!open && !served {", "TestWalletWithdrawalQuote"),
+        ("internal/adapters/postgres", "wallet_withdrawals.go", "\t\tif !who.Verified {", "\t\tif false {", "TestWalletWithdrawalQuote"),
+        ("internal/adapters/postgres", "wallet_withdrawals.go", "err != nil || owes {", "err != nil && owes {", "TestWalletWithdrawalQuote"),
+        ("internal/adapters/postgres", "wallet_withdrawals.go", "\tif err == nil {\n\t\terr = r.err\n\t}", "\tif err == nil {\n\t\tr.err = nil\n\t}", "TestWalletWithdrawalQuote"),
+        ("internal/adapters/postgres", "wallet_withdrawals.go", "errors.Join(n.err, err)", "err", "TestWalletWithdrawalOrder"),
+        ("internal/bootstrap", "wallet.go", "\tslog.Warn(\"钱包未接通付款渠道，提现一律答复已停用\")\n", "", "TestWalletWithdrawals"),
+        ("internal/bootstrap", "persistent.go", "\tif t.Limit != \"\" {", "\tif false {", "TestWalletProblem"),
         ("internal/app/walletpolicy", "policy.go", "single.Cmp(day) <= 0 && ", "", "TestPolicyContent"),
         ("internal/app/walletpolicy", "policy.go", "day.Cmp(total) <= 0 && ", "", "TestPolicyContent"),
         ("internal/app/walletpolicy", "policy.go", "single.Cmp(hour) <= 0 && ", "", "TestPolicyContent"),

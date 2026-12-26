@@ -14,6 +14,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/common/ut"
 
+	"github.com/ckanner/lp-mm/backend/internal/adapters/httpapi"
 	"github.com/ckanner/lp-mm/backend/internal/app/desk"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 )
@@ -206,15 +207,18 @@ func TestUnknownSurface(t *testing.T) {
 }
 
 func TestWalletProblem(t *testing.T) {
-	status, body := walletProblem("UNAVAILABLE", "R1", "", nil)
+	status, body := walletProblem(httpapi.Trouble{Code: "UNAVAILABLE", RequestID: "R1"})
 	if status != 503 || string(body) != "{\"code\":\"UNAVAILABLE\",\"requestId\":\"R1\",\"fields\":[]}" {
 		t.Fatalf("%d %s", status, body)
 	}
-	if status, _ = walletProblem("ATTACHMENT_TOO_LARGE", "R1", "", nil); status != 413 {
+	if status, _ = walletProblem(httpapi.Trouble{Code: "ATTACHMENT_TOO_LARGE", RequestID: "R1"}); status != 413 {
 		t.Fatal(status)
 	}
 	const retry = "2026-01-02T03:04:05.678Z"
-	if status, body = walletProblem("RATE_LIMITED", "R1", retry, nil); status != 429 || !strings.Contains(string(body), "\"retryAt\":\""+retry+"\"") {
+	if status, body = walletProblem(httpapi.Trouble{Code: "RATE_LIMITED", RequestID: "R1", RetryAt: retry}); status != 429 || !strings.Contains(string(body), "\"retryAt\":\""+retry+"\"") {
+		t.Fatalf("%d %s", status, body)
+	}
+	if status, body = walletProblem(httpapi.Trouble{Code: "AMOUNT_ABOVE_MAXIMUM", RequestID: "R1", Limit: "1000.5", Currency: "USD"}); status != 422 || !strings.Contains(string(body), "\"limitAmount\":\"1000.5\",\"limitCurrency\":\"USD\"") {
 		t.Fatalf("%d %s", status, body)
 	}
 	// Every name that the matrix can answer has to fit the contract.
@@ -224,7 +228,7 @@ func TestWalletProblem(t *testing.T) {
 	checkLocal(t, json.Unmarshal(raw, &samples))
 	for _, c := range samples.Cases {
 		var seen struct{ Fields []string }
-		if status, body = walletProblem("KYC_INCOMPLETE", "R1", "", c.Want); status != 422 || json.Unmarshal(body, &seen) != nil || !slices.Equal(seen.Fields, c.Want) {
+		if status, body = walletProblem(httpapi.Trouble{Code: "KYC_INCOMPLETE", RequestID: "R1", Fields: c.Want}); status != 422 || json.Unmarshal(body, &seen) != nil || !slices.Equal(seen.Fields, c.Want) {
 			t.Fatalf("%d %s", status, body)
 		}
 	}
@@ -233,5 +237,5 @@ func TestWalletProblem(t *testing.T) {
 			t.Fatal("undeclared code sent")
 		}
 	}()
-	walletProblem("SECRET", "R1", "", nil)
+	walletProblem(httpapi.Trouble{Code: "SECRET", RequestID: "R1"})
 }

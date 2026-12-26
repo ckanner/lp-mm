@@ -683,7 +683,7 @@ $$;
 -- +goose StatementBegin
 CREATE FUNCTION wallet_policy_held(kind text, org text, item text) RETURNS boolean LANGUAGE plpgsql AS $$
 BEGIN
-    RETURN EXISTS (SELECT FROM pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'advisory' AND l.mode = 'ExclusiveLock'
+    RETURN EXISTS (SELECT FROM pg_locks l WHERE l.pid = pg_backend_pid() AND l.locktype = 'advisory' AND l.objsubid = 1 AND l.mode = 'ExclusiveLock'
         AND (l.classid::bigint << 32 | l.objid::bigint) = wallet_policy_name(kind, org, item));
 END;
 $$;
