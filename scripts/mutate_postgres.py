@@ -1191,6 +1191,9 @@ def wallet_console(probe):
     store, ops, sql = "internal/adapters/postgres", "internal/app/operations", "internal/gen/db"
     for case in [
         (store, 'permission.go', 'if r.Surface == identity.Operations {\n\t\terr = retry', 'if false {\n\t\terr = retry', 'TestWalletConsoleDeadlock/goes_on'),
+        (store, 'ops_wallet.go', 'Content: ops.ContentNone, Email', 'Content: ops.ContentLocked, Email', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', "coalesce(d.application_id, '')", "coalesce(a.application_id, '')", 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', "coalesce(a.applicant_type, d.applicant_type, '')", "coalesce(a.applicant_type, '')", 'TestWalletConsoleList'),
         (store, 'ops_wallet.go', 'Balances: s.Has("BALANCE_READ")', 'Balances: true', 'TestWalletConsoleList'),
         (store, 'ops_wallet.go', 'if d.keys == nil {\n\t\treturn ops.ContentLocked', 'if d.keys == nil {\n\t\treturn ops.ContentShown', 'TestWalletConsoleKeys'),
         (store, 'ops_wallet.go', 'intent = intent.Proposal()', '_ = intent.Proposal()', 'TestWalletConsolePairs'),

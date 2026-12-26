@@ -148,7 +148,7 @@ const blocks: Record<Exclude<WalletRecovery["blocked"], "">, string> = {
 };
 function Recovery({ id, desk, back }: { id: string; desk: Desk; back: () => void }) {
   const { access } = desk;
-  const { data, busy, failed, reload } = useRecord<WalletRecovery>(
+  const { data, before, busy, failed, reload } = useRecord<WalletRecovery>(
     access,
     `/wallet/recoveries/${id}`,
     walletRecovery,
@@ -171,6 +171,7 @@ function Recovery({ id, desk, back }: { id: string; desk: Desk; back: () => void
       busy={busy}
       failed={failed}
       loaded={!!data}
+      changed={data ? news(data, before) : ""}
       missing="没有找到这份恢复申请。请返回名单核对编号。"
       reload={reload}
       back={back}
@@ -230,7 +231,12 @@ function Recovery({ id, desk, back }: { id: string; desk: Desk; back: () => void
                       {statusName(data.applicationStatus)}」。
                     </p>
                   )}
-                  <WalletPapers {...papers} papers={data.enrolled} empty="没有可比对的开户证件。" />
+                  <WalletPapers
+                    key={compared(data)}
+                    {...papers}
+                    papers={data.enrolled}
+                    empty="没有可比对的开户证件。"
+                  />
                 </section>
               </div>
             </>
@@ -238,7 +244,7 @@ function Recovery({ id, desk, back }: { id: string; desk: Desk; back: () => void
             <p className="ops-notice">重设资金密码不需要比对证件，客户在提交时已验证登录身份。</p>
           )}
           {!failed && data.status === "PENDING_REVIEW" && (
-            <Decide key={data.revision} row={data} submit={desk.submit} />
+            <Decide key={`${data.revision}:${compared(data)}`} row={data} submit={desk.submit} />
           )}
         </>
       )}
@@ -250,6 +256,18 @@ const effects: Record<WalletRecovery["kind"], string> = {
   LOST_TOTP: "客户可以重新绑定动态码",
   LOST_FUND_PASSWORD: "客户提交的新资金密码随即启用",
 };
+/** What the documents of the customer are taken from. */
+const compared = (row: WalletRecovery) => `${row.applicationId}:${row.version}`;
+/** What is not the same as when the page was read before, as far as a decision depends on it. */
+function news(row: WalletRecovery, before: WalletRecovery | undefined) {
+  const found = [];
+  if (before && compared(before) !== compared(row))
+    found.push(
+      row.applicationId ? `开户证件已更新为申请第 ${row.version} 版` : "已没有可比对的开户证件",
+    );
+  if (before && before.revision !== row.revision) found.push("同意情况已变化");
+  return found.length ? `${found.join("，")}，请重新核对。` : "";
+}
 const consents: Record<Consent, string> = { AGREE: "同意恢复", REFUSE: "拒绝恢复" };
 function Decide({
   row,
