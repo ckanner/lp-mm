@@ -22,6 +22,8 @@ trap 'exit 143' TERM
 case "$PGHOST" in *"'"*) echo "Unsupported quote in path" >&2;exit 2;; esac
 [ "${#PGHOST}" -lt 86 ] || { echo "Socket path would be too long" >&2; exit 2; }
 "$PG_BIN/initdb" -D "$PGDATA" --encoding=UTF8 --locale=C -U "$PGUSER" --auth-local=trust --auth-host=reject > "$dir/init.log" || { cat "$dir/init.log";exit 1; }
+# A test drops its whole schema at once, with one lock per object, more than 7,000
+# by now. By default 32 connections leave room for some 8,700.
 cat >> "$PGDATA/postgresql.conf" <<EOF
 listen_addresses = ''
 unix_socket_directories = '$PGHOST'
@@ -29,6 +31,7 @@ unix_socket_permissions = 0700
 port = $PGPORT
 shared_buffers = '16MB'
 max_connections = 32
+max_locks_per_transaction = 256
 log_error_verbosity = terse
 EOF
 "$PG_BIN/pg_ctl" -w -t 15 -D "$PGDATA" -l "$dir/server.log" start || { cat "$dir/server.log";exit 1; }

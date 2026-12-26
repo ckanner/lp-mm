@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [first, second, third, fourth, fifth, sixth]
+        part: [first, second, third, fourth, fifth, sixth, seventh, eighth]
     outputs:
       first: ${{ steps.verify.outputs.first }}
       second: ${{ steps.verify.outputs.second }}
@@ -82,6 +82,8 @@ jobs:
       fourth: ${{ steps.verify.outputs.fourth }}
       fifth: ${{ steps.verify.outputs.fifth }}
       sixth: ${{ steps.verify.outputs.sixth }}
+      seventh: ${{ steps.verify.outputs.seventh }}
+      eighth: ${{ steps.verify.outputs.eighth }}
     env:
       PYTHONUNBUFFERED: '1'
       GOTOOLCHAIN: local
@@ -121,6 +123,8 @@ jobs:
           FOURTH: ${{ needs.go-mutations.outputs.fourth }}
           FIFTH: ${{ needs.go-mutations.outputs.fifth }}
           SIXTH: ${{ needs.go-mutations.outputs.sixth }}
+          SEVENTH: ${{ needs.go-mutations.outputs.seventh }}
+          EIGHTH: ${{ needs.go-mutations.outputs.eighth }}
         run: python3 -B scripts/go_parts.py verify
   pg-tests:
     name: postgres-${{ matrix.part }}

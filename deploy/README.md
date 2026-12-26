@@ -170,7 +170,7 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action ops --ops 10.20.0
 |---|---|---|
 | BTC/USDT 公开盘口 | `data-stream.binance.vision`、`www.bitstamp.net`、`api.kraken.com` | 无 |
 | USDT/USD 汇率，各模式都需要 | `www.bitstamp.net`、`api.kraken.com`、`api.exchange.coinbase.com` | 无 |
-| 币安现货测试网，仅 `testnet`，`seed` 与 `worker` 都要 | `stream.testnet.binance.vision`、`testnet.binance.vision` | 专用授权文件 |
+| 币安现货测试网的账户、BTC/USDT 与 USDT/USD 盘口，仅 `testnet`，`seed` 与 `worker` 都要 | `stream.testnet.binance.vision`、`testnet.binance.vision` | 专用授权文件 |
 
 除测试网初始化外，只有任务进程需要出网，平台、运营和钱包 API 不需要。USDT/USD 三家都不可用、互差超过 50 bps、超过 5 秒未更新或偏离 1 美元超过 50 bps 时，**停止报价和成交**，平台仍显示盘口。两个 50 bps 是默认值，待甲方回签。
 

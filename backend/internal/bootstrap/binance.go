@@ -3,10 +3,12 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math/rand/v2"
 	"sync"
 	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 	"golang.org/x/sync/errgroup"
@@ -85,7 +87,12 @@ func (r persistentService) streamBooks(ctx context.Context, generation int64, st
 			}
 			// Without a usable range the book still shows, but nothing trades.
 			b.Peg = r.pegs.current(time.Now())
-			if err := r.source.PublishBook(c, b); err != nil {
+			if err := r.source.PublishBook(c, b); errors.Is(err, postgres.ErrBusy) {
+				// Whoever needs a price stops by its age. One book is no reason
+				// to end the worker, and with it the hedges.
+				slog.WarnContext(c, "行情写入等锁超时，跳过这一批", "version", b.Version, "error", err)
+				return nil
+			} else if err != nil {
 				return err
 			}
 			once.Do(func() { close(first) })

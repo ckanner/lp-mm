@@ -81,9 +81,9 @@ func TestReconciliationRebuild(t *testing.T) {
 	m := orderFixture(t)
 	g := orderGate{stable: m.scope.Observations["USDT"]}
 	g.Plan.PegLower, g.Plan.PegUpper = decimalValue(t, "0.997"), decimalValue(t, "1.002")
-	g.stable.High, g.stable.Origin, g.stable.Version = decimalValue(t, "1.004"), "bitstamp,kraken", 9
+	g.stable.Price, g.stable.High, g.stable.Origin, g.stable.Version = decimalValue(t, "0.998"), decimalValue(t, "1.004"), "bitstamp,kraken", 9
 	var saved quoteEvidence
-	if json.Unmarshal(g.evidence([]pricing.Level{m.level}, ""), &saved) != nil || saved.AnchorPrice != "1" || saved.AnchorHigh != "1.004" || saved.AnchorOrigin != "bitstamp,kraken" || saved.AnchorVersion != 9 ||
+	if json.Unmarshal(g.evidence([]pricing.Level{m.level}, ""), &saved) != nil || saved.AnchorPrice != "0.998" || saved.AnchorHigh != "1.004" || saved.AnchorOrigin != "bitstamp,kraken" || saved.AnchorVersion != 9 ||
 		saved.AnchorLower != "0.997" || saved.AnchorUpper != "1.002" {
 		t.Fatal("lost the observed range", saved)
 	}

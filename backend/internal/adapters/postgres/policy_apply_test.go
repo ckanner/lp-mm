@@ -33,7 +33,7 @@ func TestBoardSignedImport(t *testing.T) {
 		return e
 	}
 	opSuccess(t, []sqlStep{rowOf("CaptureResumeCut", proof.Fingerprint, orderUS, []byte("{}"))}, capture)
-	opSuccess(t, []sqlStep{countOf("LockResumeFacts", 1), rowOf("AddResumeProof", int64(2))}, run)
+	opSuccess(t, []sqlStep{countOf("LimitResume", 1), countOf("LockResumeFacts", 1), rowOf("AddResumeProof", int64(2))}, run)
 	proof.Nodes = []string{"a", "b", "a"}
 	orderRun(t, nil, run, ErrInvalid)
 }
@@ -57,8 +57,8 @@ func TestBoardSwitchAccess(t *testing.T) {
 	}
 	resume := board.Resume{OperationID: "run", ExpectedVersion: "2", Proof: "verified", Reason: "new lease"}
 	proof := func(end int64) sqlStep { return rowOf("FindResumeProof", "newwriter", []string{"a"}, end) }
-	opSuccess(t, append([]sqlStep{countOf("LockResumeFacts", 1), proof(nextHour)}, steps...), prepareBoard(t, s, resume))
-	opFail(t, append([]sqlStep{countOf("LockResumeFacts", 1), proof(orderUS)}, steps...), prepareBoard(t, s, resume), "VERSION_CONFLICT")
+	opSuccess(t, append([]sqlStep{countOf("LimitResume", 1), countOf("LockResumeFacts", 1), proof(nextHour)}, steps...), prepareBoard(t, s, resume))
+	opFail(t, append([]sqlStep{countOf("LimitResume", 1), countOf("LockResumeFacts", 1), proof(orderUS)}, steps...), prepareBoard(t, s, resume), "VERSION_CONFLICT")
 	restore := board.Restore{OperationID: "restore", Instrument: riskKey.Instrument, ExpectedVersion: "5", PositionVersion: "0", Reason: "verified"}
 	pos := mockRiskForOrder()
 	pos[6], pos[7] = true, int64(5)

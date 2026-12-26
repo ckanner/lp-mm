@@ -22,11 +22,11 @@ class TestGoParts(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_parts_cover_both_scripts_once(self):
-        self.assertEqual(go.PARTS, ("first", "second", "third", "fourth", "fifth", "sixth"))
+        self.assertEqual(go.PARTS, ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"))
         self.assertEqual(len(self.plan), sum(go.EXPECTED))
         self.assertEqual(self.plan[go.EXPECTED[0]][1], "routing.go")
         lanes = [go.plan(part) for part in go.PARTS]
-        self.assertEqual(lanes, [self.plan[i::6] for i in range(6)])
+        self.assertEqual(lanes, [self.plan[i::8] for i in range(8)])
         covered = [case for lane in lanes for case in lane]
         self.assertEqual(len(set(covered)), len(covered))
         self.assertCountEqual(covered, self.plan)
@@ -74,9 +74,9 @@ class TestGoParts(unittest.TestCase):
             again = dict(line.split("=") for line in out.read_text().splitlines())
             parts.check(REVISION, {**{k: v for k, v in receipts.items() if k != "third"}, **again}, work)
             for i, part in enumerate(go.PARTS):
-                subset = self.plan[i::6]
+                subset = self.plan[i::8]
                 for wrong in ({k: v for k, v in receipts.items() if k != part}, {**receipts, "odd": receipts[part]},
-                              {**receipts, part: receipts[go.PARTS[(i + 1) % 6]]},
+                              {**receipts, part: receipts[go.PARTS[(i + 1) % 8]]},
                               {**receipts, part: parts.digest(REVISION, part, subset[1:])},
                               {**receipts, part: parts.digest(REVISION, part, (*subset, subset[0]))},
                               {**receipts, part: parts.digest("b" * 40, part, subset)}):
@@ -155,7 +155,7 @@ class TestGoParts(unittest.TestCase):
         self.assertIn("CGO_ENABLED=0 go test -count=1 -trimpath -run '^$' ./internal/adapters/pageimage/render && CGO_ENABLED=0 go build", text.split(common)[0])
         # Each part of the workflow is a word that the script takes.
         self.assertIn("  1:" + "|1:".join(("checks", *go.PARTS)) + ") ;;\n", text)
-        for args in (["all"], ["verify"], [""], ["seventh"], ["first", "second"]):
+        for args in (["all"], ["verify"], [""], ["ninth"], ["first", "second"]):
             result = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("expected no arguments", result.stderr)

@@ -13,6 +13,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ckanner/lp-mm/backend/internal/adapters/cex"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/password"
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/authn"
@@ -32,10 +37,14 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/walletpolicy"
 	"github.com/ckanner/lp-mm/backend/internal/app/withdrawals"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 	port "github.com/ckanner/lp-mm/backend/internal/ports/kyc"
+	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
+	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -131,7 +140,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 72 {
+	if len(seen) != 74 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -195,6 +204,8 @@ func testWalletTablesUpgrade(t *testing.T) {
 		"GRANT INSERT ON wallet_key_versions TO lpmm_app",
 		"GRANT INSERT ON channel_requests TO lpmm_app",
 		"GRANT UPDATE(closed_at) ON wallet_key_versions TO lpmm_app",
+		"GRANT INSERT(pair) ON wallet_convert_policies TO lpmm_app",
+		"GRANT UPDATE(enabled) ON wallet_convert_policies TO lpmm_app",
 		"GRANT SELECT(email_cipher) ON wallet_users TO lpmm_receipt",
 		"GRANT SELECT ON kyc_drafts TO PUBLIC",
 		"ALTER TABLE wallet_payouts DISABLE TRIGGER USER",
@@ -629,7 +640,7 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	if !ok {
 		t.Fatal("the withdrawals did not move to the next key")
 	}
-	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=26 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=8 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
+	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=27 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=8 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
 		FROM wallet_key_versions WHERE key_version=3 AND registered_by='owner' AND reference='case-3'`).Scan(&ok))
 	if !ok {
 		t.Fatal("the change of keys left no complete history")
@@ -1113,25 +1124,37 @@ func testWalletConvertUpgrade(t *testing.T) {
 		checkLocal(t, pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }))
 	}
 	// A service cannot publish terms, so nothing that is deployed starts conversions.
-	const terms = `INSERT INTO wallet_convert_policies(entity_id,pair,side,version,pricing_mode,spread_rate,fee_rate,min_from,max_from,quote_ttl_ms,price_max_age_ms,inventory_limit,warn_rate,enabled,changed_by,reason)
-		 VALUES('issuer','USDT/USD','SELL',1,'ANCHORED_FIXED',0,0.1,1,100,60000,60000,20,0.5,true,'admin','start')`
+	terms := `INSERT INTO wallet_convert_policies(entity_id,pair,side,version,pricing_mode,spread_rate,fee_rate,min_from,max_from,market_venue,market_pair,max_deviation_bps,min_sources,price_scale,quote_ttl_ms,price_max_age_ms,inventory_limit,warn_rate,enabled,changed_by,reason)
+		 VALUES('issuer','USDT/USD','SELL',1,'ANCHORED_FIXED',0,0.1,1,100,'` + feed().Venue + `','BTC/USDT',50,2,5,60000,65000,20,0.5,true,'admin','start')`
 	var refused *pgconn.PgError
 	if _, err := worker.Exec(ctx, terms); !errors.As(err, &refused) || refused.Code != "42501" {
 		t.Fatal("a service published terms for conversions", err)
 	}
-	_, err := owner.Exec(ctx, terms)
+	store := postgres.New(worker)
+	checkLocal(t, postgres.New(owner).WithinFacts(ctx, func(f *postgres.Facts) error {
+		_, err := f.PutSource(ctx, feed(), market.Policy{Enabled: true, Hours: catalog.Calendar{Always: true}, TTL: market.BookTTL, MaxLevels: 5}, 0, "admin")
+		return err
+	}))
+	session, err := store.OpenFeed(ctx, feed())
 	checkLocal(t, err)
-	run(`INSERT INTO wallet_convert_quotes(entity_id,quote_id,wallet_account_id,pair,side,policy_version,halt_version,price_source,price_version,price_observed_at,reference_price,rate,from_amount,fee_amount,to_amount)
-		 VALUES('issuer','q1','w1','USDT/USD','SELL',1,1,'sim-market','17',clock_timestamp(),1,1,50,5,45)`)
+	_, err = owner.Exec(ctx, terms)
+	checkLocal(t, err)
+	// The worker writes the market, and the fence moves with its rights.
+	book := snapshotOf("testnet", session, quietBook(uint64(session), 1))
+	book.Peg = market.Peg{Bid: fixed("1"), Ask: fixed("1"), At: book.At, Until: book.At.Add(market.PegTTL), Version: 1, Sources: "bitstamp,kraken"}
+	checkLocal(t, store.PublishBook(ctx, book))
+	check("(SELECT array_agg(reason||open ORDER BY version)=ARRAY['POLICYfalse','RESTOREDtrue'] FROM wallet_convert_fences)")
+	run(`INSERT INTO wallet_convert_quotes(entity_id,quote_id,wallet_account_id,pair,side,policy_version,halt_version,fence_version,market_generation,market_sequence,price_source,price_version,price_observed_at,reference_price,rate,from_amount,fee_amount,to_amount)
+		 SELECT 'issuer','q1','w1','USDT/USD','SELL',1,1,fence_version,market_generation,market_sequence,'peg:bitstamp/kraken','1.1',clock_timestamp(),1,1,50,5,45 FROM wallet_convert_states`)
 	value, err := amount.ParseSigned("-45", 2)
 	checkLocal(t, err)
 	key := risk.Key{Entity: "issuer", Instrument: "USDT/USD"}
-	move := risk.Conversion{Key: key, Order: "o1", Quantity: fixed("50"), Value: value, Price: fixed("1"), At: time.Unix(1, 0),
+	move := risk.Conversion{Key: key, Order: "C1", Quantity: fixed("50"), Value: value, Price: fixed("1"), At: time.Now().Truncate(time.Microsecond),
 		Window: risk.Window{Key: key, Revision: 1, LongWait: time.Second, ShortWait: time.Second}}
 	convert := func(order string) error {
 		return pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error {
 			err := postgres.New(joined{tx}).WithinFacts(ctx, func(f *postgres.Facts) error {
-				if _, err := f.Post(ctx, postgres.Journal{Entity: "issuer", Kind: "WALLET_CONVERT", Reference: "o1", Purpose: "convert", Actor: "operator", Lines: []postgres.Entry{
+				if _, err := f.Post(ctx, postgres.Journal{Entity: "issuer", Kind: "WALLET_CONVERT", Reference: "C1", Purpose: "convert", Actor: "operator", Lines: []postgres.Entry{
 					{Account: "wallet:client", Currency: "USDT", Side: "D", Amount: "50"}, {Account: "wallet:stock", Currency: "USDT", Side: "C", Amount: "50"},
 					{Account: "wallet:stock", Currency: "USD", Side: "D", Amount: "50"}, {Account: "wallet:client", Currency: "USD", Side: "C", Amount: "45"},
 					{Account: "wallet:margin", Currency: "USD", Side: "C", Amount: "5"}}}); err != nil {
@@ -1150,14 +1173,14 @@ func testWalletConvertUpgrade(t *testing.T) {
 		t.Fatal("money moved without an order", err)
 	}
 	checkLocal(t, convert(`INSERT INTO wallet_convert_orders(entity_id,order_id,wallet_account_id,client_order_id,intent_hmac,intent_hmac_key_version,quote_id,pair,side,from_amount,fee_amount,to_amount,journal_id,risk_event_id)
-		SELECT 'issuer','o1','w1','c1',sha256('intent'),1,'q1','USDT/USD','SELL',50,5,45,j.id,e.id FROM journals j,risk_events e WHERE j.reference='o1' AND e.reference='o1'`))
-	check(`(SELECT net=20 AND state=2 FROM wallet_convert_usage('issuer')) AND (SELECT own=0 AND total IS NULL FROM total_exposure('issuer'))`)
-	check(`(SELECT net=20 AND lot_count=1 FROM position_heads) AND (SELECT quantity=20 AND revision=2 FROM position_lots) AND (SELECT consumed_by='o1' FROM wallet_convert_quotes)
+		SELECT 'issuer','C1','w1','c1',sha256('intent'),1,'q1','USDT/USD','SELL',50,5,45,j.id,e.id FROM journals j,risk_events e WHERE j.reference='C1' AND e.reference='C1'`))
+	check(`(SELECT net=20 AND state=2 FROM wallet_convert_usage('issuer')) AND (SELECT own=0 AND total=20 FROM total_exposure('issuer'))`)
+	check(`(SELECT net=20 AND lot_count=1 FROM position_heads) AND (SELECT quantity=20 AND revision=2 FROM position_lots) AND (SELECT consumed_by='C1' FROM wallet_convert_quotes)
 		AND (SELECT array_agg(balance::text ORDER BY account_key,currency)=ARRAY['-45','-30','-5','50','-50'] FROM ledger_accounts WHERE business_scope='WALLET' AND account_key<>'wallet:vault')`)
 	for _, sql := range []string{
 		"INSERT INTO position_lots SELECT * FROM position_lots", "UPDATE position_lots SET quantity=1", "DELETE FROM position_lots",
 		"UPDATE wallet_convert_orders SET to_amount=1", "DELETE FROM wallet_convert_orders", "UPDATE wallet_convert_quotes SET expires_at=now()",
-		"UPDATE wallet_convert_policies SET enabled=false", "UPDATE wallet_recon_runs SET cut_at=now()", "UPDATE wallet_recon_items SET state='MATCHED'", "UPDATE channel_day_cuts SET cut_no=1", "UPDATE channel_balance_snapshots SET posted=1",
+		"UPDATE wallet_convert_policies SET enabled=false", "UPDATE wallet_convert_fences SET open=true", "UPDATE wallet_convert_states SET side='BUY'", "DELETE FROM wallet_convert_states", "UPDATE wallet_recon_runs SET cut_at=now()", "UPDATE wallet_recon_items SET state='MATCHED'", "UPDATE channel_day_cuts SET cut_no=1", "UPDATE channel_balance_snapshots SET posted=1",
 	} {
 		_, err := worker.Exec(ctx, sql)
 		if !errors.As(err, &refused) || refused.Code != "42501" {
@@ -1191,6 +1214,155 @@ func testWalletConvertUpgrade(t *testing.T) {
 		AND (SELECT count(*)>1 AND count(*)=(SELECT count(*) FROM journals WHERE left(event_kind,7)='WALLET_') FROM wallet_recon_journals)
 		AND (SELECT count(*)=0 FROM wallet_recon_days) AND (SELECT count(*)=0 FROM wallet_recon_bases) AND (SELECT count(*)=0 FROM wallet_recon_unexplained) AND (SELECT last_success_at<checked_at FROM channel_health)
 		AND (SELECT count(*)=0 FROM wallet_held_funds) AND lpmm_check_schema()`)
+	// A slow commit moves the fence with the worker's rights as well.
+	_, err = owner.Exec(ctx, `CREATE FUNCTION slow_book() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.45); RETURN NULL; END $$;
+		CREATE CONSTRAINT TRIGGER zz_slow AFTER INSERT OR UPDATE ON market_books DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION slow_book()`)
+	checkLocal(t, err)
+	next := snapshotOf("testnet", session, quietBook(uint64(session), 2))
+	next.Peg = market.Peg{Bid: fixed("1"), Ask: fixed("1"), At: next.At, Until: next.At.Add(market.PegTTL), Version: 2, Sources: "bitstamp,kraken"}
+	checkLocal(t, store.PublishBook(ctx, next))
+	check("(SELECT reason='LATE' AND open AND market_sequence=2 FROM wallet_convert_fences ORDER BY version DESC LIMIT 1) AND current_user='lpmm_app'")
+	_, err = owner.Exec(ctx, "DROP TRIGGER zz_slow ON market_books;DROP FUNCTION slow_book()")
+	checkLocal(t, err)
+	testMarketBusy(t, owner, worker)
+	testMarketHeld(t, owner, worker)
+}
+
+// The exchange pushes a new book five times a second over a real socket. Somebody
+// holds what the market waits for, each time for longer than an observation counts.
+// The reader is the one of the testnet, with its own limit. Neither the generation
+// nor the hedges that run beside it may end.
+func testMarketHeld(t *testing.T, owner, worker *pgxpool.Pool) {
+	exchange := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		for n := 1; ; n++ {
+			if conn.WriteMessage(websocket.TextMessage, fmt.Appendf(nil, `{"stream":"btcusdt@depth5","data":{"lastUpdateId":%d,"bids":[["88.%06d","1"]],"asks":[["99","2"]]}}`, n, n)) != nil {
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}))
+	defer exchange.Close()
+	grant := filepath.Join(t.TempDir(), "grant.json")
+	checkLocal(t, os.WriteFile(grant, fmt.Appendf(nil, `{"Environment":"BINANCE_SPOT_TESTNET","APIKey":%q,"APISecret":%q,"Batch":"drill","MaxUSDT":"1","UID":1,"ExpiresAt":"2000-01-01T00:00:00Z","AllowOrders":false}`,
+		strings.Repeat("a", 64), strings.Repeat("b", 64)), 0600))
+	client, err := cex.NewSpotTestnet(grant)
+	checkLocal(t, err)
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, exchange.Listener.Addr().String())
+	}
+	store := postgres.New(worker)
+	r := persistentService{localSites: &localSites{source: localStore{store}}, mode: "testnet", sandbox: newFixture()}
+	session, err := store.OpenFeed(t.Context(), feed())
+	checkLocal(t, err)
+	stored := func() (out [2]int64) {
+		t.Helper()
+		checkLocal(t, owner.QueryRow(t.Context(), "SELECT generation,sequence_no FROM market_heads WHERE pair='BTC/USDT'").Scan(&out[0], &out[1]))
+		return out
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hedging, ended := make(chan struct{}), make(chan error, 1)
+	go func() {
+		ended <- r.streamBooks(ctx, session, func(ctx context.Context) error { close(hedging); <-ctx.Done(); return nil },
+			func(ctx context.Context, _ string, id uint64, send func(venue.Book) error) error {
+				return client.DepthOver(ctx, dial, silentExchange{}, id, send)
+			}, nil)
+	}()
+	running := func(when string) {
+		t.Helper()
+		select {
+		case err := <-ended:
+			t.Fatal("the market and the hedges ended", when, err)
+		default:
+		}
+	}
+	select {
+	case <-hedging:
+	case err := <-ended:
+		t.Fatal("nothing was published", err)
+	}
+	for _, lock := range []string{"SELECT FROM wallet_convert_states FOR UPDATE", "SELECT FROM market_heads WHERE pair='BTC/USDT' FOR UPDATE"} {
+		tx, err := owner.Begin(ctx)
+		checkLocal(t, err)
+		_, err = tx.Exec(ctx, lock)
+		checkLocal(t, err)
+		before := stored()
+		time.Sleep(5 * time.Second)
+		running(lock)
+		if stored() != before {
+			t.Error("stored behind a lock", lock, before, stored())
+		}
+		checkLocal(t, tx.Rollback(ctx))
+		for end := time.Now().Add(3 * time.Second); stored()[1] < before[1]+3; time.Sleep(20 * time.Millisecond) {
+			if running(lock); time.Now().After(end) {
+				t.Fatal("the market did not go on", lock, before, stored())
+			}
+		}
+		if stored()[0] != session {
+			t.Error("another generation", lock, session, stored())
+		}
+	}
+	// The end may come while a book is being written or committed. No other failure is taken for it.
+	cancel()
+	if err := <-ended; !errors.Is(err, errDepthDisconnected) && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+// silentExchange never answers a question, so only the socket brings books.
+type silentExchange struct{}
+
+func (silentExchange) RoundTrip(*http.Request) (*http.Response, error) { return nil, errStep }
+
+// Somebody keeps a lock for longer than the worker waits. That book is lost as a whole,
+// and the worker goes on with the next one.
+func testMarketBusy(t *testing.T, owner, worker *pgxpool.Pool) {
+	store := postgres.New(worker)
+	r := persistentService{localSites: &localSites{source: localStore{store}}, mode: "testnet", sandbox: newFixture()}
+	stored := func() (out [2]int64) {
+		t.Helper()
+		checkLocal(t, owner.QueryRow(t.Context(), "SELECT h.sequence_no,b.sequence_no FROM market_heads h LEFT JOIN market_books b USING(venue,pair,generation) WHERE h.pair='BTC/USDT'").Scan(&out[0], &out[1]))
+		return out
+	}
+	session, err := store.OpenFeed(t.Context(), feed())
+	checkLocal(t, err)
+	started := make(chan struct{}, 1)
+	read := func(ctx context.Context, _ string, id uint64, send func(venue.Book) error) error {
+		if err := send(quietBook(id, 1)); err != nil {
+			return err
+		}
+		for i, lock := range []string{"SELECT FROM market_heads WHERE pair='BTC/USDT' FOR UPDATE", "SELECT FROM wallet_convert_states FOR UPDATE"} {
+			tx, err := owner.Begin(ctx)
+			if err == nil {
+				_, err = tx.Exec(ctx, lock)
+			}
+			if err != nil {
+				return err
+			}
+			held, before := time.Now(), stored()
+			err = send(quietBook(id, 1))
+			if waited := time.Since(held); err != nil || waited < time.Second || waited > 2*time.Second || stored() != before {
+				t.Error("a book that could not be stored", lock, waited, before, stored(), err)
+			}
+			checkLocal(t, tx.Rollback(ctx))
+			if err = send(quietBook(id, 1)); err != nil {
+				return err
+			}
+			if want := int64(2*i + 3); stored() != [2]int64{want, want} {
+				t.Error("the next book is missing", lock, stored(), want)
+			}
+		}
+		return errStep
+	}
+	err = r.streamBooks(t.Context(), session, func(ctx context.Context) error { started <- struct{}{}; <-ctx.Done(); return nil }, read, nil)
+	if !errors.Is(err, errStep) || len(started) != 1 {
+		t.Fatal("the worker ended early", err)
+	}
 }
 
 // The store joins the transaction of the caller.

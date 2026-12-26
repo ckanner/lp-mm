@@ -213,7 +213,7 @@ test("停发结果未知时可以原编号重发，也可以新编号重新急�
   await act(async () => button("一键停止新对冲").click());
   const first = halt.mock.calls[0]?.[0];
   if (!first) throw Error("缺停发命令编号");
-  present(`停发指令 ${first} 结果未知，发出后 60 秒内仍可能生效`);
+  present(`停发指令 ${first} 结果未知，发出后 60 秒内仍可能生效，请按尚未停发处理`);
   const resend = button("以原编号重发");
   act(() => {
     resend.click();

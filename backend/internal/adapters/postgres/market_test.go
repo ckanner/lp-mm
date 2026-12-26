@@ -24,6 +24,9 @@ func marketExample() (market.Snapshot, market.Policy, []byte) {
 	return b, p, data
 }
 
+// noTerms is the answer to a book on which no terms depend.
+var noTerms = map[string][]any{"WriteMarketBook": {false}}
+
 func TestMarketSourceChange(t *testing.T) {
 	b, p, _ := marketExample()
 	ctx := t.Context()
@@ -50,13 +53,13 @@ func TestFeedLifecycle(t *testing.T) {
 		{p, nil, nil, nil}, {p, pgx.ErrNoRows, nil, market.ErrStale}, {p, io.EOF, nil, io.EOF}, {p, nil, io.EOF, ErrCommitUnknown},
 		{[]byte("{}"), nil, nil, market.ErrUnavailable}, {[]byte(`{"Enabled":true}`), nil, nil, market.ErrInvalid},
 	} {
-		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: []step{{name: "OpenMarket", err: tc.read}}, commitErr: tc.commit}, values: []any{b.Session, clock, tc.cfg}}
+		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: []step{{name: "LimitMarket"}, {name: "OpenMarket", err: tc.read}}, commitErr: tc.commit}, values: []any{b.Session, clock, tc.cfg}}
 		id, e := New(tx).OpenFeed(ctx, b.Source)
 		if !errors.Is(e, tc.want) || e != nil && id != 0 || e == nil && id != 7 {
 			t.Fatal(id, e)
 		}
 	}
-	tx := &fakeTx{t: t, steps: []step{{name: "CloseMarket", id: 1}}}
+	tx := &fakeTx{t: t, steps: []step{{name: "LimitMarket"}, {name: "CloseMarket", id: 1}}}
 	if e := New(tx).CloseFeed(ctx, b.Source, b.Session); e != nil || tx.commit != 1 {
 		t.Fatal(e)
 	}
@@ -74,7 +77,7 @@ func TestPublishBookAtomically(t *testing.T) {
 		{p, 0, nil, nil, nil}, {p, 0, pgx.ErrNoRows, nil, market.ErrStale}, {p, 0, nil, io.ErrUnexpectedEOF, io.ErrUnexpectedEOF},
 		{p, 1000000, nil, nil, market.ErrStale}, {nil, 0, nil, nil, market.ErrInvalid},
 	} {
-		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: []step{{name: "AdvanceMarket", err: tc.advance}, {name: "WriteMarketBook", err: tc.write}}},
+		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: []step{{name: "LimitMarket"}, {name: "AdvanceMarket", err: tc.advance}, {name: "WriteMarketBook", err: tc.write}}}, rows: noTerms,
 			values: []any{clock, tc.cfg, clock + tc.elapsed}}
 		err := New(tx).PublishBook(t.Context(), b)
 		if err == nil {
@@ -127,12 +130,12 @@ func TestMarketOrigin(t *testing.T) {
 			"binance": true, "bitstamp": true, "kraken": true, "testnet": true, "fix": true} {
 			b.Origin = origin
 			want := market.ErrInvalid
-			writes := []step{{name: "AdvanceMarket"}}
+			writes := []step{{name: "LimitMarket"}, {name: "AdvanceMarket"}}
 			if known {
 				want = nil
 				writes = append(writes, step{name: "WriteMarketBook"})
 			}
-			tx := &scanTx{fakeTx: &fakeTx{t: t, steps: writes}, values: []any{at, p, at}}
+			tx := &scanTx{fakeTx: &fakeTx{t: t, steps: writes}, rows: noTerms, values: []any{at, p, at}}
 			if err := New(tx).PublishBook(t.Context(), b); err != want || len(tx.steps) != 0 {
 				t.Errorf("published %q with %q: %v", origin, linked, err)
 			}
@@ -174,11 +177,11 @@ func TestMarketPeg(t *testing.T) {
 	} {
 		b.Origin, b.Peg = tc.origin, good
 		tc.change(&b.Peg)
-		steps := []step{{name: "AdvanceMarket"}}
+		steps := []step{{name: "LimitMarket"}, {name: "AdvanceMarket"}}
 		if tc.want == nil {
 			steps = append(steps, step{name: "WriteMarketBook"})
 		}
-		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: steps}, values: []any{at, p, at}}
+		tx := &scanTx{fakeTx: &fakeTx{t: t, steps: steps}, rows: noTerms, values: []any{at, p, at}}
 		if err := New(tx).PublishBook(t.Context(), b); err != tc.want {
 			t.Fatal(tc.name, err)
 		}

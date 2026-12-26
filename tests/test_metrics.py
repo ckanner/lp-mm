@@ -45,7 +45,7 @@ class Exporter(unittest.TestCase):
     def test_exposure_and_limit(self):
         # An unknown sum is -1 and has an alert of its own. The limit has one for every state but the calm one.
         root = Path(__file__).resolve().parents[1]
-        self.assertIn(b"coalesce((SELECT ceil(least(total,1e18))::bigint FROM total_exposure('issuer')),-1)", metrics.QUERY)
+        self.assertIn(b"coalesce((SELECT CASE WHEN total IS NOT NULL THEN ceil(least(total,1e18))::bigint END FROM total_exposure('issuer')),-1)", metrics.QUERY)
         self.assertIn("|total_exposure_usd|convert_limit_state|", (root / "deploy/monitoring/collector.yml").read_text(encoding="utf-8"))
         rules = (root / "deploy/monitoring/rules.yml").read_text(encoding="utf-8")
         for condition in ("total_exposure_usd < 0", "convert_limit_state == 1", "convert_limit_state == 2", "convert_limit_state < 0"):

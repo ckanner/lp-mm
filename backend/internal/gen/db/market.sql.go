@@ -103,6 +103,17 @@ func (q *Queries) ConfigureMarket(ctx context.Context, arg ConfigureMarketParams
 	return result.RowsAffected(), nil
 }
 
+const limitMarket = `-- name: LimitMarket :exec
+SELECT set_config('lock_timeout', $1::text, true)
+`
+
+// Whoever reads the exchange gives an observation up after a few seconds. No lock
+// on the way to the commit, or in it, may take as long as that.
+func (q *Queries) LimitMarket(ctx context.Context, waiting string) error {
+	_, err := q.db.Exec(ctx, limitMarket, waiting)
+	return err
+}
+
 const openMarket = `-- name: OpenMarket :one
 UPDATE market_heads h
 SET generation=h.generation+1, active=true, sequence_no=0, captured_us=0,
@@ -174,11 +185,12 @@ func (q *Queries) ReadMarketBook(ctx context.Context, arg ReadMarketBookParams) 
 	return i, err
 }
 
-const writeMarketBook = `-- name: WriteMarketBook :exec
+const writeMarketBook = `-- name: WriteMarketBook :one
 INSERT INTO market_books (venue,pair,generation,sequence_no,levels)
 VALUES ($1,$2,$3,$4,$5)
 ON CONFLICT (venue,pair) DO UPDATE SET
     generation=excluded.generation, sequence_no=excluded.sequence_no, levels=excluded.levels
+RETURNING coalesce(pg_relation_size(to_regclass('wallet_convert_states')), 0) > 0 AS watched
 `
 
 type WriteMarketBookParams struct {
@@ -189,13 +201,18 @@ type WriteMarketBookParams struct {
 	Levels     []byte
 }
 
-func (q *Queries) WriteMarketBook(ctx context.Context, arg WriteMarketBookParams) error {
-	_, err := q.db.Exec(ctx, writeMarketBook,
+// The answer says whether there were ever any terms for conversions. The market is
+// locked by now, so none can begin to depend on it before this book is stored. The
+// table takes up no room until the first ones, and an older schema has none.
+func (q *Queries) WriteMarketBook(ctx context.Context, arg WriteMarketBookParams) (bool, error) {
+	row := q.db.QueryRow(ctx, writeMarketBook,
 		arg.Venue,
 		arg.Pair,
 		arg.Generation,
 		arg.SequenceNo,
 		arg.Levels,
 	)
-	return err
+	var watched bool
+	err := row.Scan(&watched)
+	return watched, err
 }

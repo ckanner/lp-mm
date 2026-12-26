@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
@@ -107,6 +109,44 @@ func TestBoardResumeEvidence(t *testing.T) {
 	if _, e := d.call(t, resumeCmd(latest)); e != nil {
 		t.Fatal(e)
 	}
+}
+
+// While a resume is decided, conversions wait for it with what the market needs. So
+// it ends when a stop would, whether it waits for a lock or takes too long itself.
+func TestBoardResumeLimits(t *testing.T) {
+	d := boardSetup(t)
+	requireOK(t, d.importPolicy(t, d.approval))
+	d.stopAndAck(t)
+	proof := d.resumeProof(t, "limits")
+	const limits = "current_setting('lock_timeout')||' '||current_setting('transaction_timeout')"
+	var usual string
+	requireOK(t, d.a.QueryRow(t.Context(), "SELECT "+limits).Scan(&usual))
+	timed := func(name, state string, most time.Duration, run func() error) {
+		t.Helper()
+		start := time.Now()
+		var e *pgconn.PgError
+		if err := run(); !errors.As(err, &e) || e.Code != state || time.Since(start) > most {
+			t.Fatal(name, time.Since(start), err)
+		}
+	}
+	tx, err := d.b.Begin(t.Context())
+	requireOK(t, err)
+	_, err = tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock(hashtextextended('lpmm/resume/issuer',0))")
+	requireOK(t, err)
+	timed("approval behind a lock", "55P03", 3900*time.Millisecond, func() error { return d.importResume(t, proof) })
+	requireOK(t, tx.Rollback(t.Context()))
+	requireOK(t, d.importResume(t, proof))
+
+	tx, err = d.b.Begin(t.Context())
+	requireOK(t, err)
+	_, err = tx.Exec(t.Context(), "SELECT FROM execution_locks FOR UPDATE")
+	requireOK(t, err)
+	timed("resume behind a stop", "55P03", 3900*time.Millisecond, func() error { return apply(t.Context(), d.a, d.resumeAction(t, proof)).err })
+	requireOK(t, tx.Rollback(t.Context()))
+	expect(t, d.a, "(SELECT halted FROM execution_controls ORDER BY revision DESC LIMIT 1) AND "+limits+"=$1", usual)
+	execute(t, d.b, "CREATE FUNCTION slow_resume() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(6); RETURN NEW; END $$;CREATE TRIGGER slow_resume BEFORE INSERT ON execution_controls FOR EACH ROW EXECUTE FUNCTION slow_resume()")
+	timed("resume that hangs", "25P04", 5500*time.Millisecond, func() error { return apply(t.Context(), d.a, d.resumeAction(t, proof)).err })
+	expect(t, d.b, "(SELECT halted FROM execution_controls ORDER BY revision DESC LIMIT 1)")
 }
 
 func TestBoardResumePositionRace(t *testing.T) {

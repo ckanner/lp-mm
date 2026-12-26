@@ -1749,6 +1749,9 @@ def register(probe):
         ("m.captured_us>=(extract(epoch FROM e.created_at)*1000000)::bigint", "true", "TestBoardVenueMarket"),
         ("m.captured_us<(extract(epoch FROM e.disabled_at)*1000000)::bigint", "true", "TestBoardVenueMarket"),
         ("m.captured_us<=(extract(epoch FROM statement_timestamp())*1000000)::bigint", "true", "TestBoardVenueMarket"),
+        ("x->>'Pair'=m.pair", "true", "TestBoardVenueMarket"),
+        ("x->>'Venue'=m.venue", "true", "TestBoardVenueMarket"),
+        ("r.entity_id=e.entity_id AND x->>", "x->>", "TestBoardVenueSpot"),
         ("(o.entity_id,o.venue,o.venue_account)", "(e.entity_id,o.venue,o.venue_account)", "TestBoardVenueSpot"),
         ("r.channel IN ('PUSH','QUERY')", "true", "TestBoardVenueSpot"),
         ("a.observed<=statement_timestamp()", "true", "TestBoardVenueSpot"),
@@ -1873,6 +1876,22 @@ def register(probe):
     probe('internal/gen/db', 'ops_risk.sql.go', 'e.entity_id=$1 AND e.command_id IS NULL', 'e.entity_id=$1', 'TestHedgeResume')
     probe('internal/gen/db', 'ops_risk.sql.go', 'e.entity_id=$1 AND e.command_id IS NULL', 'e.entity_id=$1 AND false', 'TestHedgeResume')
     probe('internal/gen/db', 'ops_risk.sql.go', 'FROM hedge_stalled s WHERE', 'FROM hedge_stalls s WHERE', 'TestHedgeStall')
+
+    fence = 'internal/gen/db', 'wallet_convert.sql.go'
+    probe(*fence, 'AND h.active AND (h.generation', 'AND (h.generation', 'TestConvertFence/new_session')
+    probe(*fence, 'LIMIT 1) c ON NOT c.halted', 'LIMIT 1) c ON true', 'TestConvertPriceBeforeFence')
+    probe(*fence, "\n    AND s.usable_until_us >", "\n    AND 9000000000000000 >", 'TestConvertPriceBeforeFence')
+    probe('internal/adapters/postgres', 'market.go', 'err := f.q.LimitMarket(ctx, marketWait.String())', 'err := ctx.Err()', 'TestMarketWaits')
+    probe('internal/adapters/postgres', 'market.go', 'marketWait = time.Second', 'marketWait = 5 * time.Second', 'TestMarketWaits')
+    probe('internal/gen/db', 'market.sql.go', ' > 0 AS watched', ' < 0 AS watched', 'TestConvertLatePublish')
+    probe(*fence, "$2::text, 'LATE')", "$2::text, NULL)", 'TestConvertLatePublish')
+    probe('internal/adapters/postgres', 'wallet_convert.go', 's.late.Store(key, before+1)', '_ = key', 'TestConvertLatePublish')
+    probe('internal/gen/db', 'policy_board.sql.go', "set_config('lock_timeout',", "set_config('application_name',", 'TestBoardResumeLimits')
+    probe('internal/gen/db', 'policy_board.sql.go', "set_config('transaction_timeout',", "set_config('application_name',", 'TestBoardResumeLimits')
+    probe('internal/gen/db', 'wallet_rekey.sql.go', "'wallet_convert_orders', count(*), 0", "'wallet_convert_orders', 0, count(*)", 'TestWalletNewKeyConversions')
+    probe('internal/adapters/postgres', 'wallet_rekey.go', '\t{[]string{"wallet_convert_orders"}, []string{"wallet_convert_orders.intent_hmac_key_version"}, (*WalletAuth).rekeyConversion},\n', '', 'TestWalletNewKeyConversions')
+    # The testnet's own price of the coin values nothing.
+    probe('internal/adapters/postgres', 'ops_risk.go', '\t\t\tb = orders.DollarBook(b)\n', '\t\t\tif c.Route.Pair != market.StableDollar {\n\t\t\t\tb = orders.DollarBook(b)\n\t\t\t}\n', 'TestExposureTotal')
 
 
 if __name__ == "__main__":

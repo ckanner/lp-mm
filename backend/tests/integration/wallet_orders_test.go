@@ -1075,7 +1075,7 @@ func TestWithdrawalNewKey(t *testing.T) {
 	d.past(t, change)
 	got, err = service.store.Rekey(ctx, owner, "owner", "case-1")
 	requireOK(t, err)
-	rekeyed(t, got[14:], "wallet_withdrawals 1 0 0;")
+	rekeyed(t, got[14:], "wallet_withdrawals 1 0 0;wallet_convert_orders 0 0 0;")
 	// Of a row one half may have moved already.
 	d.past(t, "UPDATE wallet_withdrawals w SET request_cipher=o.request_cipher,request_key_version=1 FROM old_orders o WHERE w.withdrawal_id=o.withdrawal_id AND o.withdrawal_id='"+first.ID+"';"+
 		"UPDATE wallet_withdrawals w SET intent_hmac=o.intent_hmac,intent_hmac_key_version=1 FROM old_orders o WHERE w.withdrawal_id=o.withdrawal_id AND o.withdrawal_id='"+second.ID+"';DELETE FROM wallet_rekeys;DELETE FROM wallet_key_versions")
@@ -1088,7 +1088,7 @@ func TestWithdrawalNewKey(t *testing.T) {
 	d.past(t, broken)
 	got, err = service.store.Rekey(ctx, owner, "owner", "case-1")
 	requireOK(t, err)
-	rekeyed(t, got[14:], "wallet_withdrawals 2 0 0;")
+	rekeyed(t, got[14:], "wallet_withdrawals 2 0 0;wallet_convert_orders 0 0 0;")
 	expect(t, d.a, "$1="+facts, before) // Nothing else of an order has changed.
 
 	one.customers = openCustomers(t, d.b, walletKey(2))

@@ -20,7 +20,9 @@ import (
 const (
 	bitstampDepthURL = "https://www.bitstamp.net/api/v2/order_book/btcusdt/"
 	krakenDepthURL   = "https://api.kraken.com/0/public/Depth?pair=XBTUSDT&count=5"
-	// Binance lists no USDT/USD spot pair. USDC/USDT is not a substitute.
+	// Binance and its testnet list USDT/USD as well, but it is none of these
+	// references: the testnet is where conversions could be hedged, and its price
+	// is held against them. USDC/USDT is not a substitute.
 	bitstampPegURL = "https://www.bitstamp.net/api/v2/order_book/usdtusd/"
 	krakenPegURL   = "https://api.kraken.com/0/public/Depth?pair=USDTUSD&count=5"
 	coinbasePegURL = "https://api.exchange.coinbase.com/products/USDT-USD/book?level=1"

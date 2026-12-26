@@ -23,6 +23,7 @@ import (
 
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -55,7 +56,10 @@ var testnetIntent = regexp.MustCompile("^H-[a-f0-9]{34}$")
 // SpotTestnet is a capability for one explicitly provisioned virtual account.
 // A copy shares the validation, cooldown and one-shot state. Only the worker
 // may own this capability. Persistent order identity is enforced by the DB.
-type SpotTestnet struct{ state *testnetState }
+type SpotTestnet struct {
+	state          *testnetState
+	bitcoin, coins *testnetReader
+}
 
 type testnetState struct {
 	grant        testnetGrant
@@ -63,8 +67,6 @@ type testnetState struct {
 	now          func() time.Time
 	transport    http.RoundTripper
 	blockedUntil atomic.Int64
-	polled       atomic.Int64  // start of the last depth request, in microseconds
-	past         testnetPast   // belongs to the one reader of the depth
 	opened       testnetOpened // belongs to the one reader of statements
 
 	mu         sync.Mutex
@@ -108,8 +110,9 @@ func NewSpotTestnet(path string) (*SpotTestnet, error) {
 	if err != nil {
 		return nil, venue.ErrInvalid
 	}
-	return &SpotTestnet{state: &testnetState{grant: grant, limit: limit, now: time.Now, attempted: map[string]bool{},
-		transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16 << 10, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}}}, nil
+	state := &testnetState{grant: grant, limit: limit, now: time.Now, attempted: map[string]bool{},
+		transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16 << 10, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}}
+	return &SpotTestnet{state: state, bitcoin: newReader(state, testnetPair, 5), coins: newReader(state, market.StableDollar, 20)}, nil
 }
 
 func (s *SpotTestnet) UID() int64    { return s.state.grant.UID }
@@ -198,7 +201,12 @@ func (t *testnetState) fetch(ctx context.Context, offset time.Duration, method, 
 		return nil, errCutShort
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, venue.ErrUnknown
+		if path != "/api/v3/exchangeInfo" {
+			return nil, venue.ErrUnknown
+		}
+		// The status tells a delisted pair from a refused address. The question
+		// and the words of the server stay out of the logs.
+		return nil, fmt.Errorf("status %d: %w", res.StatusCode, venue.ErrUnknown)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err != nil {
@@ -226,6 +234,7 @@ func (t *testnetState) throttled(res *http.Response) bool {
 		slog.Warn("测试网拒绝请求但没有给出可用的停顿时长，按 10 分钟处理")
 		pause = testnetCaution
 	}
+	slog.Warn("测试网限流，这个地址的请求全部暂停", "status", res.StatusCode, "pause", pause)
 	extend(&t.blockedUntil, t.now().Add(pause).UnixMilli())
 	return true
 }

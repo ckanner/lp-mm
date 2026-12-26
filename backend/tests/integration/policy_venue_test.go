@@ -31,6 +31,15 @@ func statusFor(t *testing.T, d *database, s ops.Operator, id string) board.Venue
 	return v[0]
 }
 
+// routeTo lets an entity route BTC/USDT to one more market.
+func routeTo(t *testing.T, d *database, entity string, key market.Source) {
+	t.Helper()
+	execute(t, d.a, `INSERT INTO trading_policies(entity_id,institution_id,subject_id,pair,revision,definition,actor)
+	 SELECT '`+entity+`',institution_id,subject_id,pair,(SELECT coalesce(max(revision),0)+1 FROM trading_policies WHERE entity_id='`+entity+`'),
+	 jsonb_set(definition,'{Routes}',definition->'Routes'||jsonb_build_array(jsonb_build_object('Venue','`+key.Venue+`','Pair','`+key.Pair+`','Account','extra','Inventory','inventory'))),actor
+	 FROM trading_policies WHERE entity_id='issuer' ORDER BY revision DESC LIMIT 1`)
+}
+
 func statusInstant(t *testing.T, d *database, query string) string {
 	t.Helper()
 	var at time.Time
@@ -72,11 +81,16 @@ func TestBoardVenueMarket(t *testing.T) {
 	d.save(t, x)
 	// The accepted public clock interval is [created_at, disabled_at).
 	at := publish(1, "SELECT created_at FROM registry_externals WHERE id='first'")
+	if v := latest("first"); v != "" {
+		t.Fatal("no route leads to this market", v)
+	}
+	routeTo(t, d.database, "issuer", key)
 	if latest("first") != at || latest("alpha-demo") != "" {
 		t.Fatal("quote crossed providers", at)
 	}
 	// A second synthetic pair has a clock far ahead of the database.
 	other := market.Source{Venue: "beta", Pair: "ETH/USDT"}
+	routeTo(t, d.database, "issuer", other)
 	publishOrderBook(t, d.database, other, open(other), 1, "99.99", [2]string{"100.01", "1"})
 	execute(t, d.a, "UPDATE market_heads SET captured_us=captured_us+86400000000 WHERE pair='ETH/USDT'")
 	if latest("first") != at {
@@ -96,6 +110,12 @@ func TestBoardVenueMarket(t *testing.T) {
 	current := publish(3, "SELECT clock_timestamp()")
 	if latest("first") != "" || latest("replacement") != current {
 		t.Fatal("retired account received replacement quote")
+	}
+	// The market of the wallets lies at the same venue. No institution is routed there.
+	dollars := market.Source{Venue: "beta", Pair: market.StableDollar}
+	publishOrderBook(t, d.database, dollars, open(dollars), 1, "0.9999", [2]string{"1.0001", "1"})
+	if latest("replacement") != current {
+		t.Fatal("wallet market counted for the institutions")
 	}
 }
 
@@ -149,6 +169,10 @@ func TestBoardVenueSpot(t *testing.T) {
 		t.Fatal("ACK missing", first)
 	}
 	opsGet(t, d.database, d.op, q, "VERSION_CONFLICT")
+	if v := statusFor(t, d.database, foreign.op, peer.ID); v.LastMarketAt != "" {
+		t.Fatal("route of another entity", v)
+	}
+	routeTo(t, d.database, "other", market.Source{Venue: "alpha", Pair: btcRisk.Instrument})
 	for _, s := range []ops.Operator{d.op, foreign.op} {
 		v := statusFor(t, d.database, s, peer.ID)
 		if v.LastHealthyAt != "" || (v.LastMarketAt != "") != (v.Venue == "alpha") {

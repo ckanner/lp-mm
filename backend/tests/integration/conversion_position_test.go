@@ -3,7 +3,9 @@
 package integration
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +110,41 @@ func TestConversionPosition(t *testing.T) {
 	}
 }
 
+// The exporter has numbers only. An unknown sum has to leave it as -1, since the
+// alert waits for that, and least() alone would make the upper bound of it.
+func TestExposureExported(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings").database
+	ctx := t.Context()
+	source, err := os.ReadFile("../../../scripts/metrics.py")
+	requireOK(t, err)
+	var ask string
+	for line := range strings.Lines(string(source)) {
+		if strings.Contains(line, "total_exposure('issuer')") {
+			ask = "SELECT " + strings.TrimSuffix(strings.TrimSpace(line), ",")
+		}
+	}
+	tx, err := d.a.Begin(ctx)
+	requireOK(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	shown := func(want int64, change string) {
+		t.Helper()
+		_, err := tx.Exec(ctx, change)
+		requireOK(t, err)
+		var got int64
+		requireOK(t, tx.QueryRow(ctx, ask).Scan(&got))
+		if got != want {
+			t.Fatal("exported", got, "want", want)
+		}
+	}
+	shown(0, "SET LOCAL session_replication_role=replica")
+	shown(-1, "INSERT INTO position_heads(entity_id,instrument,net,average,open_cost,revision,lot_count,lot_total) VALUES('issuer','ETH/EUR',1,1,1,1,1,1)")
+	sum := func(total string) string {
+		return "CREATE OR REPLACE FUNCTION total_exposure(org text, synthetic text DEFAULT '', OUT own numeric, OUT total numeric) LANGUAGE sql STABLE AS 'SELECT 0::numeric," + total + "::numeric'"
+	}
+	shown(511, sum("510.2"))
+	shown(1e18, sum("1e30"))
+}
+
 // The limit of the institutions no longer covers everything that is held, so
 // the sum has to be seen. The view and the exporter agree on it, and neither
 // makes a number out of a missing price.
@@ -182,6 +219,22 @@ func TestExposureTotal(t *testing.T) {
 	total("0", "unknown") // An unpriced conversion leaves the figure of the institutions alone.
 	publish(btc, "testnet", "100", "110", 0, true)
 	total("0", "510") // 500 short at 1.02. The coin needs the range and no book of its own.
+	// The testnet has one, whose price is worth nothing outside of it. Neither
+	// the sum nor the profit may take it, with a range beside it or without.
+	coin := market.Source{Venue: "alpha", Pair: market.StableDollar}
+	for _, ranged := range []bool{true, false} {
+		publish(coin, "testnet", "3", "5", 0, ranged)
+		total("0", "510")
+		var r ops.Risk
+		requireOK(t, store.WithinFacts(ctx, func(f *postgres.Facts) error {
+			var err error
+			r, err = f.TraderRisk(ctx, ops.Operator{Entity: "issuer", Actor: "trader", Role: "dealer", Grants: []string{"RISK_READ"}, Revision: 1})
+			return err
+		}))
+		if len(r.Positions) != 1 || r.Positions[0].Unrealized == nil || *r.Positions[0].Unrealized != "-10" {
+			t.Fatal("valued at the price of the testnet", r.Positions)
+		}
+	}
 	const late = "UPDATE market_books SET levels=jsonb_set(levels,'{Peg,Until}','1') WHERE pair='BTC/USDT'"
 	after := func(want string, changes ...string) {
 		t.Helper()

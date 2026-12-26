@@ -317,6 +317,28 @@ func TestHaltOutlivesItsSession(t *testing.T) {
  (SELECT array_agg(principal ORDER BY principal)=ARRAY['expired','renewed'] FROM access_events WHERE action='HALT' AND outcome='OK' AND arrived_at<occurred_at)`)
 }
 
+// Somebody keeps the lock of the halt. Nobody is told that trading has stopped as long
+// as it has not, and asking again with the same number makes no second halt.
+func TestHaltTimeout(t *testing.T) {
+	s := openHaltSites(t)
+	hers := s.lead.login(t)
+	tx, err := s.a.Begin(t.Context())
+	requireOK(t, err)
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	_, err = tx.Exec(t.Context(), "INSERT INTO execution_locks(entity_id) VALUES('issuer') ON CONFLICT DO NOTHING;SELECT FROM execution_locks FOR UPDATE")
+	requireOK(t, err)
+	if a := s.order(hers, "stuck"); !a.unknown() {
+		t.Fatal("a halt that did not happen", a)
+	}
+	expect(t, s.b, "NOT EXISTS (SELECT FROM execution_controls WHERE halted)")
+	requireOK(t, tx.Commit(t.Context()))
+	if a := s.order(hers, "stuck"); a.status != http.StatusOK {
+		t.Fatal("the same halt again", a)
+	}
+	time.Sleep(halts.Expiry) // The first one is still being tried.
+	expect(t, s.b, haltedBy, "stuck")
+}
+
 // What a halt has sent before it gave up cannot arrive later. That is what the full minute
 // means which everybody waits before trading goes on.
 func TestHaltGivenUp(t *testing.T) {

@@ -3,26 +3,31 @@ package cex
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
 const (
-	testnetPair     = "BTC/USDT"
-	testnetStream   = "btcusdt@depth5"
-	testnetSocket   = "wss://stream.testnet.binance.vision:443/stream?streams=" + testnetStream
-	testnetDepthURL = testnetOrigin + "/api/v3/depth?symbol=" + testnetSymbol + "&limit=5"
+	testnetPair   = "BTC/USDT"
+	testnetSocket = "wss://stream.testnet.binance.vision:443/stream?streams="
+	testnetDepth  = testnetOrigin + "/api/v3/depth"
 
 	// An observation counts for as long as in every other mode.
 	testnetFresh = 4 * time.Second
@@ -39,9 +44,30 @@ const (
 
 	// Reconnecting goes on every few seconds. Its warning does not.
 	testnetRemind = 5 * time.Minute
+
+	// A halted market still answers with its last book, so nothing in the
+	// depth itself tells that nobody can trade on it. A question has weight 20.
+	testnetRecheck = time.Minute
 )
 
 type socketDial func(context.Context, string, string) (net.Conn, error)
+
+// testnetReader is the depth of one pair. Pairs share the pauses of the exchange
+// but neither a connection nor the distance between requests, so that one of
+// them never makes the other wait.
+type testnetReader struct {
+	*testnetState
+	pair, symbol, stream string
+	limit                int
+	polled               atomic.Int64 // start of the last request, in microseconds
+	past                 testnetPast  // belongs to the one connection of this pair
+	terms                spot.Rules   // seen last, for the log
+}
+
+func newReader(t *testnetState, pair string, limit int) *testnetReader {
+	name := strings.ReplaceAll(pair, "/", "")
+	return &testnetReader{testnetState: t, pair: pair, symbol: name, limit: limit, stream: fmt.Sprintf("%s@depth%d", strings.ToLower(name), limit)}
+}
 
 // Depth serves the five best levels of the testnet book from its stream and,
 // while that is quiet, from the snapshot endpoint. Both number their images
@@ -49,9 +75,67 @@ type socketDial func(context.Context, string, string) (net.Conn, error)
 // the exchange that contained it, so without answers it ages out as before.
 // Session is the caller's generation, Version the number the exchange gave.
 func (s *SpotTestnet) Depth(ctx context.Context, session uint64, consume func(venue.Book) error) error {
-	tr := &http.Transport{DisableCompression: true, MaxResponseHeaderBytes: 16 << 10, IdleConnTimeout: 30 * time.Second, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	tr := depthTransport()
 	defer tr.CloseIdleConnections()
-	return s.state.follow(ctx, nil, tr, session, consume)
+	return s.DepthOver(ctx, nil, tr, session, consume)
+}
+
+// DepthOver is Depth over connections that the caller makes. The addresses stay
+// those of the testnet. The worker does not know it: only a drill brings its own.
+func (s *SpotTestnet) DepthOver(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), tr http.RoundTripper, session uint64, consume func(venue.Book) error) error {
+	return s.bitcoin.follow(ctx, dial, tr, session, consume)
+}
+
+// DollarDepth serves the twenty best levels of USDT/USD in the same way. The
+// exchange promises this pair nowhere, so its rules are read before the first
+// book and again every minute. Without them there is no market.
+func (s *SpotTestnet) DollarDepth(ctx context.Context, session uint64, consume func(venue.Book) error) error {
+	tr := depthTransport()
+	defer tr.CloseIdleConnections()
+	return s.coins.listed(ctx, nil, tr, session, consume)
+}
+
+func depthTransport() *http.Transport {
+	return &http.Transport{DisableCompression: true, MaxResponseHeaderBytes: 16 << 10, IdleConnTimeout: 30 * time.Second, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+}
+
+func (t *testnetReader) listed(ctx context.Context, dial socketDial, tr http.RoundTripper, session uint64, consume func(venue.Book) error) error {
+	if err := t.trades(ctx); err != nil {
+		return err
+	}
+	g, c := errgroup.WithContext(ctx)
+	g.Go(func() error { return t.follow(c, dial, tr, session, consume) }) // never ends without an error
+	g.Go(func() error {
+		for {
+			select {
+			case <-c.Done():
+				return nil
+			case <-time.After(testnetRecheck):
+			}
+			if err := t.trades(c); err != nil {
+				return err
+			}
+		}
+	})
+	return g.Wait()
+}
+
+// trades asks the exchange, without a key, whether this pair can be traded and
+// by which rules. It approves no order.
+func (t *testnetReader) trades(ctx context.Context) error {
+	var raw json.RawMessage
+	if _, err := t.fetch(ctx, 0, http.MethodGet, "/api/v3/exchangeInfo", url.Values{"symbol": {t.symbol}}, &raw); err != nil {
+		return err
+	}
+	rules, err := symbolRules(raw, t.pair, true)
+	if err != nil {
+		return fmt.Errorf("status 200, not tradable by known rules: %w", err)
+	}
+	if rules != t.terms {
+		slog.InfoContext(ctx, "测试网交易规则", "pair", t.pair, "tick", rules.Price.Step, "step", rules.Quantity.Step, "minimum", rules.MinNotional)
+		t.terms = rules
+	}
+	return nil
 }
 
 // testnetHead orders the images of both channels.
@@ -94,12 +178,16 @@ func (p *testnetPast) admits(b venue.Book, now time.Time) bool {
 	}
 	if age := now.Sub(p.told); age < 0 || age >= testnetRemind {
 		p.told = now
-		slog.Warn("测试网盘口编号倒退或同号不同价，可能是落后副本或测试网已重置，不发布；若持续，按重置处理：停发、换批次重建", "published", p.last.Version, "received", b.Version)
+		advice := "若持续，按重置处理：停发、换批次重建"
+		if b.Pair != testnetPair {
+			advice = "只影响这个币对，机构报价与对冲照常"
+		}
+		slog.Warn("测试网盘口编号倒退或同号不同价，可能是落后副本或测试网已重置，不发布；"+advice, "pair", b.Pair, "published", p.last.Version, "received", b.Version)
 	}
 	return false
 }
 
-func (t *testnetState) follow(ctx context.Context, dial socketDial, tr http.RoundTripper, session uint64, consume func(venue.Book) error) error {
+func (t *testnetReader) follow(ctx context.Context, dial socketDial, tr http.RoundTripper, session uint64, consume func(venue.Book) error) error {
 	if session == 0 || session > math.MaxInt64 || consume == nil {
 		return venue.ErrInvalid
 	}
@@ -107,7 +195,7 @@ func (t *testnetState) follow(ctx context.Context, dial socketDial, tr http.Roun
 		return venue.ErrUnavailable // The dialer would still resolve the name.
 	}
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, NetDialTLSContext: dial}
-	conn, response, err := dialer.DialContext(ctx, testnetSocket, nil)
+	conn, response, err := dialer.DialContext(ctx, testnetSocket+t.stream, nil)
 	if err != nil {
 		if response != nil {
 			_ = response.Body.Close()
@@ -183,7 +271,7 @@ func (t *testnetState) follow(ctx context.Context, dial socketDial, tr http.Roun
 
 // drain reads the socket independently of the writer. Only the latest
 // complete image waits. The numbers of one stream never go back.
-func (t *testnetState) drain(conn *websocket.Conn, session uint64, latest chan venue.Book) error {
+func (t *testnetReader) drain(conn *websocket.Conn, session uint64, latest chan venue.Book) error {
 	conn.SetReadLimit(64 << 10)
 	alive := func() { _ = conn.SetReadDeadline(time.Now().Add(testnetSilence)) }
 	answer := conn.PingHandler()
@@ -199,7 +287,7 @@ func (t *testnetState) drain(conn *websocket.Conn, session uint64, latest chan v
 			return venue.ErrUnavailable
 		}
 		// The frame carries no exchange time. Stamp it on arrival.
-		book, err := decodeBook(data, testnetPair, testnetStream, session, t.now().UTC())
+		book, err := decodeDepth(data, t.pair, t.stream, t.limit, session, t.now().UTC())
 		if err != nil || book.Version < last.Version || contradicts(last, book) {
 			return venue.ErrUnknown
 		}
@@ -215,7 +303,7 @@ func (t *testnetState) drain(conn *websocket.Conn, session uint64, latest chan v
 // askDepth asks once, without a key. Any answer that cannot be dated or read
 // is no answer: the zero book. Weight and pauses belong to the address, so a
 // throttled reply also stops the account's requests, and theirs stop these.
-func (t *testnetState) askDepth(ctx context.Context, tr http.RoundTripper, session uint64) venue.Book {
+func (t *testnetReader) askDepth(ctx context.Context, tr http.RoundTripper, session uint64) venue.Book {
 	var none venue.Book
 	start := t.now().UTC()
 	if start.UnixMilli() < t.blockedUntil.Load() {
@@ -223,7 +311,7 @@ func (t *testnetState) askDepth(ctx context.Context, tr http.RoundTripper, sessi
 	}
 	ctx, cancel := context.WithTimeout(ctx, testnetPoll)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, testnetDepthURL, nil) // a constant
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s?symbol=%s&limit=%d", testnetDepth, t.symbol, t.limit), nil) // all constants
 	req.Header.Set("Cache-Control", "no-cache")
 	res, err := tr.RoundTrip(req)
 	if err != nil {
@@ -248,7 +336,7 @@ func (t *testnetState) askDepth(ctx context.Context, tr http.RoundTripper, sessi
 		return none
 	}
 	// The exchange answered at some moment after the request left.
-	book := venue.Book{Pair: testnetPair, Session: session, Version: raw.LastUpdateID, At: start, Bids: levels(raw.Bids), Asks: levels(raw.Asks)}
+	book := venue.Book{Pair: t.pair, Session: session, Version: raw.LastUpdateID, At: start, Bids: bestLevels(raw.Bids, t.limit), Asks: bestLevels(raw.Asks, t.limit)}
 	if !spot.ValidBook(book) {
 		return none
 	}

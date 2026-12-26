@@ -5,12 +5,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -165,6 +169,91 @@ func TestLiveWorker(t *testing.T) {
 			}
 		}
 	}
+}
+
+// lockedMarket refuses the books of some versions.
+type lockedMarket struct {
+	*seedTrace
+	refuse map[int64]error
+}
+
+func (s lockedMarket) PublishBook(ctx context.Context, b market.Snapshot) error {
+	if err := s.refuse[b.Version]; err != nil {
+		return err
+	}
+	return s.seedTrace.PublishBook(ctx, b)
+}
+
+// A book that found its row locked is left out and ends nothing. Only one that was
+// stored starts the hedges. Every other failure still ends the worker.
+func TestBusyMarket(t *testing.T) { synctest.Test(t, busyMarket) }
+
+func busyMarket(t *testing.T) {
+	for name, last := range map[string]error{"busy again": postgres.ErrBusy, "another failure": errStep} {
+		trace := &seedTrace{t: t}
+		r := persistentService{localSites: testSites(t, trace), mode: "testnet", sandbox: newFixture()}
+		r.source = lockedMarket{trace, map[int64]error{1: errors.Join(postgres.ErrBusy, errStep), 3: last}}
+		var started atomic.Int32
+		err := r.streamBooks(t.Context(), 1, func(ctx context.Context) error { started.Add(1); <-ctx.Done(); return nil }, func(_ context.Context, _ string, id uint64, send func(venue.Book) error) error {
+			for i := range uint64(4) {
+				if err := send(quietBook(id, i)); err != nil {
+					return err
+				}
+				// Whatever the first book set going has run by now.
+				if synctest.Wait(); i == 0 && started.Load() != 0 {
+					t.Error("hedging without a book")
+				}
+			}
+			return errLeader
+		}, nil)
+		want, stored := errLeader, []int64{2, 4}
+		if last == errStep {
+			want, stored = errStep, []int64{2}
+		}
+		var got []int64
+		for _, b := range trace.books {
+			got = append(got, b.Version)
+		}
+		if err != want || !slices.Equal(got, stored) {
+			t.Error(name, err, got)
+		}
+	}
+}
+
+// heldMarket has a row that somebody else keeps locked.
+type heldMarket struct{ *seedTrace }
+
+func (heldMarket) OpenFeed(context.Context, market.Source) (int64, error) {
+	return 0, errors.Join(postgres.ErrBusy, errStep)
+}
+
+// A session that finds the row locked is tried again after a pause, like one that
+// lost its connection. The end of one is tried again for as long as it has time.
+func TestHeldFeed(t *testing.T) {
+	r := persistentService{localSites: testSites(t, &seedTrace{t: t}), mode: "binance"}
+	r.source = heldMarket{}
+	if err := r.runFeed(t.Context(), nil, nil); err != errDepthDisconnected {
+		t.Fatal("the worker ended", err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		for name, c := range map[string]struct {
+			errs  []error
+			calls int
+		}{
+			"free":            {[]error{nil}, 1},
+			"another failure": {[]error{errStep}, 1},
+			"free later":      {[]error{postgres.ErrBusy, errors.Join(postgres.ErrBusy, errStep), nil}, 3},
+			"never free":      {[]error{postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy, postgres.ErrBusy}, 0},
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			began, calls := time.Now(), 0
+			closeFeed(ctx, func() error { calls++; return c.errs[min(calls, len(c.errs))-1] })
+			if c.calls > 0 && calls != c.calls || c.calls == 0 && (time.Since(began) != 5*time.Second || calls < 3 || calls > 6) {
+				t.Error(name, calls, time.Since(began))
+			}
+			cancel()
+		}
+	})
 }
 
 func TestTestnetBookAuthorization(t *testing.T) {

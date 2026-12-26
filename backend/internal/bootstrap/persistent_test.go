@@ -21,6 +21,7 @@ import (
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/registry"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 )
 
 func persistentExample(t *testing.T) persistentConfig {
@@ -223,6 +224,7 @@ type persistentDB struct {
 	closed, paused bool
 	unknown        bool // No current inventory row.
 	closedAt       time.Time
+	coins          []int64 // closed generations of USDT/USD
 	// The worker and the market watcher report signals at the same time.
 	signal sync.Mutex
 }
@@ -268,12 +270,17 @@ func (d *persistentDB) Scan(dest ...any) error {
 	}
 	return nil
 }
-func (d *persistentDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+func (d *persistentDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	switch {
+	case strings.Contains(sql, "UPDATE market_heads SET active=false") && args[1] == market.StableDollar:
+		d.signal.Lock()
+		d.coins = append(d.coins, args[2].(int64))
+		d.signal.Unlock()
 	case strings.Contains(sql, "INSERT INTO lpmm_runtime_signals"):
 		d.signal.Lock()
 		d.signals++
 		d.signal.Unlock()
+	case strings.HasPrefix(sql, "-- name: LimitMarket "):
 	case strings.Contains(sql, "UPDATE market_heads SET active=false"):
 		d.closed = true
 		d.closedAt = time.Now()

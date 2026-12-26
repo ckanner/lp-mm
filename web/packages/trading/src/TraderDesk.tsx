@@ -130,7 +130,7 @@ export function TraderConsole({
           <div className="control-alert" role="alert">
             <span>
               停发指令 {control.commandId} 结果未知，发出后 60
-              秒内仍可能生效。可查询、重发或重新急停。
+              秒内仍可能生效，请按尚未停发处理。可查询、重发或重新急停。
             </span>
             <button type="button" className="risk-link" onClick={() => stop(control.commandId)}>
               以原编号重发
