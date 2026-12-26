@@ -1486,7 +1486,7 @@ BEGIN
         -- Without a switch in the open position nothing is accepted. The lock lets a stop
         -- go before every request that comes later.
         PERFORM wallet_policy_lock('WALLET_CONTROL', NEW.entity_id, 'WITHDRAWAL', false);
-        PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'WITHDRAWAL' AND NOT c.halted FOR SHARE;
+        PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'WITHDRAWAL' AND NOT c.halted;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'withdrawals are stopped' USING ERRCODE = 'LP013';
         END IF;
@@ -1724,7 +1724,7 @@ BEGIN
         -- Without a switch in the open position nothing is sent.
         IF NEW.dispatched_at IS DISTINCT FROM OLD.dispatched_at THEN
             PERFORM wallet_policy_lock('WALLET_CONTROL', NEW.entity_id, 'PAYOUT', false);
-            PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'PAYOUT' AND NOT c.halted FOR SHARE;
+            PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'PAYOUT' AND NOT c.halted;
             IF NOT FOUND THEN
                 RAISE EXCEPTION 'payments are stopped' USING ERRCODE = 'LP013';
             END IF;

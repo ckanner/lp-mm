@@ -180,10 +180,7 @@
         "decidedBy": "",
         "decidedAt": null,
         "decisionReason": "",
-        "actions": [
-          "AGREE",
-          "REFUSE"
-        ]
+        "actions": ["AGREE", "REFUSE"]
       },
       {
         "proposalId": "wallet-policy-5",
@@ -209,9 +206,7 @@
         "decidedBy": "",
         "decidedAt": null,
         "decisionReason": "",
-        "actions": [
-          "REFUSE"
-        ]
+        "actions": ["REFUSE"]
       },
       {
         "proposalId": "wallet-policy-6",
