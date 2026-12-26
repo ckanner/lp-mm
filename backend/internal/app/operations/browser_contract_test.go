@@ -60,6 +60,14 @@ func TestOperationsBrowserContract(t *testing.T) {
 	for k, body := range customers {
 		examples["wallet."+k] = body
 	}
+	var policies map[string]json.RawMessage
+	policiesRaw, err := os.ReadFile("../../../../web/test/fixtures/wallet-policy.json")
+	if err != nil || json.Unmarshal(policiesRaw, &policies) != nil {
+		t.Fatal("policy fixtures")
+	}
+	for k, body := range policies {
+		examples["policy."+k] = body
+	}
 	check, err := os.ReadFile("../../../../web/test/fixtures/checkup.json")
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +99,14 @@ func TestOperationsBrowserContract(t *testing.T) {
 		"wallet.refusal":            &RecoveryDecision{},
 		"wallet.agreed":             &Receipt{},
 		"wallet.expired":            &Receipt{},
+		"policy.policies":           &WalletPolicyPage{},
+		"policy.proposals":          &WalletProposalPage{},
+		"policy.policyProposal":     &PolicyProposal{},
+		"policy.policyDecision":     &PolicyDecision{},
+		"policy.policyStop":         &PolicyStop{},
+		"policy.proposed":           &Receipt{},
+		"policy.published":          &Receipt{},
+		"policy.stopped":            &Receipt{},
 		"wallet.fieldView":          &FieldView{},
 		"wallet.fieldLook":          &FieldLook{},
 		"wallet.fieldAgain":         &FieldLook{},

@@ -165,6 +165,15 @@ func TestWalletGrants(t *testing.T) {
 		{id.Operator, "alice", []string{"WALLET_COMPLIANCE", "WALLET_PAYOUT_APPROVER"}, false},
 		{id.Operator, "alice", []string{"WALLET_PAYOUT_APPROVER", "HALT", "WALLET_COMPLIANCE"}, false},
 		{id.Trader, "alice", []string{"WALLET_CUSTOMER_READ"}, false},
+		{id.OpsReader, "Alice", []string{"WALLET_PAYOUT_READ"}, true},
+		{id.OpsReader, "alice", []string{"WALLET_POLICY_ADMIN"}, false},
+		{id.OpsReader, "alice", []string{"WALLET_STOP"}, false},
+		{id.Operator, "alice", []string{"WALLET_POLICY_ADMIN", "WALLET_STOP", "WALLET_PAYOUT_READ"}, true},
+		{id.Operator, "Alice", []string{"WALLET_POLICY_ADMIN"}, false},
+		{id.Operator, "Alice", []string{"WALLET_STOP"}, false},
+		{id.Operator, "alice", []string{"WALLET_POLICY_ADMIN", "WALLET_COMPLIANCE"}, true},
+		{id.Operator, "alice", []string{"WALLET_POLICY_ADMIN", "WALLET_PAYOUT_APPROVER"}, false},
+		{id.Operator, "alice", []string{"WALLET_STOP", "WALLET_PAYOUT_APPROVER"}, true},
 	} {
 		p := profile(c.role)
 		p.Principal, p.Grants = c.who, c.grants

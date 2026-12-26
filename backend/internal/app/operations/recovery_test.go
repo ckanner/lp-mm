@@ -51,9 +51,10 @@ func TestRecoveryDecision(t *testing.T) {
 	if good.Intent("other").Fingerprint() == want.Fingerprint() {
 		t.Error("the same for another entity")
 	}
-	for action, want := range map[string]bool{"WALLET_RECOVERY_AGREE": true, "WALLET_VIEW_PAPER": true, "WALLET_VIEW_FIELDS": true, "WALLET_KYC_REJECT": true, "RULE_MANAGE": false, "": false} {
-		if Compliance(action) != want {
-			t.Error(action)
+	for action, want := range map[string]string{"WALLET_RECOVERY_AGREE": id.WalletCompliance, "WALLET_KYC_REJECT": id.WalletCompliance, "WALLET_VIEW_PAPER": id.WalletCompliance, "WALLET_VIEW_FIELDS": id.WalletCompliance, "WALLET_POLICY_PROPOSE": id.WalletPolicies, "WALLET_POLICY_APPROVE": id.WalletPolicies,
+		"WALLET_POLICY_REJECT": id.WalletPolicies, "WALLET_POLICY_STOP": id.WalletStops, "RULE_MANAGE": "", "": ""} {
+		if got := WalletGrant(action); got != want {
+			t.Error(action, got)
 		}
 	}
 }

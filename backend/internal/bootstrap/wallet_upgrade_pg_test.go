@@ -28,6 +28,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	"github.com/ckanner/lp-mm/backend/internal/app/walletpolicy"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
@@ -128,7 +129,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 			checkLocal(t, err)
 		}
 	}
-	if len(seen) != 70 {
+	if len(seen) != 72 {
 		t.Fatal("tables were not covered", len(seen))
 	}
 	denied("lpmm_app", "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_users','email_hmac_key_version',2,'worker','case-1')")
@@ -142,7 +143,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	tx, err := owner.Begin(ctx)
 	checkLocal(t, err)
 	_, err = tx.Exec(ctx, `GRANT TEMPORARY ON DATABASE postgres TO lpmm_app; SET LOCAL ROLE lpmm_app;
-		CREATE TEMP TABLE switch(entity_id text,control text,version bigint,halted boolean,changed_by text,reason text,changed_at timestamptz)`)
+		CREATE TEMP TABLE switch(entity_id text,control text,version bigint,halted boolean,proposal_id text,requested_by text,approved_by text,reason text,changed_at timestamptz)`)
 	checkLocal(t, err)
 	_, err = tx.Exec(ctx, "CREATE TRIGGER forge AFTER INSERT ON switch FOR EACH ROW EXECUTE FUNCTION public.wallet_control_log()")
 	var forged *pgconn.PgError
@@ -150,8 +151,8 @@ func testWalletTablesUpgrade(t *testing.T) {
 		t.Fatal("the worker attached a protected function to its own table", err)
 	}
 	checkLocal(t, tx.Rollback(ctx))
-	// The worker's own rights suffice for a new customer, a switch with its
-	// history, and two journals locked together.
+	// The worker's own rights suffice for a new customer, and two journals locked
+	// together.
 	for _, sql := range []string{
 		`INSERT INTO wallet_users(entity_id,uid,email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_masked,locale,login_revision)
 		 VALUES('issuer','u1',decode(repeat('00',40),'hex'),1,sha256('mail'),1,'x***@mail.test','en-US',1);
@@ -161,7 +162,6 @@ func testWalletTablesUpgrade(t *testing.T) {
 		 VALUES(sha256('link'),'issuer','u1','VERIFY_EMAIL',sha256('mail'),1,1,now()+interval '10 minutes')`,
 		"UPDATE wallet_email_tokens SET consumed_at=now()",
 		"UPDATE wallet_users SET email_verified_at=now() WHERE uid='u1'",
-		"INSERT INTO wallet_controls(entity_id,control,halted,changed_by,reason) VALUES('issuer','PAYOUT',true,'admin','start')",
 	} {
 		checkLocal(t, pgx.BeginFunc(ctx, worker, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }))
 	}
@@ -176,7 +176,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 		})
 	})
 	checkLocal(t, worker.QueryRow(ctx, `SELECT (SELECT balance=-100 FROM ledger_accounts WHERE account_key='wallet:client')
-		AND (SELECT count(*)=1 FROM wallet_control_events) AND (SELECT email_verified_at IS NOT NULL FROM wallet_users)`).Scan(&ok))
+		AND (SELECT email_verified_at IS NOT NULL FROM wallet_users)`).Scan(&ok))
 	if !ok {
 		t.Fatal("the worker's writes are missing")
 	}
@@ -184,6 +184,7 @@ func testWalletTablesUpgrade(t *testing.T) {
 	testWalletInbox(t, worker)
 	testWalletCustomer(t, owner, worker)
 	testWalletReview(t, owner, worker)
+	testWalletPolicies(t, owner, worker)
 	testWalletPlaces(t, worker)
 	testWalletDeposits(t, owner, worker)
 	for _, change := range []string{
@@ -699,7 +700,7 @@ func testWalletSecurity(t *testing.T, owner, worker *pgxpool.Pool, service walle
 	console := postgres.New(worker)
 	console.ReviewWallet(nil, postgres.Reviewing{Views: kyc.StandardViews, Preview: true})
 	for i, by := range []string{"ops-1", "ops-2"} {
-		decide := walletReviewer(t, owner, console, by)
+		decide := walletReviewer(t, owner, console, by, identity.WalletCompliance)
 		in := operations.RecoveryDecision{OperationID: "recovery-" + by, RecoveryID: asked.ID, ExpectedVersion: strconv.Itoa(i + 1), Consent: "AGREE", Reason: "documents checked"}
 		var closed *operations.Failure
 		if err := decide(in); !errors.As(err, &closed) || closed.Code != operations.RecoveryUnseen {
@@ -797,8 +798,42 @@ func testWalletPayees(t *testing.T, owner, worker *pgxpool.Pool, accounts wallet
 	aside("UPDATE wallet_totp_factors SET last_step=last_step-1 WHERE uid='$1' AND status='ACTIVE'")
 }
 
-// walletReviewer signs one of the compliance staff in with the rights of the service.
-func walletReviewer(t *testing.T, owner *pgxpool.Pool, console *postgres.Store, name string) func(operations.Command) error {
+// Two people publish and one stops, with nothing but the rights of the service. The
+// tables have no version before that, which is as good as stopped.
+func testWalletPolicies(t *testing.T, owner, worker *pgxpool.Pool) {
+	t.Helper()
+	console := postgres.New(worker)
+	ask, agree, halt := walletReviewer(t, owner, console, "policy-a", identity.WalletPolicies), walletReviewer(t, owner, console, "policy-b", identity.WalletPolicies), walletReviewer(t, owner, console, "duty", identity.WalletStops)
+	columns := func(names string) walletpolicy.Columns {
+		out := walletpolicy.Columns{"review_single_limit": nil}
+		for pair := range strings.SplitSeq(names, ",") {
+			name, value, _ := strings.Cut(pair, "=")
+			out[name] = &value
+		}
+		if len(out) != 6 {
+			delete(out, "review_single_limit")
+		}
+		return out
+	}
+	for i, c := range []struct{ kind, key, content string }{
+		{walletpolicy.Limits, "USD", "single_limit=1,client_day_limit=2,global_hour_limit=3,global_day_limit=4,target_cooldown_hours=24"},
+		{walletpolicy.Fees, "USD_SWIFT/OUR", "fixed_fee=1,fee_rate=0.001,min_amount=10,max_amount=20"}, {walletpolicy.Control, "PAYOUT", "halted=false"},
+	} {
+		number := fmt.Sprintf("policy-%d", i)
+		checkLocal(t, ask(operations.PolicyProposal{OperationID: number, Kind: c.kind, Key: c.key, ExpectedVersion: "0", Content: columns(c.content), Reason: "case 1"}))
+		checkLocal(t, agree(operations.PolicyDecision{OperationID: number + "-yes", ProposalID: number, Consent: "AGREE", Reason: "compared"}))
+	}
+	checkLocal(t, halt(operations.PolicyStop{OperationID: "halt-1", Kind: walletpolicy.Control, Key: "PAYOUT", Reason: "on duty"}))
+	checkLocal(t, halt(operations.PolicyStop{OperationID: "halt-2", Kind: walletpolicy.Limits, Key: "USD", Reason: "on duty"}))
+	var ok bool
+	if checkLocal(t, worker.QueryRow(t.Context(), `SELECT (SELECT array_agg(halted ORDER BY version)=ARRAY[false,true] FROM wallet_control_events) AND (SELECT count(*)=5 FROM wallet_policy_proposals WHERE status='PUBLISHED')
+		AND (SELECT count(*)=2 AND bool_or(single_limit=0) FROM withdraw_auto_policies) AND (SELECT charge_bearer='OUR' FROM withdraw_fee_policies)`).Scan(&ok)); !ok {
+		t.Fatal("the policies are missing")
+	}
+}
+
+// walletReviewer signs one of the staff in with the rights of the service.
+func walletReviewer(t *testing.T, owner *pgxpool.Pool, console *postgres.Store, name, grant string) func(operations.Command) error {
 	t.Helper()
 	ctx, r := t.Context(), identity.Request{Organization: issuer, Surface: identity.Operations, Address: "127.0.0.1", RequestID: "staff-" + name}
 	rules := identity.Rules{Failures: 3, LoginPerMinute: 60, UserPerSecond: 50, ClientPerSecond: 100, Idle: time.Minute, Absolute: time.Hour}
@@ -808,7 +843,7 @@ func walletReviewer(t *testing.T, owner *pgxpool.Pool, console *postgres.Store, 
 	c, err := checks.Enroll(issuer, name, secret, seed)
 	checkLocal(t, err)
 	checkLocal(t, postgres.New(owner).WithinFacts(ctx, func(f *postgres.Facts) error {
-		_, err := f.PutIdentity(ctx, r, "admin", postgres.IdentityChange{Profile: identity.Profile{Organization: issuer, Principal: name, Role: identity.Operator, Grants: []string{identity.WalletCompliance}}, Enabled: true, Credential: c})
+		_, err := f.PutIdentity(ctx, r, "admin", postgres.IdentityChange{Profile: identity.Profile{Organization: issuer, Principal: name, Role: identity.Operator, Grants: []string{grant}}, Enabled: true, Credential: c})
 		return err
 	}))
 	mac := hmac.New(sha256.New, seed)

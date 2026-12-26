@@ -130,12 +130,14 @@ func newScenario(at time.Time, venue string, authKey, bankKey []byte, extra ...r
 const walletStaff = "wallet-staff.json"
 
 // staffProfiles are two people who review applications, because some of that
-// takes two, and one who only sees the list. All of them are made up.
+// takes two, and one who only sees the list. Two more decide about the policies of
+// withdrawals, one can only stop them, and one only reads. All of them are made up.
 func staffProfiles() []id.Profile {
 	person := func(name string, role id.Role, grant string) id.Profile {
 		return id.Profile{Organization: issuer, Principal: name, Role: role, Grants: []string{"OPS_CONTEXT", "HEALTH_READ", "BALANCE_READ", grant}}
 	}
-	return []id.Profile{person("compliance-a", id.Operator, id.WalletCompliance), person("compliance-b", id.Operator, id.WalletCompliance), person("wallet-viewer", id.OpsReader, id.WalletCustomers)}
+	return []id.Profile{person("compliance-a", id.Operator, id.WalletCompliance), person("compliance-b", id.Operator, id.WalletCompliance), person("wallet-viewer", id.OpsReader, id.WalletCustomers),
+		person("policy-a", id.Operator, id.WalletPolicies), person("policy-b", id.Operator, id.WalletPolicies), person("wallet-duty", id.Operator, id.WalletStops), person("payout-viewer", id.OpsReader, id.WalletPayoutsRead)}
 }
 
 // Argon2 and enrollment run before a database transaction is acquired.

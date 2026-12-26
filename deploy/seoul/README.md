@@ -101,7 +101,7 @@ python3 -B deploy/seoul/check_nomad.py
 - [ ] 11. 原主库证书与私钥改名留存，把 W1 的 `pg/crt`、`pg/key` 装到 `/srv/lpmm/postgres.crt`、`/srv/lpmm/postgres.key`，客户端证书签发者（W1 的 `DB_CA/ca`）装到 `/srv/lpmm/clients.crt`，属主 lpmm，权限 0600。
 - [ ] 12. 按[worker 受控出网](#worker-受控出网)第 5、6 步换上只监听节点私网地址的公网入口配置，启动出网服务并核对。公网入口此时仍停着。N1 要经它查询测试网。
 - [ ] 13. 执行 N1 建新库，打印的迁移数须等于第 1 条记下的文件数。撤回上限由迁移写入（连续 5 次、2 分钟，待业务确认），法人建账时自动得到一行，不在初始数据里，核对表 `hedge_stall_limits` 有 `issuer` 一行。再执行 N2 分发密钥并启动。
-- [ ] 14. 停发开关按裁定处理：要写入则执行 W5，不写入则记录「缺行，保持停用」。
+- [ ] 14. 执行 W5，确认停发开关没有开启。
 - [ ] 15. 换上新的 `agent.hcl`，重启 `octoport-nomad.service`，核对节点就绪。
 - [ ] 16. 换上新作业文件，validate、plan。作业在 U2 停过，所以 plan 会显示 `Stop: "true" => "false"`，五个机构端组各为 `1 create`，**属正常**。`timeout -k 5 30 nomad job plan -namespace=default` 退出 1 表示有变化，不是失败，退出 124 才是没有应答。不应出现钱包组。`images.vars` 中的 backend 须是第 2 条核对过的同一引用。核对后按计划索引发布。
 - [ ] 17. 按[worker 受控出网](#worker-受控出网)第 7 步更新采集。逐组确认：worker 的标准输出有 `LPMM_WORKER_READY`，platform-api 日志的「特性开关」两项为 true，平台 `/v1/session` 未登录为 401，ops-api 与两个站点正常。启动登录与采集服务，用新账号登录并询价一次。此时 `allowOrders` 仍为 `false`，应返回 `NO_QUOTE`，盘口照常更新。健康检查不能代替。
@@ -130,7 +130,7 @@ python3 -B deploy/seoul/check_nomad.py
 - **退回旧版本**：以旧 backend 镜像作 `IMAGE` 重跑 U2、U3、U4、N1、N2，再发布旧作业文件与旧镜像。程序只接受与自身迁移完全一致的库，只换镜像不能启动。三个后端角色必须同时换。**退回模拟场所移出之前的版本（`3f469e2` 及更早）时，N1 会拒绝旧镜像**，因为旧程序含模拟场所。此时改用该旧提交自己的部署手册执行 N1，不要改动或跳过现行 N1 的核对。停作业之前先按[清单第 2 条](#首次发布清单)核对镜像，就能提前知道该用哪一份。
 - **重建与换版都必须先通过 U3。** 重建会丢掉订单记录，之后无从核对。U3 失败时不停库、不重建、不换版，先按原订单号到测试网查清，唯一例外见 U3 的负责人裁定。不换号、不重发。重建后以测试网当时的实际余额建立期初。
 - **允许过下单的批次不能再用来建库。** 每次重建都先备好新批次的授权文件，`allowOrders` 为 `false`。从未允许下单的批次可以沿用。
-- 重建会更换 `keys.json`，全部会话与测试账号随之作废。新的初始账号在 `/srv/lpmm/users.json` 与 `/srv/lpmm/wallet-staff.json`，经受控通道交给使用人，不要打印或入库。后者是三个合成的钱包人员，**首尔的登录服务没有登记他们，目前登录不了**，见[单层登录](#单层登录仅限本环境)。
+- 重建会更换 `keys.json`，全部会话与测试账号随之作废。新的初始账号在 `/srv/lpmm/users.json` 与 `/srv/lpmm/wallet-staff.json`，经受控通道交给使用人，不要打印或入库。后者是七个合成的钱包人员，**首尔的登录服务没有登记他们，目前登录不了**，见[单层登录](#单层登录仅限本环境)。
 - 不带迁移的换版执行 U2 停作业、U3 确认没有未决委托、换作业文件与镜像、逐组确认，不必重建。它不经过 N1，所以停作业之前先对新 backend 镜像执行 `timeout -k 5 90 python3 -B /opt/octoport/release.py image <引用>`，未通过不得继续。**就绪标志不能代替 U3**：库里有未决的委托、未处理的预留，或有未经确认的撤销、被拒委托时，worker 跳过预检而仍会打印 `LPMM_WORKER_READY`。撤销与被拒的委托在运营台确认后恢复自动下单，撤回的预留不需要确认，都不必重建。**worker 只能有一个实例，一律先停旧的，确认退出后再起新的。**
 
 ### 命令段的用法
@@ -676,31 +676,25 @@ timeout -k 5 15 docker network inspect octoport-wallet --format '{{.Internal}} {
   fail "网络已建但读不到配置。查 docker.service，恢复后人工核对"
 ```
 
-**W5 初始化停发开关**（lpmm，主库运行时执行，须设 `WHO`）
+**W5 核对停发开关**（lpmm，主库运行时执行，只读）
 
-`WITHDRAWAL` 管新建提现，`PAYOUT` 管领取付款发送权。**缺行即停用**，两行都不写时提现与付款均不能进行。首次部署是否写入须先裁定，这里只给出方法：两行都以停用状态写入，留下操作人与原因，效果与缺行相同，但有记录可查。
+`WITHDRAWAL` 管新建提现，`PAYOUT` 管领取付款发送权。**缺行即停用**，首次部署不写入任何行，提现与付款均不能进行。
+
+开关只能经运营端发布：开启须一人提议、另一人批准，停用由一人立即生效。库内核对每次变更都有对应的提议，直接写 `wallet_controls` 会被拒绝，所以这里只核对，不写入。
 
 ```sh
 set -eu
 fail() { echo "停止：$1" >&2; exit 1; }
-WHO="${WHO:?操作人标识}"
 sql() {
   PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s' timeout -k 5 15 \
-    psql -X -qAt -v ON_ERROR_STOP=1 -v who="$WHO" -h /srv/lpmm -p 59871 -U lpmm_test -d postgres
+    psql -X -qAt -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres
 }
 found=$(echo "SELECT to_regclass('public.wallet_controls') IS NOT NULL" | sql) || fail "读不到主库，或 15 秒内没有应答。先查 octo-pg.service"
 if [ "$found" != t ]; then fail "没有 wallet_controls 表，当前版本不含停发开关。跳过 W5，缺行即停用"; fi
-rows=$(echo "SELECT count(*) FROM wallet_controls WHERE entity_id = 'issuer'" | sql) || fail "读不到 wallet_controls。核对库版本"
-if [ "$rows" != 0 ]; then fail "已有 $rows 行，不重复写入。先查询现状，需要改动时另行批准后用 UPDATE"; fi
-sql <<'SQL' || fail "写入没有确认，结果未知。先查询 wallet_controls 现有的行，不要直接重跑"
-INSERT INTO wallet_controls (entity_id, control, halted, changed_by, reason)
-VALUES ('issuer', 'WITHDRAWAL', true, :'who', '首次部署，保持停用'),
-       ('issuer', 'PAYOUT', true, :'who', '首次部署，保持停用');
-SELECT control, version, halted FROM wallet_controls WHERE entity_id = 'issuer' ORDER BY control;
-SQL
+open=$(echo "SELECT string_agg(control || ' ' || version, ', ' ORDER BY control) FROM wallet_controls WHERE NOT halted" | sql) || fail "读不到 wallet_controls。核对库版本"
+if [ -n "$open" ]; then fail "开关已开启：$open。首次部署不应开启。核对批准记录，未经批准则在运营端停用"; fi
+echo "停发开关没有开启，提现与付款均不能进行"
 ```
-
-以后开放或再次停用须另行批准，用 `UPDATE` 改 `halted`、`changed_by`、`reason`，并把 `version` 加 1，变更历史由数据库自动保存。
 
 **W6 生成钱包配置**（root，W2 之后，须设 `SUPPORT`，即信中写给客户的客服邮箱）
 
@@ -1043,7 +1037,7 @@ worker 接在 internal 网络上，没有外网路由。行情域名在容器内
 
 - 访问 /app 时，缺少会话的请求跳转 /access。用站内账号登录，浏览器无需另输入口密码。原始 POST /v1/session/login 和 /ops/v1/session/login 不通过边缘代理。既有 API 继续核验会话、CSRF、权限和版本。钱包不经过公网入口，边缘配置中没有它的域名和地址。
 - [登录单元](access/octo-login.service) 设置 `OCTOPORT_SEOUL_LOGIN=simulation-password-only`，所有测试角色仅用账号和密码。不得将该开关用于生产。去掉开关时恢复原有验证器规则，切换策略后应撤销旧会话。原有验证器资料仍加密保留。
-- 交易站支持 buyer、viewer、dealer。运营站支持 finance 和 observer。`compliance-a`、`compliance-b`、`wallet-viewer` 不在登录服务中，密码正确也登录不了。本环境只验密码，两名合规人员的初始密码又在同一个文件里，拿到文件的人就能凑齐两人复核。启用钱包配置前，须先定好密码分开交付与第二因素。账号区分大小写，不能跨角色使用。平台和运营登录页有相互跳转链接，所有测试者独立登录。授权范围只限模拟站，AWS、监控、Nomad 和数据库不对公众开放。
+- 交易站支持 buyer、viewer、dealer。运营站支持 finance 和 observer。`wallet-staff.json` 里的钱包人员（`compliance-a`、`compliance-b`、`wallet-viewer`、`policy-a`、`policy-b`、`wallet-duty`、`payout-viewer`）都不在登录服务中，密码正确也登录不了。本环境只验密码，两名合规人员与两名策略管理员的初始密码又在同一个文件里，拿到文件的人就能凑齐两人复核。启用钱包配置前，须先定好密码分开交付与第二因素。账号区分大小写，不能跨角色使用。平台和运营登录页有相互跳转链接，所有测试者独立登录。授权范围只限模拟站，AWS、监控、Nomad 和数据库不对公众开放。
 - 指定管理员 finance 使用运营账号和密码登录，在页首「测试用户管理」创建用户。模拟客户和只读客户共用 client 的模拟资产及历史，不能用于隔离真实客户。临时密码只在操作成功时显示，24 小时有效，首次登录修改。停用、重置和角色切换均撤销已有会话。免动态码期间隐藏并拒绝重置 MFA。管理表单不创建管理员。三次错误锁定，核实身份后由管理员解锁。不要将测试者凭据、AWS 权限或签发私钥写入仓库。
 - [登录服务](access/main.go) 是独立测试部署模块。用本地 PG19 与同版 Go 执行 `bash deploy/seoul/access/test.sh`。运行 web 检查生成两个站点，从 access 目录以 linux/amd64 和 CGO_ENABLED=0 编译。用 [打包工具](access/package.py) 传入二进制文件和新归档路径，核验摘要后装入新站点镜像。测试站点标记仅控制展示，授权在服务端完成。
 - 库内的角色与表由 [install.sql](access/install.sql) 建立，包装密钥 `/etc/octo-login/auth` 仅 octologin 可读，两者都由 [N2](#建新库与换版) 完成。octologin 采用本机同名 peer 身份，仅需要遍历 /srv/lpmm 和连接 PG socket 的 ACL，前者由 N2 设置，后者每次启动由 [PG 附加单元](access/socket.conf) 重新赋予。按 [服务单元](access/octo-login.service) 安装。独立 Unix socket 仅开放给 octoauthsock 组。该服务在 Nomad 外由 systemd 管理。

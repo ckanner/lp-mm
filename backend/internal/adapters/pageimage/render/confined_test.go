@@ -67,6 +67,7 @@ func try(what string) int {
 		return k.run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	}
 	what, sealed := strings.CutPrefix(what, "sealed ")
+	parent := uintptr(os.Getppid()) // Asking for it later would end the process before it tries.
 	if sealed {
 		if err := (kernel{os: "linux", arch: "amd64", call: raw}).seal(); err != nil {
 			fmt.Println(err)
@@ -88,7 +89,7 @@ func try(what string) int {
 			err = errno
 		}
 	case "another process":
-		_, _, errno := syscall.RawSyscall(syscall.SYS_TGKILL, uintptr(os.Getppid()), uintptr(os.Getppid()), 0) // Only whether it may.
+		_, _, errno := syscall.RawSyscall(syscall.SYS_TGKILL, parent, parent, 0) // Only whether it may.
 		if errno != 0 {
 			err = errno
 		}
