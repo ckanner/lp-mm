@@ -9,6 +9,7 @@ import argparse
 import base64
 from contextlib import contextmanager
 import hashlib
+import io
 import itertools
 import os
 import json
@@ -343,6 +344,8 @@ def binary(work):
     # The same program that deploy/release.py packs, and nothing that serves tests.
     subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-o", work / "lpmm", "./cmd/lpmm"], cwd=source, env=env, check=True)
     release.program((work / "lpmm").read_bytes())
+    # What shows the documents of customers belongs to it, where there is any.
+    page = release.compile_page(work, source, env) if arch == "amd64" else {}
     subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=simulation", "-o", work / "simulated", "./cmd/lpmm"], cwd=source, env=env, check=True)
     (work / "stub.go").write_text(STUB)
     subprocess.run(["go", "build", "-o", work / "venue", work / "stub.go"], cwd=work, env=env, check=True)
@@ -358,6 +361,13 @@ def binary(work):
                 info.mode, info.uid, info.gid = 0o555, 0, 0
                 with open(work / name, "rb") as file:
                     tar.addfile(info, file)
+            place = tarfile.TarInfo("page")
+            place.type, place.mode = tarfile.DIRTYPE, 0o555
+            tar.addfile(place)
+            for name, data in page.items():
+                info = tarfile.TarInfo(name)
+                info.mode, info.size = 0o555, len(data)
+                tar.addfile(info, io.BytesIO(data))
         docker("import", "--platform", "linux/" + arch, "--change", "ENV SSL_CERT_FILE=/crt ZONEINFO=/zones.zip",
                "--change", 'ENTRYPOINT ["/lpmm"]', work / "image.tar", tag)
     release.image(BACKEND)

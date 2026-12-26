@@ -21,28 +21,33 @@ def unpack(archive, context, role, arch):
     with tarfile.open(archive, "r:") as source:
         for item in source:
             name = item.name
-            allowed = name == "lpmm" if backend else (
+            allowed = name == "lpmm" or name.startswith("page/") and release.PAGE_NAME.fullmatch(name[5:]) if backend else (
                 name in {"index.html", "site.mjs", "site.json"} or
                 re.fullmatch(r"assets/[\w-]+\.(css|js)", name, re.ASCII))
+            runs = name in {"lpmm", f"page/{release.PAGE}"}
             release.require(allowed and name not in seen and item.type == tarfile.REGTYPE
-                            and item.mode == (0o755 if backend else 0o644),
+                            and item.mode == (0o755 if runs else 0o644),
                             "制品路径、类型或权限不符合发布约定")
             seen.add(name)
             data = source.extractfile(item).read()
             release.require(data and not release.PRIVATE_KEY.search(data), "制品为空或含私钥")
-            if backend:
+            if runs:
                 machine = {"amd64": 62, "arm64": 183}[arch]
                 release.require(data.startswith(b"\x7fELF\x02\x01")
                                 and int.from_bytes(data[18:20], "little") == machine,
                                 "Go 程序与目标 Linux 架构不匹配")
+            if name == "lpmm":
                 release.program(data)
             path = context / name
-            path.parent.mkdir(exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as target:
                 target.write(data)
-            path.chmod(0o755 if backend else 0o644)
+            path.chmod(0o755 if runs else 0o644)
     if backend:
-        release.require(seen == {"lpmm"}, "缺少 Go 程序")
+        release.require("lpmm" in seen, "缺少 Go 程序")
+        page = context / "page"
+        page.mkdir(exist_ok=True)  # Empty where nothing can show documents.
+        release.page_files({name[5:]: release.regular(context / name) for name in seen - {"lpmm"}}, arch)
     else:
         release.require(seen == set(release.site_files(context, role)), "包含未列入清单的资源")
         (context / "assets").chmod(0o755)

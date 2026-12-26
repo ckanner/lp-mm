@@ -59,7 +59,7 @@ func (c *KycChannel) Open(ctx context.Context, job kyc.Job, document string) (ou
 		for _, p := range papers {
 			if p.AttachmentID == document {
 				out = s.held(db.NextUncheckedPaperRow(p))
-				return f.q.ViewKycPaper(ctx, db.ViewKycPaperParams{EntityID: s.entity, Uid: p.Uid, AttachmentID: document, Viewer: job.Owner, RequestID: job.RequestID})
+				return f.q.ViewKycPaper(ctx, db.ViewKycPaperParams{EntityID: s.entity, Uid: p.Uid, AttachmentID: document, ApplicationID: job.ID, Version: job.Version, Viewer: job.Owner, RequestID: job.RequestID})
 			}
 		}
 		return withdrawn{walletauth.ErrMissing}

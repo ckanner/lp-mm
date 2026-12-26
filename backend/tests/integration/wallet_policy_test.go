@@ -528,7 +528,8 @@ func TestPolicyStale(t *testing.T) {
 	expect(t, d.b, "(SELECT version=5 FROM wallet_controls) AND (SELECT count(*)=5 FROM wallet_control_events) AND (SELECT count(*)=5 FROM wallet_policy_proposals WHERE kind='WALLET_CONTROL' AND status='PUBLISHED')")
 }
 
-// Whoever has left, or lost the right, proposes nothing any more.
+// Whoever has left, or lost the right, proposes nothing any more. Coming back does not
+// bring the proposal back, and another right on top changes nothing.
 func TestPolicyProposerGone(t *testing.T) {
 	d := openPolicies(t)
 	in := proposed(t, controlKind, "PAYOUT", "0", openJSON)
@@ -540,6 +541,14 @@ func TestPolicyProposerGone(t *testing.T) {
 	requireOK(t, d.ann.update(t, postgres.IdentityChange{Profile: d.ann.user, Enabled: false, Expected: 2}))
 	d.ben.does(t, answerTo(in.OperationID, ops.Agree), kyc.Lapsed)
 	requireOK(t, d.ann.update(t, postgres.IdentityChange{Profile: d.ann.user, Enabled: true, Expected: 3}))
+	d.ben.does(t, answerTo(in.OperationID, ops.Agree), kyc.Lapsed)
+	d.ben.does(t, answerTo(in.OperationID, ops.Refuse), ops.PolicyRejected)
+	d.run(t, "UPDATE access_users SET last_step=0 WHERE principal='policy-a'")
+	d.ann.ticket = d.ann.login(t)
+	in = proposed(t, controlKind, "PAYOUT", "0", openJSON)
+	d.ann.does(t, in, ops.PolicyProposed)
+	other.Grants = []string{id.WalletPolicies, id.WalletStops}
+	requireOK(t, d.ann.update(t, postgres.IdentityChange{Profile: other, Enabled: true, Expected: 4}))
 	d.ben.does(t, answerTo(in.OperationID, ops.Agree), ops.PolicyPublished)
 }
 

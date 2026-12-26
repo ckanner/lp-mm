@@ -30,7 +30,7 @@ DECIMAL = "github.com/cockroachdb/apd/v3"
 KECCAK = "golang.org/x/crypto/sha3"
 # Every adapter package, by its complete path below adapters/. A new one, also
 # one below a listed package, fails until somebody has decided which it is.
-PRODUCTION = {"cex", "clamd", "fx", "httpapi", "passhash", "password", "postgres", "s3store", "smtp", "statement", "sumsub", "wire"}
+PRODUCTION = {"cex", "clamd", "fx", "httpapi", "pageimage", "pageimage/render", "passhash", "password", "postgres", "s3store", "smtp", "statement", "sumsub", "wire"}
 # Wired into the local mode of the trading system, which only the test program has.
 LOCAL_VENUE = {"simvenue"}
 # The test program is built with this tag. A release is built without any tag.
@@ -45,6 +45,10 @@ VENUE = re.compile(r"adapters/(" + "|".join(sorted(LOCAL_VENUE)) + r")(/|$)")
 # module of its own that pins only what these packages need.
 ACCESS = {"internal/adapters/password": {"internal/domain/identity"}, "internal/app/authn": {"internal/domain/identity"},
           "internal/domain/identity": set()}
+# What opens the files of customers is a program of its own. Neither the services
+# nor any other package links PDF code, and that program reaches nothing else.
+PAGE, RENDER = "cmd/lpmm-page", "adapters/pageimage/render"
+PDF = re.compile(r"github\.com/(klippa-app|tetratelabs)/")
 TEST_KIT = re.compile(r"(ports/porttest|app/inbox/inboxtest|app/inbox/inboxmem|netguard)(/|$)")
 # Unit tests import it for its effect: a real host name ends the test program.
 NETGUARD = MODULE + "/internal/netguard"
@@ -89,6 +93,8 @@ def check_layer(pkg, imports, *, simulation=False):
                 allowed = local[1:2] == dest[1:2]
             for restricted in (SIMULATOR, TEST_KIT, *([] if simulation else [VENUE])):
                 allowed = allowed and (not restricted.match(target) or bool(restricted.match(source)))
+            if PAGE == path or RENDER == target:
+                allowed = PAGE == path and RENDER == target
             allowed = allowed and ("internal/" + target in ACCESS.get(path, {"internal/" + target}))
         elif layer == "domain":
             allowed = (edge in DOMAIN_STD or (edge == DECIMAL and path == "internal/domain/amount")
@@ -97,7 +103,7 @@ def check_layer(pkg, imports, *, simulation=False):
             top = edge.split("/")[0]
             allowed = "." not in top and top not in {"database", "net", "syscall", "os", "unsafe"}
         else:
-            allowed = True
+            allowed = source == RENDER or not PDF.match(edge)
         require(allowed, f"forbidden dependency {path} -> {edge}")
 
 

@@ -1,6 +1,8 @@
 """Run exact negative witnesses without writing to any production package."""
 import json
+import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,13 @@ AMOUNT = [
 ]
 
 
+def elsewhere(package, test):
+    """Whether only linux/amd64 has this test, and this is another system."""
+    marks = [path.read_text().split("\n", 1)[0] for path in (BASE / package).glob("*_test.go") if f"func {test.split('/')[0]}(" in path.read_text()]
+    only = marks != [] and all(mark.startswith("//go:build linux && amd64") for mark in marks)
+    return only and (platform.system(), platform.machine()) != ("Linux", "x86_64")
+
+
 def tags(package, file, test, suite=None):
     """The program that shows the fault. It is the released one unless only the test program has the code or the test."""
     if suite:
@@ -33,19 +42,50 @@ def tags(package, file, test, suite=None):
     return SIMULATION if tagged(BASE / package / file) or all(map(tagged, homes)) else ""
 
 
+def baseline(cases):
+    """Run every test that is about to catch a fault, without any fault. One that fails
+    anyway would catch them all, and nobody would see that it proves nothing."""
+    groups = {}
+    for package, file, _, _, test, suite in cases:
+        if not elsewhere(suite or package, test):
+            groups.setdefault((tags(package, file, test, suite), suite or package), set()).add(test)
+    passed, output = set(), []
+    for tag in sorted({tag for tag, _ in groups}):
+        places = {place: tests for (label, place), tests in groups.items() if label == tag}
+        names = sorted({test.split("/")[0] for tests in places.values() for test in tests})
+        process = subprocess.run(["go", "test", "-count=1", "-json", "-timeout=20m", "-tags=" + tag, "-run", "^(?:" + "|".join(names) + ")$",
+                                  *("./" + place for place in sorted(places))], cwd=BASE, capture_output=True, text=True, timeout=1500)
+        for line in process.stdout.splitlines():
+            event = json.loads(line)
+            output.append(event.get("Output", ""))
+            if event["Action"] == "pass" and "Test" in event:
+                passed.add((tag, event["Package"].split("/backend/", 1)[-1], event["Test"]))
+        output.append(process.stderr)
+    failed = sorted(f"{place} {test}" for (tag, place), tests in groups.items() for test in tests if (tag, place, test) not in passed)
+    if failed:
+        raise ValueError("These tests do not pass without a fault: " + ", ".join(failed) + "\n" + "".join(output)[-20000:])
+    print(f"baseline | {sum(map(len, groups.values()))} tests pass without a fault")
+
+
 def detect(package, file, old, new, test, *, suite=None):
     path = BASE / package / file
     original = path.read_text()
     if original.count(old) != 1:
         raise ValueError(f"{path}: review obsolete mutation {old}")
+    if elsewhere(suite or package, test):
+        if "CI" in os.environ:
+            raise ValueError(f"{test} needs linux/amd64")
+        print(f"NOT RUN {test}, which needs linux/amd64: {old!r} -> {new!r}")
+        return
     with tempfile.TemporaryDirectory() as work:
         edit = Path(work) / file
         edit.write_text(original.replace(old, new))
         overlay = Path(work) / "overlay.json"
         overlay.write_text(json.dumps({"Replace": {str(path): str(edit)}}))
+        # Some tests build the released program themselves. It has the same fault.
         process = subprocess.run(["go", "test", "-count=1", "-tags=" + tags(package, file, test, suite), f"-overlay={overlay}",
                                   "-run", "^" + "$/^".join(test.split("/")) + "$", "./" + (suite or package)],
-                                 cwd=BASE, capture_output=True, text=True, timeout=60)
+                                 cwd=BASE, env={**os.environ, "GOFLAGS": f"-overlay={overlay}"}, capture_output=True, text=True, timeout=60)
         output = process.stdout + process.stderr
         if process.returncode != 1 or f"--- FAIL: {test} " not in output or "[build failed]" in output or "panic:" in output:
             raise ValueError(f"Mutation was not caught by {test}: {old!r} -> {new!r}\n{output}")
@@ -895,7 +935,7 @@ def wallet_kyc():
     detect(store, "wallet_kyc.go", "last.Type == in.Type && ", "", "TestWalletSaveDraft")
     detect(store, "wallet_kyc.go", "last.Schema == in.Schema && ", "", "TestWalletSaveDraft")
     detect(store, "wallet_kyc.go", "bytes.Equal(last.Content, in.Content)", "(true || bytes.Equal(last.Content, in.Content))", "TestWalletSaveDraft")
-    detect('internal/adapters/postgres', 'ops_recovery.go', 'lost && at.State != kyc.Passed', 'lost && at.State == ""', 'TestOpsRecoveryDecision')
+    detect('internal/adapters/postgres', 'ops_recovery.go', 'case at.State != kyc.Passed:', 'case at.State == "":', 'TestOpsRecoveryDecision')
     detect(engine, "matrix.go", "\td.DisallowUnknownFields()\n", "", "TestParseRefuses")
     detect(engine, "matrix.go", "return strict(raw, &n.when)", "return json.Unmarshal(raw, &n.when)", "TestParseRefuses")
     detect(engine, "matrix.go", "return n.always != nil", "return true", "TestParseRefuses")
@@ -1647,6 +1687,22 @@ def wallet_console():
         (engine, 'desk.go', 'if len(fields) == 0 || slices', 'if slices', 'TestApplicantOfAnotherForm'),
         (engine, 'desk.go', 'len(fields) > 0 && seen == len(values)', 'len(fields) > 0', 'TestApplicantOfAnotherForm'),
         (engine, 'desk.go', 'len(fields) > 0 && seen == len(values)', 'seen == len(values)', 'TestApplicantOfAnotherForm'),
+        (engine, 'guide.go', 'in.Version < 1 || ', '', 'TestBrokenReviewGuides'),
+        (engine, 'guide.go', 'in.Individual.OwnerSections != nil ||', 'false ||', 'TestBrokenReviewGuides'),
+        (engine, 'guide.go', 'covers(in.Business.OwnerSections, owners)', 'covers(in.Business.OwnerSections, owners) && false', 'TestBrokenReviewGuides'),
+        (engine, 'guide.go', 'return len(masked) == 0', 'return true', 'TestBrokenReviewGuides'),
+        (engine, 'guide.go', '|| once[s.ID] ||', '||', 'TestBrokenReviewGuides'),
+        (engine, 'guide.go', 'if !masked[id] {', 'if false {', 'TestBrokenReviewGuides'),
+        (engine, 'guide.go', 'if strings.TrimSpace(c.Text) == "" {', 'if false {', 'TestBrokenReviewGuides'),
+        (engine, 'guide.go', 'len(slices.Compact(slices.Clone(ids))) == len(ids) && ', '', 'TestBrokenReviewGuides'),
+        (engine, 'guide.go', 'len(ids) <= 30 && ', '', 'TestBrokenReviewGuides'),
+        (engine, 'guide.go', 'version == g.Version && ', '', 'TestReviewGuide'),
+        (engine, 'guide.go', 'g.Version > 0 && ', '', 'TestReviewGuide'),
+        (engine, 'guide.go', 'slices.Sorted(slices.Values(ids))', 'ids', 'TestReviewGuide'),
+        (engine, 'guide.go', 'all = w.OwnerSections', '_ = w.OwnerSections', 'TestReviewGuide'),
+        (engine, 'review.go', '&& listed(o.Checked) ||', '||', 'TestOrders'),
+        (engine, 'review.go', 'o.Action == Approve && o.Checklist > 0 &&', 'o.Action == Approve &&', 'TestOrders'),
+        (engine, 'review.go', 'o.Checklist == 0 && o.Checked == ""', 'o.Checklist == 0', 'TestOrders'),
         (engine, 'desk.go', 'return shown(a[schema].Business.owners, values)', 'return shown(a[schema].Business.Fields, values)', 'TestApplicantIsMasked'),
         (engine, 'desk.go', 'values["nativeName"]; own != ""', 'values["nativeName"]; false', 'TestCaptions'),
         (engine, 'desk.go', 'GroupOther:    {Suspended, Closed, Renewed},', 'GroupOther:    {Closed, Renewed},', 'TestStatusGroups'),
@@ -1656,7 +1712,8 @@ def wallet_console():
         (ops, 'wallet.go', 'err != nil || strconv.FormatInt(n, 10) != raw', 'err != nil', 'TestWalletDecision'),
         (ops, 'wallet.go', 'c.Action, c.Consent, c.PairID', 'c.Action, c.PairID', 'TestWalletIntent'),
         (ops, 'wallet.go', '[]string{entity, c.ApplicationID', '[]string{c.ApplicationID', 'TestWalletIntent'),
-        (ops, 'wallet.go', 'c.ReasonCode, c.Reference})', 'c.ReasonCode, c.Reference, c.Note})', 'TestWalletIntent'),
+        (ops, 'wallet.go', 'c.ReasonCode, c.Reference, c.ChecklistVersion,', 'c.ReasonCode, c.Reference, c.Note, c.ChecklistVersion,', 'TestWalletIntent'),
+        (ops, 'wallet.go', 'c.ChecklistVersion, kyc.Items(c.Checklist)})', 'c.ChecklistVersion})', 'TestWalletIntent'),
         (ops, 'wallet.go', 'i.reason = kyc.SecondWaits', '_ = kyc.SecondWaits', 'TestWalletIntent'),
         (ops, 'wallet.go', 's.Has(id.WalletCustomers) || ', 's.Role != "" || ', 'TestWalletGrants'),
         (ops, 'wallet.go', 'return s.CanWrite(id.WalletCompliance)', 'return s.Has(id.WalletCompliance)', 'TestWalletGrants'),
@@ -1671,7 +1728,7 @@ def wallet_console():
         (store, 'ops_wallet.go', 'if !s.ReadsCustomers() {', 'if false {', 'TestOpsWalletCustomers'),
         (store, 'ops_wallet.go', 'Section: q.Status, Scope: q.Kind,', 'Section: q.Status,', 'TestOpsWalletCustomers'),
         (store, 'ops_wallet.go', 'until <= since || !known ||', 'until <= since ||', 'TestOpsWalletCustomers'),
-        (store, 'ops_wallet.go', 'x.Country, known = d.forms.Caption(r.SchemaVersion, r.ApplicantType, in.Fields); !known {', 'x.Country, known = d.forms.Caption(r.SchemaVersion, r.ApplicantType, in.Fields); false {', 'TestOpsWalletCustomers'),
+        (store, 'ops_wallet.go', 'x.Country, known = d.Forms.Caption(r.SchemaVersion, r.ApplicantType, in.Fields); !known {', 'x.Country, known = d.Forms.Caption(r.SchemaVersion, r.ApplicantType, in.Fields); false {', 'TestOpsWalletCustomers'),
         (store, 'ops_wallet.go', 'if needsContent(in.Action) && at.content != ops.ContentShown {', 'if false {', 'TestOpsWalletDecision'),
         (store, 'ops_wallet.go', 'if !known { // Half', 'if false { // Half', 'TestOpsWalletOwners'),
         (store, 'ops_wallet.go', 'was == nil || *was != in {', 'was == nil {', 'TestOpsWalletDecision'),
@@ -1684,7 +1741,7 @@ def wallet_console():
         (store, 'ops_wallet.go', ' || action == kyc.Close && open ||', ' || action == kyc.Close && open && false ||', 'TestOpsWalletActions'),
         (store, 'ops_wallet.go', ' || sent.Code == kyc.Divergent)', ')', 'TestOpsWalletActions'),
         (store, 'ops_wallet.go', 'append([]ops.WalletOwner{}, at.owners...)', 'at.owners', 'TestOpsWalletApplication'),
-        (store, 'ops_wallet.go', 'kyc.Remote(s.External)', 's.External', 'TestOpsWalletApplication'),
+        (store, 'ops_wallet.go', 'kyc.Remote(x.External)', 'x.External', 'TestOpsWalletApplication'),
         (store, 'ops_wallet.go', 'at.content != ops.ContentShown || action == kyc.Release', 'false || action == kyc.Release', 'TestOpsWalletActions'),
         (store, 'ops.go', 'e == nil && p.verify != nil {', 'e == nil && p.verify != nil && false {', 'TestOpsWalletDecision'),
         (store, 'inbox_vault.go', 'documents, "encryption")', 'documents, "digest")', 'TestReviewKeys'),
@@ -1704,31 +1761,65 @@ def wallet_console():
         (boot, 'review.go', 'os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600', 'os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600', 'TestReviewKeyFile'),
         (boot, 'review.go', 'os.O_WRONLY, 0600', 'os.O_WRONLY, 0644', 'TestReviewKeyFile'),
         (boot, 'review.go', 'postgres.NewWalletVault(current, others...)', 'postgres.NewWalletVault(current)', 'TestReviewKeyCommand'),
-        (boot, 'review.go', '\tif keys == nil {\n\t\tslog.Warn', '\tif keys != nil {\n\t\tslog.Warn', 'TestReviewKeysReachTheConsole'),
+        (boot, 'review.go', '\tif who == nil {\n\t\tslog.Warn(\"', '\tif who == nil {\n\t\tslog.Debug(\"', 'TestReviewKeysReachTheConsole'),
         (boot, 'runtime.go', 'r.ReviewFile != "" && !r.console() && !derive || ', '', 'TestReviewKeyCommand'),
-        (boot, 'runtime.go', 'if reviewer, err = readReview(r.ReviewFile); err != nil {', 'if reviewer, err = readReview(r.ReviewFile); false {', 'TestReviewKeysReachTheConsole'),
-        (boot, 'persistent.go', 'openReview(console, cfg.reviewer,', 'openReview(console, nil,', 'TestReviewKeysReachTheConsole'),
+        (boot, 'runtime.go', 'if who, err = readReview(r.ReviewFile); err != nil {', 'if who, err = readReview(r.ReviewFile); false {', 'TestReviewKeysReachTheConsole'),
+        (boot, 'persistent.go', 'openReview(console, cfg.reviewer, cfg.terms)', 'openReview(console, nil, cfg.terms)', 'TestReviewKeysReachTheConsole'),
         (boot, 'runtime_database.go', 'err = errors.Join(err, os.Remove(path))', '_ = path', 'TestRuntimeStagedSeed'),
         (boot, 'local_seed.go', 'return string(p.Role) })', 'return p.Principal })', 'TestWalletStaff'),
         (ops, 'wallet.go', ' || out.Action == kyc.Approve && c.ReasonCode != ""', '', 'TestWalletDecision'),
-        (ops, 'wallet.go', 'Code: c.word(), Reason:', 'Code: c.ReasonCode, Reason:', 'TestWalletDecision'),
-        (ops, 'wallet.go', 'strings.TrimSpace(c.word() +', 'strings.TrimSpace(c.ReasonCode +', 'TestWalletDecision'),
         (ops, 'access.go', 'q.Resource + ":" + q.ID}', 'q.Resource}', 'TestConsoleAdmission'),
-        (store, 'ops_wallet.go', 'action == kyc.Approve && !d.unviewed || ', '', 'TestOpsWalletActions'),
-        (store, 'ops_wallet.go', 'if in.Action == kyc.Approve && !d.unviewed {', 'if false {', 'TestOpsWalletDecision'),
-        (http, 'ops_console.go', 'kyc.Conflict, kyc.NotOpen,', 'kyc.Conflict,', 'TestOpsListener'),
-        (boot, 'runtime.go', 'r.ApproveUnviewed && (!r.console() || r.ReviewFile == "")', 'r.ApproveUnviewed && !r.console()', 'TestReviewKeyCommand'),
-        (boot, 'runtime.go', 'r.ApproveUnviewed && (!r.console() || r.ReviewFile == "")', 'r.ApproveUnviewed && r.ReviewFile == ""', 'TestReviewKeyCommand'),
-        (boot, 'runtime.go', 'customers, reviewer, r.ApproveUnviewed', 'customers, reviewer, false', 'TestReviewKeysReachTheConsole'),
-        (boot, 'persistent.go', 'cfg.reviewer, cfg.unviewed)', 'cfg.reviewer, true)', 'TestReviewKeysReachTheConsole'),
-        (boot, 'review.go', '\t\tconsole.ApproveUnviewed()\n', '', 'TestReviewKeysReachTheConsole'),
+        (store, 'ops_wallet.go', 'action == kyc.Approve && !d.Preview || ', '', 'TestOpsWalletActions'),
+        (store, 'ops_wallet.go', 'if in.Action == kyc.Approve && !d.Preview {', 'if false {', 'TestOpsWalletDecision'),
+        (store, 'ops_wallet.go', 'if !d.Guide.Complete(at.ApplicantType, in.Checklist, in.Checked) {', 'if false {', 'TestOpsWalletDecision'),
+        (store, 'ops_wallet.go', 'Section: d.Guide.Section(applicant, owner, x.ID)', 'Section: d.Guide.Section(applicant, false, x.ID)', 'TestOpsWalletOwners'),
+        (http, 'ops_console.go', 'kyc.Conflict, kyc.NoPreview,', 'kyc.Conflict,', 'TestOpsListener'),
+        # Who looks at what, how often, and what has to be seen before somebody agrees.
+        (boot, 'review.go', 'Guide: guide, Views: terms.views(), ', 'Guide: guide, ', 'TestReviewKeysReachTheConsole'),
+        (http, 'ops_console.go', 'kyc.ManyViews', '"none"', 'TestOpsListener'),
+        ('internal/app/kyc', 'review.go', 'o.Code != unviewed && ', '', 'TestOrders'),
+        ('internal/app/kyc', 'guide.go', 'hour > r.Hour || day', 'hour >= r.Hour || day', 'TestViewRules'),
+        ('internal/app/kyc', 'guide.go', ' || day > r.Day', '', 'TestViewRules'),
+        (ops, 'views.go', '(c.OwnerID == "" || id.ValidID(c.OwnerID)) && ', '', 'TestFieldView'),
+        (ops, 'views.go', 'id.ValidID(c.Section) && ', '', 'TestFieldView'),
+        (ops, 'views.go', 'append(what, reference)', 'what', 'TestFieldView'),
+        (ops, 'views.go', ' && c.RecoveryID == ""', '', 'TestPaperView'),
+        (ops, 'views.go', 'if n > 1000 {', 'if n > 1001 {', 'TestPaperView'),
+        (store, 'ops_wallet.go', 'if at.Status != kyc.Submitted { // Nobody', 'if false { // Nobody', 'TestOpsWalletDecision'),
+        (store, 'ops_wallet.go', 'return len(left) == 0, err', 'return len(left) >= 0, err', 'TestOpsWalletDecision'),
+        (store, 'ops_wallet.go', 'if len(out.Unseen) > 0 {', 'if false {', 'TestOpsWalletApplication'),
+        (store, 'ops_wallet.go', ' + ":" + opNumber(at.Version)\n', '\n', 'TestOpsWalletApplication'),
+        (store, 'ops_views.go', 'if !s.ReviewsCustomers() {', 'if false {', 'TestOpsPaperView'),
+        (store, 'ops_views.go', 'if !valid {', 'if false {', 'TestOpsPaperView'),
+        (store, 'ops_views.go', 'if at.content != ops.ContentShown {', 'if false {', 'TestOpsFieldView'),
+        (store, 'ops_views.go', 'if x.Section == section {', 'if true {', 'TestOpsFieldView'),
+        (store, 'ops_views.go', 'at.plain[owner][x.Field]', 'at.plain[""][x.Field]', 'TestOpsFieldView'),
+        (store, 'ops_views.go', 'if err == nil && len(out.Fields) == 0 {', 'if false {', 'TestOpsFieldView'),
+        (store, 'ops_views.go', 'd.Views.Exceeded(sum.Hour, sum.Day)', 'd.Views.Exceeded(sum.Hour, 0)', 'TestOpsFieldView'),
+        (store, 'ops_views.go', 'd.Views.Exceeded(sum.Hour, sum.Day)', 'd.Views.Exceeded(0, sum.Day)', 'TestOpsPaperView'),
+        (store, 'ops_views.go', 'if !at.Bound {', 'if false {', 'TestOpsPaperView'),
+        (store, 'ops_views.go', 'if !d.Preview {', 'if false {', 'TestOpsPaperView'),
+        (store, 'ops_views.go', 'case at.Progress != underReview:', 'case false:', 'TestOpsPaperPurpose'),
+        (store, 'ops_views.go', ' && !slices.Contains(at.Papers, view.AttachmentID)', '', 'TestOpsPaperPurpose'),
+        (store, 'ops_views.go', 'if status == kyc.Submitted {', 'if status != "" {', 'TestOpsPaperPurpose'),
+        (store, 'ops_views.go', 'a.ResourceID = c.RecoveryID', '_ = c.RecoveryID', 'TestOpsPaperPurpose'),
+        (store, 'ops_views.go', 'err == nil && rows != 1', 'err == nil && rows < 0', 'TestPaperShown'),
         # The review of a request for recovery.
         (ops, 'recovery.go', 'id.ValidID(c.RecoveryID) && ', '', 'TestRecoveryDecision'),
         (ops, 'recovery.go', '(c.Consent == Agree || c.Consent == Refuse)', 'c.Consent != ""', 'TestRecoveryDecision'),
         (ops, 'recovery.go', ' && !strings.ContainsRune(c.Reason, 0)', '', 'TestRecoveryDecision'),
-        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.Consent}', '[]string{entity, c.RecoveryID}', 'TestRecoveryDecision'),
-        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.Consent}', '[]string{entity, c.Consent}', 'TestRecoveryDecision'),
-        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.Consent}', '[]string{c.RecoveryID, c.Consent}', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.ExpectedVersion, c.Consent}', '[]string{entity, c.RecoveryID, c.ExpectedVersion}', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.ExpectedVersion, c.Consent}', '[]string{entity, c.ExpectedVersion, c.Consent}', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.ExpectedVersion, c.Consent}', '[]string{c.RecoveryID, c.ExpectedVersion, c.Consent}', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', '[]string{entity, c.RecoveryID, c.ExpectedVersion, c.Consent}', '[]string{entity, c.RecoveryID, c.Consent}', 'TestRecoveryDecision'),
+        (ops, 'recovery.go', ' && c.Seen() > 0', '', 'TestRecoveryDecision'),
+        (store, 'ops_recovery.go', 'if c.Seen() != agreement(at) {', 'if c.Seen() > agreement(at) {', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'if c.Seen() != agreement(at) {', 'if c.Seen() < agreement(at) {', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', '\t\treturn 2 * at.Agreements\n', '\t\treturn 2*at.Agreements + 1\n', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', ', opOptionalTime(at.ReviewedUs), opNumber(agreement(at))\n', ', opOptionalTime(at.ReviewedUs), out.Revision\n', 'TestOpsRecoveryCase'),
+        (http, 'ops_console.go', ', kyc.SamePerson,', ',', 'TestOpsListener'),
+        (http, 'ops_console.go', 'ops.RecoveryStale, ', '', 'TestOpsListener'),
+        (store, 'ops_wallet.go', 'return out, contradicted, nil', 'return out, false, nil', 'TestOpsWalletApplication'),
         (ops, 'recovery.go', 'recoveryPrefix + c.Consent, c.Consent,', 'recoveryPrefix + c.Consent, c.Reason,', 'TestRecoveryDecision'),
         (ops, 'policy.go', ', strings.HasPrefix(action, recoveryPrefix)', '', 'TestRecoveryDecision'),
         (ops, 'access.go', ' || q.Resource == "wallet-recovery"', '', 'TestConsoleAdmission'),
@@ -1739,19 +1830,21 @@ def wallet_console():
         (store, 'ops_recovery.go', 'Section: q.Status, Scope: q.Kind,', 'Scope: q.Kind,', 'TestOpsRecoveries'),
         (store, 'ops_recovery.go', '!slices.Contains(ops.RecoveryStatus, q.Status)', 'false', 'TestOpsRecoveries'),
         (store, 'ops_recovery.go', 'if slices.Contains(at.Papers, p.AttachmentID) {', 'if true {', 'TestOpsRecoveryCase'),
-        (store, 'ops_recovery.go', 'Version: at.Version, Papers: at.Papers}', 'Version: at.Version}', 'TestOpsRecoveryCase'),
-        (store, 'ops_recovery.go', 'case !lost:', 'case false:', 'TestOpsRecoveryDecision'),
-        (store, 'ops_recovery.go', 'err != nil || !there {', 'err != nil || !there && false {', 'TestOpsRecoveryDecision'),
-        (store, 'ops_recovery.go', 'err == nil && !row.Enabled', 'false', 'TestOpsRecoveryDecision'),
-        (store, 'ops_recovery.go', 'errors.Is(err, pgx.ErrNoRows) || err == nil', 'errors.Is(err, pgx.ErrNoRows) && false || err == nil', 'TestOpsRecoveryDecision'),
-        (store, 'ops_recovery.go', 'return slices.Contains(p.Grants, grant), err', 'return p.Principal != "" || slices.Contains(p.Grants, grant), err', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'out.Unseen = append(out.Unseen, left...)', '_ = left', 'TestOpsRecoveryCase'),
+        (store, 'ops_recovery.go', 'case !lost:', 'case !lost && false:', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'at.ReviewApplication == at.ApplicationID && ', '', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'at.ReviewApprovals == at.Approvals && ', '', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', ' && at.ReviewVersion == at.Version {', ' {', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'if _, err = f.lapse(ctx, s.Entity, &at); err != nil {', 'if err != nil {', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'return !lapsed, err', 'return !lapsed || true, err', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'out.AgreedBy, out.AgreedAt, out.Revision = at.ReviewedBy, opOptionalTime(at.ReviewedUs), opNumber', 'out.Revision = opNumber', 'TestOpsRecoveryCase'),
         (store, 'wallet_review.go', 'err != nil || !there {', 'err != nil || !there && false {', 'TestWalletReviewPairs'),
         (http, 'ops_console.go', ' kyc.Lapsed,', '', 'TestOpsListener'),
         (store, 'ops_recovery.go', 'if at.Progress != underReview {', 'if at.Status != underReview {', 'TestOpsRecoveryCase'),
-        (store, 'ops_recovery.go', 'case d.seen == nil:\n\t\treturn kyc.NotOpen, nil', 'case d.seen == nil:\n\t\treturn "", nil', 'TestOpsRecoveryDecision'),
-        (store, 'ops_recovery.go', 'err != nil || seen {', 'err != nil || seen || true {', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'case !d.Preview:', 'case false:', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'err != nil || len(left) == 0 {', 'err != nil || len(left) >= 0 {', 'TestOpsRecoveryDecision'),
         (store, 'ops_recovery.go', 'case at.ReviewedBy == s.Actor:', 'case false:', 'TestOpsRecoveryDecision'),
-        (store, 'ops_recovery.go', 'case lost && at.ApplicationID == "":', 'case false:', 'TestOpsRecoveryDecision'),
+        (store, 'ops_recovery.go', 'case at.ApplicationID == "":', 'case false:', 'TestOpsRecoveryDecision'),
         (store, 'ops_recovery.go', ' || !at.Current:', ':', 'TestOpsRecoveryDecision'),
         (store, 'ops_recovery.go', 'at.UserStatus != "ACTIVE" || ', '', 'TestOpsRecoveryDecision'),
         (store, 'ops_recovery.go', 'late.ConstraintName == "wallet_recovery_in_time"', 'late.ConstraintName != ""', 'TestOpsRecoveryDecision'),
@@ -3397,7 +3490,7 @@ def testnet_book():
         ('internal/app/kyc', 'handoff.go', 'next: h.Now().Add(longer(h.store.tries))', 'next: h.Now().Add(checkEvery)', 'TestHandoffWaitsForTheStore'),
         ('internal/app/kyc', 'handoff.go', 'h.mark(ctx, h.store.code)', 'h.mark(ctx, "")', 'TestHandoffWaitsForTheStore'),
         ('internal/app/kyc', 'handoff.go', 'return h.store.code == "" || h.store.try', 'return h.store.code == ""', 'TestHandoffTriesAnother'),
-        ('internal/app/kyc', 'handoff.go', '\th.proof = held.Object\n\th.back()\n', '\th.proof = held.Object\n', 'TestHandoffTriesAnother'),
+        ('internal/app/kyc', 'handoff.go', '\t\th.proof = held.Object\n\t\th.back()\n', '\t\th.proof = held.Object\n', 'TestHandoffTriesAnother'),
         ('internal/app/kyc', 'handoff.go', 'h.back()\n\t\treturn Result{Answer: Refused, Code: code}', 'return Result{Answer: Refused, Code: code}', 'TestHandoffOneDocument'),
         ('internal/app/kyc', 'handoff.go', 'h.back()\n\t\treturn Result{Answer: Postponed, Code: code}', 'return Result{Answer: Postponed, Code: code}', 'TestHandoffOneDocument'),
         ('internal/app/kyc', 'handoff.go', 'h.store.next, h.store.try = h.Now().Add(checkEvery), true', 'h.store.try = true', 'TestHandoffOneDocument'),
@@ -3442,6 +3535,128 @@ def testnet_book():
         ('internal/app/operations', 'system.go', 'if x.Lost > 0 {', 'if false {', 'TestKycHealth'),
         ('internal/adapters/postgres', 'ops_system.go', 'Hidden: look.Hidden, Lost: look.Lost', 'Hidden: look.Lost, Lost: look.Hidden', 'TestOpsKycTroubles'),
         ('internal/app/operations', 'system.go', '\tif detail {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', '\tif true {\n\t\tcard.Diagnostics = append(card.Diagnostics, Diagnostic{Label: "code", Value: code})\n\t\tif !x.At', 'TestKycHealth'),
+        # OC07 B: the process that draws a page of a customer's document.
+        ('internal/adapters/pageimage/render', 'seal.go', '{equal, 1, 0, machine}', '{equal, 1, 1, machine}', 'TestFilter'),
+        ('internal/adapters/pageimage/render', 'seal.go', '{load, 0, 0, number}}', '{load, 0, 0, architecture}}', 'TestFilter'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'instruction{bits, 0, 1, executable}', 'instruction{bits, 1, 1, executable}', 'TestFilter'),
+        ('internal/adapters/pageimage/render', 'seal.go', '[]uint32{sysMmap, sysMprotect}', '[]uint32{sysMmap}', 'TestFilter'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'instruction{bits, 1, 0, threads}', 'instruction{bits, 1, 1, threads}', 'TestFilter'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'instruction{answer, 0, 0, answerInvalid}, instruction{answer, 0, 0, killProcess})', 'instruction{answer, 0, 0, answerInvalid}, instruction{answer, 0, 0, allow})', 'TestFilter'),
+        ('internal/adapters/pageimage/render', 'seal.go', '0, 1, 3, 11, 13, 14, 15,', '0, 1, 2, 3, 11, 13, 14, 15,', 'TestFilter'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'k.os != "linux" || k.arch != "amd64"', 'k.os != "linux"', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'k.os != "linux" || k.arch != "amd64"', 'k.arch != "amd64"', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'setFilter, syncThreads,', 'setFilter, 0,', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'errno != 0 || thread != 0', 'errno != 0', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'noNewPrivileges, 1, 0); errno != 0', 'noNewPrivileges, 1, 0); errno != 0 && false', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'k.limit(syscall.RLIMIT_CORE, &syscall.Rlimit{}),', '', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'seal.go', 'Cur: budget, Max: budget', 'Cur: budget, Max: 2 * budget', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'render.go', 'if err := k.seal(); err != nil {', 'if err := k.seal(); err != nil && false {', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'render.go', 'if err := k.bound(); err != nil {', 'if err := k.bound(); err != nil && false {', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'render.go', 'len(body) > pageimage.MaxBody', 'len(body) > pageimage.MaxBody+1', 'TestDocumentsRefused'),
+        ('internal/adapters/pageimage/render', 'render.go', 'if !errors.As(err, &h.Refused) {', 'if true {', 'TestDocumentsRefused'),
+        ('internal/adapters/pageimage/render', 'render.go', 'Encode(pageimage.Header{Refused: h.Refused})', 'Encode(h)', 'TestDocumentsRefused'),
+        ('internal/adapters/pageimage/render', 'render.go', 'image.White, image.Point{}', 'image.Black, image.Point{}', 'TestPhotos'),
+        ('internal/adapters/pageimage/render', 'render.go', 'byte((s+n/2)/n)', 'byte(s/n)', 'TestShrink'),
+        ('internal/adapters/pageimage/render', 'render.go', 'b.Min.Add(image.Pt(0, top))', 'image.Pt(0, top)', 'TestShrink'),
+        ('internal/adapters/pageimage/render', 'render.go', 'long > pageimage.Side', 'long > pageimage.Side*9', 'TestPhotos'),
+        ('internal/adapters/pageimage/render', 'render.go', '|| j.page < 1 {', '{', 'TestCannotWork'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'e.short = true', 'e.short = false', 'TestMemoryRunsOut'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'case e.short:', 'case false:', 'TestMemoryRunsOut'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'errors.Is(err, pdferrors.ErrPassword), ', '', 'TestDocumentsRefused'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'c.Width*c.Height > maxPixels', 'c.Width*c.Height > 2*maxPixels', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'case j.page > 1:', 'case false:', 'TestDocumentsRefused'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'count.PageCount > j.pages', 'count.PageCount > j.pages+1', 'TestPages'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'case j.page > count.PageCount:', 'case false:', 'TestPages'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'Index: j.page - 1}},', 'Index: 0}},', 'TestPages'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'max(size.Width, size.Height) > maxPoints', 'min(size.Width, size.Height) > maxPoints', 'TestDocumentsRefused'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'enums.FPDF_RENDER_FLAG_ANNOT', 'enums.FPDF_RENDER_FLAG_REVERSE_BYTE_ORDER', 'TestPageContents'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'RenderForm: true', 'RenderForm: false', 'TestPageContents'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'return &image.NRGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}', 'return img', 'TestPageContents'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'j.kind == pageimage.JPEG', 'j.kind != pageimage.JPEG', 'TestPhotos'),
+        ('internal/adapters/pageimage', 'converter.go', 'len(l.got)+len(b) > l.most', 'len(l.got) > l.most+1<<40', 'TestPageRefused'),
+        ('internal/adapters/pageimage', 'converter.go', 'busy: make(chan struct{}, 1)', 'busy: make(chan struct{}, 2)', 'TestOnePageAtATime'),
+        ('internal/adapters/pageimage', 'converter.go', 'defer func() { <-c.busy }()', 'defer func() { _ = c.busy }()', 'TestOnePageAtATime'),
+        ('internal/adapters/pageimage', 'converter.go', 'allowance = 10 * time.Second', 'allowance = 20 * time.Second', 'TestPageTakesTooLong'),
+        ('internal/adapters/pageimage', 'converter.go', 'exec.CommandContext(timed,', 'exec.CommandContext(ctx,', 'TestPageTakesTooLong'),
+        ('internal/adapters/pageimage', 'converter.go', 'case ctx.Err() != nil:', 'case false:', 'TestPageTakesTooLong'),
+        ('internal/adapters/pageimage', 'converter.go', '= surroundings, bytes', '= append(os.Environ(), surroundings...), bytes', 'TestPage'),
+        ('internal/adapters/pageimage', 'converter.go', '"GOMAXPROCS=2", ', '', 'TestPage'),
+        ('internal/adapters/pageimage', 'converter.go', '"-pages", strconv.Itoa(c.pages)', '"-pages", "20"', 'TestPage'),
+        ('internal/adapters/pageimage', 'converter.go', 'h.Refused != "" || min', 'min', 'TestPageRefused'),
+        ('internal/adapters/pageimage', 'converter.go', 'max(h.Width, h.Height) > Side', 'max(h.Width, h.Height) > Side+1', 'TestPageRefused'),
+        ('internal/adapters/pageimage', 'converter.go', 'h.Pages < page || ', '', 'TestPageRefused'),
+        ('internal/adapters/pageimage', 'converter.go', 'h.Pages > c.pages || ', '', 'TestPageRefused'),
+        ('internal/adapters/pageimage', 'converter.go', ' || len(pixels) != 3*h.Width*h.Height:', ' || len(pixels) < 3*h.Width*h.Height:', 'TestPageRefused'),
+        ('internal/adapters/pageimage', 'converter.go', 'other*200 <= n', 'other*100 <= n', 'TestPlain'),
+        ('internal/adapters/pageimage', 'converter.go', 'd < -12 || d > 12', 'd < -12', 'TestPlain'),
+        ('internal/adapters/pageimage', 'converter.go', 'if left.R > 10 || right.R < 245 {', 'if left.R > 10 || right.R < 245 && false {', 'TestCheck'),
+        ('internal/adapters/pageimage', 'converter.go', 'if left.R > 10 || right.R < 245 {', 'if left.R > 10 && false || right.R < 245 {', 'TestCheck'),
+        ('internal/adapters/pageimage', 'converter.go', 'errors.New("the files are not those of the release")', 'error(nil)', 'TestCheck'),
+        ('internal/adapters/pageimage', 'converter.go', 'got.String() != string(want)', '!strings.Contains(got.String(), string(want))', 'TestCheck'),
+        ('internal/adapters/pageimage', 'mark.go', 'text := staff + "  " + ', 'text := ', 'TestMark'),
+        ('internal/adapters/pageimage', 'mark.go', 'at.UTC().Format', 'at.Format', 'TestMark'),
+        ('internal/adapters/pageimage', 'mark.go', '+ operation[max(0, len(operation)-8):]', '', 'TestMark'),
+        ('internal/adapters/pageimage', 'mark.go', 'dark {', 'dark && false {', 'TestMark'),
+        ('internal/adapters/pageimage', 'mark.go', 'max(shortest, h*times)', 'h*times', 'TestMarkSmall'),
+        ('internal/adapters/pageimage/render', 'seal.go', '{equal, 1, 0, own}', '{equal, 1, 1, own}', 'TestFilter'),
+        ('internal/adapters/pageimage/render', 'seal.go', '{equal, 1, 0, own}', '{equal, 0, 0, own}', 'TestFilter'),
+        # Only the kernel of linux/amd64 can show these.
+        ('internal/adapters/pageimage/render', 'seal.go', '{equal, 1, 0, own}', '{equal, 1, 1, own}', 'TestConfined'),
+        ('internal/adapters/pageimage/render', 'seal.go', '{equal, 1, 0, own}', '{equal, 0, 0, own}', 'TestDrawsConfined'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'FSConfig: wazero.NewFSConfig()', 'FSConfig: nil', 'TestNoFiles'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'case min(c.Width, c.Height) < 1:\n\t\treturn nil, 0, pageimage.Damaged', 'case min(c.Width, c.Height) < 1:\n\t\treturn nil, 0, pageimage.TooLarge', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'needs(j.kind, body, c.Width, c.Height) > decoded', 'false', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'case !(min(size.Width, size.Height) >= minPoints):', 'case false:', 'TestDocumentsRefused'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'decoded = 136 << 20', 'decoded = 132 << 20', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'decoded = 136 << 20', 'decoded = 137 << 20', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'draw.go', 'budget    = 272 << 20', 'budget    = 288 << 20', 'TestGivesUpFirst'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'if depth == 16 {', 'if depth == 17 {', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'colours != 0 || bytes', 'colours == 0 || bytes', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'bytes.Contains(start, []byte("tRNS"))', 'len(start) == 0', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage', 'mark.go', 'len(b) <= most {', 'len(b) > 0 {', 'TestMarkedSize'),
+        ('internal/adapters/pageimage', 'mark.go', 'out.Pix[i] &^= 3', 'out.Pix[i] &^= 7', 'TestMarkedSize'),
+        # A real database says so as well, but only the restart job has that role.
+        ('internal/bootstrap', 'runtime_database.go', 'review_version,review_approvals,decided_by', 'review_version,decided_by', 'TestServiceMayUpdate'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'if interlaced == 1 {', 'if interlaced == 2 {', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'size *= 5', 'size *= 4', 'TestEstimates'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'samples+x*y', 'samples+1', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'if part[5] == 4 {', 'if false {', 'TestMemoryOfPhotos'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'order = binary.LittleEndian', 'order = binary.BigEndian', 'TestHeld'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'n >= 1 && n <= 8', 'n >= 1 && n <= 9', 'TestHeld'),
+        ('internal/adapters/pageimage/render', 'photo.go', 'case 2, 8:', 'case 8:', 'TestUpright'),
+        ('internal/adapters/pageimage/render', 'render.go', 'if j.kind == pageimage.JPEG {', 'if false {', 'TestUpright'),
+        ('internal/adapters/pageimage', 'converter.go', '\treturn c.complete()\n', '\treturn nil\n', 'TestCheck'),
+        ('internal/adapters/pageimage', 'draw.go', 'fmt.Errorf("%w: %w", preview.ErrFailed, why)', 'fmt.Errorf("%w: %w", preview.ErrFailed, err)', 'TestDraw'),
+        # What somebody gets to see of it, and that this is on record before.
+        ('internal/app/kyc', 'viewer.go', 'if err = v.Shown(ctx, in.View, out.Pages); err != nil {', 'if _ = v.Shown(ctx, in.View, out.Pages); false {', 'TestViewerFails'),
+        ('internal/app/kyc', 'viewer.go', 'defer func() { <-v.Turn }()', 'defer func() { _ = v.Turn }()', 'TestViewerFails'),
+        ('internal/app/kyc', 'viewer.go', 'if ctx.Err() != nil {', 'if false {', 'TestViewerFails'),
+        ('internal/app/kyc', 'viewer.go', 'errors.Is(err, preview.ErrBusy)', 'false', 'TestViewerFails'),
+        ('internal/app/kyc', 'viewer.go', 'context.WithTimeout(ctx, v.Timeout)', 'context.WithCancel(ctx)', 'TestViewer'),
+        ('internal/app/kyc', 'viewer.go', 'errors.As(err, &refused) && documentCodes[refused] != ""', 'errors.As(err, &refused)', 'TestViewerFails'),
+        ('internal/app/kyc', 'viewer.go', '\tif !ok {', '\tif !ok && false {', 'TestViewerFails'),
+        ('internal/app/kyc', 'viewer.go', 'case errors.Is(err, errStore):', 'case false:', 'TestViewerFails'),
+        ('internal/app/kyc', 'guide.go', ' || s.ID == SectionNotes', '', 'TestBrokenReviewGuides'),
+        ('internal/app/operations', 'views.go', 'ExpiresAt: now().Add(ViewTime)', 'ExpiresAt: now()', 'TestWithPages'),
+        ('internal/app/operations', 'views.go', 'Page: c.Number(), Staff', 'Page: 1, Staff', 'TestWithPages'),
+        ('internal/app/operations', 'views.go', 'Staff: look.Receipt.Audit.Actor', 'Staff: c.AttachmentID', 'TestWithPages'),
+        ('internal/app/operations', 'views.go', 'Code: refused.Code}', 'Code: "INVALID"}', 'TestWithPages'),
+        ('internal/adapters/postgres', 'ops_views.go', ' && c.OwnerID == ""', '', 'TestOpsNotesView'),
+        ('internal/adapters/postgres', 'ops_views.go', '\t\tif e != nil {\n\t\t\terr = opError(kyc.Unopened)', '\t\tif e != nil && false {\n\t\t\terr = opError(kyc.Unopened)', 'TestOpsNotesView'),
+        ('internal/adapters/postgres', 'ops_views.go', 'opStamp(viewed + ops.ViewTime.Microseconds())', 'opStamp(viewed)', 'TestOpsFieldView'),
+        ('internal/adapters/httpapi', 'ops_console.go', '\t\t\tc.Header("X-Page-Plain", strconv.FormatBool(v.Plain))\n', '', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', '\t\t\tc.Header("X-Page-Expires", v.ExpiresAt)\n', '', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', 'data = v.Receipt', 'data = v', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', 'kyc.PreviewFailed, ', '', 'TestOpsListener'),
+        ('internal/adapters/httpapi', 'ops_console.go', ', kyc.PreviewBusy', '', 'TestOpsListener'),
+        ('internal/bootstrap', 'review.go', 'views.Hour <= views.Day && ', '', 'TestReviewTerms'),
+        ('internal/bootstrap', 'review.go', 't.PreviewPages <= 100', 't.PreviewPages <= 101', 'TestReviewTerms'),
+        ('internal/bootstrap', 'review.go', 'who.keys != nil && missing == ""', 'missing == ""', 'TestPreviewOfDocuments'),
+        ('internal/bootstrap', 'review.go', 'cmp.Or(terms.PreviewPages, previewPages)', 'terms.PreviewPages', 'TestPreviewOfDocuments'),
+        ('internal/bootstrap', 'review.go', 'previewTimeout = 5 * time.Second', 'previewTimeout = 6 * time.Second', 'TestPreviewOfDocuments'),
+        ('internal/bootstrap', 'review.go', 'missing = "转换程序没有画出检查用的一页：" + string(why)', '_ = why', 'TestPreviewOfDocuments'),
+        ('internal/bootstrap', 'runtime.go', '(!r.console() || !r.ReviewTerms.valid())', '!r.ReviewTerms.valid()', 'TestReviewTerms'),
+        ('internal/bootstrap', 'runtime.go', '(!r.console() || !r.ReviewTerms.valid())', '!r.console()', 'TestReviewTerms'),
     ]:
         detect(package, file, old, new, test)
 

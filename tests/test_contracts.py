@@ -179,6 +179,18 @@ class SharedSpec(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "重复键"):
                 contracts.spec_sources(root)
 
+    def test_review_list_is_only_for_the_staff(self):
+        go, ts = contracts.spec_sources(contracts.IDL)
+        text = (contracts.IDL / "kyc-review.json").read_text(encoding="utf-8")
+        self.assertIn("const KycReview = " + json.dumps(text, ensure_ascii=False), go)
+        self.assertNotIn("nameMatches", ts)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "idl"
+            shutil.copytree(contracts.IDL, root)
+            (root / "kyc-review.json").write_text('{"version":1,"version":2}', encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "重复键"):
+                contracts.spec_sources(root)
+
     def test_every_field_table_is_kept_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "idl"

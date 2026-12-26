@@ -21,6 +21,8 @@ import { Review } from "./Review";
 import { Capacity, Settlement } from "./Settlement";
 import { Staff } from "./Staff";
 import { authorized } from "./transactions";
+import { WalletCustomers } from "./WalletCustomers";
+import { WalletRecoveries } from "./WalletRecoveries";
 
 export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
   const gateway = useMemo(() => monitoring(desk.access), [desk.access]);
@@ -91,6 +93,10 @@ export function Workbench({ desk, active }: { desk: Desk; active: Place }) {
       return <Reconciliation desk={desk} />;
     case "review":
       return <Review desk={desk} />;
+    case "walletCustomers":
+      return <WalletCustomers desk={desk} />;
+    case "walletRecoveries":
+      return <WalletRecoveries desk={desk} />;
   }
 }
 function Links({ desk, report }: { desk: Desk; report: TraceReport }) {

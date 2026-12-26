@@ -23,10 +23,19 @@ FROM access_users WHERE entity_id=$1 AND principal=$2;
 SELECT revision,profile,enabled,locked,last_step FROM access_users
 WHERE entity_id=$1 AND principal=$2 FOR UPDATE;
 
--- name: HoldReviewer :one
+-- name: HoldReviewer :exec
 -- The agreement of a first person takes effect by the decision of a second one.
 -- Nobody takes the right away from the first one in between.
-SELECT profile,enabled FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE;
+SELECT FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE;
+
+-- name: ReviewerLapsed :one
+-- Whether somebody has been without this right since the request, if only for a while.
+-- Ask it once the row of HoldReviewer is locked. A request that is not on record
+-- proves nothing.
+SELECT (NOT EXISTS(SELECT FROM ops_commands c WHERE c.entity_id=sqlc.arg(entity) AND c.operation_id=sqlc.arg(request) AND c.actor=sqlc.arg(principal))
+ OR EXISTS(SELECT FROM ops_commands c JOIN access_revisions v ON v.entity_id=c.entity_id AND v.principal=c.actor AND v.revision>c.auth_revision
+  WHERE c.entity_id=sqlc.arg(entity) AND c.operation_id=sqlc.arg(request)
+   AND NOT (v.enabled AND coalesce(v.profile->'Grants' @> to_jsonb(sqlc.arg(grant_name)::text),false))))::boolean AS lapsed;
 
 -- name: LoginFailure :one
 UPDATE access_users SET failures=failures+1,locked=(failures+1>=sqlc.arg(threshold)::integer)

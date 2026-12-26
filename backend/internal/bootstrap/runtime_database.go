@@ -86,9 +86,9 @@ const walletGrant = `
  ALTER FUNCTION channel_request() SECURITY DEFINER;
  REVOKE UPDATE ON
   wallet_rekeys,wallet_users,wallet_login_credentials,wallet_fund_passwords,wallet_totp_factors,wallet_email_tokens,wallet_email_changes,
-  wallet_sessions,wallet_devices,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_mail_outbox,
+  wallet_sessions,wallet_devices,wallet_security_cooldowns,wallet_security_events,wallet_login_guards,wallet_recoveries,wallet_recovery_lapses,wallet_mail_outbox,
   kyc_drafts,kyc_applications,kyc_beneficial_owners,kyc_attachments,kyc_application_attachments,kyc_paired_reviews,kyc_review_events,
-  kyc_attachment_views,wallet_accounts,wallet_provisioning_steps,wallet_virtual_accounts,wallet_crypto_addresses,
+  kyc_attachment_views,kyc_field_views,wallet_accounts,wallet_provisioning_steps,wallet_virtual_accounts,wallet_crypto_addresses,
   wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_lookups,channel_facts,channel_fact_seals,channel_requests,channel_registrations,channel_accounts,channel_own_receivers,channel_cases,channel_transfers,wallet_deposit_policies,wallet_deposits,wallet_hold_actions,
   wallet_deposit_events,wallet_policy_proposals,withdraw_auto_policies,withdraw_fee_policies,wallet_withdrawals,wallet_payouts,wallet_payout_facts,wallet_payout_bounces,wallet_overpayments,wallet_controls,
   wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations,
@@ -100,7 +100,7 @@ const walletGrant = `
   new_email_hmac,new_email_hmac_key_version) ON wallet_email_changes TO lpmm_app;
  GRANT UPDATE(seen_at,revoked_at) ON wallet_sessions TO lpmm_app;
  GRANT UPDATE(failures,window_from,locked_until,updated_at,subject_hmac,subject_hmac_key_version) ON wallet_login_guards TO lpmm_app;
- GRANT UPDATE(status,reviewed_by,reviewed_at,review_reason,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
+ GRANT UPDATE(status,reviewed_by,reviewed_at,review_reason,review_request,review_application,review_version,review_approvals,decided_by,decided_at,reason) ON wallet_recoveries TO lpmm_app;
  GRANT UPDATE(status,attempts,due_at,lease_owner,lease_until,last_error,status_at,payload_hmac,payload_hmac_key_version,payload_cipher,payload_key_version) ON wallet_mail_outbox TO lpmm_app;
  GRANT UPDATE(applicant_type,schema_version,revision,payload_cipher,payload_key_version,updated_at) ON kyc_drafts TO lpmm_app;
  GRANT UPDATE(status,status_at,revision,refusal_final,released_by,release_reference,released_at,content_hmac,content_hmac_key_version,payload_cipher,payload_key_version) ON kyc_applications TO lpmm_app;
@@ -108,6 +108,7 @@ const walletGrant = `
  GRANT UPDATE(scan_status,scan_report,scanned_at,detached_at,deleted_at,purged_at,dek_cipher,dek_key_version) ON kyc_attachments TO lpmm_app;
  GRANT UPDATE(status,decided_by,decision_request,decision_code,decision_reference,decision_cipher,decision_key_version,decided_at,reason_cipher,reason_key_version) ON kyc_paired_reviews TO lpmm_app;
  GRANT UPDATE(note_cipher,note_key_version) ON kyc_review_events TO lpmm_app;
+ GRANT UPDATE(pages,shown_at) ON kyc_attachment_views TO lpmm_app;
  GRANT UPDATE(status,status_at) ON wallet_accounts TO lpmm_app;
  GRANT UPDATE(provider,environment,level,status,attempts,forgiven,lease_owner,lease_until,searches,due_at,heard_at,external_reference,error_code,status_at) ON wallet_provisioning_steps TO lpmm_app;
  GRANT UPDATE(status,status_at,account_hmac,account_hmac_key_version,details_cipher,details_key_version) ON wallet_virtual_accounts TO lpmm_app;

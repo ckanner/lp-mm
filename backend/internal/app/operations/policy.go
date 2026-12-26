@@ -96,7 +96,7 @@ func (c PolicyStop) Intent(entity string) WalletIntent {
 // receipt again. Other actions have none of these.
 func WalletGrant(action string) string {
 	switch {
-	case strings.HasPrefix(action, ReviewPrefix), strings.HasPrefix(action, recoveryPrefix):
+	case strings.HasPrefix(action, ReviewPrefix), strings.HasPrefix(action, recoveryPrefix), strings.HasPrefix(action, viewPrefix):
 		return id.WalletCompliance
 	case action == PolicyHalt:
 		return id.WalletStops

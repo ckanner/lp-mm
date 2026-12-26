@@ -79,6 +79,16 @@
     "sample": "registry-commands.json",
     "target": ""
   },
+  "submitFieldView": {
+    "action": "CONFIGURE",
+    "key": "fieldView",
+    "method": "POST",
+    "path": "/ops/v1/wallet/field-views",
+    "resource": "WALLET_COMPLIANCE",
+    "route": "/ops/v1/wallet/field-views",
+    "sample": "wallet-review.json",
+    "target": ""
+  },
   "submitFollowup": {
     "action": "CONFIGURE",
     "key": "followup",
@@ -107,6 +117,16 @@
     "resource": "HEDGE_RESUME",
     "route": "/ops/v1/external-orders/{id}/resume",
     "sample": "operations.json",
+    "target": ""
+  },
+  "submitPaperView": {
+    "action": "CONFIGURE",
+    "key": "paperView",
+    "method": "POST",
+    "path": "/ops/v1/wallet/attachment-views",
+    "resource": "WALLET_COMPLIANCE",
+    "route": "/ops/v1/wallet/attachment-views",
+    "sample": "wallet-review.json",
     "target": ""
   },
   "submitPolicyDecision": {

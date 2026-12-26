@@ -139,7 +139,7 @@ func (f *Facts) decidePolicy(ctx context.Context, s ops.Operator, c ops.PolicyDe
 			_, err = f.q.DecideWalletProposal(ctx, decided) // It is never too late to clear one away.
 			return policyReceipt(ops.PolicyRejected, intent.Action(), plan.Kind, plan.Key, plan.ExpectedVersion, ops.PolicyProposed, ops.PolicyRejected), err
 		}
-		now, content, err := f.approvable(ctx, s, plan)
+		now, content, err := f.approvable(ctx, s, c.ProposalID, plan)
 		if err != nil {
 			return ops.Receipt{}, err
 		}
@@ -158,11 +158,11 @@ func (f *Facts) decidePolicy(ctx context.Context, s ops.Operator, c ops.PolicyDe
 
 // approvable says what applies, once nothing is in the way of the proposal. From then on
 // nobody else publishes or acts under the version.
-func (f *Facts) approvable(ctx context.Context, s ops.Operator, plan db.LockWalletProposalRow) (appliedPolicy, walletpolicy.Columns, error) {
+func (f *Facts) approvable(ctx context.Context, s ops.Operator, proposal string, plan db.LockWalletProposalRow) (appliedPolicy, walletpolicy.Columns, error) {
 	if plan.RequestedBy == s.Actor {
 		return appliedPolicy{}, nil, opError(kyc.SamePerson)
 	}
-	if there, err := f.stillMay(ctx, s.Entity, plan.RequestedBy, identity.WalletPolicies); err != nil || !there {
+	if there, err := f.stillMay(ctx, s.Entity, plan.RequestedBy, identity.WalletPolicies, proposal); err != nil || !there {
 		return appliedPolicy{}, nil, cmp.Or(err, opError(kyc.Lapsed))
 	}
 	now, err := f.alonePolicy(ctx, s.Entity, plan.Kind, plan.Key)

@@ -1,0 +1,236 @@
+.wallet-values {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+}
+.wallet-values > div {
+  display: grid;
+  grid-template-columns: minmax(110px, 40%) minmax(0, 1fr);
+  gap: 10px;
+}
+.wallet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wallet-list > li {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 3fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+.wallet-list > li > div {
+  display: grid;
+  gap: 4px;
+}
+.wallet-list strong,
+.wallet-list small,
+.wallet-list dd,
+.wallet-values dd,
+.wallet-note {
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.wallet-list small,
+.wallet-list dt,
+.wallet-values dt {
+  color: var(--text);
+  font-size: 13px;
+}
+.wallet-list dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+.wallet-list dd,
+.wallet-values dd {
+  margin: 0;
+  font-size: 14px;
+}
+.wallet-list dd[data-group="PENDING"],
+.wallet-list dd[data-group="PENDING_REVIEW"] {
+  color: #7c4400;
+  font-weight: 600;
+}
+.wallet-case > .ops-heading h2:focus {
+  outline: none;
+}
+.wallet-case .ops-heading .ops-actions {
+  margin-top: 0;
+}
+.wallet-block {
+  margin-top: 16px;
+}
+.wallet-block h3,
+.wallet-block h4 {
+  margin: 0;
+}
+.wallet-block h4 {
+  font-size: 15px;
+}
+.wallet-citation label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  max-width: 420px;
+}
+.wallet-citation input {
+  font-weight: 400;
+}
+.wallet-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.wallet-group,
+.wallet-owner,
+.wallet-paper {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.wallet-group[data-open="true"] .wallet-values {
+  background: #fff6e5;
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+.wallet-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.wallet-values dd,
+.wallet-note {
+  white-space: pre-wrap;
+}
+.wallet-line {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--text);
+}
+/* It stays, so that a screen reader hears what comes up in it. */
+.wallet-line:empty {
+  margin: 0;
+}
+.wallet-line[data-warn="true"] {
+  color: #7c4400;
+  font-weight: 600;
+}
+.wallet-note {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #f2f7fa;
+  font-size: 14px;
+}
+.wallet-papers,
+.wallet-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wallet-events > li {
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.wallet-events > li > p {
+  margin-block: 0 4px;
+}
+.wallet-events time {
+  color: var(--text);
+  font-size: 13px;
+}
+.wallet-page {
+  margin: 12px 0 0;
+}
+.wallet-sheet {
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #edf1f4;
+}
+.wallet-sheet img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+}
+.wallet-page[data-large="true"] img {
+  max-width: none;
+}
+.wallet-actions,
+.wallet-choice {
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.wallet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.wallet-actions legend,
+.wallet-choice legend {
+  padding: 0 0 8px;
+  font-weight: 600;
+}
+.wallet-case .ops-secondary[aria-pressed="true"] {
+  background: #e4f4f0;
+  border-color: var(--action);
+  box-shadow: inset 0 -3px var(--action);
+}
+.wallet-case button[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+.ops-main .wallet-choice label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  font-weight: 400;
+}
+.ops-layout .ops-main .wallet-choice input {
+  flex: 0 0 20px;
+  width: 20px;
+  min-height: 20px;
+  margin: 0;
+  accent-color: var(--action);
+}
+.ops-edit small {
+  font-weight: 400;
+  color: var(--text);
+}
+@media (max-width: 1150px) {
+  .wallet-compare,
+  .wallet-list > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wallet-list > li {
+    gap: 10px;
+  }
+}
+@media (max-width: 620px) {
+  .wallet-list button,
+  .wallet-case .ops-edit .ops-actions button {
+    width: 100%;
+  }
+  .wallet-values > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+@media print {
+  .wallet-page,
+  .wallet-case {
+    display: none;
+  }
+}

@@ -11,7 +11,7 @@ else:
 
 PARTS = ("first", "second", "third", "fourth", "fifth", "sixth")
 # mutate_go and mutate_routing. Update only after reviewing the inventory.
-EXPECTED = (3097, 11)
+EXPECTED = (3197, 11)
 
 
 def registered(module):
@@ -42,6 +42,7 @@ def plan(part):
 
 def run(part):
     cases = plan(part)
+    mutate_go.baseline(cases)
     seen = []
     for case in cases:
         mutate_go.detect(*case[:-1], suite=case[-1])

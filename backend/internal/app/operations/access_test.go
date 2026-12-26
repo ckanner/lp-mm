@@ -48,6 +48,8 @@ func TestConsoleAdmission(t *testing.T) {
 		{Request{Command: HedgeResume{}}, id.Access{Action: id.RestoreSending, Resource: "HEDGE_RESUME"}},
 		{Request{Command: Allocation{}}, id.Access{Action: id.Configure, Resource: "SETTLEMENT_ALLOCATE"}},
 		{Request{Command: WalletDecision{}}, id.Access{Action: id.Configure, Resource: id.WalletCompliance}},
+		{Request{Command: FieldView{}}, id.Access{Action: id.Configure, Resource: id.WalletCompliance}},
+		{Request{Command: PaperView{}}, id.Access{Action: id.Configure, Resource: id.WalletCompliance}},
 		{Request{Command: RecoveryDecision{}}, id.Access{Action: id.Configure, Resource: id.WalletCompliance}},
 		{Request{Command: PolicyProposal{}}, id.Access{Action: id.Configure, Resource: id.WalletPolicies}},
 		{Request{Command: PolicyDecision{}}, id.Access{Action: id.Configure, Resource: id.WalletPolicies}},

@@ -3,8 +3,10 @@ package bootstrap
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,8 +14,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
@@ -194,21 +198,6 @@ func TestReviewKeyCommand(t *testing.T) {
 		if bad.ReviewFile = ""; !bad.valid(nil) {
 			t.Error("refused", action)
 		}
-		if bad.ApproveUnviewed = true; bad.valid(nil) {
-			t.Error("approvals with", action)
-		}
-	}
-	// Whoever cannot open an application has nothing to approve.
-	console := Runtime{Root: r.Root, Action: "ops", OpsAddr: r.OpsAddr, OpsOrigin: r.OpsOrigin, ApproveUnviewed: true}
-	if console.valid(nil) {
-		t.Error("approvals without keys")
-	}
-	if console.ReviewFile = r.ReviewFile; !console.valid(nil) {
-		t.Error("refused the switch")
-	}
-	r.ApproveUnviewed = true
-	if r.valid(nil) {
-		t.Error("approvals while making the keys")
 	}
 }
 
@@ -224,31 +213,25 @@ func TestReviewKeysReachTheConsole(t *testing.T) {
 	reviewSettings(t, &r)
 	path := r.ReviewFile
 	r.WalletFile = ""
-	var got *postgres.ReviewKeys
-	var unviewed bool
+	var got *reviewer
 	served := 0
 	deps.serve = func(_ context.Context, cfg persistentConfig, _ localCluster) error {
 		served++
-		got, unviewed = cfg.reviewer, cfg.unviewed
+		got = cfg.reviewer
 		return nil
 	}
 	for i, action := range []string{"ops", "serve"} {
 		r.Action, r.Market = action, map[string]string{"serve": "multi"}[action]
-		r.ReviewFile, r.ApproveUnviewed = path, true
-		if r.start(t.Context(), deps, nil) != nil || got == nil || !unviewed || served != 4*i+1 {
-			t.Error("the switch is lost", action, served)
-		}
-		r.ApproveUnviewed = false
-		if r.start(t.Context(), deps, nil) != nil || got == nil || unviewed || served != 4*i+2 {
+		r.ReviewFile = path
+		if r.start(t.Context(), deps, nil) != nil || got == nil || served != 2*i+1 {
 			t.Error("the keys are lost", action, served)
 		}
-		if r.ReviewFile = ""; r.start(t.Context(), deps, nil) != nil || got != nil || served != 4*i+3 {
+		if r.ReviewFile = ""; r.start(t.Context(), deps, nil) != nil || got != nil || served != 2*i+2 {
 			t.Error("does not start without keys", action, served)
 		}
-		if r.ReviewFile = filepath.Join(r.Root, "users.json"); r.start(t.Context(), deps, nil) != errConfig || served != 4*i+3 {
+		if r.ReviewFile = filepath.Join(r.Root, "users.json"); r.start(t.Context(), deps, nil) != errConfig || served != 2*i+2 {
 			t.Error("started with a wrong file", action, served)
 		}
-		served++
 	}
 	out := logged(t)
 	cfg := persistentExample(t)
@@ -266,16 +249,141 @@ func TestReviewKeysReachTheConsole(t *testing.T) {
 	cfg.reviewer, err = readReview(path)
 	checkLocal(t, err)
 	out.Reset()
-	if _, err = newPersistentService(cfg, localCluster{}); err != nil || out.Len() != 0 {
+	x, err := newPersistentService(cfg, localCluster{})
+	if err != nil || strings.Contains(out.String(), "开户复核密钥") || strings.Count(out.String(), "附件预览不可用") != 1 {
 		t.Error("speaks of keys that are there", err, out)
 	}
-	for _, open := range []bool{false, true} {
+	// Nobody looks without a limit, and nobody approves what he cannot see.
+	reviews := reflect.ValueOf(x.ops).Elem().FieldByName("reviews")
+	if limits := reviews.FieldByName("Views"); limits.FieldByName("Hour").Int() != 60 || limits.FieldByName("Day").Int() != 200 || reviews.FieldByName("Preview").Bool() {
+		t.Error("other limits", reviews)
+	}
+}
+
+// drawer is a release directory. Its program answers with the prepared page.
+func drawer(t *testing.T, page string) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\n/bin/cat > /dev/null\nif [ \"$8\" != 20 ]; then echo words of its own >&2; exit 1; fi\n/bin/cat \"$2/page\"\n"
+	checkLocal(t, errors.Join(os.Mkdir(filepath.Join(dir, "code"), 0o700), os.WriteFile(filepath.Join(dir, "code", "page"), []byte(page), 0o600), os.WriteFile(filepath.Join(dir, "lpmm-page"), []byte(script), 0o700)))
+	list := fmt.Sprintf("%x  code/page\n%x  lpmm-page\n", sha256.Sum256([]byte(page)), sha256.Sum256([]byte(script)))
+	checkLocal(t, os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(list), 0o600))
+	return dir
+}
+
+// halved is black on the left and white on the right, like the page of the check.
+var halved = "{\"Width\":4,\"Height\":2,\"Pages\":1}\n" + strings.Repeat("\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff", 2)
+
+// Documents are shown where all that it takes is there. In every other case the
+// console says what is missing, and goes on without.
+func TestPreviewOfDocuments(t *testing.T) {
+	r := runtimeFixture(t)
+	settings := reviewSettings(t, &r)
+	keys, err := readReview(r.ReviewFile)
+	checkLocal(t, err)
+	if keys.files != nil {
+		t.Error("a store that nobody named")
+	}
+	var file map[string]any
+	body, err := os.ReadFile(r.ReviewFile)
+	checkLocal(t, errors.Join(err, json.Unmarshal(body, &file)))
+	file["documents"] = settings["documents"]
+	whole, err := readReview(walletSettingsFile(t, t.TempDir(), file))
+	checkLocal(t, err)
+	broken := maps.Clone(settings["documents"].(map[string]any))
+	broken["endpoint"] = "http://documents.example.test"
+	file["documents"] = broken
+	if got, e := readReview(walletSettingsFile(t, t.TempDir(), file)); got != nil || e != errConfig {
+		t.Error("a store without TLS", e)
+	}
+	broken["endpoint"], broken["authorityFile"] = "https://documents.example.test", "crt"
+	if got, e := readReview(walletSettingsFile(t, t.TempDir(), file)); got != nil || e != errConfig {
+		t.Error("a store with an odd authority", e)
+	}
+	altered := drawer(t, halved)
+	checkLocal(t, os.WriteFile(filepath.Join(altered, "code", "page"), []byte(halved+" "), 0o600))
+	out := logged(t)
+	for name, c := range map[string]struct {
+		who   *reviewer
+		terms ReviewTerms
+		says  string
+	}{
+		"complete":          {whole, ReviewTerms{PreviewDir: drawer(t, halved), ViewsPerHour: 5, ViewsPerDay: 9}, ""},
+		"no store":          {keys, ReviewTerms{PreviewDir: drawer(t, halved)}, "未配置附件存储"},
+		"no program":        {whole, ReviewTerms{}, "未指定转换程序目录"},
+		"another program":   {whole, ReviewTerms{PreviewDir: altered}, "the files are not those of the release"},
+		"no page":           {whole, ReviewTerms{PreviewDir: drawer(t, halved), PreviewPages: 5}, "检查用的一页：STOPPED"},
+		"another page":      {whole, ReviewTerms{PreviewDir: drawer(t, strings.ReplaceAll(halved, "\xff", "\x00"))}, "looks wrong"},
+		"no keys, and said": {nil, ReviewTerms{PreviewDir: drawer(t, halved)}, "开户复核密钥"},
+	} {
 		out.Reset()
-		cfg.unviewed = open
-		x, err := newPersistentService(cfg, localCluster{})
-		checkLocal(t, err)
-		if strings.Contains(out.String(), "未核对附件即可通过") != open || reflect.ValueOf(x.ops).Elem().FieldByName("reviews").FieldByName("unviewed").Bool() != open {
-			t.Error("approves without the documents", !open, out)
+		console := postgres.New(nil)
+		viewer := openReview(console, c.who, c.terms)
+		reviews := reflect.ValueOf(console).Elem().FieldByName("reviews")
+		if reviews.FieldByName("Preview").Bool() != (c.says == "") || !strings.Contains(out.String(), c.says) || (c.says == "") != (out.Len() == 0) || strings.Count(out.String(), "\n") > 1 || strings.Contains(out.String(), "words of its own") {
+			t.Error(name, out)
 		}
+		if want := c.terms.views(); reviews.FieldByName("Views").FieldByName("Hour").Int() != want.Hour || reviews.FieldByName("Views").FieldByName("Day").Int() != want.Day {
+			t.Error(name, "other limits")
+		}
+		// One at a time, and all of it within the time of a request.
+		if viewer.Entity != issuer || cap(viewer.Turn) != 1 || viewer.Wait <= 0 || viewer.Timeout <= 0 || viewer.Wait+viewer.Timeout > 7*time.Second || viewer.Now == nil {
+			t.Error(name, "another viewer")
+		}
+		if c.who != nil && viewer.Files != c.who.files {
+			t.Error(name, "another store")
+		}
+	}
+	if got := (ReviewTerms{ViewsPerHour: 5, ViewsPerDay: 9}).views(); got != (kyc.ViewRules{Hour: 5, Day: 9}) {
+		t.Error("other limits", got)
+	}
+}
+
+// What the viewer reports names the look and the code only. The record of a page
+// goes to the database of the console.
+func TestViewerOfTheConsole(t *testing.T) {
+	broken := errors.New("broken")
+	viewer := openReview(postgres.New(&fakeDatabase{start: broken}), nil, ReviewTerms{})
+	if err := viewer.Shown(t.Context(), 9, 3); !errors.Is(err, broken) {
+		t.Error("not on record", err)
+	}
+	out := logged(t)
+	viewer.Report(t.Context(), "PREVIEW_FAILED", "look-1")
+	if line := out.String(); !strings.Contains(line, "PREVIEW_FAILED") || !strings.Contains(line, "look-1") || strings.Count(line, "=") != 5 {
+		t.Error(line)
+	}
+}
+
+func TestReviewTerms(t *testing.T) {
+	for name, c := range map[string]struct {
+		terms ReviewTerms
+		valid bool
+	}{
+		"complete":     {ReviewTerms{"/opt/preview", 100, 60, 10000}, true},
+		"only limits":  {ReviewTerms{ViewsPerHour: 200}, true},
+		"relative":     {ReviewTerms{PreviewDir: "preview"}, false},
+		"not clean":    {ReviewTerms{PreviewDir: "/opt/../preview"}, false},
+		"only pages":   {ReviewTerms{PreviewPages: 5}, false},
+		"many pages":   {ReviewTerms{PreviewDir: "/opt/preview", PreviewPages: 101}, false},
+		"no pages":     {ReviewTerms{PreviewDir: "/opt/preview", PreviewPages: -1}, false},
+		"hour":         {ReviewTerms{ViewsPerHour: -1}, false},
+		"day":          {ReviewTerms{ViewsPerHour: -9, ViewsPerDay: -1}, false},
+		"hour and day": {ReviewTerms{ViewsPerHour: 201}, false},
+		"too many":     {ReviewTerms{ViewsPerDay: 10001}, false},
+	} {
+		if c.terms.valid() != c.valid {
+			t.Error(name)
+		}
+	}
+	r := runtimeFixture(t)
+	r.PreviewDir = "/opt/preview"
+	for _, action := range []string{"ops", "serve", "platform", "wallet", "worker", "seed"} {
+		if r.Action, r.Market = action, map[string]string{"serve": "multi", "worker": "multi"}[action]; r.valid(nil) != (action == "ops" || action == "serve") {
+			t.Error("another process shows documents", action)
+		}
+	}
+	r.Action, r.Market, r.PreviewPages = "ops", "", 101
+	if r.valid(nil) {
+		t.Error("terms that are not valid")
 	}
 }

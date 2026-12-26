@@ -3282,6 +3282,91 @@
         ],
         "type": "object"
       },
+      "FieldDisclosure": {
+        "additionalProperties": false,
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/PlainField"
+            },
+            "type": "array"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "ownerId",
+          "fields",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "FieldLook": {
+        "additionalProperties": false,
+        "properties": {
+          "disclosure": {
+            "$ref": "#/components/schemas/FieldDisclosure"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "type": "object"
+      },
+      "FieldView": {
+        "additionalProperties": false,
+        "properties": {
+          "applicationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "ownerId": {
+            "description": "受益所有人编号，只用于企业申请的个人栏目",
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+            "type": "string"
+          },
+          "reference": {
+            "description": "工单或案件编号，不填自由文本",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "section": {
+            "description": "详情里该字段的 section。NOTES 为内部备注与已有结果的两人单理由，此时 ownerId 留空",
+            "pattern": "^[A-Z]{1,40}$",
+            "type": "string"
+          },
+          "version": {
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "applicationId",
+          "version",
+          "ownerId",
+          "section",
+          "reference"
+        ],
+        "type": "object"
+      },
       "Fill": {
         "additionalProperties": false,
         "properties": {
@@ -4708,6 +4793,52 @@
         ],
         "type": "object"
       },
+      "PaperView": {
+        "additionalProperties": false,
+        "properties": {
+          "applicationId": {
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+            "type": "string"
+          },
+          "attachmentId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "page": {
+            "description": "从 1 起的页码",
+            "pattern": "^([1-9][0-9]{0,2}|1000)$",
+            "type": "string"
+          },
+          "recoveryId": {
+            "description": "恢复申请编号。与 applicationId、version 二选一，另一组留空",
+            "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$",
+            "type": "string"
+          },
+          "reference": {
+            "description": "工单或案件编号，不填自由文本",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "version": {
+            "pattern": "^([1-9][0-9]*)?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "applicationId",
+          "version",
+          "recoveryId",
+          "attachmentId",
+          "page",
+          "reference"
+        ],
+        "type": "object"
+      },
       "PartyCapacity": {
         "additionalProperties": false,
         "properties": {
@@ -4743,6 +4874,23 @@
           "mode",
           "asset",
           "capacity"
+        ],
+        "type": "object"
+      },
+      "PlainField": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "description": "字段编号。备注为 EVENT:<事件 revision>，两人单为 REVIEW:<pairId>:REASON 或 REVIEW:<pairId>:DECISION",
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "value"
         ],
         "type": "object"
       },
@@ -5895,6 +6043,11 @@
             ],
             "type": "string"
           },
+          "expectedVersion": {
+            "description": "作决定时页面所见的 WalletRecovery.revision。驳回也要带，但不据此拒绝",
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          },
           "operationId": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
             "type": "string"
@@ -5908,6 +6061,7 @@
         },
         "required": [
           "operationId",
+          "expectedVersion",
           "consent",
           "reason"
         ],
@@ -8459,6 +8613,9 @@
           "channel": {
             "$ref": "#/components/schemas/WalletChannel"
           },
+          "checklist": {
+            "$ref": "#/components/schemas/WalletChecklist"
+          },
           "content": {
             "description": "SHOWN 可显示。NONE 尚未提交。LOCKED 本进程没有密钥。UNREADABLE 现有密钥解不开。UNKNOWN 不认识该版字段表，不用其他版本代替。",
             "enum": [
@@ -8469,6 +8626,10 @@
               "UNKNOWN"
             ],
             "type": "string"
+          },
+          "disputed": {
+            "description": "身份核验机构对这位客户的结论互相矛盾，因此 actions 不含 RESUME。待决的恢复复核单仍可不同意或撤回。只在申请原本可以恢复时才核对",
+            "type": "boolean"
           },
           "email": {
             "type": "string"
@@ -8521,6 +8682,13 @@
               "$ref": "#/components/schemas/WalletPaper"
             },
             "type": "array"
+          },
+          "preview": {
+            "enum": [
+              "READY",
+              "UNAVAILABLE"
+            ],
+            "type": "string"
           },
           "purpose": {
             "enum": [
@@ -8591,6 +8759,12 @@
           "uid": {
             "type": "string"
           },
+          "unseen": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "userStatus": {
             "enum": [
               "ACTIVE",
@@ -8631,7 +8805,11 @@
           "reviews",
           "steps",
           "channel",
-          "actions"
+          "actions",
+          "disputed",
+          "checklist",
+          "preview",
+          "unseen"
         ],
         "type": "object"
       },
@@ -8667,6 +8845,47 @@
           "status",
           "code",
           "lastCheckAt"
+        ],
+        "type": "object"
+      },
+      "WalletCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "checkId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkId",
+          "text"
+        ],
+        "type": "object"
+      },
+      "WalletChecklist": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WalletCheck"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "初审清单的版本。confirmed 为 false 时页面须标「待合规确认」",
+            "pattern": "^[1-9][0-9]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "confirmed",
+          "items"
         ],
         "type": "object"
       },
@@ -8833,6 +9052,21 @@
             ],
             "type": "string"
           },
+          "checklist": {
+            "description": "通过时逐项确认的编号，须与该版清单完全一致，否则答 KYC_REVIEW_INCOMPLETE。其余动作为空",
+            "items": {
+              "pattern": "^[a-z][a-zA-Z0-9]{0,39}$",
+              "type": "string"
+            },
+            "maxItems": 30,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "checklistVersion": {
+            "description": "只用于通过，填详情给出的清单版本。其余动作留空",
+            "pattern": "^([1-9][0-9]*)?$",
+            "type": "string"
+          },
           "consent": {
             "enum": [
               "",
@@ -8865,7 +9099,7 @@
             "type": "string"
           },
           "reasonCode": {
-            "description": "通过必须留空，由服务端记为 ATTACHMENTS_NOT_VIEWED。其余动作必填",
+            "description": "通过必须留空，其余动作必填",
             "pattern": "^([A-Z][A-Z0-9_]{0,47})?$",
             "type": "string"
           },
@@ -8889,7 +9123,9 @@
           "reasonCode",
           "reference",
           "customerReason",
-          "note"
+          "note",
+          "checklistVersion",
+          "checklist"
         ],
         "type": "object"
       },
@@ -8902,6 +9138,19 @@
           "at": {
             "format": "date-time",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "checklist": {
+            "description": "通过时逐项确认的编号，须与该版清单完全一致，否则答 KYC_REVIEW_INCOMPLETE。其余动作为空",
+            "items": {
+              "pattern": "^[a-z][a-zA-Z0-9]{0,39}$",
+              "type": "string"
+            },
+            "maxItems": 30,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "checklistVersion": {
             "type": "string"
           },
           "customerReason": {
@@ -8950,7 +9199,9 @@
           "reference",
           "customerReason",
           "hasNote",
-          "pairId"
+          "pairId",
+          "checklistVersion",
+          "checklist"
         ],
         "type": "object"
       },
@@ -8996,6 +9247,11 @@
           "field": {
             "type": "string"
           },
+          "section": {
+            "description": "查看完整资料时按这一组打开。未打码的字段为空",
+            "pattern": "^[A-Z]{0,40}$",
+            "type": "string"
+          },
           "tier": {
             "enum": [
               "BASIC",
@@ -9011,6 +9267,7 @@
         "required": [
           "field",
           "tier",
+          "section",
           "value"
         ],
         "type": "object"
@@ -9666,6 +9923,9 @@
           "agreedReason": {
             "type": "string"
           },
+          "agreementLapsed": {
+            "type": "boolean"
+          },
           "applicationId": {
             "type": "string"
           },
@@ -9700,12 +9960,11 @@
             "enum": [
               "",
               "CONFLICT",
-              "FORBIDDEN",
+              "SAME_PERSON",
               "ATTACHMENT_NOT_READY",
               "NO_ENROLLED_DOCUMENT",
               "DOCUMENTS_NOT_VIEWED",
-              "APPROVAL_NOT_OPEN",
-              "FIRST_REVIEW_LAPSED"
+              "PREVIEW_UNAVAILABLE"
             ],
             "type": "string"
           },
@@ -9751,10 +10010,22 @@
             },
             "type": "array"
           },
+          "preview": {
+            "enum": [
+              "READY",
+              "UNAVAILABLE"
+            ],
+            "type": "string"
+          },
           "reason": {
             "type": "string"
           },
           "recoveryId": {
+            "type": "string"
+          },
+          "revision": {
+            "description": "同意状态的版本。有人同意、同意作废都会变大。偶数表示已有一人同意有效，再有一人同意即生效",
+            "pattern": "^[1-9][0-9]*$",
             "type": "string"
           },
           "status": {
@@ -9774,6 +10045,12 @@
           },
           "uid": {
             "type": "string"
+          },
+          "unseen": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "userStatus": {
             "enum": [
@@ -9796,6 +10073,7 @@
           "userStatus",
           "kind",
           "status",
+          "revision",
           "submittedAt",
           "dueAt",
           "papers",
@@ -9806,11 +10084,14 @@
           "agreedBy",
           "agreedAt",
           "agreedReason",
+          "agreementLapsed",
           "decidedBy",
           "decidedAt",
           "reason",
           "actions",
-          "blocked"
+          "blocked",
+          "preview",
+          "unseen"
         ],
         "type": "object"
       },
@@ -14507,7 +14788,99 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。尚不能查看附件，默认不开放通过，答 APPROVAL_NOT_OPEN",
+        "summary": "开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。通过前本人须按当前版本看完全部附件并逐项确认清单，否则答 KYC_REVIEW_INCOMPLETE。本机不能预览附件时答 PREVIEW_UNAVAILABLE",
+        "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
+      }
+    },
+    "/ops/v1/wallet/attachment-views": {
+      "post": {
+        "description": "每人每小时与每天的次数有上限，超过答 429 VIEW_LIMITED。先记录后显示，记录写不进去就不给内容。页面满 2 分钟须清除内容。同一操作编号再次提交只答回执，要再看须换新编号。429 PREVIEW_BUSY 表示正在转换另一页，稍后用新编号重试。409 DOCUMENT_UNAVAILABLE 为附件取不到或校验不符，409 PREVIEW_FAILED 为转换超时或中止，409 PREVIEW_UNAVAILABLE 为本机不能预览。422 DOCUMENT_ENCRYPTED、DOCUMENT_UNREADABLE、DOCUMENT_TOO_MANY_PAGES、DOCUMENT_TOO_LARGE 需请客户重交，422 NO_SUCH_PAGE 为页码超出。任何失败都不返回原件，也不计入看过。",
+        "operationId": "submitPaperView",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaperView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              },
+              "image/png": {}
+            },
+            "description": "这一页的图像，带查看人、时间与操作编号的水印。同一操作编号再次提交不再给图，改答 JSON 回执",
+            "headers": {
+              "X-Page-Count": {
+                "description": "文件总页数",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-Page-Expires": {
+                "description": "页面须在此刻前清除图像",
+                "required": true,
+                "schema": {
+                  "format": "date-time",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                  "type": "string"
+                }
+              },
+              "X-Page-Plain": {
+                "description": "整页几乎同色，内容可能没有画出来，审核人须要求重交或另行核对",
+                "required": true,
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "查看开户或恢复附件的一页图像，逐次记录",
         "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     },
@@ -14632,6 +15005,71 @@
         },
         "summary": "钱包客户列表。姓名与邮箱已脱敏，UID 与申请号只做精确匹配。未开户或没有余额权限时 balance 为 null",
         "x-required-grant": "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE。余额另需 BALANCE_READ"
+      }
+    },
+    "/ops/v1/wallet/field-views": {
+      "post": {
+        "description": "每人每小时与每天的次数有上限，超过答 429 VIEW_LIMITED。先记录后显示，记录写不进去就不给内容。页面满 2 分钟须清除内容。同一操作编号再次提交只答回执，要再看须换新编号。",
+        "operationId": "submitFieldView",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldLook"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "查看一组开户资料的完整内容，逐次记录",
+        "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     },
     "/ops/v1/wallet/policies": {
@@ -15240,7 +15678,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回。FIRST_REVIEW_LAPSED 表示第一人已离职或失去授权，其同意失效",
+        "summary": "恢复申请的复核。同意须两名不同人员，驳回一人即可。同意须带页面所见的 expectedVersion，与现状不符答 RECOVERY_STALE，本人再次同意答 SAME_PERSON。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。找回两步验证的申请，两人都须看完申请证件与比对证件，否则答 DOCUMENTS_NOT_VIEWED。本机不能预览附件时答 PREVIEW_UNAVAILABLE，只能驳回",
         "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
       }
     }

@@ -42,6 +42,12 @@ def build(work, *flags, added=None):
     return data, go("list", "-mod=readonly", "-deps", *flags, "./cmd/lpmm")
 
 
+def page(work, *flags):
+    """The program that draws the pages of documents."""
+    go("build", "-mod=readonly", "-buildvcs=false", "-trimpath", *flags, "-o", work / release.PAGE, "./cmd/" + release.PAGE)
+    return (work / release.PAGE).read_bytes()
+
+
 def refused(check, value, reason):
     try:
         check(value)
@@ -77,6 +83,17 @@ def main():
         refused(release.program, data, "adapters/simvenue")
         refused(release.graph, packages, "adapters/simvenue")
         refused(release.graph, build(work, added=IDLE)[1], "adapters/simvenue")
+        data = page(work)
+        release.page_program(data)
+        refused(release.program, data, "发布方式")
+        refused(release.page_program, build(work)[0], "发布方式")
+        refused(release.page_program, page(work, "-tags", "simulation"), "构建标签")
+        # One byte of the PDFium that it contains.
+        at = max(data.rfind(b"FPDF_LoadMemDocument"), 0)
+        refused(release.page_program, data[:at] + b"X" + data[at + 1:], "PDFium")
+        terms = release.licenses(BACKEND, {**os.environ, "GOWORK": "off", "GOFLAGS": ""}).decode()
+        for name in ("Go: LICENSE", "github.com/klippa-app/go-pdfium", "github.com/tetratelabs/wazero v1.12.0: NOTICE", "PDFium: pdfium", "PDFium: icu"):
+            release.require(f"==== {name}" in terms, "许可文本缺少 " + name)
     print("release program verified")
 
 

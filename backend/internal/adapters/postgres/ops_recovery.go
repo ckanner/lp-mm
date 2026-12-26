@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -16,26 +15,6 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 )
-
-// Comparison is what somebody has to have seen before agreeing to a request: the
-// document that came with it, and those of the version that it is compared with.
-// Nobody has to look at anything for a new fund password.
-type Comparison struct {
-	Entity, RecoveryID, UID, Kind string
-	Attachment                    string
-	ApplicationID                 string
-	Version                       int64
-	Papers                        []string // Of that version, as far as they are left.
-}
-
-// Viewing says, within the transaction of the decision, whether this person has
-// seen all of it.
-type Viewing func(ctx context.Context, f *Facts, by string, what Comparison) (bool, error)
-
-// ReleaseAccounts lets two people release an account that its customer cannot use
-// any more. Until somebody can say what they have seen, nobody can agree to that.
-// Call it before the store serves requests.
-func (s *Store) ReleaseAccounts(seen Viewing) { s.reviews.seen = seen }
 
 // The rules of the wallet also hold for the staff. They are the same everywhere.
 var recoveryRules = walletauth.Standard()
@@ -85,9 +64,9 @@ func (f *Facts) walletRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 	if err != nil {
 		return nil, opPublicError(err)
 	}
-	out := ops.WalletRecovery{AsOf: opStamp(at.NowUs), RecoveryID: id, UID: at.Uid, Email: at.EmailMasked, UserStatus: at.UserStatus, Kind: at.Kind, Status: at.Progress, SubmittedAt: opStamp(at.SubmittedUs), DueAt: opStamp(at.DueUs),
+	out := ops.WalletRecovery{AsOf: opStamp(at.NowUs), RecoveryID: id, UID: at.Uid, Email: at.EmailMasked, UserStatus: at.UserStatus, Kind: at.Kind, Status: at.Progress, Revision: opNumber(agreement(at)), SubmittedAt: opStamp(at.SubmittedUs), DueAt: opStamp(at.DueUs),
 		Papers: []ops.WalletPaper{}, Enrolled: []ops.WalletPaper{}, AgreedBy: at.ReviewedBy, AgreedAt: opOptionalTime(at.ReviewedUs), AgreedReason: at.ReviewReason,
-		DecidedBy: at.DecidedBy, DecidedAt: opOptionalTime(at.DecidedUs), Reason: at.Reason, Actions: []string{}}
+		DecidedBy: at.DecidedBy, DecidedAt: opOptionalTime(at.DecidedUs), Reason: at.Reason, Actions: []string{}, Preview: d.preview(), Unseen: []string{}}
 	if at.AttachmentID != "" {
 		out.Papers = append(out.Papers, opPaper(db.WalletPapersRow{AttachmentID: at.AttachmentID, Slot: at.Slot, MediaType: at.MediaType, SizeBytes: at.SizeBytes, State: at.State, UploadedUs: at.UploadedUs, ScannedUs: at.ScannedUs, PurgedUs: at.PurgedUs}))
 		if at.ApplicationID != "" {
@@ -106,57 +85,81 @@ func (f *Facts) walletRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 	if at.Progress != underReview {
 		return out, nil
 	}
+	if out.AgreementLapsed, err = f.lapse(ctx, s.Entity, &at); err != nil {
+		return nil, err
+	}
+	out.AgreedBy, out.AgreedAt, out.Revision = at.ReviewedBy, opOptionalTime(at.ReviewedUs), opNumber(agreement(at))
 	out.Actions = []string{ops.Agree, ops.Refuse}
-	if out.Blocked, err = d.blocked(ctx, f, s, id, at); out.Blocked != "" {
+	var left []string
+	if out.Blocked, left, err = d.blocked(ctx, f, s, id, at); out.Blocked != "" {
 		out.Actions = out.Actions[1:]
 	}
+	out.Unseen = append(out.Unseen, left...)
 	return out, err
 }
 
-// blocked says why this person cannot agree. It is asked for the page, and again
-// under the lock of the user.
-func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id string, at db.WalletRecoveryCaseRow) (string, error) {
+// lapse forgets an agreement that says nothing any more, and tells whether there was
+// one. The next one to agree is then the first again. An agreement about documents
+// ends with the next version that passes the internal review, also if the provider
+// refuses that one later and the comparison is about the old one again.
+func (f *Facts) lapse(ctx context.Context, entity string, at *db.WalletRecoveryCaseRow) (bool, error) {
+	if at.ReviewedBy == "" {
+		return false, nil
+	}
+	if at.Kind != walletauth.LostTotp || at.ReviewApprovals == at.Approvals && at.ReviewApplication == at.ApplicationID && at.ReviewVersion == at.Version {
+		if holds, err := f.stillMay(ctx, entity, at.ReviewedBy, identity.WalletCompliance, at.ReviewRequest); err != nil || holds {
+			return false, err
+		}
+	}
+	at.ReviewedBy, at.ReviewedUs = "", 0
+	return true, nil
+}
+
+// agreement counts what has become of the agreements to a request. An even number
+// means that one of them holds, and the next one releases the account. It never
+// comes back to a number, because an agreement that has lapsed does not either.
+func agreement(at db.WalletRecoveryCaseRow) int64 {
+	if at.ReviewedBy != "" {
+		return 2 * at.Agreements
+	}
+	return 2*at.Agreements + 1
+}
+
+// blocked says why this person cannot agree, and which documents he has not seen in
+// full if that is it. It is asked for the page, and again under the lock of the user.
+// Nobody has to look at anything for a new fund password.
+func (d reviewDesk) blocked(ctx context.Context, f *Facts, s ops.Operator, id string, at db.WalletRecoveryCaseRow) (string, []string, error) {
 	lost := at.Kind == walletauth.LostTotp
 	switch {
 	case at.UserStatus != "ACTIVE" || !at.Current:
-		return kyc.Conflict, nil
+		return kyc.Conflict, nil, nil
 	case at.ReviewedBy == s.Actor:
-		return kyc.SamePerson, nil
-	}
-	if at.ReviewedBy != "" {
-		if there, err := f.stillMay(ctx, s.Entity, at.ReviewedBy, identity.WalletCompliance); err != nil || !there {
-			return kyc.Lapsed, err
-		}
-	}
-	switch {
-	case lost && at.State != kyc.Passed:
-		return ops.RecoveryUnchecked, nil
-	case lost && at.ApplicationID == "":
-		return ops.RecoveryUnmatched, nil
-	case d.seen == nil:
-		return kyc.NotOpen, nil
+		return kyc.SamePerson, nil, nil
 	case !lost:
-		return "", nil
+		return "", nil, nil
+	case at.State != kyc.Passed:
+		return ops.RecoveryUnchecked, nil, nil
+	case at.ApplicationID == "":
+		return ops.RecoveryUnmatched, nil, nil
+	case !d.Preview:
+		return kyc.NoPreview, nil, nil
 	}
-	what := Comparison{Entity: s.Entity, RecoveryID: id, UID: at.Uid, Kind: at.Kind, Attachment: at.AttachmentID, ApplicationID: at.ApplicationID, Version: at.Version, Papers: at.Papers}
-	if seen, err := d.seen(ctx, f, s.Actor, what); err != nil || seen {
-		return "", err
+	left, err := f.unseen(ctx, s, db.UnseenPapersParams{Uid: at.Uid, RecoveryID: id, Papers: append([]string{at.AttachmentID}, at.Papers...)})
+	if err != nil || len(left) == 0 {
+		return "", nil, err
 	}
-	return ops.RecoveryUnseen, nil
+	return ops.RecoveryUnseen, left, nil
 }
 
-// stillMay says whether somebody still works here and has this right, which only an
-// operator can have. What one person asks another to agree to does not outlast that.
-func (f *Facts) stillMay(ctx context.Context, entity, principal, grant string) (bool, error) {
-	row, err := f.q.HoldReviewer(ctx, db.HoldReviewerParams{EntityID: entity, Principal: principal})
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && !row.Enabled {
-		return false, nil
-	}
-	if err != nil {
+// stillMay says whether somebody still works here and has this right, as at every
+// moment since this request. What one person asks another to agree to does not outlast
+// that, and does not come back with a new grant.
+func (f *Facts) stillMay(ctx context.Context, entity, principal, grant, request string) (bool, error) {
+	if err := f.q.HoldReviewer(ctx, db.HoldReviewerParams{EntityID: entity, Principal: principal}); err != nil {
 		return false, err
 	}
-	p, err := decodeGrants(row.Profile, entity, principal)
-	return slices.Contains(p.Grants, grant), err
+	lapsed, err := f.q.ReviewerLapsed(ctx, db.ReviewerLapsedParams{Entity: entity, Request: request, Principal: principal, GrantName: grant})
+	return !lapsed, err
 }
 
 // decideRecovery records the decision, its receipt and what becomes of the account together.
@@ -177,7 +180,7 @@ func (f *Facts) decideRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 			if r.Status == kyc.SecondExpired { // Of what came too late only the number is kept.
 				return nil
 			}
-			same, err := f.q.SameRecoveryReason(ctx, db.SameRecoveryReasonParams{First: r.Status == kyc.SecondWaits, Reason: c.Reason, Entity: s.Entity, RecoveryID: c.RecoveryID})
+			same, err := f.q.SameRecoveryReason(ctx, db.SameRecoveryReasonParams{Request: c.OperationID, Reason: c.Reason, Entity: s.Entity, RecoveryID: c.RecoveryID})
 			if err == nil && !same {
 				err = opError("OPERATION_MISMATCH")
 			}
@@ -218,14 +221,24 @@ func (f *Facts) settleRecovery(ctx context.Context, s ops.Operator, d reviewDesk
 		}
 		return decided.Status, "", err
 	}
-	if code, err := d.blocked(ctx, f, s, c.RecoveryID, at); err != nil || code != "" {
+	if _, err = f.lapse(ctx, s.Entity, &at); err != nil {
+		return "", "", err
+	}
+	if code, _, err := d.blocked(ctx, f, s, c.RecoveryID, at); err != nil || code != "" {
 		if err == nil {
 			err = opError(code)
 		}
 		return "", "", err
 	}
+	if c.Seen() != agreement(at) {
+		return "", "", opError(ops.RecoveryStale)
+	}
 	if at.ReviewedBy == "" {
-		if err = f.q.ReviewWalletRecovery(ctx, db.ReviewWalletRecoveryParams{EntityID: s.Entity, RecoveryID: c.RecoveryID, Reviewer: by, Reason: c.Reason}); err == nil {
+		first := db.ReviewWalletRecoveryParams{EntityID: s.Entity, RecoveryID: c.RecoveryID, Reviewer: by, Reason: c.Reason, Request: pgtype.Text{String: c.OperationID, Valid: true}}
+		if at.Kind == walletauth.LostTotp { // What the second one has to compare as well.
+			first.ApplicationID, first.Version, first.Approvals = at.ApplicationID, at.Version, at.Approvals
+		}
+		if err = f.q.ReviewWalletRecovery(ctx, first); err == nil {
 			err = remember(ctx, f, s.Entity, who, uid, recoveryReview, "")
 		}
 		return underReview, kyc.SecondWaits, err

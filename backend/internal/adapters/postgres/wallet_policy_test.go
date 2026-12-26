@@ -119,8 +119,8 @@ func TestPolicyDecision(t *testing.T) {
 		got, err = f.decidePolicy(t.Context(), s, in)
 		return err
 	}
-	there, now, decided := holds("ops-2", id.Operator, true, id.WalletPolicies), applies(walletpolicy.Limits, "USD", 3, limitsNow), rowOf("DecideWalletProposal", true)
-	path := []sqlStep{opClaim(), proposalOf(nil), there, policyLock, now, decided, rowOf("PublishWithdrawLimits", int64(4)), opSave()}
+	there, still, now, decided := countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", false), applies(walletpolicy.Limits, "USD", 3, limitsNow), rowOf("DecideWalletProposal", true)
+	path := []sqlStep{opClaim(), proposalOf(nil), there, still, policyLock, now, decided, rowOf("PublishWithdrawLimits", int64(4)), opSave()}
 	deskPath(t, path, decide)
 	runSQL(t, path, decide, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_APPROVE", "WITHDRAW_LIMITS:USD", "4", limitsNow, limitsNext)
@@ -129,27 +129,25 @@ func TestPolicyDecision(t *testing.T) {
 			row.Kind, row.Key, row.ExpectedVersion, row.Content = kind, key, expected, []byte(content)
 		})
 	}
-	runSQL(t, []sqlStep{opClaim(), other(walletpolicy.Fees, "USD_SWIFT/OUR", 0, feesNext), there, policyLock, noPolicy, decided, rowOf("PublishWithdrawFees", int64(1)), opSave()}, decide, nil)
+	runSQL(t, []sqlStep{opClaim(), other(walletpolicy.Fees, "USD_SWIFT/OUR", 0, feesNext), there, still, policyLock, noPolicy, decided, rowOf("PublishWithdrawFees", int64(1)), opSave()}, decide, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_APPROVE", "WITHDRAW_FEES:USD_SWIFT/OUR", "1", "", feesNext)
-	runSQL(t, []sqlStep{opClaim(), other(walletpolicy.Control, "PAYOUT", 0, running), there, policyLock, noPolicy, decided, rowOf("StartWalletControl", int64(1)), opSave()}, decide, nil)
-	runSQL(t, []sqlStep{opClaim(), other(walletpolicy.Control, "PAYOUT", 3, running), there, policyLock, applies(walletpolicy.Control, "PAYOUT", 3, halted), decided, rowOf("MoveWalletControl", int64(4)), opSave()}, decide, nil)
+	runSQL(t, []sqlStep{opClaim(), other(walletpolicy.Control, "PAYOUT", 0, running), there, still, policyLock, noPolicy, decided, rowOf("StartWalletControl", int64(1)), opSave()}, decide, nil)
+	runSQL(t, []sqlStep{opClaim(), other(walletpolicy.Control, "PAYOUT", 3, running), there, still, policyLock, applies(walletpolicy.Control, "PAYOUT", 3, halted), decided, rowOf("MoveWalletControl", int64(4)), opSave()}, decide, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_APPROVE", "WALLET_CONTROL:PAYOUT", "4", halted, running)
-	held := []sqlStep{there, policyLock, now}
+	held := []sqlStep{there, still, policyLock, now}
 	for name, c := range map[string]struct {
 		change func(*db.LockWalletProposalRow)
 		then   []sqlStep
 		code   string
 	}{
-		"decided":              {func(row *db.LockWalletProposalRow) { row.Status = "REJECTED" }, nil, ops.PolicyDecided},
-		"the same person":      {func(row *db.LockWalletProposalRow) { row.RequestedBy = "ops-1" }, nil, kyc.SamePerson},
-		"has left":             {nil, []sqlStep{holds("ops-2", id.Operator, false, id.WalletPolicies)}, kyc.Lapsed},
-		"does other work":      {nil, []sqlStep{holds("ops-2", id.Operator, true, id.WalletStops)}, kyc.Lapsed},
-		"is unknown":           {nil, []sqlStep{sqlError("HoldReviewer", pgx.ErrNoRows)}, kyc.Lapsed},
-		"overtaken":            {func(row *db.LockWalletProposalRow) { row.ExpectedVersion = 2 }, held, "VERSION_CONFLICT"},
-		"too late":             {nil, append(slices.Clone(held), rowOf("DecideWalletProposal", false)), ops.PolicyLate},
-		"unreadable":           {func(row *db.LockWalletProposalRow) { row.Content = []byte("null") }, held, ops.PolicyRefused},
-		"of an unknown series": {func(row *db.LockWalletProposalRow) { row.Key = "EUR" }, held, "INVALID_CONFIG"},
-		"against today's rule": {func(row *db.LockWalletProposalRow) { row.Content = []byte(running) }, held, "INVALID_CONFIG"},
+		"decided":                    {func(row *db.LockWalletProposalRow) { row.Status = "REJECTED" }, nil, ops.PolicyDecided},
+		"the same person":            {func(row *db.LockWalletProposalRow) { row.RequestedBy = "ops-1" }, nil, kyc.SamePerson},
+		"has been without the right": {nil, []sqlStep{there, rowOf("ReviewerLapsed", true)}, kyc.Lapsed},
+		"overtaken":                  {func(row *db.LockWalletProposalRow) { row.ExpectedVersion = 2 }, held, "VERSION_CONFLICT"},
+		"too late":                   {nil, append(slices.Clone(held), rowOf("DecideWalletProposal", false)), ops.PolicyLate},
+		"unreadable":                 {func(row *db.LockWalletProposalRow) { row.Content = []byte("null") }, held, ops.PolicyRefused},
+		"of an unknown series":       {func(row *db.LockWalletProposalRow) { row.Key = "EUR" }, held, "INVALID_CONFIG"},
+		"against today's rule":       {func(row *db.LockWalletProposalRow) { row.Content = []byte(running) }, held, "INVALID_CONFIG"},
 		"written another way": {func(row *db.LockWalletProposalRow) {
 			row.Content = []byte(strings.Replace(limitsNext, `"150"`, `"150.0"`, 1))
 		}, held, "INVALID_CONFIG"},

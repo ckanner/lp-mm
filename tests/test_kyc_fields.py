@@ -253,6 +253,31 @@ class KycFields(unittest.TestCase):
         floors = re.findall(r"ownership_percent BETWEEN (\d+) AND 100", sql)
         self.assertEqual([f"{floor}.00" for floor in floors], [KYC["ownershipThreshold"]])
 
+    def test_the_staff_page_names_everything_a_customer_can_submit(self):
+        text = (CONTRACTS.parent / "web/apps/ops/src/live/walletLabels.ts").read_text(encoding="utf-8")
+
+        def names(table):
+            block = text.split(f"const {table}: Record<string, string> = {{\n", 1)[1].split("\n};", 1)[0]
+            return set(re.findall(r"^  (\w+): \"[^\"]+\",$", block, re.M))
+
+        kinds = [KYC["individual"], KYC["business"], KYC["business"]["owners"]]
+        fields = {item["id"] for kind in kinds for item in kind["fields"]}
+        slots = {item["slot"] for kind in (*kinds, KYC["recovery"]) for item in kind.get("attachments", ())}
+        self.assertTrue(fields and slots)
+        self.assertEqual(fields - names("fields"), set())
+        self.assertEqual(slots - names("slots"), set())
+        review = json.loads((CONTRACTS / "kyc-review.json").read_text(encoding="utf-8"))
+        groups = {part["id"] for kind in ("individual", "business") for part in review[kind]["sections"]}
+        self.assertEqual(groups - names("sections"), set())
+
+    def test_customer_and_staff_are_told_the_same_number_of_pages(self):
+        root = CONTRACTS.parent
+        limit = re.search(r'IntVar\(&j\.pages, "pages", (\d+),', (root / "backend/internal/adapters/pageimage/render/render.go").read_text(encoding="utf-8"))[1]
+        staff = " ".join((root / "web/apps/ops/src/live/WalletCase.tsx").read_text(encoding="utf-8").split())
+        self.assertIn(f"PDF 每份不超过 {limit} 页，此上限待业务确认", staff)
+        for lang, text in (("zh-CN", f"PDF 不超过 {limit} 页"), ("en-US", f"no more than {limit} pages for a PDF")):
+            self.assertIn(text, json.loads((CONTRACTS / f"i18n/{lang}.json").read_text(encoding="utf-8"))["kyc.papers.hint"])
+
 
 if __name__ == "__main__":
     unittest.main()
