@@ -271,6 +271,7 @@ export function decodeRisk(body: string) {
       asset: asset(aggregate.asset),
       exposure: bounded(aggregate.exposure),
       limit: bounded(aggregate.limit),
+      combined: bounded(aggregate.combined),
     },
   };
 }

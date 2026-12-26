@@ -165,7 +165,7 @@ for (const width of [390, 1280]) {
             serverTime: asOf,
             source: "LEDGER",
             positions: [],
-            aggregate: { asset: "USD", exposure: "0", limit: null },
+            aggregate: { asset: "USD", exposure: "0", limit: null, combined: "0" },
             balances: [
               {
                 asset: "USD",

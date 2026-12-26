@@ -3,11 +3,17 @@ import { readSized } from "@lpmm/contracts/walletreview";
 import type { Access } from "@lpmm/session/identity";
 import { useCallback, useEffect, useState } from "react";
 
-type State<T> = { data?: T; busy: boolean; failed?: "missing" | "unavailable" };
+type State<T> = {
+  data?: T;
+  before?: T | undefined;
+  busy: boolean;
+  failed?: "missing" | "unavailable";
+};
 
 /**
  * Reads one record, and reads it again without taking the page down. What was read
- * before stays on the page meanwhile, and says so if the next attempt fails.
+ * before stays on the page meanwhile, and says so if the next attempt fails. What the
+ * last reading has replaced is given as well, so that the page can say what has changed.
  */
 export function useRecord<T>(
   access: Access,
@@ -33,7 +39,7 @@ export function useRecord<T>(
         requireShape(reply.status === 200);
         const data = readSized(spec.decode, reply.body, 512 * 1024);
         spec.check(data);
-        show({ data, busy: false });
+        show((prior) => ({ data, before: prior.data, busy: false }));
       } catch {
         if (!signal.aborted) show((prior) => ({ ...prior, busy: false, failed: "unavailable" }));
       }

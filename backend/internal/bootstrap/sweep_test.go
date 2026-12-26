@@ -10,6 +10,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 )
 
 // No writable methods are wired. A monitoring read must not acknowledge,
@@ -33,9 +34,9 @@ func (s *sweepReads) record(ctx context.Context, entity, name string) {
 	s.calls = append(s.calls, name)
 }
 
-func (s *sweepReads) DueRisk(ctx context.Context, entity string, through time.Time, after postgres.RiskWake, limit int32) ([]postgres.RiskWake, error) {
+func (s *sweepReads) DueRisk(ctx context.Context, entity string, desk risk.Desk, through time.Time, after postgres.RiskWake, limit int32) ([]postgres.RiskWake, error) {
 	s.record(ctx, entity, "due")
-	if through != s.at || after != (postgres.RiskWake{}) || limit != 1 {
+	if desk != risk.TradingDesk || through != s.at || after != (postgres.RiskWake{}) || limit != 1 {
 		s.t.Error("incorrect risk cutoff")
 	}
 	if s.due {
@@ -44,9 +45,9 @@ func (s *sweepReads) DueRisk(ctx context.Context, entity string, through time.Ti
 	return nil, s.faults[0]
 }
 
-func (s *sweepReads) UnsentHedges(ctx context.Context, entity string, after int64, limit int32) ([]hedge.Unsent, error) {
-	s.record(ctx, entity, "unsent")
-	if after != 0 || limit != 1 {
+func (s *sweepReads) UnsentHedges(ctx context.Context, scope hedge.Scope, after int64, limit int32) ([]hedge.Unsent, error) {
+	s.record(ctx, scope.Entity, "unsent")
+	if !slices.Equal(scope.Accounts, tradingDesk().Accounts) || after != 0 || limit != 1 {
 		s.t.Error("incorrect plan cursor")
 	}
 	if s.unsent {
@@ -55,8 +56,11 @@ func (s *sweepReads) UnsentHedges(ctx context.Context, entity string, after int6
 	return nil, s.faults[1]
 }
 
-func (s *sweepReads) HasOpenProbes(ctx context.Context, entity string) (bool, error) {
-	s.record(ctx, entity, "open")
+func (s *sweepReads) HasOpenProbes(ctx context.Context, scope hedge.Scope) (bool, error) {
+	s.record(ctx, scope.Entity, "open")
+	if !slices.Equal(scope.Accounts, tradingDesk().Accounts) {
+		s.t.Error("incorrect accounts")
+	}
 	return s.open, s.faults[2]
 }
 

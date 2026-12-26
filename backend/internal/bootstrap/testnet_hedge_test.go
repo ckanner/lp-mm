@@ -224,11 +224,11 @@ func (d *trialStore) AcquireHedge(ctx context.Context, r postgres.HedgeRequest) 
 func (d *trialStore) decide(ctx context.Context, fn func(wheelFacts) error) error {
 	return d.hedgeDB.decide(ctx, func(wheelFacts) error { return fn(d) })
 }
-func (d *trialStore) ClaimProbe(ctx context.Context, entity, id string, lease time.Duration) (hedge.Probe, error) {
+func (d *trialStore) ClaimProbe(ctx context.Context, scope hedge.Scope, id string, lease time.Duration) (hedge.Probe, error) {
 	if lease != 40*time.Second {
 		d.t.Fatal("query lease")
 	}
-	return d.hedgeDB.ClaimProbe(ctx, entity, id, 3*time.Second)
+	return d.hedgeDB.ClaimProbe(ctx, scope, id, 3*time.Second)
 }
 func (d *trialStore) RecordDecline(context.Context, hedge.Permit, venue.Evidence) error {
 	d.t.Fatal("unproved refusal")

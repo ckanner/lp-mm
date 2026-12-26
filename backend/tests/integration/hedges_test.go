@@ -99,6 +99,11 @@ func hedgeContract(t *testing.T, k risk.Key, gen int64) postgres.HedgeRequest {
 		Routes: []hedge.Route{{Route: route, Revision: 7, Session: gen, Trading: "desk", Inventory: "inventory", Expense: "expense", FeeBasis: hedge.QuoteFee, FeeRate: units(t, "0.001"), SendInterval: time.Millisecond}}}
 }
 
+// demoDesk is the one account that hedges in these tests.
+func demoDesk(entity string) hedge.Scope {
+	return hedge.Scope{Entity: entity, Desk: risk.TradingDesk, Accounts: []hedge.Account{{Venue: "alpha", Name: "demo"}}}
+}
+
 func reserveHedge(r postgres.HedgeRequest, out *postgres.HedgeResult) operation {
 	return func(ctx context.Context, f *postgres.Facts) (postgres.Result, error) {
 		x, err := f.ReserveHedge(ctx, r)

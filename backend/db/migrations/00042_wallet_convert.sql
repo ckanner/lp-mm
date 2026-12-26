@@ -36,6 +36,12 @@ CREATE TABLE wallet_convert_policies (
         CHECK (valid_wallet_amount(wallet_convert_asset(pair, side, true), max_from)),
     quote_ttl_ms integer NOT NULL CHECK (quote_ttl_ms BETWEEN 1000 AND 60000),
     price_max_age_ms integer NOT NULL CHECK (price_max_age_ms BETWEEN 1000 AND 300000),
+    -- What the desk may hold because of this direction, in the first currency. A
+    -- customer who buys leaves it short, one who sells leaves it long. From this
+    -- share of the limit on it raises an alarm.
+    inventory_limit numeric NOT NULL CONSTRAINT wallet_convert_policies_inventory_limit_amount
+        CHECK (valid_wallet_amount(split_part(pair, '/', 1), inventory_limit) AND inventory_limit > 0),
+    warn_rate numeric NOT NULL CHECK (valid_magnitude(warn_rate) AND scale(warn_rate) <= 4 AND warn_rate > 0 AND warn_rate <= 1),
     enabled boolean NOT NULL,
     changed_by text NOT NULL CHECK (changed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reason text NOT NULL CHECK (btrim(reason) <> '' AND length(reason) <= 500),
@@ -232,6 +238,7 @@ DECLARE
     quote wallet_convert_quotes%ROWTYPE;
     lines integer;
     alike integer;
+    rule wallet_convert_policies%ROWTYPE;
 BEGIN
     PERFORM FROM journals j WHERE j.entity_id = NEW.entity_id AND j.id = NEW.journal_id AND j.event_kind = 'WALLET_CONVERT' AND j.reference = NEW.order_id
         AND j.line_count = (SELECT count(*) FROM entries e WHERE e.entity_id = NEW.entity_id AND e.journal_id = NEW.journal_id);
@@ -263,7 +270,13 @@ BEGIN
         FROM risk_legs l WHERE l.entity_id = NEW.entity_id AND l.event_id = NEW.risk_event_id) IS NOT TRUE THEN
         RAISE EXCEPTION 'the position took another movement' USING ERRCODE = 'LP014';
     END IF;
-    PERFORM wallet_convert_open(quote.entity_id, quote.pair, quote.side, quote.policy_version, quote.halt_version);
+    rule := wallet_convert_open(quote.entity_id, quote.pair, quote.side, quote.policy_version, quote.halt_version);
+    -- The leg has locked the position, so no other conversion can slip in between.
+    -- One that brings the position back is never refused.
+    IF (SELECT CASE NEW.side WHEN 'BUY' THEN -p.net ELSE p.net END FROM position_heads p
+        WHERE p.entity_id = NEW.entity_id AND p.instrument = NEW.pair) > rule.inventory_limit THEN
+        RAISE EXCEPTION 'the desk would hold more than these terms allow' USING ERRCODE = 'LP013', CONSTRAINT = 'wallet_convert_limit';
+    END IF;
     IF quote.expires_at <= clock_timestamp() THEN
         RAISE EXCEPTION 'this quote has expired' USING ERRCODE = 'LP015';
     END IF;
@@ -282,6 +295,19 @@ CREATE TRIGGER wallet_convert_orders_consume AFTER INSERT ON wallet_convert_orde
     FOR EACH ROW EXECUTE FUNCTION wallet_convert_consume();
 CREATE CONSTRAINT TRIGGER wallet_convert_orders_settled AFTER INSERT ON wallet_convert_orders
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_convert_settled();
+
+-- How much of its own limit the conversion desk uses: 0 below the alarm, 1 from
+-- the alarm on, 2 at the limit, and -1 for a position that no terms cover. The
+-- terms are those of the direction that led here, also when they are closed.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_convert_usage(org text, OUT net numeric, OUT inventory_limit numeric, OUT warn_rate numeric, OUT state integer) LANGUAGE sql STABLE AS $$
+    SELECT p.net, t.inventory_limit, t.warn_rate, CASE WHEN p.net = 0 THEN 0 WHEN t.inventory_limit IS NULL THEN -1
+        WHEN abs(p.net) >= t.inventory_limit THEN 2 WHEN abs(p.net) >= t.inventory_limit * t.warn_rate THEN 1 ELSE 0 END
+    FROM (SELECT coalesce((SELECT h.net FROM position_heads h WHERE h.entity_id = org AND h.instrument = 'USDT/USD'), 0) AS net) p
+    LEFT JOIN LATERAL (SELECT c.inventory_limit, c.warn_rate FROM wallet_convert_policies c WHERE c.entity_id = org AND c.pair = 'USDT/USD'
+        AND c.side = CASE WHEN p.net < 0 THEN 'BUY' ELSE 'SELL' END ORDER BY c.version DESC LIMIT 1) t ON true;
+$$;
+-- +goose StatementEnd
 
 -- Neither the money nor the position moves without an order.
 ALTER TABLE risk_events DROP CONSTRAINT risk_events_kind_check,
@@ -403,6 +429,7 @@ DROP TRIGGER wallet_convert_event ON risk_events;
 ALTER TABLE risk_events DROP CONSTRAINT risk_events_kind_check,
     ADD CONSTRAINT risk_events_kind_check CHECK (kind IN ('CLIENT', 'VENUE'));
 ALTER TABLE wallet_convert_quotes DROP CONSTRAINT wallet_quote_consumer;
+DROP FUNCTION wallet_convert_usage(text);
 DROP TABLE wallet_convert_orders, wallet_convert_quotes;
 DROP FUNCTION wallet_convert_open(text, text, text, bigint, bigint);
 DROP TABLE wallet_convert_policies;

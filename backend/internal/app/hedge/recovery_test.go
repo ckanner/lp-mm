@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -19,7 +21,7 @@ type probeExample struct {
 	saved       Observation
 }
 
-func (x *probeExample) ClaimProbe(context.Context, string, string, time.Duration) (Probe, error) {
+func (x *probeExample) ClaimProbe(context.Context, Scope, string, time.Duration) (Probe, error) {
 	return x.probe, x.claim
 }
 func (x *probeExample) FinishProbe(_ context.Context, p Probe, o Observation) (ProbeResult, error) {
@@ -32,6 +34,28 @@ func (x *probeExample) Lookup(context.Context, venue.Key) (venue.Evidence, error
 }
 func (x *probeExample) Fills(context.Context, venue.Key) ([]venue.Fill, error) {
 	return x.report.Fills, nil
+}
+
+var deskScope = Scope{Entity: "desk", Desk: risk.TradingDesk, Accounts: []Account{{"alpha", "demo"}}}
+
+func TestScope(t *testing.T) {
+	two := Scope{Entity: "desk", Desk: risk.ConversionDesk, Accounts: []Account{{"alpha", "demo"}, {"beta", "coin"}}}
+	if !two.Valid() || !slices.Equal(two.Keys(), []string{"alpha demo", "beta coin"}) {
+		t.Fatal(two.Keys())
+	}
+	for _, s := range []Scope{
+		{}, {Entity: "desk", Desk: risk.TradingDesk}, {Desk: risk.TradingDesk, Accounts: deskScope.Accounts}, {Entity: "a b", Desk: risk.TradingDesk, Accounts: deskScope.Accounts},
+		{Entity: "desk", Accounts: deskScope.Accounts}, {Entity: "desk", Desk: "OTHER", Accounts: deskScope.Accounts},
+		{Entity: "desk", Desk: risk.TradingDesk, Accounts: []Account{{"alpha", "demo"}, {}}}, {Entity: "desk", Desk: risk.TradingDesk, Accounts: []Account{{"alpha", "de mo"}}}, {Entity: "desk", Desk: risk.TradingDesk, Accounts: []Account{{"al pha", "demo"}}},
+	} {
+		if s.Valid() {
+			t.Fatal("a hedger without a desk or accounts of its own", s)
+		}
+		if _, err := (Recovery{Store: new(probeExample), Resolve: func(venue.Key) (spot.Route, venue.OrderLookup, error) { return spot.Route{}, nil, nil },
+			Policy: ProbePolicy{Lease: time.Second, Initial: time.Second, Maximum: time.Second, EscalateAfter: time.Second, EscalateAttempts: 1}}).RunOne(t.Context(), s, "probe"); !errors.Is(err, venue.ErrInvalid) {
+			t.Fatal(s, err)
+		}
+	}
 }
 
 func TestPrimaryReadBackoff(t *testing.T) {
@@ -51,11 +75,11 @@ func TestPrimaryReadBackoff(t *testing.T) {
 	route := fixture("alpha").Route.Route
 	route.Now = func() time.Time { return at }
 	work := Recovery{Store: &src, Policy: policy, Resolve: func(venue.Key) (spot.Route, venue.OrderLookup, error) { return route, &src, nil }}
-	if _, err := (Recovery{}).RunOne(ctx, "desk", "probe"); !errors.Is(err, venue.ErrInvalid) {
+	if _, err := (Recovery{}).RunOne(ctx, deskScope, "probe"); !errors.Is(err, venue.ErrInvalid) {
 		t.Fatal(err)
 	}
 	src.claim = io.EOF
-	if _, err := work.RunOne(ctx, "desk", "probe"); !errors.Is(err, io.EOF) {
+	if _, err := work.RunOne(ctx, deskScope, "probe"); !errors.Is(err, io.EOF) {
 		t.Fatal(err)
 	}
 	src.claim = nil
@@ -72,13 +96,13 @@ func TestPrimaryReadBackoff(t *testing.T) {
 		src.read = tc.err
 		src.probe.Attempt = tc.n
 		src.probe.Started = at.Add(tc.age)
-		got, err := work.RunOne(ctx, "desk", "probe")
+		got, err := work.RunOne(ctx, deskScope, "probe")
 		if err != nil || got.Reason != tc.reason || got.Manual != tc.manual || src.saved.Delay != policy.delay(tc.n) {
 			t.Fatal(got, err)
 		}
 	}
 	work.Resolve = func(venue.Key) (spot.Route, venue.OrderLookup, error) { return route, nil, io.EOF }
-	got, err := work.RunOne(ctx, "desk", "probe")
+	got, err := work.RunOne(ctx, deskScope, "probe")
 	if err != nil || got.Reason != Unavailable {
 		t.Fatal(got, err)
 	}

@@ -32,7 +32,7 @@ type wheelStore interface {
 	localSource
 	hedge.ProbeStore
 	ExecutionState(context.Context, string) (hedge.Control, error)
-	HasOpenProbes(context.Context, string) (bool, error)
+	HasOpenProbes(context.Context, hedge.Scope) (bool, error)
 	ConfirmStockPair(context.Context, [2]postgres.Stock, int64) (bool, error)
 	CloseFeed(context.Context, market.Source, int64) error
 	AcquireHedge(context.Context, postgres.HedgeRequest) (hedge.Permit, error)

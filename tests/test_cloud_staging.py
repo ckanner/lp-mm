@@ -148,7 +148,7 @@ class MonitoringTests(unittest.TestCase):
         expected = {line.split()[2] for line in (directory / "fixtures/metrics").read_text().splitlines()
                     if line.startswith("# TYPE")}
         actual = json.loads((directory / "lpmm.json").read_text())
-        self.assertEqual(len(expected), 11)
+        self.assertEqual(len(expected), 13)
         self.assertEqual({p["targets"][0]["expr"] for p in actual["panels"]}, expected)
         self.assertTrue(all(p["datasource"]["uid"] == "lpmm" for p in actual["panels"]))
         compose = (directory / "compose.yml").read_text().splitlines()

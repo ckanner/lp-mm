@@ -152,7 +152,7 @@ func runBandPending(t *testing.T, reconnect func(*testing.T, *database) *pgx.Con
  ON (a.entity_id,a.instrument,a.id)=(p.entity_id,p.instrument,p.control_id)
  WHERE a.id=$1 AND a.at_us=$2 AND a.reason=$3)`,
 				before.Decision.ControlID, due.Add(-time.Second).UnixMicro(), before.Decision.Reason)
-			open, err := store.HasOpenProbes(ctx, btcRisk.Entity)
+			open, err := store.HasOpenProbes(ctx, demoDesk(btcRisk.Entity))
 			requireOK(t, err)
 			if !open {
 				t.Fatal("ACK incorrectly closed the original-ID probe")
@@ -173,7 +173,7 @@ func runBandPending(t *testing.T, reconnect func(*testing.T, *database) *pgx.Con
 			}
 			wakes := func(through time.Time) []postgres.RiskWake {
 				t.Helper()
-				rows, err := store.DueRisk(ctx, btcRisk.Entity, through, postgres.RiskWake{}, 2)
+				rows, err := store.DueRisk(ctx, btcRisk.Entity, risk.TradingDesk, through, postgres.RiskWake{}, 2)
 				requireOK(t, err)
 				return rows
 			}
@@ -216,7 +216,7 @@ func runBandPending(t *testing.T, reconnect func(*testing.T, *database) *pgx.Con
 				}
 			}
 			assertPending(t, c, btcRisk, "0", total)
-			unsent, err := store.UnsentHedges(ctx, btcRisk.Entity, 0, 2)
+			unsent, err := store.UnsentHedges(ctx, demoDesk(btcRisk.Entity), 0, 2)
 			requireOK(t, err)
 			if tc.net == "0" {
 				if len(unsent) != 0 {
@@ -320,7 +320,7 @@ func dispatchBandExpiry(t *testing.T, c *pgx.Conn, req postgres.HedgeRequest, wr
 		reply.State != venue.Filled || reply.Filled != units(t, "0.03") {
 		t.Fatal("unexpected expiry write or response", clock.reads, sim.Stats(), write, reply.State, reply.Filled)
 	}
-	remaining, err := store.UnsentHedges(ctx, initial.Entity, 0, 2)
+	remaining, err := store.UnsentHedges(ctx, demoDesk(initial.Entity), 0, 2)
 	requireOK(t, err)
 	if len(remaining) != 0 {
 		t.Fatal("dispatched plan still eligible", remaining)

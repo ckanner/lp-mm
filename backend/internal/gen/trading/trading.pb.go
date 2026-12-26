@@ -1851,10 +1851,12 @@ func (x *ControlState) GetRequired() []string {
 }
 
 type RiskTotal struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Asset         string                 `protobuf:"bytes,1,opt,name=asset,proto3" json:"asset,omitempty"`
-	Exposure      *string                `protobuf:"bytes,2,opt,name=exposure,proto3,oneof" json:"exposure,omitempty"`
-	Limit         *string                `protobuf:"bytes,3,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Asset    string                 `protobuf:"bytes,1,opt,name=asset,proto3" json:"asset,omitempty"`
+	Exposure *string                `protobuf:"bytes,2,opt,name=exposure,proto3,oneof" json:"exposure,omitempty"`
+	Limit    *string                `protobuf:"bytes,3,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
+	// With the conversions of the wallet, which the limit does not cover.
+	Combined      *string `protobuf:"bytes,4,opt,name=combined,proto3,oneof" json:"combined,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1906,6 +1908,13 @@ func (x *RiskTotal) GetExposure() string {
 func (x *RiskTotal) GetLimit() string {
 	if x != nil && x.Limit != nil {
 		return *x.Limit
+	}
+	return ""
+}
+
+func (x *RiskTotal) GetCombined() string {
+	if x != nil && x.Combined != nil {
+		return *x.Combined
 	}
 	return ""
 }
@@ -2419,13 +2428,15 @@ const file_trading_proto_rawDesc = "" +
 	"\x05scope\x18\x04 \x01(\tR\x05scope\x12\x14\n" +
 	"\x05phase\x18\x05 \x01(\tR\x05phase\x12'\n" +
 	"\x05nodes\x18\x06 \x03(\v2\x11.lpmm.v1.HaltNodeR\x05nodes\x12\x1a\n" +
-	"\brequired\x18\a \x03(\tR\brequired\"t\n" +
+	"\brequired\x18\a \x03(\tR\brequired\"\xa2\x01\n" +
 	"\tRiskTotal\x12\x14\n" +
 	"\x05asset\x18\x01 \x01(\tR\x05asset\x12\x1f\n" +
 	"\bexposure\x18\x02 \x01(\tH\x00R\bexposure\x88\x01\x01\x12\x19\n" +
-	"\x05limit\x18\x03 \x01(\tH\x01R\x05limit\x88\x01\x01B\v\n" +
+	"\x05limit\x18\x03 \x01(\tH\x01R\x05limit\x88\x01\x01\x12\x1f\n" +
+	"\bcombined\x18\x04 \x01(\tH\x02R\bcombined\x88\x01\x01B\v\n" +
 	"\t_exposureB\b\n" +
-	"\x06_limit\"\xf7\x03\n" +
+	"\x06_limitB\v\n" +
+	"\t_combined\"\xf7\x03\n" +
 	"\fRiskPosition\x12\x12\n" +
 	"\x04pair\x18\x01 \x01(\tR\x04pair\x12\x10\n" +
 	"\x03net\x18\x02 \x01(\tR\x03net\x12\x17\n" +

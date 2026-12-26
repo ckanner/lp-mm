@@ -184,6 +184,8 @@ message RiskTotal {
   string asset = 1;
   optional string exposure = 2;
   optional string limit = 3;
+  // With the conversions of the wallet, which the limit does not cover.
+  optional string combined = 4;
 }
 message RiskPosition {
   string pair = 1;

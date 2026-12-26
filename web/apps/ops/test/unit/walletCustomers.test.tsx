@@ -56,14 +56,15 @@ test("没有授权时页面说明原因且不发请求，只读岗位看得到�
   expect(client.request).toHaveBeenCalledTimes(1);
 });
 
-test("名单逐项显示打码资料，未提交、不可读、没有余额与零余额互不混淆", async () => {
-  const [a, b, c] = sample.customers.items;
+test("名单逐项显示打码资料，未提交、已存草稿、不可读、没有余额与零余额互不混淆", async () => {
+  const [a, b, c, draft] = sample.customers.items;
   const items = [
     a,
     { ...b, balance: "0" },
     c,
     { ...a, uid: "U4", name: "", country: "" },
     { ...a, uid: "U5", name: "", content: "LOCKED" },
+    draft,
   ];
   const client = serve(reviewer(), {
     [list]: () => reply({ ...sample.customers, items, nextCursor: "" }),
@@ -80,6 +81,11 @@ test("名单逐项显示打码资料，未提交、不可读、没有余额与�
   expect(rows[3]).toContain("未填写姓名");
   expect(rows[3]).toContain("国家或地区—");
   expect(rows[4]).toContain("资料暂不可读");
+  // A draft has its number and its kind, and nobody can read it.
+  expect(rows[5]).toContain("已保存草稿，未提交");
+  expect(rows[5]).toContain("申请 SYNTHETICAPPLICATION000004");
+  expect(rows[5]).toContain("状态未提交");
+  expect(rows[5]).toContain("类型企业");
   // Nothing was submitted, so there is nothing to open.
   expect(screen.getAllByRole("button", { name: /打开申请/ })).toHaveLength(4);
 });
