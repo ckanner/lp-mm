@@ -309,29 +309,6 @@ CREATE FUNCTION wallet_convert_usage(org text, OUT net numeric, OUT inventory_li
 $$;
 -- +goose StatementEnd
 
--- What the institutions and the conversions hold together, in US dollars at the
--- worst live price. The limits of the two are separate, so this is the only sum
--- of both. NULL means that a position has no price right now. It is not zero.
--- +goose StatementBegin
-CREATE FUNCTION wallet_total_exposure(org text) RETURNS numeric LANGUAGE sql STABLE AS $$
-    WITH moment AS (SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS us),
-    books AS (
-        SELECT h.pair, (b.levels #>> '{Bids,0,Price}')::numeric AS bid, (b.levels #>> '{Asks,0,Price}')::numeric AS ask,
-            CASE WHEN (b.levels #>> '{Peg,Until}')::bigint > m.us THEN (b.levels #>> '{Peg,Bid}')::numeric END AS low,
-            CASE WHEN (b.levels #>> '{Peg,Until}')::bigint > m.us THEN (b.levels #>> '{Peg,Ask}')::numeric END AS high
-        FROM moment m CROSS JOIN market_heads h JOIN market_books b USING (venue, pair, generation, sequence_no)
-        WHERE h.active AND h.captured_us > m.us - 5000000 AND b.levels ->> 'Origin' IN ('binance', 'bitstamp', 'kraken', 'testnet')),
-    held AS (
-        SELECT p.instrument, abs(p.net) * CASE WHEN p.instrument LIKE 'USD/%' THEN 1 ELSE (
-            SELECT max(CASE WHEN p.instrument = 'USDT/USD' THEN CASE WHEN p.net > 0 THEN k.low ELSE k.high END
-                WHEN p.instrument LIKE '%/USDT' THEN CASE WHEN p.net > 0 THEN k.bid * k.low ELSE k.ask * k.high END
-                WHEN p.instrument LIKE '%/USD' THEN CASE WHEN p.net > 0 THEN k.bid ELSE k.ask END END)
-            FROM books k WHERE p.instrument IN ('USDT/USD', k.pair)) END AS value
-        FROM position_heads p WHERE p.entity_id = org AND p.net <> 0)
-    SELECT CASE WHEN count(*) = count(value) THEN coalesce(sum(value), 0) END FROM held;
-$$;
--- +goose StatementEnd
-
 -- Neither the money nor the position moves without an order.
 ALTER TABLE risk_events DROP CONSTRAINT risk_events_kind_check,
     ADD CONSTRAINT risk_events_kind_check CHECK (kind IN ('CLIENT', 'VENUE', 'WALLET'));
@@ -452,7 +429,7 @@ DROP TRIGGER wallet_convert_event ON risk_events;
 ALTER TABLE risk_events DROP CONSTRAINT risk_events_kind_check,
     ADD CONSTRAINT risk_events_kind_check CHECK (kind IN ('CLIENT', 'VENUE'));
 ALTER TABLE wallet_convert_quotes DROP CONSTRAINT wallet_quote_consumer;
-DROP FUNCTION wallet_total_exposure(text), wallet_convert_usage(text);
+DROP FUNCTION wallet_convert_usage(text);
 DROP TABLE wallet_convert_orders, wallet_convert_quotes;
 DROP FUNCTION wallet_convert_open(text, text, text, bigint, bigint);
 DROP TABLE wallet_convert_policies;

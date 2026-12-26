@@ -45,7 +45,7 @@ func feed() market.Source { return market.Source{Venue: "alpha", Pair: symbol} }
 const hedgeAccount = "demo"
 
 func tradingDesk() hedge.Scope {
-	return hedge.Scope{Entity: issuer, Accounts: []hedge.Account{{Venue: feed().Venue, Name: hedgeAccount}}}
+	return hedge.Scope{Entity: issuer, Desk: risk.TradingDesk, Accounts: []hedge.Account{{Venue: feed().Venue, Name: hedgeAccount}}}
 }
 
 func fixed(literal string) amount.Decimal {

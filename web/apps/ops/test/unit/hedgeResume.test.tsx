@@ -152,6 +152,15 @@ test("补记后全部成交的原单仍须确认，提示已无未成交，提�
   expect(() => checkCase(rest, rest.externalId)).toThrow();
 });
 
+test("兑换外单只说兑换对冲已停，共用账户时才涉及机构报价", async () => {
+  await open({ ...order, pair: "USDT/USD" });
+  const box = screen.getByRole("region", { name: "复核后恢复" });
+  expect(box).toHaveTextContent(
+    "未成交。兑换对冲已停，等待确认恢复。与机构共用账户时，机构报价也已停。",
+  );
+  expect(box).not.toHaveTextContent("报价与对冲已停");
+});
+
 test("未确认的外单说明系统会再查，也可以走人工凭据", async () => {
   const guide = /按原单号查到一致的结果后会自动更新.*由核验人导入场所凭据，再由另一人在本页核查/;
   await open({ ...order, state: "UNVERIFIED", reason: "STATE_REGRESSION", resume: undefined });

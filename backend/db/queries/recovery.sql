@@ -1,7 +1,10 @@
 -- name: HasOpenProbes :one
+-- The condition of TradingPlan: an unresolved order stops the desk whose
+-- instrument it moves, wherever it was sent, and whoever shares its account.
 SELECT EXISTS (
   SELECT 1 FROM hedge_recovery_queue q JOIN venue_orders o ON (o.entity_id,o.id)=(q.entity_id,q.order_id)
-  WHERE q.entity_id=sqlc.arg(entity) AND NOT q.closed AND o.venue||' '||o.venue_account=ANY(sqlc.arg(accounts)::text[])
+  WHERE q.entity_id=sqlc.arg(entity) AND NOT q.closed
+   AND ((o.pair='USDT/USD')=sqlc.arg(conversion)::boolean OR o.venue||' '||o.venue_account=ANY(sqlc.arg(accounts)::text[]))
 );
 
 -- name: UnsentHedges :many

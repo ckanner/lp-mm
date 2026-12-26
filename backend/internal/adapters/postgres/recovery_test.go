@@ -10,11 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
 func recoveryScope(entity string) hedge.Scope {
-	return hedge.Scope{Entity: entity, Accounts: []hedge.Account{{Venue: "alpha", Name: "demo"}}}
+	return hedge.Scope{Entity: entity, Desk: risk.TradingDesk, Accounts: []hedge.Account{{Venue: "alpha", Name: "demo"}}}
 }
 
 func TestHasOpenProbes(t *testing.T) {

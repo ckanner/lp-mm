@@ -1024,7 +1024,7 @@ func testWalletConvertUpgrade(t *testing.T) {
 	}
 	checkLocal(t, convert(`INSERT INTO wallet_convert_orders(entity_id,order_id,wallet_account_id,client_order_id,intent_hmac,intent_hmac_key_version,quote_id,pair,side,from_amount,fee_amount,to_amount,journal_id,risk_event_id)
 		SELECT 'issuer','o1','w1','c1',sha256('intent'),1,'q1','USDT/USD','SELL',50,5,45,j.id,e.id FROM journals j,risk_events e WHERE j.reference='o1' AND e.reference='o1'`))
-	check(`(SELECT net=20 AND state=2 FROM wallet_convert_usage('issuer')) AND wallet_total_exposure('issuer') IS NULL`)
+	check(`(SELECT net=20 AND state=2 FROM wallet_convert_usage('issuer')) AND (SELECT own=0 AND total IS NULL FROM total_exposure('issuer'))`)
 	check(`(SELECT net=20 AND lot_count=1 FROM position_heads) AND (SELECT quantity=20 AND revision=2 FROM position_lots) AND (SELECT consumed_by='o1' FROM wallet_convert_quotes)
 		AND (SELECT array_agg(balance::text ORDER BY account_key,currency)=ARRAY['-45','-30','-5','50','-50'] FROM ledger_accounts WHERE business_scope='WALLET' AND account_key<>'wallet:vault')`)
 	for _, sql := range []string{

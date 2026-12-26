@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -115,7 +116,6 @@ func TestExposureTotal(t *testing.T) {
 	ctx := t.Context()
 	store := postgres.New(d.a)
 	execute(t, d.a, "INSERT INTO risk_books(entity_id) VALUES('issuer') ON CONFLICT DO NOTHING")
-	expect(t, d.b, "wallet_total_exposure('issuer')=0")
 	hold := func(id int64, pair, quantity string) {
 		t.Helper()
 		k := risk.Key{Entity: "issuer", Instrument: pair}
@@ -144,31 +144,46 @@ func TestExposureTotal(t *testing.T) {
 			execute(t, d.a, "UPDATE market_heads SET opened_us=1,captured_us=captured_us-$1::bigint WHERE venue=$2 AND pair=$3", age.Microseconds(), k.Venue, k.Pair)
 		}
 	}
-	total := func(want string) {
+	exported := func() (own, all string) {
 		t.Helper()
-		var got string
-		requireOK(t, d.b.QueryRow(ctx, "SELECT coalesce(trim_scale(wallet_total_exposure('issuer'))::text,'unknown')").Scan(&got))
+		requireOK(t, d.b.QueryRow(ctx, "SELECT coalesce(own::text,'unknown'),coalesce(total::text,'unknown') FROM total_exposure('issuer')").Scan(&own, &all))
+		return own, all
+	}
+	total := func(mine, want string) {
+		t.Helper()
+		own, got := exported()
 		var r ops.Risk
 		requireOK(t, store.WithinFacts(ctx, func(f *postgres.Facts) error {
 			var err error
 			r, err = f.TraderRisk(ctx, ops.Operator{Entity: "issuer", Actor: "trader", Role: "dealer", Grants: []string{"RISK_READ"}, Revision: 1})
 			return err
 		}))
-		shown := "unknown"
-		if r.Aggregate.Combined != nil {
-			shown = *r.Aggregate.Combined
+		text := func(v *string) string {
+			if v == nil {
+				return "unknown"
+			}
+			return *v
 		}
-		if got != want || shown != want {
+		if shown := text(r.Aggregate.Combined); got != want || shown != want {
 			t.Fatal("want", want, "exported", got, "shown", shown)
 		}
+		// The page leaves the figure of the institutions out as long as they hold nothing.
+		shown, listed := text(r.Aggregate.Exposure), mine
+		if !slices.ContainsFunc(r.Positions, func(p ops.Position) bool { return p.Pair != market.StableDollar }) {
+			listed = "unknown"
+		}
+		if own != mine || shown != listed {
+			t.Fatal("want for the institutions", mine, "exported", own, "shown", shown)
+		}
 	}
+	total("0", "0") // Nobody holds anything, and both readers know it.
 	btc, eth := market.Source{Venue: "alpha", Pair: "BTC/USDT"}, market.Source{Venue: "alpha", Pair: "ETH/USD"}
 	hold(1, "USDT/USD", "-500")
-	total("unknown")
+	total("0", "unknown") // An unpriced conversion leaves the figure of the institutions alone.
 	publish(btc, "testnet", "100", "110", 0, true)
-	total("510") // 500 short at 1.02. The coin needs the range and no book of its own.
+	total("0", "510") // 500 short at 1.02. The coin needs the range and no book of its own.
 	const late = "UPDATE market_books SET levels=jsonb_set(levels,'{Peg,Until}','1') WHERE pair='BTC/USDT'"
-	unpriced := func(changes ...string) {
+	after := func(want string, changes ...string) {
 		t.Helper()
 		tx, err := d.a.Begin(ctx)
 		requireOK(t, err)
@@ -176,33 +191,61 @@ func TestExposureTotal(t *testing.T) {
 			_, err = tx.Exec(ctx, change)
 			requireOK(t, err)
 		}
-		var unknown bool
-		requireOK(t, tx.QueryRow(ctx, "SELECT wallet_total_exposure('issuer') IS NULL").Scan(&unknown))
+		var got string
+		requireOK(t, tx.QueryRow(ctx, "SELECT coalesce(total::text,'unknown') FROM total_exposure('issuer')").Scan(&got))
 		requireOK(t, tx.Rollback(ctx))
-		if !unknown {
-			t.Fatal("a price that is not live was counted", changes)
+		if got != want {
+			t.Fatal("a price that is not live was counted, or a live one was not", got, want, changes)
 		}
 	}
+	unpriced := func(changes ...string) { t.Helper(); after("unknown", changes...) }
 	unpriced(late) // A short position is valued at the upper end of the range,
 	hold(2, "BTC/USDT", "2")
-	total("708")                                                             // 2 long at 100 and 0.99 is 198.
+	total("198", "708")                                                      // 2 long at 100 and 0.99 is 198.
 	unpriced(late, "DELETE FROM position_heads WHERE instrument='USDT/USD'") // and a long one at the lower end.
 	hold(3, "ETH/USD", "-3")
-	total("unknown") // One position without a price takes the sum away.
+	total("unknown", "unknown") // One position without a price takes the sum away.
 	publish(eth, "kraken", "10", "12", 0, false)
-	total("744")
+	total("234", "744")
 	// The worst venue counts.
 	publish(market.Source{Venue: "beta", Pair: "ETH/USD"}, "bitstamp", "9", "20", 0, false)
-	total("768")
+	total("258", "768")
 	publish(eth, "kraken", "10", "12", 0, false)
 	publish(market.Source{Venue: "beta", Pair: "ETH/USD"}, "bitstamp", "9", "20", 6*time.Second, false)
-	var got string
-	requireOK(t, d.b.QueryRow(ctx, "SELECT coalesce(trim_scale(wallet_total_exposure('issuer'))::text,'unknown')").Scan(&got))
-	if got != "744" {
+	if _, got := exported(); got != "744" {
 		t.Fatal("a book of six seconds ago still counts", got)
 	}
 	unpriced("UPDATE market_heads SET active=false WHERE venue='alpha' AND pair='ETH/USD'")
 	unpriced("UPDATE market_books SET levels=jsonb_set(levels,'{Origin}','\"local\"') WHERE venue='alpha' AND pair='ETH/USD'")
 	unpriced("INSERT INTO position_heads(entity_id,instrument,net,average,open_cost,revision,lot_count,lot_total) VALUES('issuer','ETH/EUR',1,1,1,1,1,1)")
-	expect(t, d.b, "wallet_total_exposure('other')=0")
+	expect(t, d.b, "(SELECT own=0 AND total=0 FROM total_exposure('other'))")
+
+	// A pair that holds dollars is worth what it is, without any market.
+	publish(btc, "testnet", "100", "110", 0, true)
+	publish(eth, "kraken", "10", "12", 0, false)
+	hold(4, "USD/JPY", "-7")
+	total("241", "751")
+	// The book of a broker lives as long as its policy says, here ten seconds.
+	fx := market.Source{Venue: "broker", Pair: "EUR/USD"}
+	hold(5, "EUR/USD", "10")
+	total("unknown", "unknown")
+	publish(fx, "fix", "1.1", "1.2", 6*time.Second, false)
+	total("252", "762")
+	policy := func(field, value string) string {
+		return "UPDATE market_source_versions SET definition=jsonb_set(definition,'{" + field + "}','" + value + "') WHERE pair='EUR/USD'"
+	}
+	const always, past = "9000000000000000", "2"
+	session := func(start, end string) string {
+		return policy("Hours", `{"Always":false,"Sessions":[{"Start":`+start+`,"End":`+end+`}]}`)
+	}
+	unpriced(policy("TTL", "6000000000"))
+	after("762", policy("TTL", "9000000000"))
+	after("762", session("1", always))
+	unpriced(session("1", past))                                               // The session is over,
+	unpriced(session(past, always))                                            // or began after the feed.
+	unpriced(policy("Pauses", `[{"Start":1,"End":`+past+`}]`))                 // A pause ends the feed,
+	after("762", policy("Pauses", `[{"Start":`+always+`,"End":`+always+`1}]`)) // and one to come does not.
+	// What an amount cannot hold is rounded up: 10.000000000000000001 at 1.1 is 1.1 more in the last place.
+	hold(6, "EUR/USD", "0.000000000000000001")
+	total("252.000000000000000002", "762.000000000000000002")
 }

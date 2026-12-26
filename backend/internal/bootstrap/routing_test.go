@@ -13,6 +13,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -54,7 +55,7 @@ func (s *routingStub) HasOpenProbes(_ context.Context, scope hedge.Scope) (bool,
 	if s.stage == "check" {
 		return false, io.EOF
 	}
-	if scope.Entity != issuer || !slices.Contains(scope.Accounts, hedge.Account{Venue: s.order.Key.Venue, Name: s.order.Key.Account}) {
+	if scope.Entity != issuer || scope.Desk != risk.TradingDesk || !slices.Contains(scope.Accounts, hedge.Account{Venue: s.order.Key.Venue, Name: s.order.Key.Account}) {
 		return false, io.ErrUnexpectedEOF
 	}
 	return s.stage == "pending", nil

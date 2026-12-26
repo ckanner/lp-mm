@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
+	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
+	board "github.com/ckanner/lp-mm/backend/internal/app/policyboard"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
@@ -489,6 +491,95 @@ func TestWalletConvertDesk(t *testing.T) {
 }
 
 // Conversions change neither what an institution owes nor what its desks hold.
+// Customers who convert hand dollars to the company or take them. That is no
+// dollar trade of the institutions: it neither uses up their limit nor makes room
+// in it. The page still shows what the company holds in all.
+func TestWalletConvertNetUSD(t *testing.T) {
+	for _, tc := range []struct{ direction, increase, reduce, along, against string }{
+		{"LONG", "BUY", "SELL", "BUY", "SELL"}, {"SHORT", "SELL", "BUY", "SELL", "BUY"},
+	} {
+		t.Run(tc.direction, func(t *testing.T) {
+			b := prepareAnchor(t, true)
+			s := b.scope
+			d := &walletTables{database: b.database}
+			laterMigrations(t, b.database, "00030_policy_board", convertMigration)
+			id := ops.ResourceID(s.Entity, "USD_"+tc.direction, s.Institution, s.Subject, anchoredPair)
+			b.approval.Choices[id] = []string{"600", "800"}
+			b.op.Grants = append(b.op.Grants, id)
+			requireOK(t, b.importPolicy(t, b.approval))
+			d.users(t)
+			d.run(t, walletAccountRows, `INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope)
+ SELECT 'issuer',v.key,v.category,v.owner,v.sub,c,'WALLET' FROM (VALUES ('wallet:bank','BANK','pool','va_pool'),('wallet:w1','CLIENT','w1','wallet_available')) v(key,category,owner,sub),unnest(ARRAY['USD','USDT']) c`, convertAccounts, unexplained,
+				postWallet("WALLET_DEPOSIT", "cash-1", "credit", "USD", "D wallet:bank 10000", "C wallet:w1 10000"),
+				postWallet("WALLET_DEPOSIT", "cash-2", "credit", "USDT", "D wallet:bank 10000", "C wallet:w1 10000"), explained,
+				convertTerms("BUY", "1")+convertTerms("SELL", "1"))
+			swap := func(id, side, from string) {
+				t.Helper()
+				d.run(t, convertQuote("q-"+id, "w1", side, from))
+				d.exchange(t, id, "q-"+id, time.Now().UTC().Truncate(time.Microsecond))
+			}
+			quote := func(side, qty string, want error) orders.Quote {
+				t.Helper()
+				return orderQuote(t, b.database, s, orders.Request{Pair: anchoredPair, Side: side, Quantity: qty}, want)
+			}
+			trade := func(id, side, qty string) (fill orders.Receipt) {
+				t.Helper()
+				q := quote(side, qty, nil)
+				apply(t.Context(), d.a, executeOrder(s, orders.Intent{ClientOrderID: id, QuoteID: q.QuoteID, Quantity: qty, SeenPrice: q.Levels[0].Price}, &fill)).check(t, nil, false)
+				return fill
+			}
+			dollars := func(where string) (sum string) {
+				t.Helper()
+				requireOK(t, d.b.QueryRow(t.Context(), "SELECT trim_scale(coalesce(sum(balance),0))::text FROM ledger_accounts WHERE currency='USD' AND category IN ('BANK','BROKER','VENUE','CLIENT','MARGIN','CUSTODY')"+where).Scan(&sum))
+				return sum
+			}
+			show := func(warned bool) {
+				t.Helper()
+				r := opsGet(t, b.database, netReader(s.Entity), ops.Query{Resource: "risk"}, "").(ops.Risk)
+				own, found := strings.TrimPrefix(dollars(" AND business_scope='OTC'"), "-"), false
+				for _, a := range r.Alerts {
+					if strings.HasPrefix(a.ID, "USD-") {
+						found = true
+						if a.ID != "USD-"+tc.direction || !strings.Contains(a.Text, "机构美元净") || !strings.Contains(a.Text, " "+own+" USD") {
+							t.Fatal("the warning counts the conversions", a, own)
+						}
+					}
+				}
+				if found != warned {
+					t.Fatal("wrong warning beside a conversion", r.Alerts)
+				}
+				for _, row := range r.Balances {
+					if row.Asset == "USD" && (row.Net == nil || *row.Net != dollars("") || dollars("") == dollars(" AND business_scope='OTC'")) {
+						t.Fatal("the page hides what the company holds", row)
+					}
+				}
+			}
+			// 2000 dollars the same way are far above the limit of 800.
+			change := func(value string) {
+				t.Helper()
+				r := b.query(t, ops.Query{Resource: "rules", ID: id}).Items.([]board.Rule)[0]
+				_, err := b.call(t, board.Change{OperationID: "limit-" + value, ResourceID: id, ExpectedVersion: r.Version, OldValue: r.Value, Value: value, Reason: "recheck dollar gate"})
+				requireOK(t, err)
+			}
+			change("800")
+			swap("along", tc.along, "2000")
+			show(false)
+			trade("beside", tc.increase, "0.01")
+			show(false)
+			// At their own limit, 4000 dollars the other way make no room.
+			change("600")
+			quote(tc.increase, "0.001", orders.ErrLimit)
+			show(true)
+			swap("against", tc.against, "4000")
+			quote(tc.increase, "0.001", orders.ErrLimit)
+			show(true)
+			trade("back", tc.reduce, "0.008")
+			show(false)
+			quote(tc.increase, "0.001", nil)
+		})
+	}
+}
+
 func TestWalletConvertRecon(t *testing.T) {
 	b := walletBoard(t, convertMigration)
 	d := &walletTables{database: b.database}

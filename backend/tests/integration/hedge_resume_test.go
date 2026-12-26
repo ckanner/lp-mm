@@ -872,7 +872,10 @@ func TestHedgeAccounts(t *testing.T) {
 	d, req, r, _ := endedHedge(t)
 	ctx := t.Context()
 	store := postgres.New(d.a)
-	coinDesk := hedge.Scope{Entity: "issuer", Accounts: []hedge.Account{{Venue: "alpha", Name: "coin"}, {Venue: "beta", Name: "demo"}}}
+	coinDesk := hedge.Scope{Entity: "issuer", Desk: risk.ConversionDesk, Accounts: []hedge.Account{{Venue: "alpha", Name: "coin"}, {Venue: "beta", Name: "demo"}}}
+	execute(t, d.a, "SET session_replication_role=replica")
+	execute(t, d.a, `INSERT INTO trading_policies(entity_id,institution_id,subject_id,pair,revision,definition,actor) VALUES('issuer','client','client','BTC/USDT',1,'{"Routes":[{"Venue":"alpha","Account":"demo"}]}','operator')`)
+	execute(t, d.a, "SET session_replication_role=origin")
 	relabel := func(pair, account string) {
 		t.Helper()
 		i := req.Intent
@@ -894,7 +897,7 @@ func TestHedgeAccounts(t *testing.T) {
 	}
 	cases := []struct {
 		pair, account string
-		blocks, own   bool // the quotes, and the queue of the institutions
+		blocks, own   bool // the quotes with the hedger, and the queue of the institutions
 	}{{"BTC/USDT", "demo", true, true}, {"BTC/USDT", "coin", true, false}, {market.StableDollar, "demo", true, true}, {market.StableDollar, "coin", false, false}}
 	gates := func(stage string, queued bool) {
 		t.Helper()
@@ -903,11 +906,17 @@ func TestHedgeAccounts(t *testing.T) {
 			relabel(x.pair, x.account)
 			allowed("'demo'", !x.blocks)
 			allowed("''", false) // An unknown account hides nothing.
+			for _, a := range opsGet(t, d, resumeLead("reader"), ops.Query{Resource: "risk"}, "").(ops.Risk).Alerts {
+				if strings.HasPrefix(a.ID, "HR-") && (queued || strings.Contains(a.Text, "报价与对冲已停") != x.blocks || strings.Contains(a.Text, "机构报价不受影响") == x.blocks) {
+					t.Fatal("the alert and the gate disagree", x, a)
+				}
+			}
 			for _, desk := range []struct {
-				scope hedge.Scope
-				own   bool
-			}{{demoDesk("issuer"), x.own}, {coinDesk, !x.own}} {
-				if open, err := store.HasOpenProbes(ctx, desk.scope); err != nil || open != (queued && desk.own) {
+				scope      hedge.Scope
+				stops, own bool
+			}{{demoDesk("issuer"), x.blocks, x.own}, {coinDesk, x.pair == market.StableDollar || !x.own, !x.own}} {
+				// Quoting and hedging stop together. Who looks the order up is another question.
+				if open, err := store.HasOpenProbes(ctx, desk.scope); err != nil || open != (queued && desk.stops) {
 					t.Fatal("wrong queue", x, desk, open, err)
 				}
 				if !queued {

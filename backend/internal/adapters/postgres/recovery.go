@@ -14,7 +14,8 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
-// HasOpenProbes includes unresolved orders even when no query is due.
+// HasOpenProbes includes unresolved orders even when no query is due. It asks what
+// TradeAllowed asks before a quote, so hedging and quoting stop together.
 func (s *Store) HasOpenProbes(ctx context.Context, scope hedge.Scope) (bool, error) {
 	if !scope.Valid() {
 		return false, ErrInvalid
@@ -22,7 +23,7 @@ func (s *Store) HasOpenProbes(ctx context.Context, scope hedge.Scope) (bool, err
 	var open bool
 	err := s.WithinFacts(ctx, func(f *Facts) error {
 		var err error
-		open, err = f.q.HasOpenProbes(ctx, db.HasOpenProbesParams{Entity: scope.Entity, Accounts: scope.Keys()})
+		open, err = f.q.HasOpenProbes(ctx, db.HasOpenProbesParams{Entity: scope.Entity, Conversion: scope.Desk == risk.ConversionDesk, Accounts: scope.Keys()})
 		return err
 	})
 	return open && err == nil, err

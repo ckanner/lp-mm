@@ -110,7 +110,7 @@ WITH
    SELECT DISTINCT ON (institution_id,subject_id,pair)
      institution_id,subject_id,pair,revision
    FROM trading_policies
-   WHERE $2::boolean AND entity_id=$1
+   WHERE $3::boolean AND entity_id=$1
    ORDER BY institution_id DESC,subject_id DESC,pair DESC,revision DESC
  ), dollar_limits AS (
    -- Same policy scope and enablement as a fiat quote. Look up the latest
@@ -133,18 +133,25 @@ WITH
  ), ended_hedges AS (
    -- The same rows that keep quotes closed. Once an order has ended it holds
    -- nothing, so no position names it any more.
-   SELECT o.id AS "ID",o.pair AS "Pair",o.state AS "State",trim_scale(o.filled)::text AS "Filled",trim_scale(o.quantity)::text AS "Quantity",
+   -- A conversion stops the institutions only from an account that they use too.
+   SELECT o.id AS "ID",o.pair AS "Pair",(o.pair<>'USDT/USD' OR EXISTS(
+      SELECT FROM latest_policies k JOIN trading_policies t
+        ON (t.entity_id,t.institution_id,t.subject_id,t.pair,t.revision)=($1,k.institution_id,k.subject_id,k.pair,k.revision)
+      CROSS JOIN LATERAL jsonb_array_elements(nullif(t.definition->'Routes','null')) r
+      WHERE (r->>'Venue',r->>'Account')=(o.venue,o.venue_account))) AS "Shared",o.state AS "State",trim_scale(o.filled)::text AS "Filled",trim_scale(o.quantity)::text AS "Quantity",
      (SELECT (extract(epoch FROM max(r.received_at))*1000000)::bigint FROM hedge_reports r WHERE r.entity_id=o.entity_id AND r.order_id=o.id) AS "SinceUS"
    FROM hedge_endings e JOIN venue_orders o ON (o.entity_id,o.id)=(e.entity_id,e.order_id)
-   WHERE $2 AND e.entity_id=$1 AND e.command_id IS NULL
+   WHERE $3 AND e.entity_id=$1 AND e.command_id IS NULL
    ORDER BY o.id LIMIT 20
  ), stalled_hedges AS (
    SELECT s.instrument AS "Pair",s.withdrawn AS "Withdrawn",s.since_us AS "SinceUS"
-   FROM hedge_stalled s WHERE $2 AND s.entity_id=$1
+   FROM hedge_stalled s WHERE $3 AND s.entity_id=$1
  ), posted AS (
    -- Same signed scope as currency_exposures.net. Group once so an absent
    -- source stays NULL and the display-only margin sign cannot affect net.
+   -- own leaves the wallet out, as CurrentUSD does for the limits.
    SELECT currency AS asset,trim_scale(sum(balance)) AS net,
+     trim_scale(sum(balance) FILTER(WHERE left(account_key,7)<>'wallet:')) AS own,
      trim_scale(sum(balance) FILTER(WHERE category='BANK')) AS bank,
      trim_scale(sum(balance) FILTER(WHERE category='VENUE')) AS venue,
      trim_scale(sum(balance) FILTER(WHERE category='BROKER')) AS broker,
@@ -178,6 +185,9 @@ WITH
  )
 SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::bigint AS server_us,c.halted::boolean AS halted,
  jsonb_build_object('Asset','USD',
+   -- Without a position of the institutions there is nothing to set against the limit.
+   'Exposure',CASE WHEN EXISTS(SELECT FROM current_risk r WHERE r.instrument<>'USDT/USD') THEN e.own::text END,'Combined',e.total::text,
+   'OwnUSD',(SELECT CASE WHEN valid_magnitude(abs(coalesce(sum(own),0))) THEN coalesce(sum(own),0)::text END FROM posted WHERE asset='USD'),
    'USDLimits',coalesce((SELECT jsonb_agg(to_jsonb(l)) FROM dollar_limits l),'[]'::jsonb),
    'Ended',(SELECT jsonb_agg(to_jsonb(e) ORDER BY e."ID") FROM ended_hedges e),
    'Stalled',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s."Pair") FROM stalled_hedges s),
@@ -186,11 +196,12 @@ SELECT m.now_us AS captured_us,(extract(epoch FROM clock_timestamp())*1000000)::
  coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY pair) FROM projection p),'[]'::jsonb)::jsonb AS instruments,
  coalesce((SELECT jsonb_agg(to_jsonb(b) ORDER BY asset) FROM balances b),'[]'::jsonb)::jsonb AS balances,
  coalesce((SELECT jsonb_agg(book) FROM prices),'[]'::jsonb)::jsonb AS books
-FROM moment m CROSS JOIN active c
+FROM moment m CROSS JOIN active c CROSS JOIN total_exposure($1::text,$2::text) e
 `
 
 type RiskFrameParams struct {
 	Entity          string
+	Synthetic       string
 	IncludeWarnings bool
 }
 
@@ -205,7 +216,7 @@ type RiskFrameRow struct {
 }
 
 func (q *Queries) RiskFrame(ctx context.Context, arg RiskFrameParams) (RiskFrameRow, error) {
-	row := q.db.QueryRow(ctx, riskFrame, arg.Entity, arg.IncludeWarnings)
+	row := q.db.QueryRow(ctx, riskFrame, arg.Entity, arg.Synthetic, arg.IncludeWarnings)
 	var i RiskFrameRow
 	err := row.Scan(
 		&i.CapturedUs,

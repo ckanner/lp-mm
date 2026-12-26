@@ -26,6 +26,7 @@ import (
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 )
 
 var errStep = errors.New("injected local failure")
@@ -296,7 +297,7 @@ func (s *seedTrace) ApproveBoardResume(context.Context, board.ResumeProof) (post
 
 func TestTradingDesk(t *testing.T) {
 	// The seeded inventory and the stored orders carry these names.
-	want := hedge.Scope{Entity: "issuer", Accounts: []hedge.Account{{Venue: feed().Venue, Name: "demo"}}}
+	want := hedge.Scope{Entity: "issuer", Desk: risk.TradingDesk, Accounts: []hedge.Account{{Venue: feed().Venue, Name: "demo"}}}
 	if got := tradingDesk(); !reflect.DeepEqual(got, want) || !got.Valid() {
 		t.Fatal("the institutions are hedged elsewhere", got)
 	}

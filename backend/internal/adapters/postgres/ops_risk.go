@@ -45,14 +45,14 @@ type framePosition struct {
 	Warning                                      string
 }
 
-// value closes the position on the live books, in the quote currency and in US
-// dollars. The worst venue counts. Without a live price there is no figure, and
-// neither zero nor the last known one may take its place.
-func (x framePosition) value(books []json.RawMessage, us int64) (profit, gross *amount.Decimal) {
+// value closes the position on the live books, in the quote currency. The worst
+// venue counts. Without a live price there is no figure, and neither zero nor the
+// last known one may take its place. The worth in US dollars is total_exposure.
+func (x framePosition) value(books []json.RawMessage, us int64) (profit *amount.Decimal) {
 	net, _ := amount.ParseSigned(x.Net, amount.MaxScale)
 	cost, _ := amount.ParseSigned(x.OpenCost, amount.MaxScale)
 	if net.Sign() == 0 {
-		return &amount.Decimal{}, &amount.Decimal{}
+		return &amount.Decimal{}
 	}
 	for _, raw := range books {
 		var c routeBook
@@ -78,14 +78,8 @@ func (x framePosition) value(books []json.RawMessage, us int64) (profit, gross *
 		if profit == nil || p.Cmp(*profit) < 0 {
 			profit = &p
 		}
-		if m, ok := liveMark(b, us); ok {
-			v, _ := net.Abs().Mul(m.For(net))
-			if gross == nil || v.Cmp(*gross) > 0 {
-				gross = &v
-			}
-		}
 	}
-	return profit, gross
+	return profit
 }
 
 type frameLimits struct {
@@ -94,6 +88,7 @@ type frameLimits struct {
 
 type frameSummary struct {
 	ops.Aggregate
+	OwnUSD    *string // Without the wallet, whose conversions have a limit of their own.
 	USDLimits []frameLimits
 	Ended     []endedHedge
 	Stalled   []stalledHedge
@@ -136,14 +131,21 @@ type stalledHedge struct {
 	Withdrawn, SinceUS int64
 }
 
+// A plan withdrawn before it was sent has moved no balance, so that of a
+// conversion never stops the institutions, whatever account it was for.
 func (h stalledHedge) alert() ops.Alert {
+	who, stopped := "对冲", "报价与下单已停"
+	if risk.DeskOf(h.Pair) == risk.ConversionDesk {
+		who, stopped = "兑换对冲", "机构报价与下单不受影响"
+	}
 	return ops.Alert{ID: "HW-" + strings.ReplaceAll(h.Pair, "/", "-"), Source: h.Pair, Since: opStamp(h.SinceUS), Reference: "HEDGE_STALLED",
-		Text: "对冲连续 " + opNumber(h.Withdrawn) + " 次在发送前撤回，敞口仍在。报价与下单已停，对冲仍在重试，发出后自动恢复。请核对费用上限、余额与场所规则。"}
+		Text: who + "连续 " + opNumber(h.Withdrawn) + " 次在发送前撤回，敞口仍在。" + stopped + "，对冲仍在重试，发出后自动恢复。请核对费用上限、余额与场所规则。"}
 }
 
 type endedHedge struct {
 	ID, SinceUS                   int64
 	Pair, State, Filled, Quantity string
+	Shared                        bool // It is for the institutions, or from an account that they use too.
 }
 
 // The rest of an ended hedge is still exposure. Name the original order, so
@@ -151,34 +153,32 @@ type endedHedge struct {
 func (h endedHedge) alert() ops.Alert {
 	end := map[string]string{"CANCELED": "已撤余", "REJECTED": "被拒", "FILLED": "撤余后补记为全部成交"}[h.State]
 	id := "H-" + opNumber(h.ID)
+	stopped := "报价与对冲已停"
+	if !h.Shared {
+		stopped = "兑换对冲已停，机构报价不受影响"
+	}
 	return ops.Alert{ID: "HR-" + opNumber(h.ID), Source: h.Pair, Since: opStamp(h.SinceUS), Reference: id,
-		Text: "外单 " + id + " " + end + "，成交 " + h.Filled + " / " + h.Quantity + "。报价与对冲已停，请在外单核查页确认恢复。"}
+		Text: "外单 " + id + " " + end + "，成交 " + h.Filled + " / " + h.Quantity + "。" + stopped + "，请在外单核查页确认恢复。"}
 }
 
-// Use the posted net in the same statement snapshot as the limits. Do not
-// conflate gross portfolio value or the display-only sign of margin with USD
+// Use the posted net of the institutions in the same statement snapshot as the
+// limits. Do not conflate gross portfolio value or the display-only sign of margin with USD
 // exposure. One warning per side keeps the frame independent of client count.
-func dollarWarnings(r *ops.Risk, limits []frameLimits) {
+func dollarWarnings(r *ops.Risk, own *string, limits []frameLimits) {
 	if len(limits) == 0 {
 		return
 	}
 	warn := func(code, text string) {
 		r.Alerts = append(r.Alerts, ops.Alert{ID: "USD-" + code, Source: "美元净敞口", Text: text, Since: r.AsOf, ObservedOnly: true, Reference: "USD_" + code})
 	}
-	var net amount.Decimal // No posted USD accounts has the same meaning as CurrentUSD.
-	for _, b := range r.Balances {
-		if b.Asset == "USD" {
-			if b.Net == nil {
-				warn("NET", "美元净额超出可表示范围。请核对逐币账本，暂停依赖此读数。")
-				return
-			}
-			var err error
-			net, err = amount.ParseSigned(*b.Net, amount.MaxScale)
-			if err != nil {
-				warn("NET", "美元净额不可用。请核对逐币账本，暂停依赖此读数。")
-				return
-			}
-		}
+	if own == nil {
+		warn("NET", "美元净额超出可表示范围。请核对逐币账本，暂停依赖此读数。")
+		return
+	}
+	net, err := amount.ParseSigned(*own, amount.MaxScale)
+	if err != nil {
+		warn("NET", "美元净额不可用。请核对逐币账本，暂停依赖此读数。")
+		return
 	}
 	var hit, invalid bool
 	for _, p := range limits {
@@ -196,39 +196,15 @@ func dollarWarnings(r *ops.Risk, limits []frameLimits) {
 	}
 	if hit {
 		if net.Sign() > 0 {
-			warn("LONG", "美元净多头 "+net.String()+" USD 已达到至少一条法币报价规则的上限。相应规则暂停增加多头，减仓仍须通过其余检查。")
+			warn("LONG", "机构美元净多头 "+net.String()+" USD 已达到至少一条法币报价规则的上限。相应规则暂停增加多头，减仓仍须通过其余检查。")
 		} else {
-			warn("SHORT", "美元净空头 "+net.Abs().String()+" USD 已达到至少一条法币报价规则的上限。相应规则暂停增加空头，减仓仍须通过其余检查。")
+			warn("SHORT", "机构美元净空头 "+net.Abs().String()+" USD 已达到至少一条法币报价规则的上限。相应规则暂停增加空头，减仓仍须通过其余检查。")
 		}
 	}
 }
 
-// sum adds up positions in dollars. One without a price takes the whole figure
-// away, and so does having none.
-type sum struct {
-	value   amount.Decimal
-	parts   int
-	unknown bool
-}
-
-func (s *sum) add(part *amount.Decimal) {
-	if s.parts++; part == nil {
-		s.unknown = true
-		return
-	}
-	s.value, _ = s.value.Add(*part)
-}
-
-func (s sum) text() *string {
-	if s.parts == 0 || s.unknown {
-		return nil
-	}
-	v, _ := s.value.Round(amount.MaxScale, amount.Ceiling)
-	return new(v.String())
-}
-
 func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarnings bool) (ops.Risk, error) {
-	row, e := f.q.RiskFrame(ctx, db.RiskFrameParams{Entity: entity, IncludeWarnings: includeWarnings})
+	row, e := f.q.RiskFrame(ctx, db.RiskFrameParams{Entity: entity, Synthetic: market.SyntheticOrigin, IncludeWarnings: includeWarnings})
 	if e != nil {
 		return ops.Risk{}, e
 	}
@@ -242,7 +218,7 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 		return ops.Risk{}, ErrInvalid
 	}
 	r.Aggregate = summary.Aggregate
-	dollarWarnings(&r, summary.USDLimits)
+	dollarWarnings(&r, summary.OwnUSD, summary.USDLimits)
 	for _, h := range summary.Ended {
 		r.Alerts = append(r.Alerts, h.alert())
 	}
@@ -252,19 +228,12 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 	// The timestamp of collection cannot renew an old valuation. An
 	// unpriced or stale position makes this view non-actionable.
 	expiry := row.CapturedUs + opsViewTTL.Microseconds()
-	// The limit of the institutions covers their own positions. The sum with the
-	// conversions is shown beside it and limits nothing.
-	var own, total sum
 	for _, x := range instruments {
 		x.Since, x.DueAt = opOptionalTime(x.SinceUS), opOptionalTime(x.DueUS)
-		profit, gross := x.value(books, row.CapturedUs)
+		profit := x.value(books, row.CapturedUs)
 		if x.Unrealized = nil; profit != nil {
 			p, _ := profit.Round(amount.MaxScale, amount.Floor)
 			x.Unrealized = new(p.String())
-		}
-		total.add(gross)
-		if risk.DeskOf(x.Pair) == risk.TradingDesk {
-			own.add(gross)
 		}
 		if x.Pair == market.StableDollar {
 			// Nothing evaluates this position, so only its price can expire.
@@ -295,10 +264,6 @@ func (f *Facts) readRiskFrame(ctx context.Context, entity string, includeWarning
 		}
 		r.Positions = append(r.Positions, x.Position)
 	}
-	if own.parts > 0 {
-		r.Aggregate.Exposure = own.text()
-	}
-	r.Aggregate.Combined = total.text()
 	r.ExpiresAt = opStamp(expiry)
 	return r, nil
 }

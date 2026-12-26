@@ -692,7 +692,7 @@ def quote_rejections():
 
 
 def dollar_warnings():
-    detect('internal/adapters/postgres', 'ops_risk.go', 'b.Asset == "USD"', 'b.Asset == "USDT"', 'TestDollarWarnings')
+    detect('internal/adapters/postgres', 'ops_risk.go', 'amount.ParseSigned(*own, amount.MaxScale)', 'amount.ParseSigned(*r.Balances[0].Net, amount.MaxScale)', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'hit = hit || alarm', 'hit = alarm', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'if invalid {', 'if invalid && !hit {', 'TestDollarWarnings')
     detect('internal/adapters/postgres', 'ops_risk.go', 'net.Abs().String()', 'net.String()', 'TestDollarWarnings')
@@ -3057,8 +3057,8 @@ def main():
         ('internal/adapters/postgres', 'recon.go', '|| !t.Charge.exact(t.Pair, a.Amount)', '', 'TestReconciliationRebuild'),
         ('internal/adapters/postgres', 'ops_risk.go', 'if x.Unrealized = nil; profit != nil {', 'if profit != nil {', 'TestFrameValuation'),
         ('internal/adapters/postgres', 'ops_risk.go', 'p.Cmp(*profit) < 0', 'p.Cmp(*profit) > 0', 'TestFrameValuation'),
-        ('internal/adapters/postgres', 'ops_risk.go', 'v.Cmp(*gross) > 0', 'v.Cmp(*gross) < 0', 'TestFrameValuation'),
-        ('internal/adapters/postgres', 'ops_risk.go', '\t\ts.unknown = true\n', '', 'TestFrameDesks'),
+        ('internal/adapters/postgres', 'ops_risk.go', '	if !h.Shared {', '	if h.Shared {', 'TestEndedHedgeAlert'),
+        ('internal/adapters/postgres', 'ops_risk.go', 'if risk.DeskOf(h.Pair) == risk.ConversionDesk {', 'if risk.DeskOf(h.Pair) != risk.ConversionDesk {', 'TestEndedHedgeAlert'),
         ('internal/adapters/postgres', 'ops_risk.go', 'net.Mul(b.Asks[0].Price)', 'net.Mul(b.Bids[0].Price)', 'TestFrameValuation'),
         ('internal/adapters/postgres', 'ops_risk.go', '&& c.Route.Pair != x.Pair', '&& false', 'TestFrameValuation'),
         ('internal/adapters/postgres', 'ops_risk.go', '!time.UnixMicro(us).Before(b.Peg.Until)', 'false', 'TestFrameValuation'),
@@ -3343,8 +3343,9 @@ def testnet_book():
         ('internal/bootstrap', 'routing.go', 'Name: l.route.Account})', 'Name: l.route.Inventory})', 'TestRoutingLocks'),
         ('internal/bootstrap', 'local_seed.go', 'Name: hedgeAccount}', 'Name: "coin"}', 'TestTradingDesk'),
         ('internal/adapters/postgres', 'desk.go', 'account: d.LeasedAccount, ', '', 'TestDeskMarketLease'),
-        ('internal/adapters/postgres', 'ops_risk.go', 'if risk.DeskOf(x.Pair) == risk.TradingDesk {', 'if true {', 'TestFrameDesks'),
-        ('internal/adapters/postgres', 'ops_risk.go', 's.parts == 0 || s.unknown', 's.unknown', 'TestDollarWarnings'),
+        ('internal/app/hedge', 'recovery.go', 's.Desk.Valid() && ', '', 'TestScope'),
+        ('internal/bootstrap', 'local_seed.go', 'Desk: risk.TradingDesk, Accounts', 'Desk: risk.ConversionDesk, Accounts', 'TestTradingDesk'),
+        ('internal/bootstrap', 'routing.go', 'Desk: risk.DeskOf(x.key.Instrument)', 'Desk: risk.ConversionDesk', 'TestRoutingLocks'),
         ('internal/adapters/postgres', 'ops_risk.go', 'x.Limit = &u.InventoryLimit', 'x.Limit = new(u.InventoryLimit + "0")', 'TestFrameDesks'),
         ('internal/adapters/postgres', 'ops_risk.go', 'if words := convertState[u.State]; words != "" {', 'if words := convertState[u.State]; false {', 'TestFrameDesks'),
         ('internal/adapters/postgres', 'ops_risk.go', 'if u.InventoryLimit == "" {', 'if false {', 'TestFrameDesks'),

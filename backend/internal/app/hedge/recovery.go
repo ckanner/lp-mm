@@ -8,20 +8,23 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
-// Scope names the accounts at venues that one hedger answers for. What another
-// hedger has sent from another account is neither its work nor its obstacle.
+// Scope names the desk and the accounts at venues that one hedger answers for. It
+// looks up what was sent from its accounts and leaves the rest to others. But an
+// unresolved order for its own desk is an obstacle wherever it was sent.
 type Scope struct {
 	Entity   string
+	Desk     risk.Desk
 	Accounts []Account
 }
 
 type Account struct{ Venue, Name string }
 
 func (s Scope) Valid() bool {
-	return token.MatchString(s.Entity) && len(s.Accounts) > 0 &&
+	return token.MatchString(s.Entity) && s.Desk.Valid() && len(s.Accounts) > 0 &&
 		!slices.ContainsFunc(s.Accounts, func(a Account) bool { return !token.MatchString(a.Venue) || !token.MatchString(a.Name) })
 }
 

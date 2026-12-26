@@ -32,7 +32,7 @@ SELECT (SELECT count(*) FROM q),(SELECT count(*) FROM q WHERE manual),
  (SELECT count(*) FROM customer_trades WHERE entity_id='issuer'),
  (SELECT count(*) FROM venue_fills WHERE entity_id='issuer'),
  (SELECT count(*) FROM hedge_withdrawals WHERE entity_id='issuer'),
- coalesce(ceil(least(wallet_total_exposure('issuer'),1e18))::bigint,-1),
+ coalesce((SELECT ceil(least(total,1e18))::bigint FROM total_exposure('issuer')),-1),
  (SELECT state FROM wallet_convert_usage('issuer')),
  coalesce((SELECT ceil(extract(epoch FROM observed))::bigint FROM lpmm_runtime_signals
  WHERE name='testnet-pause' AND observed>statement_timestamp()),0),

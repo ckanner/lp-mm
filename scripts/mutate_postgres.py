@@ -296,8 +296,8 @@ def dollar_warnings(probe):
     probe('internal/adapters/postgres', 'policy_apply.go', 'p.ShortUSD = value', 'p.LongUSD = value', 'TestNetUSDBoard')
     probe('internal/domain/orders', 'routes.go', 'next.Cmp(long) > 0 && next.Cmp(g.NetUSD) > 0', 'false', 'TestNetUSDBoard')
     probe('internal/domain/orders', 'routes.go', 'next.Cmp(short.Neg()) < 0 && next.Cmp(g.NetUSD) < 0', 'false', 'TestNetUSDBoard')
-    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $2::boolean AND entity_id=$1', 'WHERE ($2::boolean OR true) AND entity_id=$1', 'TestNetUSDWarning')
-    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $2::boolean AND entity_id=$1', 'WHERE $2::boolean', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $3::boolean AND entity_id=$1', 'WHERE ($3::boolean OR true) AND entity_id=$1', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $3::boolean AND entity_id=$1', 'WHERE $3::boolean', 'TestNetUSDWarning')
     probe('internal/gen/db', 'ops_risk.sql.go', 'JOIN trading_policies p ON p.entity_id=$1', 'JOIN trading_policies p ON true', 'TestNetUSDWarning')
     probe('internal/gen/db', 'ops_risk.sql.go', 'ORDER BY institution_id DESC,subject_id DESC,pair DESC,revision DESC', 'ORDER BY institution_id DESC,subject_id DESC,pair DESC,revision ASC', 'TestNetUSDWarning')
     probe('internal/gen/db', 'ops_risk.sql.go', 'DISTINCT ON (institution_id,subject_id,pair)', 'DISTINCT ON (institution_id)', 'TestNetUSDWarning')
@@ -305,7 +305,11 @@ def dollar_warnings(probe):
     probe('internal/gen/db', 'ops_risk.sql.go', "i ON i.definition->>'Enabled'='true'", 'i ON true', 'TestNetUSDWarning')
     probe('internal/gen/db', 'ops_risk.sql.go', "SELECT DISTINCT p.definition->>'LongUSD'", "SELECT p.definition->>'LongUSD'", 'TestNetUSDWarning')
     probe('internal/adapters/postgres', 'ops_recon.go', 'f.readRiskFrame(ctx, s.Entity, true)', 'f.readRiskFrame(ctx, s.Entity, false)', 'TestNetUSDWarning')
-    probe('internal/adapters/postgres', 'ops_risk.go', 'dollarWarnings(&r, summary.USDLimits)', '', 'TestNetUSDWarning')
+    probe('internal/adapters/postgres', 'ops_risk.go', 'dollarWarnings(&r, summary.OwnUSD, summary.USDLimits)', '', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', "CASE WHEN EXISTS(SELECT FROM current_risk r WHERE r.instrument<>'USDT/USD') THEN e.own::text END", 'e.own::text', 'TestTraderRiskFrame')
+    # A conversion neither uses up nor frees the dollars of the institutions.
+    probe('internal/gen/db', 'orders.sql.go', " AND left(account_key,7)<>'wallet:'\n AND category", '\n AND category', 'TestWalletConvertNetUSD')
+    probe('internal/gen/db', 'ops_risk.sql.go', "sum(balance) FILTER(WHERE left(account_key,7)<>'wallet:')", 'sum(balance)', 'TestWalletConvertNetUSD')
 
 
 def deposit_details(probe):
@@ -1703,7 +1707,13 @@ def register(probe):
     probe(*lease, '(p.venue,p.venue_account)=(" + venue + "," + account + "))"', 'false AND p.venue=" + venue + ")"', 'TestHedgeAccounts')
     probe(*lease, "AND s.instrument<>'` + market.StableDollar + `'", "AND s.instrument<>'` + market.SyntheticOrigin + `'", 'TestHedgeAccounts')
     queue = 'internal/gen/db', 'recovery.sql.go'
-    probe(*queue, "NOT q.closed AND o.venue||' '||o.venue_account=ANY($2::text[])", "NOT q.closed AND $2::text[] IS NOT NULL", 'TestHedgeAccounts')
+    probe(*queue, "((o.pair='USDT/USD')=$2::boolean OR o.venue||' '||o.venue_account=ANY($3::text[]))", "$2::boolean IS NOT NULL AND o.venue||' '||o.venue_account=ANY($3::text[])", 'TestHedgeAccounts')
+    probe(*queue, "((o.pair='USDT/USD')=$2::boolean OR o.venue||' '||o.venue_account=ANY($3::text[]))", "(o.pair='USDT/USD')=$2::boolean AND $3::text[] IS NOT NULL", 'TestHedgeAccounts')
+    probe(*queue, "((o.pair='USDT/USD')=$2::boolean OR o.venue||' '||o.venue_account=ANY($3::text[]))", "$2::boolean IS NOT NULL AND $3::text[] IS NOT NULL", 'TestHedgeAccounts')
+    probe('internal/adapters/postgres', 'recovery.go', 'Conversion: scope.Desk == risk.ConversionDesk', 'Conversion: false', 'TestHedgeAccounts')
+    probe('internal/gen/db', 'ops_risk.sql.go', "(o.pair<>'USDT/USD' OR EXISTS(", "(true OR EXISTS(", 'TestHedgeAccounts')
+    probe('internal/gen/db', 'ops_risk.sql.go', "WHERE (r->>'Venue',r->>'Account')=(o.venue,o.venue_account)", "WHERE r->>'Venue'=o.venue", 'TestHedgeAccounts')
+    probe('internal/gen/db', 'ops_risk.sql.go', "WHERE (r->>'Venue',r->>'Account')=(o.venue,o.venue_account)", "WHERE false", 'TestHedgeAccounts')
     probe(*queue, "WHERE q.entity_id=$1 AND o.venue||' '||o.venue_account=ANY($2::text[])", "WHERE q.entity_id=$1 AND $2::text[] IS NOT NULL", 'TestHedgeAccounts')
     probe(*queue, "p.venue||' '||p.venue_account=ANY($3::text[])", "$3::text[] IS NOT NULL", 'TestHedgeAccounts')
     probe('internal/adapters/postgres', 'market_lease.go', '(h.origin<>\'testnet\' OR h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint)', 'true', 'TestHedgeResumeOrigins')

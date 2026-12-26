@@ -138,17 +138,21 @@ func (q *Queries) FinishProbe(ctx context.Context, arg FinishProbeParams) (Finis
 const hasOpenProbes = `-- name: HasOpenProbes :one
 SELECT EXISTS (
   SELECT 1 FROM hedge_recovery_queue q JOIN venue_orders o ON (o.entity_id,o.id)=(q.entity_id,q.order_id)
-  WHERE q.entity_id=$1 AND NOT q.closed AND o.venue||' '||o.venue_account=ANY($2::text[])
+  WHERE q.entity_id=$1 AND NOT q.closed
+   AND ((o.pair='USDT/USD')=$2::boolean OR o.venue||' '||o.venue_account=ANY($3::text[]))
 )
 `
 
 type HasOpenProbesParams struct {
-	Entity   string
-	Accounts []string
+	Entity     string
+	Conversion bool
+	Accounts   []string
 }
 
+// The condition of TradingPlan: an unresolved order stops the desk whose
+// instrument it moves, wherever it was sent, and whoever shares its account.
 func (q *Queries) HasOpenProbes(ctx context.Context, arg HasOpenProbesParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasOpenProbes, arg.Entity, arg.Accounts)
+	row := q.db.QueryRow(ctx, hasOpenProbes, arg.Entity, arg.Conversion, arg.Accounts)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

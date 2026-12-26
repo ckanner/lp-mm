@@ -101,7 +101,7 @@ func hedgeContract(t *testing.T, k risk.Key, gen int64) postgres.HedgeRequest {
 
 // demoDesk is the one account that hedges in these tests.
 func demoDesk(entity string) hedge.Scope {
-	return hedge.Scope{Entity: entity, Accounts: []hedge.Account{{Venue: "alpha", Name: "demo"}}}
+	return hedge.Scope{Entity: entity, Desk: risk.TradingDesk, Accounts: []hedge.Account{{Venue: "alpha", Name: "demo"}}}
 }
 
 func reserveHedge(r postgres.HedgeRequest, out *postgres.HedgeResult) operation {

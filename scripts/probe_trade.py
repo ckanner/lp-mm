@@ -1231,6 +1231,7 @@ CASES = [
     ('packages/contracts/src/operations.ts', 'row.state === (row.resume.terminal === "FILLED" ? "FILLED" : "CANCELLED")', 'true', 'apps/ops/test/unit/hedgeResume.test.tsx', '恢复状态只能出现在'),
     ('packages/contracts/src/operations.ts', 'row.state === (row.resume.terminal === "FILLED" ? "FILLED" : "CANCELLED")', '["FILLED", "CANCELLED"].includes(row.state)', 'apps/ops/test/unit/hedgeResume.test.tsx', '补记后全部成交'),
     ('apps/ops/src/live/Review.tsx', 'resume.terminal === "FILLED" ?', 'false ?', 'apps/ops/test/unit/hedgeResume.test.tsx', '补记后全部成交'),
+    ('apps/ops/src/live/Review.tsx', 'item.pair === "USDT/USD"', 'item.pair !== "USDT/USD"', 'apps/ops/test/unit/hedgeResume.test.tsx', '兑换外单只说兑换对冲已停'),
     ('apps/ops/src/live/Review.tsx', '{pending && (', '{!pending && (', 'apps/ops/test/unit/hedgeResume.test.tsx', '未确认的外单说明系统会再查'),
     ('apps/ops/src/live/Review.tsx', 'pending || late ||', 'pending ||', 'apps/ops/test/unit/hedgeResume.test.tsx', '终态之后的凭据成交更多'),
     ('apps/ops/src/live/Review.tsx', '18) > exact(item.confirmed, 18)', '18) >= exact(item.confirmed, 18)', 'apps/ops/test/unit/hedgeResume.test.tsx', '终态之后的凭据没有更多成交'),
@@ -2009,7 +2010,7 @@ CASES = [
 
 PARTS = ("first", "second", "third", "fourth")
 # Update only after reviewing the inventory.
-EXPECTED = 1921
+EXPECTED = 1922
 
 
 def plan(part):

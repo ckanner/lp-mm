@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -35,19 +36,20 @@ func (x *probeExample) Fills(context.Context, venue.Key) ([]venue.Fill, error) {
 	return x.report.Fills, nil
 }
 
-var deskScope = Scope{Entity: "desk", Accounts: []Account{{"alpha", "demo"}}}
+var deskScope = Scope{Entity: "desk", Desk: risk.TradingDesk, Accounts: []Account{{"alpha", "demo"}}}
 
 func TestScope(t *testing.T) {
-	two := Scope{Entity: "desk", Accounts: []Account{{"alpha", "demo"}, {"beta", "coin"}}}
+	two := Scope{Entity: "desk", Desk: risk.ConversionDesk, Accounts: []Account{{"alpha", "demo"}, {"beta", "coin"}}}
 	if !two.Valid() || !slices.Equal(two.Keys(), []string{"alpha demo", "beta coin"}) {
 		t.Fatal(two.Keys())
 	}
 	for _, s := range []Scope{
-		{}, {Entity: "desk"}, {Accounts: deskScope.Accounts}, {Entity: "a b", Accounts: deskScope.Accounts},
-		{Entity: "desk", Accounts: []Account{{"alpha", "demo"}, {}}}, {Entity: "desk", Accounts: []Account{{"alpha", "de mo"}}}, {Entity: "desk", Accounts: []Account{{"al pha", "demo"}}},
+		{}, {Entity: "desk", Desk: risk.TradingDesk}, {Desk: risk.TradingDesk, Accounts: deskScope.Accounts}, {Entity: "a b", Desk: risk.TradingDesk, Accounts: deskScope.Accounts},
+		{Entity: "desk", Accounts: deskScope.Accounts}, {Entity: "desk", Desk: "OTHER", Accounts: deskScope.Accounts},
+		{Entity: "desk", Desk: risk.TradingDesk, Accounts: []Account{{"alpha", "demo"}, {}}}, {Entity: "desk", Desk: risk.TradingDesk, Accounts: []Account{{"alpha", "de mo"}}}, {Entity: "desk", Desk: risk.TradingDesk, Accounts: []Account{{"al pha", "demo"}}},
 	} {
 		if s.Valid() {
-			t.Fatal("a hedger without accounts of its own", s)
+			t.Fatal("a hedger without a desk or accounts of its own", s)
 		}
 		if _, err := (Recovery{Store: new(probeExample), Resolve: func(venue.Key) (spot.Route, venue.OrderLookup, error) { return spot.Route{}, nil, nil },
 			Policy: ProbePolicy{Lease: time.Second, Initial: time.Second, Maximum: time.Second, EscalateAfter: time.Second, EscalateAttempts: 1}}).RunOne(t.Context(), s, "probe"); !errors.Is(err, venue.ErrInvalid) {

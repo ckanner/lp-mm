@@ -201,7 +201,7 @@ Go 新增 63 条，总数 1478。数据库新增 6 条，合入 main 后总数 1
 | 反复撤回而不告警、不停止，或发出后、无需对冲后仍不恢复，或新旧法人没有上限 | `TestEndedHedgeAlert`、`TestHedgeStall`、`TestHedgeEndingUpgrade` |
 | 直接改库冒充确认，用旧回执或别单回执确认 | `TestHedgeEndingGuards`、`TestHedgeResumeOtherOrder` |
 | 放行检查逐张读历史外单 | `TestHedgeResumeLongHistory` |
-| 真实兑换持仓计入机构组合，或被自动对冲。合计敞口漏算 | `TestWalletConvertDesk`、`TestExposureTotal` |
+| 真实兑换持仓计入机构组合，或被自动对冲。合计敞口漏算 | `TestWalletConvertDesk`、`TestWalletConvertNetUSD`、`TestExposureTotal` |
 | 注入之外仍写收款方、凭据或余额 | `TestPersistentSeedWithoutMaterials`、`public_seed` |
 | 发布包或程序源码带合成材料 | `test_fixed_book_is_never_released`、`test_materials_stay_out_of_the_program` |
 

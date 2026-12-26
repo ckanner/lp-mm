@@ -105,7 +105,7 @@ func NewManagedRouting(key risk.Key, db routingStore, sources []ReplaySource, se
 // scope covers the lanes that are switched off too. They can still have an order
 // from before.
 func (x *ManagedRouting) scope() hedge.Scope {
-	s := hedge.Scope{Entity: x.key.Entity}
+	s := hedge.Scope{Entity: x.key.Entity, Desk: risk.DeskOf(x.key.Instrument)}
 	for _, l := range x.lanes {
 		s.Accounts = append(s.Accounts, hedge.Account{Venue: l.route.Venue, Name: l.route.Account})
 	}
