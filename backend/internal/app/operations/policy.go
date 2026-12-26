@@ -67,6 +67,7 @@ const (
 	PolicyDecided = "ALREADY_DECIDED"  // Somebody has decided about the proposal.
 	PolicyLate    = "PROPOSAL_EXPIRED" // Nobody has decided in time.
 	PolicyRefused = "POLICY_REFUSED"   // The database has refused what this program thought right.
+	PolicyHeld    = "STOP_NOT_TAKEN"   // A stop has waited too long. Everything goes on as before.
 )
 
 func policyIntent(entity, operation, action, reason string, parts ...any) WalletIntent {

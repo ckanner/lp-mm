@@ -19,6 +19,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	"github.com/ckanner/lp-mm/backend/internal/app/withdrawals"
 	walletpb "github.com/ckanner/lp-mm/backend/internal/gen/wallet"
 	"github.com/ckanner/lp-mm/backend/internal/gen/walletspec"
 	"github.com/ckanner/lp-mm/backend/internal/ports"
@@ -224,6 +225,15 @@ func walletPayees(in *walletSetup, accounts walletauth.Service, db localCluster)
 		slog.Warn("钱包未配置代币合约地址，不能保存链上收款方式")
 	}
 	return out, errors.Join(err, out.Ready())
+}
+
+// walletWithdrawals assembles the orders over the same store, with the same places for
+// requests as the targets, or both together would take every connection. No provider that pays
+// anybody is part of this program yet, so no rail is served and nothing is frozen.
+func walletWithdrawals(in *walletSetup, accounts walletauth.Service, targets payees.Service, db localCluster) (withdrawals.Service, error) {
+	store, err := postgres.NewWalletAuth(postgres.New(db.trading), issuer, in.vault, accounts.Rules)
+	slog.Warn("钱包未接通付款渠道，提现一律答复已停用")
+	return withdrawals.Service{Store: store, Funds: accounts, Target: targets.Entry, Gate: targets.Gate}, err
 }
 
 // compareTarget has the contract say what makes two targets the same.

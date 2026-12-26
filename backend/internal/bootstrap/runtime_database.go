@@ -132,7 +132,7 @@ const walletGrant = `
  GRANT UPDATE(wallet_account_id,amount,status,confirmations,required_confirmations,policy_version,kyt_result,name_result,hold_reasons,journal_id,held,returned,released,remaining,reversal_journal_id,reversed,
   recovery_due,recovery_reference,recovery_at,claimed_by,claim_reference,claimed_at,revision,status_at) ON wallet_deposits TO lpmm_app;
  GRANT UPDATE(status,settled,charged_fee,journal_id,status_at) ON wallet_hold_actions TO lpmm_app;
- GRANT UPDATE(settled,charged_fee,released,remaining_frozen,returned,status,failure_reason,revision,status_at,completed_at,intent_hmac,intent_hmac_key_version) ON wallet_withdrawals TO lpmm_app;
+ GRANT UPDATE(settled,charged_fee,released,remaining_frozen,returned,status,failure_reason,revision,status_at,completed_at,intent_hmac,intent_hmac_key_version,request_cipher,request_key_version) ON wallet_withdrawals TO lpmm_app;
  GRANT UPDATE(status,dispatched_at,dispatched_by,resolved_by,resolution_reference,unpaid_fact_no,status_at) ON wallet_payouts TO lpmm_app;
  GRANT UPDATE(returned,released,remaining,changed_at) ON wallet_payout_bounces TO lpmm_app;
  GRANT UPDATE(status,decided_by,decided_at,decision_id,decision_reason,published_version) ON wallet_policy_proposals TO lpmm_app;

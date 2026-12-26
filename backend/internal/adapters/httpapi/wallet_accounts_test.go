@@ -19,6 +19,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
 	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	auth "github.com/ckanner/lp-mm/backend/internal/app/walletauth"
+	"github.com/ckanner/lp-mm/backend/internal/app/withdrawals"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/wallet"
 	routes "github.com/ckanner/lp-mm/backend/internal/gen/walletroutes"
@@ -53,6 +54,9 @@ type clerk struct {
 	order  kyc.Request
 	far    kyc.Progress
 	payee  payees.Payee
+	quote  withdrawals.Quote
+	paid   withdrawals.Order
+	peeked int // How often a session was read without a sign of life.
 }
 
 func newClerk() *clerk { return &clerk{live: authn.Issue(), next: authn.Issue(), scope: "FULL"} }
@@ -85,6 +89,11 @@ func (k *clerk) Read(_ context.Context, t authn.Ticket) (auth.Session, error) {
 		return auth.Session{}, auth.ErrUnauthenticated
 	}
 	return k.session(), nil
+}
+
+func (k *clerk) Peek(ctx context.Context, t authn.Ticket) (auth.Session, error) {
+	k.peeked++
+	return k.Read(ctx, t)
 }
 
 func (k *clerk) Renew(_ context.Context, from auth.Origin, _ authn.Ticket) (authn.Ticket, auth.Session, error) {
@@ -121,12 +130,14 @@ func counterFor(t *testing.T, b Browser, k *clerk) counter {
 	t.Helper()
 	w := walletFor(b)
 	w.Accounts, w.Applications, w.Payees, w.Decode, w.Encode = k, k, k, protojson.Unmarshal, func(m proto.Message) ([]byte, error) { return protojson.Marshal(m) }
-	w.Problem = func(code, _, retry string, fields []string) (int, []byte) {
+	w.Withdrawals = payouts{k}
+	w.Problem = func(p Trouble) (int, []byte) {
+		code := p.Code
 		status := map[string]int{"UNAUTHENTICATED": 401, "FORBIDDEN": 403, "INVALID_REQUEST": 400, "RATE_LIMITED": 429}[code]
 		if status == 0 {
 			status = 503
 		}
-		return status, []byte(strings.TrimSpace(code + " " + retry + strings.Join(fields, ",")))
+		return status, []byte(strings.TrimSpace(code + " " + p.RetryAt + strings.Join(p.Fields, ",") + p.Limit + p.Currency))
 	}
 	return counter{t, w, k}
 }
@@ -382,7 +393,7 @@ func TestWalletClientAddress(t *testing.T) {
 func TestWalletAccountsBinding(t *testing.T) {
 	c := counterFor(t, browserFor(id.Wallet), newClerk())
 	for name, change := range map[string]func(*Wallet){"decoder": func(w *Wallet) { w.Decode = nil }, "encoder": func(w *Wallet) { w.Encode = nil },
-		"form": func(w *Wallet) { w.Applications = nil }, "payout target": func(w *Wallet) { w.Payees = nil }} {
+		"form": func(w *Wallet) { w.Applications = nil }, "payout target": func(w *Wallet) { w.Payees = nil }, "withdrawal": func(w *Wallet) { w.Withdrawals = nil }} {
 		w := c.Wallet
 		if change(&w); w.Bind(CustomerWallet(inertListener{})) != id.ErrInvalid {
 			t.Error("accounts without a", name)

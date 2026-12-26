@@ -14,8 +14,9 @@ import (
 const addWalletPayee = `-- name: AddWalletPayee :one
 INSERT INTO wallet_beneficiaries (entity_id, beneficiary_id, wallet_account_id, saved, client_beneficiary_id, intent_hmac, intent_hmac_key_version, currency, rail,
     target_cipher, target_key_version, target_hmac, target_hmac_key_version, display_target)
-VALUES ($1, $2, $3, true, $4::text, $5::bytea, $6::integer, $7, $8,
-    $9, $6::integer, $10, $6::integer, $11)
+VALUES ($1, $2, $3, $4, $5::text, $6::bytea,
+    CASE WHEN $6::bytea IS NOT NULL THEN $7::integer END, $8, $9,
+    $10, $7::integer, $11, $7::integer, $12)
 RETURNING created_at
 `
 
@@ -23,7 +24,8 @@ type AddWalletPayeeParams struct {
 	EntityID            string
 	BeneficiaryID       string
 	WalletAccountID     string
-	ClientBeneficiaryID string
+	Saved               bool
+	ClientBeneficiaryID pgtype.Text
 	IntentHmac          []byte
 	KeyVersion          int32
 	Currency            string
@@ -33,11 +35,13 @@ type AddWalletPayeeParams struct {
 	DisplayTarget       string
 }
 
+// One that a withdrawal has written has no number of the customer.
 func (q *Queries) AddWalletPayee(ctx context.Context, arg AddWalletPayeeParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, addWalletPayee,
 		arg.EntityID,
 		arg.BeneficiaryID,
 		arg.WalletAccountID,
+		arg.Saved,
 		arg.ClientBeneficiaryID,
 		arg.IntentHmac,
 		arg.KeyVersion,
@@ -70,6 +74,23 @@ func (q *Queries) DeleteWalletPayee(ctx context.Context, arg DeleteWalletPayeePa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const holdWalletPlace = `-- name: HoldWalletPlace :exec
+SELECT FROM wallet_beneficiaries b WHERE b.entity_id = $1 AND (b.target_hmac = ANY($2::bytea[]) OR b.beneficiary_id = $3::text) ORDER BY b.beneficiary_id FOR SHARE
+`
+
+type HoldWalletPlaceParams struct {
+	EntityID string
+	Digests  [][]byte
+	Own      string
+}
+
+// Every target of one place, whichever customer has it, and one by its own number, in case
+// it has just got another digest. Whoever closes one of them waits.
+func (q *Queries) HoldWalletPlace(ctx context.Context, arg HoldWalletPlaceParams) error {
+	_, err := q.db.Exec(ctx, holdWalletPlace, arg.EntityID, arg.Digests, arg.Own)
+	return err
 }
 
 const walletCodeFresh = `-- name: WalletCodeFresh :one
@@ -162,35 +183,36 @@ func (q *Queries) WalletPayeeDeleted(ctx context.Context, arg WalletPayeeDeleted
 	return deleted, err
 }
 
-const walletPayeeSaved = `-- name: WalletPayeeSaved :one
-SELECT coalesce(bool_or(b.target_hmac = ANY($1::bytea[])), false)::boolean AS saved,
+const walletPayeePlace = `-- name: WalletPayeePlace :one
+SELECT coalesce(max(b.beneficiary_id) FILTER (WHERE b.target_hmac = ANY($1::bytea[])), '')::text AS saved,
     coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL($2::bigint[])), 0)::integer AS unreadable
 FROM wallet_beneficiaries b
 WHERE b.entity_id = $3 AND b.wallet_account_id = $4 AND b.saved AND b.deleted_at IS NULL
 `
 
-type WalletPayeeSavedParams struct {
+type WalletPayeePlaceParams struct {
 	Digests         [][]byte
 	Held            []int64
 	EntityID        string
 	WalletAccountID string
 }
 
-type WalletPayeeSavedRow struct {
-	Saved      bool
+type WalletPayeePlaceRow struct {
+	Saved      string
 	Unreadable int32
 }
 
-// One place has another digest under every key. A target under a key that this
-// process has not got might be the same one.
-func (q *Queries) WalletPayeeSaved(ctx context.Context, arg WalletPayeeSavedParams) (WalletPayeeSavedRow, error) {
-	row := q.db.QueryRow(ctx, walletPayeeSaved,
+// The target that this customer has saved for the same place. Nobody hears that somebody
+// else has it too. One place has another digest under every key, and a target under a key
+// that this process has not got might be the same one.
+func (q *Queries) WalletPayeePlace(ctx context.Context, arg WalletPayeePlaceParams) (WalletPayeePlaceRow, error) {
+	row := q.db.QueryRow(ctx, walletPayeePlace,
 		arg.Digests,
 		arg.Held,
 		arg.EntityID,
 		arg.WalletAccountID,
 	)
-	var i WalletPayeeSavedRow
+	var i WalletPayeePlaceRow
 	err := row.Scan(&i.Saved, &i.Unreadable)
 	return i, err
 }
@@ -223,7 +245,8 @@ type WalletPayeesRow struct {
 	Verified            bool
 }
 
-// The newest first. The cursor is the last one of the page before, deleted or not.
+// The newest first. The cursor is the last one of the page before, deleted or not. Whether
+// the staff have closed the place of one is not known here: its other digests are needed.
 func (q *Queries) WalletPayees(ctx context.Context, arg WalletPayeesParams) ([]WalletPayeesRow, error) {
 	rows, err := q.db.Query(ctx, walletPayees,
 		arg.EntityID,
@@ -296,6 +319,32 @@ func (q *Queries) WalletPayer(ctx context.Context, arg WalletPayerParams) (Walle
 		&i.TwoFactor,
 		&i.CooldownUntil,
 	)
+	return i, err
+}
+
+const walletPlacesClosed = `-- name: WalletPlacesClosed :one
+SELECT coalesce(array_agg(DISTINCT b.target_hmac) FILTER (WHERE b.target_hmac = ANY($1::bytea[])), '{}')::bytea[] AS closed,
+    coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL($2::bigint[])), 0)::integer AS unreadable
+FROM wallet_beneficiaries b WHERE b.entity_id = $3 AND b.revoked_at IS NOT NULL
+`
+
+type WalletPlacesClosedParams struct {
+	Digests  [][]byte
+	Held     []int64
+	EntityID string
+}
+
+type WalletPlacesClosedRow struct {
+	Closed     [][]byte
+	Unreadable int32
+}
+
+// Which of these digests the staff have closed, for everybody. After locks it sees what
+// they have waited for. A closed one under a key that is not at hand might be any of them.
+func (q *Queries) WalletPlacesClosed(ctx context.Context, arg WalletPlacesClosedParams) (WalletPlacesClosedRow, error) {
+	row := q.db.QueryRow(ctx, walletPlacesClosed, arg.Digests, arg.Held, arg.EntityID)
+	var i WalletPlacesClosedRow
+	err := row.Scan(&i.Closed, &i.Unreadable)
 	return i, err
 }
 

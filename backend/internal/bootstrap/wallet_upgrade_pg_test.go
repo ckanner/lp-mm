@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,6 +35,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/app/walletpolicy"
+	"github.com/ckanner/lp-mm/backend/internal/app/withdrawals"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/identity"
@@ -633,7 +635,12 @@ func testWalletCustomer(t *testing.T, owner, worker *pgxpool.Pool) {
 	if saved, err := service.Store.(*postgres.WalletAuth).PayeeByNumber(ctx, session.UID, "payee-1"); err != nil || saved.Holder != "Ann Example" {
 		t.Fatal("the payout target did not move to the next key", err)
 	}
-	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=25 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=8 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
+	// So has what the customer asked for.
+	checkLocal(t, worker.QueryRow(ctx, "SELECT count(*)=2 AND bool_and(intent_hmac_key_version=3 AND request_key_version=3) FROM wallet_withdrawals WHERE wallet_account_id='payer'").Scan(&ok))
+	if !ok {
+		t.Fatal("the withdrawals did not move to the next key")
+	}
+	checkLocal(t, worker.QueryRow(ctx, `SELECT count(*)=27 AND bool_and(closed_at IS NOT NULL) AND (SELECT count(*)=8 FROM wallet_rekeys WHERE new_versions @> '{"payload_hmac_key_version":3}')
 		FROM wallet_key_versions WHERE key_version=3 AND registered_by='owner' AND reference='case-3'`).Scan(&ok))
 	if !ok {
 		t.Fatal("the change of keys left no complete history")
@@ -677,6 +684,7 @@ func testWalletSecurity(t *testing.T, owner, worker *pgxpool.Pool, service walle
 	pass, err = service.ConfirmTotp(ctx, from, pass.Session, enrolled.ID, walletCode(t, enrolled.Secret, now))
 	checkLocal(t, err)
 	testWalletPayees(t, owner, worker, service, vault, pass.Session, fund, walletCode(t, enrolled.Secret, now.Add(30*time.Second)), link)
+	testWalletOrders(t, owner, worker, service, vault, pass.Session, fund, walletCode(t, enrolled.Secret, now.Add(30*time.Second)))
 	next := ports.NewSecret("next@example.test")
 	_, err = service.ChangeEmail(ctx, from, pass.Session, walletauth.EmailRequest{Password: in.Password, Email: next, Code: walletCode(t, enrolled.Secret, now.Add(30*time.Second))})
 	checkLocal(t, err)
@@ -809,6 +817,68 @@ func testWalletPayees(t *testing.T, owner, worker *pgxpool.Pool, accounts wallet
 	aside("UPDATE wallet_totp_factors SET last_step=last_step-1 WHERE uid='$1' AND status='ACTIVE'")
 }
 
+// So they are to freeze the money of a withdrawal, whether a person has to look or not,
+// and to look at an order once more.
+func testWalletOrders(t *testing.T, owner, worker *pgxpool.Pool, accounts walletauth.Service, vault *postgres.Vault, who walletauth.Session, fund, code ports.Secret) {
+	t.Helper()
+	ctx, from := t.Context(), walletauth.Origin{Address: "192.0.2.1", RequestID: "R1"}
+	aside := func(sql string) {
+		t.Helper()
+		_, err := owner.Exec(ctx, "BEGIN; SET LOCAL session_replication_role=replica; "+sql+"; COMMIT")
+		checkLocal(t, err)
+	}
+	again := "UPDATE wallet_totp_factors SET last_step=last_step-1 WHERE uid='" + who.UID + "' AND status='ACTIVE'"
+	aside(`INSERT INTO ledger_accounts(entity_id,account_key,category,owner_key,subaccount,currency,business_scope,balance) VALUES
+		 ('issuer','wallet:payer:pool','CUSTODY','payer','main','USDT','WALLET',100),('issuer','wallet:payer','CLIENT','payer','wallet_available','USDT','WALLET',-100),('issuer','wallet:payer:frozen','CLIENT','payer','wallet_withdraw_frozen','USDT','WALLET',0);
+		INSERT INTO withdraw_fee_policies(entity_id,revision,rail,fixed_fee,fee_rate,min_amount,max_amount,proposal_id,requested_by,approved_by) VALUES('issuer',1,'TRC20',1,0,10,50,'made-up','policy-a','policy-b');
+		INSERT INTO withdraw_auto_policies(entity_id,currency,version,single_limit,client_day_limit,global_hour_limit,global_day_limit,target_cooldown_hours,proposal_id,requested_by,approved_by) VALUES('issuer','USDT',1,50,100,100,100,24,'made-up','policy-a','policy-b');
+		INSERT INTO wallet_controls(entity_id,control,halted,proposal_id,requested_by,approved_by,reason) VALUES('issuer','WITHDRAWAL',false,'made-up','policy-a','policy-b','case 1')`)
+	in := &walletSetup{vault: vault, letters: accounts.Letters, payouts: payees.Checks{Country: func(string) bool { return true }, Contracts: map[string]string{"TRC20": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"}}}
+	targets, err := walletPayees(in, accounts, localCluster{trading: worker})
+	checkLocal(t, err)
+	desk, err := walletWithdrawals(in, accounts, targets, localCluster{trading: worker})
+	checkLocal(t, err)
+	ask := withdrawals.Request{Number: "order-1", Amount: "20", FeeRevision: 1, Target: payees.Target{Rail: "TRC20", Number: "TA4Y62o6YC2Zsck9rZVGTvqW1AQ7X9zTnj"}, Contact: "ann@example.test", FundPassword: fund, Code: code}
+	if _, err = desk.Submit(ctx, from, who, ask); !errors.Is(err, withdrawals.ErrHalted) {
+		t.Fatal("this program pays nobody yet", err)
+	}
+	desk.Rails = map[string]bool{"TRC20": true}
+	if quote, err := desk.Preview(ctx, who, withdrawals.Ask{Rail: "TRC20", Amount: "20"}); err != nil || quote.Net.String() != "19" {
+		t.Fatal("nobody tells what it costs", err)
+	}
+	first, err := desk.Submit(ctx, from, who, ask)
+	if checkLocal(t, err); first.Status != "PENDING_REVIEW" {
+		t.Fatal("nobody has verified this target", first.Status)
+	}
+	// Now it is saved, and somebody has verified it.
+	aside("UPDATE wallet_beneficiaries SET saved=true,verified_at=now()-interval '2 days',verified_by='lead' WHERE rail='TRC20';" + again)
+	ask.Number, ask.Target = "order-2", payees.Target{}
+	checkLocal(t, worker.QueryRow(ctx, "SELECT beneficiary_id FROM wallet_withdrawals WHERE client_withdrawal_id='order-1'").Scan(&ask.Payee))
+	second, err := desk.Submit(ctx, from, who, ask)
+	if checkLocal(t, err); second.Status != "PENDING_PAYOUT" {
+		t.Fatal("within every limit", second.Status)
+	}
+	if found, err := desk.Lookup(ctx, who, "order-2"); err != nil || found != second {
+		t.Fatal("the order is lost", err)
+	}
+	if found, err := desk.Read(ctx, who, second.ID); err != nil || found != second {
+		t.Fatal("the order is lost", err)
+	}
+	var blocks []string
+	checkLocal(t, postgres.New(worker).WithinFacts(ctx, func(f *postgres.Facts) (err error) {
+		blocks, err = f.WithdrawalBlocks(ctx, issuer, second.ID, withdrawals.ToSend)
+		return err
+	}))
+	if !slices.Equal(blocks, []string{withdrawals.Halted}) {
+		t.Fatal("nobody has opened the payments", blocks)
+	}
+	var ok bool
+	if checkLocal(t, worker.QueryRow(ctx, "SELECT (SELECT array_agg(-balance ORDER BY account_key)='{60,40,-100}' FROM ledger_accounts WHERE owner_key='payer') AND (SELECT sum(amount)=20 FROM withdraw_quota_reservations)").Scan(&ok)); !ok {
+		t.Fatal("the money is not frozen")
+	}
+	aside(again)
+}
+
 // Two people publish and one stops, with nothing but the rights of the service. The
 // tables have no version before that, which is as good as stopped.
 func testWalletPolicies(t *testing.T, owner, worker *pgxpool.Pool) {
@@ -828,7 +898,7 @@ func testWalletPolicies(t *testing.T, owner, worker *pgxpool.Pool) {
 	checkLocal(t, halt(operations.PolicyStop{OperationID: "halt-2", Kind: walletpolicy.Limits, Key: "USD", Reason: "on duty"}))
 	var ok bool
 	if checkLocal(t, worker.QueryRow(t.Context(), `SELECT (SELECT array_agg(halted ORDER BY version)=ARRAY[false,true] FROM wallet_control_events) AND (SELECT count(*)=6 FROM wallet_policy_proposals WHERE status='PUBLISHED')
-		AND (SELECT count(*)=2 AND bool_or(single_limit=0) FROM withdraw_auto_policies) AND (SELECT charge_bearer='OUR' FROM withdraw_fee_policies) AND (SELECT window_seconds=3600 AND statement_seconds IS NULL FROM wallet_recon_policies)`).Scan(&ok)); !ok {
+		AND (SELECT count(*)=2 AND bool_or(single_limit=0) FROM withdraw_auto_policies WHERE currency='USD') AND (SELECT charge_bearer='OUR' FROM withdraw_fee_policies WHERE rail='USD_SWIFT') AND (SELECT window_seconds=3600 AND statement_seconds IS NULL FROM wallet_recon_policies)`).Scan(&ok)); !ok {
 		t.Fatal("the policies are missing")
 	}
 }

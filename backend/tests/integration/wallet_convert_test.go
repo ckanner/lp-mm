@@ -265,7 +265,7 @@ func TestWalletConvertTables(t *testing.T) {
 		{"order after a stop and a restart", "LP013 wallet_convert_halt", convertStop + "INSERT INTO execution_controls VALUES('issuer',3,'again','manager','','session-2',false,2,ARRAY['spot-1']);" + x.sql()},
 		{"order of a suspended customer", "LP013 not open for conversions", "UPDATE wallet_accounts SET status='SUSPENDED' WHERE wallet_account_id='w1';" + x.sql()},
 		{"order after the quote expired", "LP015", "SET LOCAL session_replication_role=replica;UPDATE wallet_convert_quotes SET expires_at=now() WHERE quote_id='q5';SET LOCAL session_replication_role=origin;" + x.sql()},
-		{"order beyond the balance", "LP011", postWallet("WALLET_WITHDRAW_FREEZE", "all", "freeze", "USD", "D wallet:w1 9700", "C wallet:w1:frozen 9700") + x.sql()},
+		{"order beyond the balance", "LP011", postWallet("WALLET_FREEZE", "all", "freeze", "USD", "D wallet:w1 9700", "C wallet:w1:frozen 9700") + x.sql()},
 
 		{"conversion paid by another customer", "LP014 moved another amount", line("(1,'D','wallet:w1'", "(1,'D','wallet:w2'")},
 		{"conversion paid out to another customer", "LP014 moved another amount", line("(4,'C','wallet:w1'", "(4,'C','wallet:w2'")},

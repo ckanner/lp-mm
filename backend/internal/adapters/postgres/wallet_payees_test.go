@@ -138,7 +138,8 @@ func addSteps(t *testing.T) (before, writes []sqlStep) {
 	t.Helper()
 	s := authFor(t, nil)
 	before = []sqlStep{userRow("ACTIVE", 3, 1, true), sqlError("WalletPayeeByNumber", pgx.ErrNoRows), payerRow("ACTIVE", true, true, noTime), rowOf("WalletCodeFresh", true), further(notLocked), further(notLocked),
-		rowOf("WalletTargetToken", s.linkFor(1, "W1", payeeContent)), rowOf("WalletPayeeSaved", false, int32(0))}
+		rowOf("WalletTargetToken", s.linkFor(1, "W1", payeeContent))}
+	before = append(append(before, placeIs(t, false, 0)...), rowOf("WalletPayeePlace", "", int32(0)))
 	return before, []sqlStep{countOf("SpendWalletCode", 1), countOf("UseWalletToken", 1), rowOf("AddWalletPayee", stamp(walletAt)), countOf("AddWalletEvent", 1)}
 }
 
@@ -200,13 +201,22 @@ func TestWalletPayeeAdd(t *testing.T) {
 	if text := out.String(); !strings.Contains(text, "密钥版本读不到 what=link record=\"\" version=9\n") {
 		t.Error("nobody hears of the key", text)
 	}
-	refused("saved", append(slices.Clone(before[:7]), rowOf("WalletPayeeSaved", true, int32(9))), payees.ErrSaved)
-	refused("saved under a key that is gone", append(slices.Clone(before[:7]), rowOf("WalletPayeeSaved", false, int32(9))), walletauth.ErrUnavailable)
+	place := func(saved string, unreadable int32) []sqlStep {
+		return append(slices.Clone(before[:9]), rowOf("WalletPayeePlace", saved, unreadable))
+	}
+	refused("saved", place("B0", 0), payees.ErrSaved)
+	refused("closed by the staff", append(slices.Clone(before[:7]), placeIs(t, true, 9)...), payees.ErrTarget)
+	// It might be the same place.
+	refused("closed under a key that is gone", append(slices.Clone(before[:7]), placeIs(t, false, 9)...), walletauth.ErrUnavailable)
+	if !strings.Contains(out.String(), "密钥版本读不到 what=\"closed targets\" record=\"\" version=9\n") {
+		t.Error("nobody hears of the key", out)
+	}
+	refused("saved under a key that is gone", place("B0", 9), walletauth.ErrUnavailable)
 	if !strings.Contains(out.String(), "密钥版本读不到 what=\"saved targets\" record=\"\" version=9\n") {
 		t.Error("nobody hears of the key", out)
 	}
 	e.Wrong = walletauth.Refusal{Code: "TARGET_INVALID"}
-	refused("a wrong target", before[:7], e.Wrong)
+	refused("a wrong target", before[:9], e.Wrong)
 	e.Wrong = nil
 
 	// What the writes find takes everything back, and leaves its trace on its own.
@@ -261,11 +271,37 @@ func TestWalletPayeeReads(t *testing.T) {
 		items, err = s.Payees(t.Context(), "U1", "", 3)
 		return err
 	}
-	walletPath(t, "list", []sqlStep{rowOf("WalletPayees", listed, listed)}, nil, list)
-	if err := walletRun(t, []sqlStep{rowOf("WalletPayees", listed, listed)}, nil, list); err != nil || len(items) != 2 {
+	open, closed := placeIs(t, false, 0)[1], placeIs(t, true, 0)[1]
+	page := []sqlStep{rowOf("WalletPayees", listed, listed), open}
+	walletPath(t, "list", page, nil, list)
+	if err := walletRun(t, page, nil, list); err != nil || len(items) != 2 {
 		t.Fatal("list", len(items), err)
 	}
 	isPayee(t, "list", items[1], true, false)
+	// What the staff have closed is left out, and more is read until the page is full.
+	other := payeeContent
+	other.Place = ports.NewSecret("elsewhere")
+	free := slices.Clone(listed)
+	free[1], free[4] = "B2", authFor(t, nil).vault.seal(payeePlace("issuer", "W1", "B2", "USD_ABA", "****6789"), other.Bytes())
+	for name, c := range map[string]struct {
+		steps []sqlStep
+		want  int
+	}{
+		"nothing":             {[]sqlStep{rowOf("WalletPayees")}, 0},
+		"only closed ones":    {[]sqlStep{rowOf("WalletPayees", listed, listed, listed), closed, rowOf("WalletPayees")}, 0},
+		"a page of others":    {[]sqlStep{rowOf("WalletPayees", listed, free, listed), closed, rowOf("WalletPayees", free, listed, free), closed}, 3},
+		"more than a page":    {[]sqlStep{rowOf("WalletPayees", listed, free, free), closed, rowOf("WalletPayees", free, free, free), closed}, 3},
+		"the end of a page":   {[]sqlStep{rowOf("WalletPayees", free, listed, free), closed, rowOf("WalletPayees", listed), closed}, 2},
+		"a full page at once": {[]sqlStep{rowOf("WalletPayees", free, free, free), closed}, 3},
+	} {
+		if err := walletRun(t, c.steps, nil, list); err != nil || len(items) != c.want || slices.ContainsFunc(items, func(p payees.Payee) bool { return p.ID != "B2" }) {
+			t.Error(name, items, err)
+		}
+	}
+	quiet := textLog(t)
+	if err := walletRun(t, []sqlStep{rowOf("WalletPayees", listed), placeIs(t, false, 9)[1]}, nil, list); err != walletauth.ErrUnavailable || items != nil || !strings.Contains(quiet.String(), "密钥版本读不到 what=\"closed targets\" record=\"\" version=9\n") {
+		t.Error("a list that cannot be compared", items, err, quiet)
+	}
 	var one payees.Payee
 	look := func(s *WalletAuth) (err error) {
 		one, err = s.PayeeByNumber(t.Context(), "U1", "N1")
@@ -316,7 +352,7 @@ func TestWalletPayeeDigests(t *testing.T) {
 	labelled.Label = "another"
 	for _, d := range []string{
 		string(payeeIntent(key, "issuer", "W1", payeeContent)), string(payeeIntent(key, "issuer", "W1", labelled)), string(payeeIntent(key, "issuer", "W2", payeeContent)), string(payeeIntent(key, "other", "W1", payeeContent)),
-		string(payeeIntent([]byte("another"), "issuer", "W1", payeeContent)), string(payeeWhere(key, "issuer", "W1", payeeContent)), string(payeeWhere(key, "issuer", "W2", payeeContent)), string(payeeWhere(key, "issuer", "W1", other)),
+		string(payeeIntent([]byte("another"), "issuer", "W1", payeeContent)), string(payeeWhere(key, "issuer", payeeContent)), string(payeeWhere(key, "other", payeeContent)), string(payeeWhere([]byte("another"), "issuer", payeeContent)), string(payeeWhere(key, "issuer", other)),
 		payeeLink(key, "issuer", "W1", payeeContent), payeeLink(key, "issuer", "W2", payeeContent), payeeLink(key, "issuer", "W1", other),
 	} {
 		if seen[d] {
@@ -326,10 +362,10 @@ func TestWalletPayeeDigests(t *testing.T) {
 	}
 	renamed := payeeContent // The same place under another name.
 	renamed.Full = ports.NewSecret("another name")
-	if !slices.Equal(payeeWhere(key, "issuer", "W1", renamed), payeeWhere(key, "issuer", "W1", payeeContent)) {
+	if !slices.Equal(payeeWhere(key, "issuer", renamed), payeeWhere(key, "issuer", payeeContent)) {
 		t.Error("the name is a part of the place")
 	}
-	if payeeLink(key, "issuer", "W1", labelled) != payeeLink(key, "issuer", "W1", payeeContent) || !slices.Equal(payeeWhere(key, "issuer", "W1", labelled), payeeWhere(key, "issuer", "W1", payeeContent)) {
+	if payeeLink(key, "issuer", "W1", labelled) != payeeLink(key, "issuer", "W1", payeeContent) || !slices.Equal(payeeWhere(key, "issuer", labelled), payeeWhere(key, "issuer", payeeContent)) {
 		t.Error("the label is a part of the target")
 	}
 }
@@ -339,7 +375,7 @@ func TestWalletRekeyPayees(t *testing.T) {
 	old, next := newKeyFor(t, New(nil), "issuer", 1), newKeyFor(t, New(nil), "issuer", 2, 1)
 	sealed := old.vault.seal(payeePlace("issuer", "W1", "B1", "USD_ABA", "****6789"), payeeContent.Bytes())
 	key := old.vault.keys[1].digest
-	intent, place := payeeIntent(key, "issuer", "W1", payeeContent), payeeWhere(key, "issuer", "W1", payeeContent)
+	intent, place := payeeIntent(key, "issuer", "W1", payeeContent), payeeWhere(key, "issuer", payeeContent)
 	run := func(intent []byte, held int32, sealed, place []byte, version int32, steps ...sqlStep) ([]int64, []any) {
 		t.Helper()
 		all := append([]sqlStep{rowOf("NextWalletPayeeKey", "B1", "W1", "USD_ABA", "****6789", intent, held, sealed, int32(1), place, version)}, steps...)
@@ -363,7 +399,7 @@ func TestWalletRekeyPayees(t *testing.T) {
 	moves := countOf("RekeyWalletPayee", 1)
 	fresh := next.vault.keys[2].digest
 	moved, sent := run(intent, 1, sealed, place, 1, moves)
-	if !slices.Equal(moved, []int64{1}) || !slices.Equal(sent[2].([]byte), payeeWhere(fresh, "issuer", "W1", payeeContent)) || !slices.Equal(sent[3].([]byte), payeeIntent(fresh, "issuer", "W1", payeeContent)) {
+	if !slices.Equal(moved, []int64{1}) || !slices.Equal(sent[2].([]byte), payeeWhere(fresh, "issuer", payeeContent)) || !slices.Equal(sent[3].([]byte), payeeIntent(fresh, "issuer", "W1", payeeContent)) {
 		t.Error("moved to something else", moved)
 	}
 	if text, err := next.vault.unseal(2, payeePlace("issuer", "W1", "B1", "USD_ABA", "****6789"), sent[0].([]byte)); err != nil || string(text) != string(payeeContent.Bytes()) {

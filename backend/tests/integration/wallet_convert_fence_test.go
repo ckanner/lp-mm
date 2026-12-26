@@ -427,6 +427,20 @@ func TestConvertFenceRace(t *testing.T) {
 		}
 		m.run(t, "UPDATE wallet_accounts SET status='ACTIVE' WHERE wallet_account_id='w1'")
 	})
+	// Sharing the account before taking it alone would end in a deadlock with whoever
+	// did the same.
+	t.Run("shared account", func(t *testing.T) {
+		m.fresh(t)
+		order := m.quoted(t, "shared")
+		err := m.waits(t, "SELECT FROM wallet_accounts WHERE wallet_account_id='w1' FOR SHARE", m.second(t, order), func(tx pgx.Tx) error {
+			_, err := tx.Exec(t.Context(), "UPDATE wallet_accounts SET status='SUSPENDED' WHERE wallet_account_id='w1'")
+			return err
+		})
+		if !refusedBy(err, "LP013 not open for conversions") {
+			t.Fatal(err)
+		}
+		m.run(t, "UPDATE wallet_accounts SET status='ACTIVE' WHERE wallet_account_id='w1'")
+	})
 	// One snapshot shows the market from before the wait, so it is not allowed.
 	t.Run("one snapshot", func(t *testing.T) {
 		for _, level := range []pgx.TxIsoLevel{pgx.RepeatableRead, pgx.Serializable} {

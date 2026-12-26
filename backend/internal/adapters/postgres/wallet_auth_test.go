@@ -347,9 +347,13 @@ func TestWalletSessions(t *testing.T) {
 	var got walletauth.Session
 	old, next := walletauth.Entry{Digest: []byte("old")}, walletauth.Entry{Digest: []byte("next")}
 	read := func(s *WalletAuth) (err error) {
-		got, err = s.Read(t.Context(), old)
+		got, err = s.Read(t.Context(), old, false)
 		return err
 	}
+	walletPath(t, "peeked", []sqlStep{sessionRow(t, true)}, nil, func(s *WalletAuth) error {
+		_, err := s.Read(t.Context(), old, true)
+		return err
+	})
 	walletPath(t, "seen now", []sqlStep{sessionRow(t, false)}, nil, read)
 	walletPath(t, "seen before", []sqlStep{sessionRow(t, true), countOf("TouchWalletSession", 1)}, nil, read)
 	_ = walletRun(t, []sqlStep{sessionRow(t, false)}, nil, read)

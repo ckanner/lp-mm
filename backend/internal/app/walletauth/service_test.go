@@ -96,9 +96,9 @@ func (d *desk) Open(_ context.Context, _ Origin, _ ports.Secret, c Challenge, e 
 	d.entries = append(d.entries, e)
 	return Session{UID: "U1", Scope: e.Scope}, d.step("open")
 }
-func (d *desk) Read(_ context.Context, e Entry) (Session, error) {
+func (d *desk) Read(_ context.Context, e Entry, quiet bool) (Session, error) {
 	d.entries = append(d.entries, e)
-	return Session{UID: "U1"}, d.step("read")
+	return Session{UID: "U1", Verified: quiet}, d.step("read")
 }
 func (d *desk) Renew(_ context.Context, _ Origin, old, next Entry) (Session, error) {
 	d.entries = append(d.entries, old, next)
@@ -328,9 +328,13 @@ func TestSessions(t *testing.T) {
 	ticket := authn.Issue()
 	d := &desk{}
 	s := serviceFor(d, new([]time.Duration))
-	if out, err := s.Read(t.Context(), ticket); err != nil || out.UID != "U1" {
+	if out, err := s.Read(t.Context(), ticket); err != nil || out.UID != "U1" || out.Verified {
 		t.Fatal(err)
 	}
+	if out, err := s.Peek(t.Context(), ticket); err != nil || !out.Verified || !slices.Equal(d.entries[1].Digest, ticket.Digest()) {
+		t.Fatal("not quiet", err)
+	}
+	d.entries = d.entries[:1]
 	next, _, err := s.Renew(t.Context(), who, ticket)
 	if err != nil || next.Cookie() == ticket.Cookie() || s.SignOut(t.Context(), who, ticket) != nil {
 		t.Fatal(err)

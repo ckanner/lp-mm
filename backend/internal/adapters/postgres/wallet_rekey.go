@@ -52,6 +52,7 @@ var keyGroups = []keyGroup{
 	{[]string{"channel_transfers"}, []string{"channel_transfers.counterparty_key_version"}, (*WalletAuth).rekeyTransfer},
 	{[]string{"channel_cases"}, []string{"channel_cases.content_hmac_key_version", "channel_cases.evidence_key_version", "channel_cases.replaced_key_version"}, (*WalletAuth).rekeyCase},
 	{[]string{"wallet_beneficiaries"}, []string{"wallet_beneficiaries.intent_hmac_key_version", "wallet_beneficiaries.target_key_version", "wallet_beneficiaries.target_hmac_key_version"}, (*WalletAuth).rekeyPayee},
+	{[]string{"wallet_withdrawals"}, []string{"wallet_withdrawals.intent_hmac_key_version", "wallet_withdrawals.request_key_version"}, (*WalletAuth).rekeyOrder},
 	{[]string{"wallet_convert_orders"}, []string{"wallet_convert_orders.intent_hmac_key_version"}, (*WalletAuth).rekeyConversion},
 }
 

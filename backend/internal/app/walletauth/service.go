@@ -136,7 +136,8 @@ type Store interface {
 	// Reject records a wrong proof under the kind of what it was for.
 	Reject(ctx context.Context, from Origin, email ports.Secret, uid, kind, reason string) error
 	Open(context.Context, Origin, ports.Secret, Challenge, Entry) (Session, error)
-	Read(context.Context, Entry) (Session, error)
+	// Read counts as a sign of life unless it is quiet.
+	Read(ctx context.Context, e Entry, quiet bool) (Session, error)
 	Renew(ctx context.Context, from Origin, old, next Entry) (Session, error)
 	Close(context.Context, Origin, Entry) error
 	// Verify leaves the token alone unless it belongs to this customer.
@@ -334,7 +335,13 @@ func entry(t authn.Ticket, scope string) Entry {
 // Read runs before every request of a customer. A change of the password, the
 // address or the state of the account has ended all sessions before it.
 func (s Service) Read(ctx context.Context, t authn.Ticket) (Session, error) {
-	return s.Store.Read(ctx, entry(t, ""))
+	return s.Store.Read(ctx, entry(t, ""), false)
+}
+
+// Peek is Read for what a page asks by itself, over and over. A session that nobody uses
+// ends all the same.
+func (s Service) Peek(ctx context.Context, t authn.Ticket) (Session, error) {
+	return s.Store.Read(ctx, entry(t, ""), true)
 }
 
 // Renew replaces the secret of a session. Its end stays where it was.

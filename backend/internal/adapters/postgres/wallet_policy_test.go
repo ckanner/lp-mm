@@ -173,6 +173,32 @@ func TestPolicyDecision(t *testing.T) {
 	}
 }
 
+var stopBound = countOf("BoundTransaction", 1)
+
+// Whoever stops hears it when nothing is stopped, after a second try.
+func TestPolicyStopHeld(t *testing.T) {
+	in := ops.PolicyStop{OperationID: "halt-1", Kind: walletpolicy.Control, Key: "PAYOUT", Reason: "on duty"}
+	late := &pgconn.PgError{Code: "55P03"}
+	stop := func(f *Facts) error {
+		_, err := f.stopPolicy(t.Context(), reviewerOf("operator", id.WalletStops), in)
+		return err
+	}
+	if !alarmed(t, func() {
+		deskFail(t, []sqlStep{opClaim(), stopBound, sqlError("LockWalletPolicy", late)}, stop, ops.PolicyHeld)
+	}) {
+		t.Error("nobody is told")
+	}
+	for _, c := range []struct {
+		err   error
+		tries int
+	}{{errStopHeld, 2}, {late, 1}, {&pgconn.PgError{Code: "40P01"}, 3}} {
+		n := 0
+		if err := retry(t.Context(), false, func() error { n++; return c.err }); err != c.err || n != c.tries {
+			t.Error("wrong number of tries", c.err, n, err)
+		}
+	}
+}
+
 func TestPolicyStop(t *testing.T) {
 	s := reviewerOf("operator", id.WalletStops)
 	in := ops.PolicyStop{OperationID: "halt-1", Kind: walletpolicy.Limits, Key: "USD", Reason: "on duty"}
@@ -182,16 +208,16 @@ func TestPolicyStop(t *testing.T) {
 		return err
 	}
 	write, ends := countOf("StopWalletPolicy", 1), countOf("EndWalletProposals", 2)
-	path := []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNow), ends, write, rowOf("PublishWithdrawLimits", int64(4)), opSave()}
+	path := []sqlStep{opClaim(), stopBound, policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNow), ends, write, rowOf("PublishWithdrawLimits", int64(4)), opSave()}
 	deskPath(t, path, stop)
 	runSQL(t, path, stop, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_STOP", "WITHDRAW_LIMITS:USD", "4", limitsNow, limitsNone)
-	runSQL(t, []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNone), ends, opSave()}, stop, nil)
+	runSQL(t, []sqlStep{opClaim(), stopBound, policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNone), ends, opSave()}, stop, nil)
 	policyAudit(t, got, "UNCHANGED", "WALLET_POLICY_STOP", "WITHDRAW_LIMITS:USD", "3", limitsNone, limitsNone)
 	in.Kind, in.Key = walletpolicy.Control, "PAYOUT"
-	runSQL(t, []sqlStep{opClaim(), policyLock, noPolicy, ends, opSave()}, stop, nil)
+	runSQL(t, []sqlStep{opClaim(), stopBound, policyLock, noPolicy, ends, opSave()}, stop, nil)
 	policyAudit(t, got, "UNCHANGED", "WALLET_POLICY_STOP", "WALLET_CONTROL:PAYOUT", "0", "", "")
-	runSQL(t, []sqlStep{opClaim(), policyLock, applies(walletpolicy.Control, "PAYOUT", 3, running), ends, write, rowOf("MoveWalletControl", int64(4)), opSave()}, stop, nil)
+	runSQL(t, []sqlStep{opClaim(), stopBound, policyLock, applies(walletpolicy.Control, "PAYOUT", 3, running), ends, write, rowOf("MoveWalletControl", int64(4)), opSave()}, stop, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_STOP", "WALLET_CONTROL:PAYOUT", "4", running, halted)
 	in.Kind, in.Key = walletpolicy.Fees, "ERC20"
 	deskFail(t, nil, stop, "INVALID_CONFIG")
@@ -208,7 +234,7 @@ func TestPolicyRefusal(t *testing.T) {
 	in := ops.PolicyStop{OperationID: "halt-1", Kind: walletpolicy.Limits, Key: "USD", Reason: "on duty"}
 	for code, refused := range map[string]bool{"LP013": true, "LP014": true, "23514": true, "23505": true, "40P01": false, "57014": false} {
 		want := &pgconn.PgError{Code: code}
-		steps := []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNow), countOf("EndWalletProposals", 0), sqlError("StopWalletPolicy", want)}
+		steps := []sqlStep{opClaim(), stopBound, policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNow), countOf("EndWalletProposals", 0), sqlError("StopWalletPolicy", want)}
 		stop := func(f *Facts) error {
 			_, err := f.stopPolicy(t.Context(), s, in)
 			return err

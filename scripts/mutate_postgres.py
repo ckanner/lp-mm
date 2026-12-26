@@ -1177,18 +1177,84 @@ def wallet_payees(probe):
     probe(sql, "wallet_payees.sql.go", "last_step < $4", "last_step < 9000000000 + $4", "TestWalletPayeeRefused")
     probe(sql, "wallet_rekey.sql.go", "FROM wallet_beneficiaries WHERE entity_id = $1 AND beneficiary_id > $2", "FROM wallet_beneficiaries WHERE deleted_at IS NULL AND entity_id = $1 AND beneficiary_id > $2", "TestWalletPayeeKeys")
     probe(sql, "wallet_rekey.sql.go", "intent_hmac_key_version = CASE WHEN $4::bytea IS NOT NULL THEN $2::integer END", "intent_hmac_key_version = intent_hmac_key_version", "TestWalletPayeeKeys")
-    probe(store, "wallet_payees.go", "return out, true, walletauth.ErrConflict, s.log(ctx, f, from, uid, payeeAdded, \"NUMBER_REUSED\")", "return out, true, granted, withdrawn{walletauth.ErrConflict}", "TestWalletPayeeNumbers")
+    probe(store, "wallet_payees.go", "return walletauth.ErrConflict, s.log(ctx, f, from, uid, n.event, \"NUMBER_REUSED\")", "return granted, withdrawn{walletauth.ErrConflict}", "TestWalletPayeeNumbers")
     probe(store, "wallet_payees.go", "walletauth.ErrToken, s.mistake(ctx, f, from, who.UID, wrong)", "walletauth.ErrToken, nil", "TestWalletPayeeNumbers")
     probe(store, "wallet_payees.go", "int(row.Failures) == c.allowed {", "int(row.Failures) > c.allowed {", "TestWalletPayeeNumbers")
-    probe(store, "wallet_payees.go", "Digests: places.all,", "Digests: [][]byte{places.current},", "TestWalletPayeeKeys")
+    probe(store, "wallet_payees.go", "Digests: s.places(e.Content).all,", "Digests: [][]byte{s.places(e.Content).current},", "TestWalletPayeeKeys")
     probe(store, "wallet_payees.go", "Held: s.vault.versions()", "Held: append(s.vault.versions(), 2)", "TestWalletPayeeKeys")
     probe(store, "wallet_payees.go", "key, missing := s.vault.key(int32(number))", "key, missing := s.vault.key(s.vault.current)", "TestWalletPayeeKeys")
     probe(store, "wallet_payees.go", "\t\tif hmac.Equal([]byte(payeeLink(", "\t\tif true || hmac.Equal([]byte(payeeLink(", "TestWalletPayeeRefused")
-    probe(store, "wallet_payees.go", "\tif proof.Refusal != granted {", "\tif proof.Refusal != granted && errors.Is(e.Wrong, walletauth.ErrUnavailable) {", "TestWalletPayeeRefused")
-    probe(store, "wallet_payees.go", "\tcase row.Saved:", "\tcase false:", "TestWalletPayeeRefused")
+    probe(store, "wallet_payees.go", "proof); err != nil || refusal != granted {\n\t\treturn reason,", "proof); err != nil || refusal != granted && errors.Is(e.Wrong, walletauth.ErrUnavailable) {\n\t\treturn reason,", "TestWalletPayeeRefused")
+    probe(store, "wallet_payees.go", "\tif saved != \"\" {", "\tif saved != \"\" && false {", "TestWalletPayeeRefused")
     probe(store, "wallet_payees.go", "guardTarget + daily, s.rules.Targets,", "guardTarget + daily, 1000,", "TestWalletPayeeMail")
     probe(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "!*first {", "TestWalletPayeeCommitLost")
     probe(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "errors.Is(err, ErrCommitUnknown) {", "TestWalletPayeeWaits")
+
+
+def wallet_withdrawals(probe):
+    """OC09: what a withdrawal costs, what it freezes under which locks, and who sees it."""
+    for case in [
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "control = 'WITHDRAWAL' AND NOT halted", "control = 'WITHDRAWAL'", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "entity_id = $1 AND control = 'WITHDRAWAL'", "$1::text <> '' AND control = 'WITHDRAWAL'", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "ORDER BY revision DESC", "ORDER BY revision", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "WHERE entity_id = $1 AND rail = $2", "WHERE $1::text <> '' AND rail = $2", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "AND charge_bearer IS NOT DISTINCT FROM $3::text", "AND ($3::text IS NULL OR true)", "TestWithdrawalPreview"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "AND a.uid = $2 AND", "AND $2::text <> '' AND", "TestWithdrawalReads"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "(w.withdrawal_id = $3::text OR", "($3::text IN (w.withdrawal_id, w.client_withdrawal_id) OR", "TestWithdrawalReads"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "OR w.client_withdrawal_id = $4::text)", "OR $4::text IN (w.withdrawal_id, w.client_withdrawal_id))", "TestWithdrawalReads"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "trim_scale(w.charged_fee)::text AS charged_fee", "trim_scale(w.fee)::text AS charged_fee", "TestWithdrawalReads"),
+        ("internal/adapters/postgres", "wallet_auth.go", " && unseen && !quiet {", " && unseen {", "TestWalletSignIn"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "WHERE a.entity_id = $1 AND a.uid", "WHERE $1::text <> '' AND a.uid", "TestWithdrawalReads"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\tif e.Number != \"\" {", "\tif true {", "TestWithdrawalSubmit"),
+        ("internal/adapters/postgres", "wallet_payees.go", "TargetHmac: payeeWhere(key, s.entity, e.Content), DisplayTarget", "TargetHmac: payeeWhere(key, s.entity+account, e.Content), DisplayTarget", "TestWithdrawalClosedPlace"),
+        ("internal/adapters/postgres", "wallet_payees.go", "WalletPlacesClosedParams{EntityID: entity, Digests: digests,", "WalletPlacesClosedParams{EntityID: entity, Digests: digests[:1],", "TestWithdrawalClosedPlace"),
+        ("internal/adapters/postgres", "wallet_payees.go", "return closed(of[n-1])", "return closed(nil)", "TestWithdrawalClosedPlace"),
+        ("internal/adapters/postgres", "wallet_payees.go", "of[i] = s.places(c).all", "of[i] = [][]byte{s.places(c).current}", "TestWithdrawalClosedPlace"),
+        ("internal/adapters/postgres", "wallet_orders.go", "\tp.renamed = old != typed.Full\n", "\tif old != typed.Full {\n\t\treturn \"SAVED_BEFORE\", payees.ErrSaved, nil\n\t}\n", "TestWithdrawalClosedPlace"),
+        ("internal/adapters/postgres", "wallet_payees.go", "places, s.vault.versions())", "places, append(s.vault.versions(), 2))", "TestWithdrawalClosedPlace"),
+        ("internal/adapters/postgres", "wallet_orders.go", "numbers{\"WITHDRAWAL_NUMBER\",", "numbers{guardNumber,", "TestWithdrawalNumbers"),
+        ("internal/adapters/postgres", "wallet_orders.go", "p.aim, p.limits, p.hold}", "p.aim, p.hold, p.limits}", "TestWithdrawalLockOrder"),
+        ("internal/adapters/postgres", "wallet_orders.go", "Entity: p.entity, Key: \"WITHDRAWAL\"}", "Entity: p.entity, Key: \"PAYOUT\"}", "TestWithdrawalLockOrder"),
+        ("internal/adapters/postgres", "wallet_orders.go", "Kind: \"WITHDRAW_FEES\"", "Kind: \"RECON_LIMITS\"", "TestWithdrawalOvertaken"),
+        ("internal/adapters/postgres", "wallet_orders.go", "Key: p.account + \"/\" + currency,", "Key: p.account,", "TestWithdrawalLockOrder"),
+        ("internal/adapters/postgres", "wallet_orders.go", "\tif err = p.f.lockAccounts(ctx, []Journal{p.journal()}); err != nil {", "\tif false {", "TestWithdrawalOvertaken"),
+        ("internal/adapters/postgres", "wallet_orders.go", "address.Spelling(network, p.e.Content.Target.Target.Number)", "address.Spelling(\"\", p.e.Content.Target.Target.Number)", "TestWithdrawalReasons"),
+        ("internal/adapters/postgres", "wallet_orders.go", "\t\tnetwork = \"\"\n", "\t\t_ = network\n", "TestWithdrawalReasons"),
+        ("internal/adapters/postgres", "wallet_orders.go", "err := f.bound(ctx, orderWait, orderWhole)\n\t\tif", "err := f.bound(ctx, orderWait, 0)\n\t\tif", "TestWithdrawalHangs"),
+        ("internal/adapters/postgres", "wallet_orders.go", "err := f.bound(ctx, orderWait, orderWhole)\n\t\tif", "err := f.bound(ctx, 5*orderWait, 5*orderWait)\n\t\tif", "TestWithdrawalHangs"),
+        ("internal/adapters/postgres", "wallet_orders.go", "if err := f.bound(ctx, orderWait, orderWhole); err", "if err := f.bound(ctx, 5*orderWait, orderWhole); err", "TestWithdrawalHangs"),
+        ("internal/adapters/postgres", "wallet_orders.go", "if err := f.bound(ctx, orderWait, orderWhole); err", "if err := f.bound(ctx, orderWait, 0); err", "TestWithdrawalHangs"),
+        ("internal/adapters/postgres", "wallet_policy.go", "f.bound(ctx, stopWait, 0)", "f.bound(ctx, 0, 0)", "TestPolicyStopHeld"),
+        ("internal/adapters/postgres", "wallet_orders.go", "[]int64{int64(target.TargetHmacKeyVersion)}", "[]int64{1, 2}", "TestWithdrawalClosedPlace"),
+        ("internal/adapters/postgres", "wallet_orders.go", "controls = []string{\"WITHDRAWAL\", \"PAYOUT\"}", "controls = []string{\"PAYOUT\", \"WITHDRAWAL\"}", "TestWithdrawalLockOrder"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "b.beneficiary_id = $3 AND b.saved AND b.deleted_at IS NULL", "b.beneficiary_id = $3 AND b.deleted_at IS NULL", "TestWithdrawalSubmit"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "b.wallet_account_id = $2 AND b.beneficiary_id = $3", "$2::text <> '' AND b.beneficiary_id = $3", "TestWithdrawalRefused"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "clock_timestamp() - make_interval(hours => $1::integer)", "clock_timestamp() - 0 * make_interval(hours => $1::integer)", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "a.wallet_account_id = $2 FOR NO KEY UPDATE", "a.wallet_account_id = $2", "TestWithdrawalOvertaken"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "a.entity_id = $1 AND a.network = $2::text", "$1::text <> '' AND a.network = $2::text", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "THEN lower(a.address)", "THEN a.address", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "OR EXISTS (SELECT FROM channel_own_receivers r WHERE channel_place", "OR false AND EXISTS (SELECT FROM channel_own_receivers r WHERE channel_place", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "OR EXISTS (SELECT FROM channel_own_receivers r WHERE r.network IS NULL", "OR false AND EXISTS (SELECT FROM channel_own_receivers r WHERE r.network IS NULL", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "wallet_virtual_accounts v WHERE v.entity_id = $1 AND", "wallet_virtual_accounts v WHERE", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "AND v.provider_reference = $3::text)", "AND v.virtual_account_id = $3::text)", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "AND NOT c.halted) <", ") <", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "c.entity_id = a.entity_id AND c.control", "c.control", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "c.entity_id = a.entity_id AND c.uid = a.uid AND", "c.entity_id = a.entity_id AND", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "c.hours * interval '1 hour' > clock", "c.hours * interval '2 hours' > clock", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_payees.sql.go", "ORDER BY b.beneficiary_id FOR SHARE", "ORDER BY b.beneficiary_id", "TestWithdrawalLockOrder"),
+        ("internal/gen/db", "wallet_payees.sql.go", "ORDER BY b.beneficiary_id FOR SHARE", "ORDER BY b.beneficiary_id DESC FOR SHARE", "TestWithdrawalLockOrder"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "withdrawal_id = $2 FOR NO KEY UPDATE", "withdrawal_id = $2", "TestWithdrawalLockOrder"),
+        ("internal/gen/db", "wallet_payees.sql.go", " OR b.beneficiary_id = $3::text)", " OR false AND b.beneficiary_id = $3::text)", "TestWithdrawalBlocks"),
+        ("internal/adapters/postgres", "wallet_orders.go", "\tif now.TargetHmacKeyVersion != target.TargetHmacKeyVersion {", "\tif false {", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_payees.sql.go", "b.entity_id = $3 AND b.revoked_at IS NOT NULL", "b.entity_id = $3", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_payees.sql.go", "b.entity_id = $3 AND b.wallet_account_id = $4 AND", "b.entity_id = $3 AND $4::text <> '' AND", "TestWithdrawalClosedPlace"),
+        ("internal/gen/db", "wallet_rekey.sql.go", "least(intent_hmac_key_version, request_key_version) < $3::integer", "intent_hmac_key_version < $3::integer", "TestWithdrawalNewKey"),
+        ("internal/gen/db", "wallet_rekey.sql.go", "least(intent_hmac_key_version, request_key_version) < $3::integer", "request_key_version < $3::integer", "TestWithdrawalNewKey"),
+        ("internal/gen/db", "wallet_rekey.sql.go", "wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer OR request_key_version <> $1::integer", "wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer", "TestWithdrawalNewKey"),
+        ("internal/gen/db", "wallet_rekey.sql.go", "wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer OR request_key_version <> $1::integer", "wallet_withdrawals WHERE request_key_version <> $1::integer", "TestWithdrawalNewKey"),
+        ("internal/adapters/postgres", "wallet_orders.go", "IntentHmac: intent(s.vault.keys[s.vault.current].digest)", "IntentHmac: row.IntentHmac", "TestWithdrawalNewKey"),
+    ]:
+        probe(*case)
 
 
 def wallet_console(probe):
@@ -1366,6 +1432,7 @@ def register(probe):
     wallet_decisions(probe)
     wallet_reports(probe)
     wallet_payees(probe)
+    wallet_withdrawals(probe)
     wallet_console(probe)
     position_lots(probe)
     probe("internal/adapters/postgres", "market_lease.go", "ON leader.pid=p.pid", "ON true", "TestOrderLeaseOwnership")

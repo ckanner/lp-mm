@@ -20,7 +20,7 @@ const (
 )
 
 var (
-	errTarget = walletauth.Refusal{Code: "TARGET_INVALID"}
+	ErrTarget = walletauth.Refusal{Code: "TARGET_INVALID"}
 	ErrSaved  = walletauth.Refusal{Code: "BENEFICIARY_EXISTS"}
 )
 
@@ -76,22 +76,22 @@ func (c Checks) pass(t Target) error {
 	switch t.Rail {
 	case byABA:
 		if !address.ABA(t.Code) {
-			return errTarget
+			return ErrTarget
 		}
 	case bySWIFT:
 		if len(t.Code) < 6 || !c.Country(t.Code[4:6]) {
-			return errTarget
+			return ErrTarget
 		}
 	default:
 		if !address.ValidWallet("USDT", t.Rail, t.Number) {
-			return errTarget
+			return ErrTarget
 		}
 		contract := c.Contracts[t.Rail]
 		if contract == "" {
 			return walletauth.ErrUnavailable
 		}
 		if address.Spelling(t.Rail, t.Number) == address.Spelling(t.Rail, contract) {
-			return errTarget
+			return ErrTarget
 		}
 	}
 	return nil

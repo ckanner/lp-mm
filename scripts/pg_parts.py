@@ -14,13 +14,14 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 PARTS = ("first", "second", "third", "fourth", "fifth", "sixth",
-         "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth")
+         "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth",
+         "thirteenth", "fourteenth", "fifteenth", "sixteenth")
 # Three jobs run the complete integration suite, each in its own random order,
 # so that a test depending on its predecessor rarely slips through. The others
 # only mutate.
 SUITES = ("suite", "repeat", "again")
 # Update only after reviewing the change to the mutation inventory.
-EXPECTED = (1326, 1078)
+EXPECTED = (1385, 1159)
 
 
 def plan(part):

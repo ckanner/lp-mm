@@ -58,12 +58,6 @@ type Store interface {
 	DeletePayee(ctx context.Context, from walletauth.Origin, who walletauth.Session, id string) error
 }
 
-// Prover is the part of walletauth.Service that is needed here.
-type Prover interface {
-	ProveFunds(ctx context.Context, from walletauth.Origin, who walletauth.Session, password, code ports.Secret) (walletauth.Proof, error)
-	Excuse(context.Context, walletauth.Proof)
-}
-
 // Page is a part of the list. Next is empty on the last one.
 type Page struct {
 	Items []Payee
@@ -72,7 +66,7 @@ type Page struct {
 
 type Service struct {
 	Store  Store
-	Funds  Prover
+	Funds  walletauth.Prover
 	Checks Checks
 	// Compare gives the two texts of a target that digests are made of: everything
 	// about it, and only where the money goes.
@@ -83,12 +77,13 @@ type Service struct {
 	Page    int // The most of one page.
 }
 
-func (s Service) entry(number, label string, t Target) (Entry, error) {
+// Entry is a target before it has a number of the customer.
+func (s Service) Entry(label string, t Target) (Entry, error) {
 	full, place, err := s.Compare(t)
 	if err != nil {
 		return Entry{}, walletauth.ErrInvalid
 	}
-	return Entry{ID: rand.Text(), Number: number, Rail: t.Rail, Currency: t.Currency(), Shown: t.shown(),
+	return Entry{ID: rand.Text(), Rail: t.Rail, Currency: t.Currency(), Shown: t.shown(),
 		Content: Content{Label: label, Target: t, Full: full, Place: place}, Wrong: s.Checks.pass(t)}, nil
 }
 
@@ -98,7 +93,7 @@ func (s Service) Mail(ctx context.Context, from walletauth.Origin, who walletaut
 	if s.Letters == nil {
 		return time.Time{}, walletauth.ErrUnavailable
 	}
-	e, err := s.entry("", label, t)
+	e, err := s.Entry(label, t)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -109,32 +104,17 @@ func (s Service) Mail(ctx context.Context, from walletauth.Origin, who walletaut
 	return s.Store.MailPayee(ctx, from, who, e, s.Letters.Confirm(who.Email, who.Locale, s.Life, about))
 }
 
-// Add works in three steps, because no lock is held while the password is hashed.
-// Whatever fails before the last one has found the number free is unknown: an
-// earlier request with it may be about to end.
 func (s Service) Add(ctx context.Context, from walletauth.Origin, who walletauth.Session, in Request) (Payee, error) {
-	e, err := s.entry(in.Number, in.Label, in.Target)
+	e, err := s.Entry(in.Label, in.Target)
 	if err != nil {
 		return Payee{}, err
 	}
-	leave := s.Gate.Enter(who.UID)
-	if leave == nil {
-		return Payee{}, walletauth.ErrUnknown
-	}
-	defer leave()
-	p, found, err := s.Store.FindPayee(ctx, from, who, e)
-	if err != nil || found {
-		return p, err
-	}
-	proof, err := s.Funds.ProveFunds(ctx, from, who, in.FundPassword, in.Code)
-	if err != nil {
-		return Payee{}, walletauth.ErrUnknown
-	}
-	p, found, err = s.Store.AddPayee(ctx, from, who, e, walletauth.LinkDigest(in.Token), proof)
-	if found {
-		s.Funds.Excuse(ctx, proof)
-	}
-	return p, err
+	e.Number = in.Number
+	return walletauth.Numbered(ctx, s.Gate, s.Funds, from, who, in.FundPassword, in.Code,
+		func() (Payee, bool, error) { return s.Store.FindPayee(ctx, from, who, e) },
+		func(proof walletauth.Proof) (Payee, bool, error) {
+			return s.Store.AddPayee(ctx, from, who, e, walletauth.LinkDigest(in.Token), proof)
+		})
 }
 
 func (s Service) List(ctx context.Context, who walletauth.Session, after string, limit int) (Page, error) {

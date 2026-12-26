@@ -33,8 +33,8 @@ const policyPeople = `CREATE FUNCTION test_command(person text,number text,act t
  WITH c AS (INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) VALUES('issuer',person,number,1,act,repeat('0',64)) RETURNING id)
  INSERT INTO ops_receipts(entity_id,command_id,party,subject_id,account_key,global_access,receipt) SELECT 'issuer',id,'','','',false,jsonb_build_object('operationId',number,'audit','{}'::jsonb) FROM c$$;
 CREATE FUNCTION test_version(kind text,item text) RETURNS bigint LANGUAGE sql AS $$
- SELECT coalesce(max(v),0) FROM (SELECT version FROM withdraw_auto_policies WHERE kind='WITHDRAW_LIMITS' AND currency=item UNION ALL
-  SELECT revision FROM withdraw_fee_policies WHERE kind='WITHDRAW_FEES' AND concat_ws('/',rail,charge_bearer)=item UNION ALL
+ SELECT coalesce(max(v),0) FROM (SELECT version FROM withdraw_auto_policies WHERE entity_id='issuer' AND kind='WITHDRAW_LIMITS' AND currency=item UNION ALL
+  SELECT revision FROM withdraw_fee_policies WHERE entity_id='issuer' AND kind='WITHDRAW_FEES' AND concat_ws('/',rail,charge_bearer)=item UNION ALL
   SELECT version FROM wallet_controls WHERE kind='WALLET_CONTROL' AND control=item) x(v)$$;
 CREATE FUNCTION test_propose(person text,number text,kind text,item text,content jsonb,life interval DEFAULT '1 day') RETURNS void LANGUAGE sql AS $$
  SELECT test_command(person,number);
@@ -217,13 +217,15 @@ func TestPolicyLocks(t *testing.T) {
 	has := func(lock, mode, sql string) refusal {
 		return refusal{lock + " as " + mode, "P0001 has its lock", sql + ";DO $a$ BEGIN IF EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory' AND granted AND mode='" + mode + "' AND (classid::bigint<<32|objid::bigint)=hashtextextended('" + lock + "',0)) THEN RAISE EXCEPTION 'has its lock'; END IF; END $a$"}
 	}
-	request := strings.TrimSuffix(walletRequest("x1", "client-x1"), ";")
+	request := strings.TrimSuffix(walletRequest("W-x1", "client-x1"), ";")
 	d.refuse(t, []refusal{
 		has("withdraw/quota/issuer/USD", "ExclusiveLock", "SELECT test_publish('a1','WITHDRAW_LIMITS','USD',"+limitsOf("900")+")"),
 		has("withdraw/fees/issuer", "ExclusiveLock", "SELECT test_publish('a2','WITHDRAW_FEES','SOL',"+policyFees("1", "0.001", "10", "50000")+")"),
 		has("wallet/halt/issuer/WITHDRAWAL", "ExclusiveLock", halted("a3", "WITHDRAWAL")), has("wallet/halt/issuer/PAYOUT", "ExclusiveLock", halted("a4", "PAYOUT")),
-		has("wallet/halt/issuer/WITHDRAWAL", "ShareLock", request),
-		has("wallet/halt/issuer/PAYOUT", "ShareLock", strings.Join([]string{request, walletStep("withdrawal", "x1", "PENDING_PAYOUT", ""), walletPayout("p1", "x1"), walletStep("withdrawal", "x1", "DISPATCHING", ""), walletSend("p1")}, ";")),
+		has("wallet/halt/issuer/WITHDRAWAL", "ShareLock", request), has("withdraw/fees/issuer", "ShareLock", request),
+		has("withdraw/quota/issuer/USDT", "ExclusiveLock", "SELECT withdraw_limits_now('issuer','USDT')"),
+		has("withdraw/client/issuer/w1/USDT", "ExclusiveLock", "SELECT wallet_policy_lock('WITHDRAW_CLIENT','issuer','w1/USDT',true)"),
+		has("wallet/halt/issuer/PAYOUT", "ShareLock", strings.Join([]string{request, walletAuto("W-x1"), walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""), walletSend("p1")}, ";")),
 	})
 }
 
@@ -232,8 +234,8 @@ func TestPolicyLocks(t *testing.T) {
 func TestPolicySnapshot(t *testing.T) {
 	d := openTables(t, "00041_wallet_cashflows")
 	d.cashflows(t)
-	d.run(t, walletRequest("x1", "client-x1"), walletStep("withdrawal", "x1", "PENDING_PAYOUT", ""), walletPayout("p1", "x1"), walletStep("withdrawal", "x1", "DISPATCHING", ""))
-	for control, act := range map[string]string{"WITHDRAWAL": walletRequest("x2", "client-x2"), "PAYOUT": walletSend("p1")} {
+	d.run(t, walletRequest("W-x1", "client-x1")+walletAuto("W-x1"), walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""))
+	for control, act := range map[string]string{"WITHDRAWAL": walletRequest("W-x2", "client-x2"), "PAYOUT": walletSend("p1")} {
 		tx, err := d.a.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 		requireOK(t, err)
 		var open bool
@@ -644,6 +646,38 @@ func TestPolicyStop(t *testing.T) {
 	expect(t, d.b, "(SELECT version=4 AND single_limit=0 AND target_cooldown_hours=48 AND review_single_limit=5 FROM withdraw_auto_policies ORDER BY version DESC LIMIT 1)")
 }
 
+// Somebody else has the series for longer than one try. The second one stops it, and when
+// that fails too, whoever stops hears that nothing is stopped.
+func TestPolicyStopHeld(t *testing.T) {
+	d := openPolicies(t)
+	d.publishes(t, controlKind, "WITHDRAWAL", "0", openJSON)
+	for _, c := range []struct {
+		held, least time.Duration
+		want        string
+		halted      bool
+	}{{9 * time.Second, 7 * time.Second, ops.PolicyHeld, false}, {5 * time.Second, 5 * time.Second, "", true}} {
+		type answer struct {
+			err  error
+			took time.Duration
+		}
+		done, start := make(chan answer, 1), time.Now()
+		requireOK(t, pgx.BeginFunc(t.Context(), d.a, func(tx pgx.Tx) error {
+			_, err := tx.Exec(t.Context(), "SELECT wallet_policy_lock('WALLET_CONTROL','issuer','WITHDRAWAL',false)")
+			go func() {
+				_, err := d.guard.send(t, ops.Request{Command: stopOf(controlKind, "WITHDRAWAL")})
+				done <- answer{err, time.Since(start)}
+			}()
+			time.Sleep(c.held)
+			return err
+		}))
+		got := <-done
+		if got.err != nil && consoleCode(got.err) != c.want || (got.err == nil) != (c.want == "") || got.took < c.least || got.took > 8*time.Second {
+			t.Error(c.held, got.err, got.took)
+		}
+		expect(t, d.b, "(SELECT halted=$1 FROM wallet_controls WHERE control='WITHDRAWAL')", c.halted)
+	}
+}
+
 // A stop ends whatever was proposed until then, also where nothing was open. Starting
 // again takes a new proposal.
 func TestPolicyStopEnds(t *testing.T) {
@@ -818,9 +852,9 @@ func TestPolicyTakesEffect(t *testing.T) {
 func TestPolicyFeeKeepsAccepted(t *testing.T) {
 	d := openTables(t, "00041_wallet_cashflows")
 	d.cashflows(t)
-	d.run(t, walletRequest("x1", "client-x1"), "SELECT test_publish('fees-9','WITHDRAW_FEES','TRC20',"+policyFees("500", "0.5", "2000", "3000")+")", "SELECT test_publish('limits-9','WITHDRAW_LIMITS','USDT',"+policyLimits("1", "1", "1", "1", "1", "NULL")+")",
-		walletStep("withdrawal", "x1", "PENDING_PAYOUT", ""), walletPayout("p1", "x1"), walletStep("withdrawal", "x1", "DISPATCHING", ""), walletSend("p1"))
-	expect(t, d.b, "(SELECT fee=2 AND requested=1000 AND fee_revision='fee-1' FROM wallet_withdrawals WHERE withdrawal_id='x1') AND (SELECT amount=998 FROM wallet_payouts WHERE payout_id='p1')")
+	d.run(t, walletRequest("W-x1", "client-x1")+walletAuto("W-x1"), "SELECT test_publish('fees-9','WITHDRAW_FEES','TRC20',"+policyFees("500", "0.5", "2000", "3000")+")",
+		"SELECT test_publish('limits-9','WITHDRAW_LIMITS','USDT',"+policyLimits("1", "1", "1", "1", "1", "NULL")+")", walletPayout("p1", "W-x1"), walletStep("withdrawal", "W-x1", "DISPATCHING", ""), walletSend("p1"))
+	expect(t, d.b, "(SELECT fee=2 AND requested=1000 AND fee_revision=1 FROM wallet_withdrawals WHERE withdrawal_id='W-x1') AND (SELECT amount=998 FROM wallet_payouts WHERE payout_id='p1')")
 }
 
 // A lost answer comes again under the same number, and nobody else gets it.

@@ -1,6 +1,8 @@
 package walletauth
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -66,6 +68,62 @@ func TestProveFunds(t *testing.T) {
 		if len(d.next) != 0 && !slices.Equal(d.next, []Look{AtFund, AtCode}) || len(d.then) > 0 && !slices.Equal(d.then[0], []Look{AtCode}) {
 			t.Error(name, "the rest is not named", d.next, d.then)
 		}
+	}
+}
+
+// teller plays the proof of the two secrets.
+type teller struct {
+	calls *[]string
+	err   error
+}
+
+func (s teller) ProveFunds(_ context.Context, _ Origin, who Session, password, code ports.Secret) (Proof, error) {
+	*s.calls = append(*s.calls, "prove "+who.UID+" "+password.Reveal()+" "+code.Reveal())
+	return Proof{Factor: "F1", Step: 7}, s.err
+}
+
+func (s teller) Excuse(_ context.Context, p Proof) { *s.calls = append(*s.calls, "excuse "+p.Factor) }
+
+func TestNumbered(t *testing.T) {
+	const prove = "prove U1 fund 123456"
+	for name, c := range map[string]struct {
+		found, writes bool // An earlier record, before the secrets and after them.
+		find, funds   error
+		write, want   error
+		out           string
+		calls         []string
+	}{
+		"new":                    {out: "written", calls: []string{"find", prove, "write 7"}},
+		"repeated":               {found: true, out: "earlier", calls: []string{"find"}},
+		"repeated meanwhile":     {writes: true, out: "written", calls: []string{"find", prove, "write 7", "excuse F1"}},
+		"not looked":             {find: errStore, want: errStore, out: "earlier", calls: []string{"find"}},
+		"nobody can tell":        {funds: errStore, want: ErrUnknown, calls: []string{"find", prove}},
+		"not written":            {write: ErrUnavailable, want: ErrUnavailable, out: "written", calls: []string{"find", prove, "write 7"}},
+		"a number of the others": {writes: true, write: ErrConflict, want: ErrConflict, out: "written", calls: []string{"find", prove, "write 7", "excuse F1"}},
+	} {
+		var calls []string
+		g := NewGate(1)
+		out, err := Numbered(t.Context(), g, teller{&calls, c.funds}, Origin{}, Session{UID: "U1"}, text("fund"), text("123456"), func() (string, bool, error) {
+			if g.Enter("U2") != nil {
+				t.Error("nobody counts the requests")
+			}
+			calls = append(calls, "find")
+			return "earlier", c.found, c.find
+		}, func(p Proof) (string, bool, error) {
+			calls = append(calls, fmt.Sprint("write ", p.Step))
+			return "written", c.writes, c.write
+		})
+		if err != c.want || out != c.out || !slices.Equal(calls, c.calls) {
+			t.Error(name, err, out, calls)
+		}
+		if g.Enter("U1") == nil {
+			t.Error(name, "keeps its place")
+		}
+	}
+	g := NewGate(1)
+	g.Enter("U2")
+	if out, err := Numbered[string](t.Context(), g, nil, Origin{}, Session{UID: "U1"}, text(""), text(""), nil, nil); err != ErrUnknown || out != "" {
+		t.Error("no room", err)
 	}
 }
 

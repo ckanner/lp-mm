@@ -161,6 +161,7 @@ type persistentService struct {
 	accounts httpapi.Accounts
 	papers   httpapi.Applications
 	payees   httpapi.Payees
+	orders   httpapi.Withdrawals
 	courier  *walletauth.Courier
 	// Only the console shows documents.
 	viewer *kyc.Viewer
@@ -214,20 +215,23 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 	var accounts httpapi.Accounts
 	var papers httpapi.Applications
 	var targets httpapi.Payees
+	var orders httpapi.Withdrawals
 	var courier *walletauth.Courier
 	if cfg.customers != nil {
 		service, letters, refused := walletAccounts(cfg.customers, db)
-		var unknown, unready error
+		var unknown, unserved error
 		papers, unknown = walletApplications(cfg.customers, db)
-		targets, unready = walletPayees(cfg.customers, service, db)
+		saved, unready := walletPayees(cfg.customers, service, db)
+		targets = saved
+		orders, unserved = walletWithdrawals(cfg.customers, service, saved, db)
 		accounts, courier = service, letters
-		if err = errors.Join(refused, unknown, unready); err != nil {
+		if err = errors.Join(refused, unknown, unready, unserved); err != nil {
 			return persistentService{}, err
 		}
 	} else if cfg.Action == "wallet" {
 		slog.Warn("钱包未配置客户密钥，认证接口全部不可用")
 	}
-	return persistentService{viewer: viewer, accounts: accounts, papers: papers, payees: targets, courier: courier, localSites: &localSites{
+	return persistentService{viewer: viewer, accounts: accounts, papers: papers, payees: targets, orders: orders, courier: courier, localSites: &localSites{
 		enabled:       cfg.enabled,
 		localScenario: x, trading: trading, control: control, ops: console, halts: postgres.NewHalts(db.halts), cert: cfg.Cert,
 		source: localStore{trading}, syncSource: control,
@@ -327,22 +331,25 @@ func (r persistentService) bindAPI(ln net.Listener, site id.Surface, origin stri
 		return h, errors.Join(r.sessions(b, r.ops).Bind(h), (httpapi.OpsConsole{Browser: b, Run: r.halts.Console(ops.WithPages(r.operate, r.viewer, time.Now))}).Bind(h))
 	case id.Wallet:
 		h := httpapi.CustomerWallet(secure)
-		return h, httpapi.Wallet{Browser: b, Problem: walletProblem, Accounts: r.accounts, Applications: r.papers, Payees: r.payees, Decode: wire.DecodeWallet, Encode: wire.EncodeWallet}.Bind(h)
+		return h, httpapi.Wallet{Browser: b, Problem: walletProblem, Accounts: r.accounts, Applications: r.papers, Payees: r.payees, Withdrawals: r.orders, Decode: wire.DecodeWallet, Encode: wire.EncodeWallet}.Bind(h)
 	}
 	return nil, errSurface
 }
 
 // Status and body come from the shared contract table, never from a literal.
-func walletProblem(code, requestID, retryAt string, fields []string) (int, []byte) {
-	problem := &walletpb.WalletProblem{Code: code, RequestId: requestID, Fields: fields}
-	if retryAt != "" {
-		problem.RetryAt = &retryAt
+func walletProblem(t httpapi.Trouble) (int, []byte) {
+	problem := &walletpb.WalletProblem{Code: t.Code, RequestId: t.RequestID, Fields: t.Fields}
+	if t.RetryAt != "" {
+		problem.RetryAt = &t.RetryAt
+	}
+	if t.Limit != "" {
+		problem.LimitAmount, problem.LimitCurrency = &t.Limit, &t.Currency
 	}
 	body, err := wire.EncodeWallet(problem)
 	if err != nil {
 		panic("invalid wallet problem")
 	}
-	return wire.ProblemStatus(code), body
+	return wire.ProblemStatus(t.Code), body
 }
 
 // Desk calls the snapshot function only after admitting an authenticated

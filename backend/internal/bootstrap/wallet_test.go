@@ -208,6 +208,30 @@ func TestWalletPayees(t *testing.T) {
 	}
 }
 
+// Nothing pays anybody yet, so no rail is open, and the log says so.
+func TestWalletWithdrawals(t *testing.T) {
+	out := logged(t)
+	settings, dir := walletSettings(t)
+	full, err := readWallet(walletSettingsFile(t, dir, settings), walletSite)
+	checkLocal(t, err)
+	accounts, _, err := walletAccounts(full, localCluster{})
+	checkLocal(t, err)
+	targets, err := walletPayees(full, accounts, localCluster{})
+	checkLocal(t, err)
+	out.Reset()
+	service, err := walletWithdrawals(full, accounts, targets, localCluster{})
+	// Both kinds of requests share their places.
+	if err != nil || service.Store == nil || service.Funds == nil || service.Gate != targets.Gate || len(service.Rails) != 0 || strings.Count(out.String(), "付款渠道") != 1 {
+		t.Error("open without a provider", err, out)
+	}
+	if e, err := service.Target("mine", payees.Target{Rail: "USD_ABA", Holder: "Ann", Bank: "First", Number: "123456789", Code: "021000021"}); err != nil || e.Content.Label != "mine" || e.Shown != "****6789" || e.Wrong != nil {
+		t.Error("nobody reads a typed target", err)
+	}
+	if _, err = walletWithdrawals(&walletSetup{}, accounts, targets, localCluster{}); err == nil {
+		t.Error("withdrawals without keys")
+	}
+}
+
 // Holder and bank count for the letter and for a repeat, never for the place itself.
 func TestCompareTarget(t *testing.T) {
 	texts := func(in payees.Target) [2]string {
