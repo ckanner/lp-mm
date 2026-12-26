@@ -133,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [suite, repeat, again, first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth]
+        part: [suite, repeat, again, first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth, thirteenth, fourteenth, fifteenth, sixteenth]
     outputs:
       suite: ${{ steps.verify.outputs.suite }}
       repeat: ${{ steps.verify.outputs.repeat }}
@@ -150,6 +150,10 @@ jobs:
       tenth: ${{ steps.verify.outputs.tenth }}
       eleventh: ${{ steps.verify.outputs.eleventh }}
       twelfth: ${{ steps.verify.outputs.twelfth }}
+      thirteenth: ${{ steps.verify.outputs.thirteenth }}
+      fourteenth: ${{ steps.verify.outputs.fourteenth }}
+      fifteenth: ${{ steps.verify.outputs.fifteenth }}
+      sixteenth: ${{ steps.verify.outputs.sixteenth }}
     env:
       GOTOOLCHAIN: local
       GOPRIVATE: github.com/ckanner/lp-mm
@@ -217,6 +221,10 @@ jobs:
           TENTH: ${{ needs.pg-tests.outputs.tenth }}
           ELEVENTH: ${{ needs.pg-tests.outputs.eleventh }}
           TWELFTH: ${{ needs.pg-tests.outputs.twelfth }}
+          THIRTEENTH: ${{ needs.pg-tests.outputs.thirteenth }}
+          FOURTEENTH: ${{ needs.pg-tests.outputs.fourteenth }}
+          FIFTEENTH: ${{ needs.pg-tests.outputs.fifteenth }}
+          SIXTEENTH: ${{ needs.pg-tests.outputs.sixteenth }}
         run: python3 -B scripts/pg_parts.py verify
   web:
     runs-on: ubuntu-24.04

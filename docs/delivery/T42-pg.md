@@ -2,7 +2,7 @@
 
 ## 当前执行方式
 
-2026-12-24 起，数据库反例由 3 段增到 6 段，Go 反例从单个作业拆成 4 段。2026-12-25 再增到 12 段与 6 段：清单涨到 Go 2,720 项、数据库 1,663 项后，[同一次运行](https://github.com/ckanner/lp-mm/actions/runs/51832381995)里一段 Go 跑满 30 分钟、两段数据库跑满 40 分钟被取消。已执行的反例没有存活，其余没有结果。2026-12-26 Go 再增到 8 段：清单涨到 3,294 项时，[一段 551 项全部检出](https://github.com/ckanner/lp-mm/actions/runs/51885914647/attempts/1)，但执行机较慢，仍在收尾时跑满 30 分钟被取消。反例、测试、检查、单项超时和作业上限都没有减少或放宽。
+2026-12-24 起，数据库反例由 3 段增到 6 段，Go 反例从单个作业拆成 4 段。2026-12-25 再增到 12 段与 6 段：清单涨到 Go 2,720 项、数据库 1,663 项后，[同一次运行](https://github.com/ckanner/lp-mm/actions/runs/51832381995)里一段 Go 跑满 30 分钟、两段数据库跑满 40 分钟被取消。已执行的反例没有存活，其余没有结果。2026-12-26 Go 再增到 8 段：清单涨到 3,294 项时，[一段 551 项全部检出](https://github.com/ckanner/lp-mm/actions/runs/51885914647/attempts/1)，但执行机较慢，仍在收尾时跑满 30 分钟被取消。同日数据库再增到 16 段：清单涨到 2,542 项时，[十二段多数用 25 至 29 分钟](https://github.com/ckanner/lp-mm/actions/runs/51934474835)，一段用了 38 分钟，另一段跑满 40 分钟被取消。反例、测试、检查、单项超时和作业上限都没有减少或放宽。
 
 | 作业 | 内容 | 项数 | 作业上限 |
 |---|---|---:|---:|
@@ -10,8 +10,8 @@
 | `go-first` 至 `go-eighth` | `mutate_go` 3469 项后接 `mutate_routing` 11 项，按登记顺序轮转。先在未改动的代码上跑一遍本段反例所指的用例，有一条不通过就停，不进入反例。只有测试程序才有的代码或用例带 `simulation` 标签运行，其余在发布版中运行 | 各 435 | 30 分钟 |
 | `go` | 要求以上全部成功，核对 8 份回执 | 3480 | 5 分钟 |
 | `postgres-suite`、`postgres-repeat`、`postgres-again` | 各跑一遍完整集成套件、信号存储、监控收件、后台场景与拒写检查。套件每遍随机分两组，依次用两个进程执行，分组和顺序各不相同 | 每遍 707 个顶层测试 | 40 分钟 |
-| `postgres-first` 至 `postgres-twelfth` | 代码或查询反例与迁移反例，各自按登记顺序轮转 | 前五段各 116、后七段各 115，迁移前七段各 97、后五段各 96 | 40 分钟 |
-| `postgres` | 要求以上全部成功，核对 15 份回执 | 1385 + 1159 | 5 分钟 |
+| `postgres-first` 至 `postgres-sixteenth` | 代码或查询反例与迁移反例，各自按登记顺序轮转 | 前九段各 87、后七段各 86，迁移前七段各 73、后九段各 72 | 40 分钟 |
+| `postgres` | 要求以上全部成功，核对 19 份回执 | 1385 + 1159 | 5 分钟 |
 
 - **完整套件仍跑三遍，单独成段。** 此前它与反例共用三个作业，每段因此多用 8 至 11 分钟。核对合并提交 `3011869` 的三份归档，每份都是相同的 438 个顶层测试。三遍的随机顺序不同，依赖先后次序的问题较难漏过，所以保留遍数，只与反例分开。每遍现已分成两组，发现机会因此变小，见[分组的代价](#完整套件分两组执行)。
 - **聚合作业能确认套件真的跑过。** 三个套件段各自在全部检查结束后，从源码的构建标签列出应有的测试名，与日志中的通过项逐一相等才写回执。汇合时从检出的源码重新计算。
@@ -21,7 +21,7 @@
 - **每段先编译再计时。** 单项 60 秒含编译，分段后不再有前面的测试预热构建缓存，所以先编译一次未改动的测试。
 - **某段超时或失败，只重跑失败的作业即可。** 同一次工作流内提交不变，已成功的段沿用首次的回执，重跑段给出相同回执，汇合作业随之自动重跑。超时或失败的段没有回执，不会误过。先例见[#90 的第二次尝试](https://github.com/ckanner/lp-mm/actions/runs/49177327841/job/151410831841)：只重跑一段，另一段沿用首次结果，汇合通过。推送新提交或重新触发会产生新的提交号，旧回执全部失效。若汇合仍缺输出，重跑整个工作流。
 
-一次提交的检查总数由 15 项变为 40 项。质量工作流 37 项：`plan`、`go-checks`、`go-first`、`go-second`、`go-third`、`go-fourth`、`go-fifth`、`go-sixth`、`go-seventh`、`go-eighth`、`go`、`postgres-suite`、`postgres-repeat`、`postgres-again`、`postgres-first`、`postgres-second`、`postgres-third`、`postgres-fourth`、`postgres-fifth`、`postgres-sixth`、`postgres-seventh`、`postgres-eighth`、`postgres-ninth`、`postgres-tenth`、`postgres-eleventh`、`postgres-twelfth`、`postgres`、`web`、`web-probes-first`、`web-probes-second`、`web-probes-third`、`web-probes-fourth`、`web-probes`、`web-firefox`、`web-webkit`、`connected`、`contracts`。另有 `staging-network`、`staging-release` 和 `pgrestart`。
+一次提交的检查总数由 15 项变为 44 项。质量工作流 41 项：`plan`、`go-checks`、`go-first`、`go-second`、`go-third`、`go-fourth`、`go-fifth`、`go-sixth`、`go-seventh`、`go-eighth`、`go`、`postgres-suite`、`postgres-repeat`、`postgres-again`、`postgres-first`、`postgres-second`、`postgres-third`、`postgres-fourth`、`postgres-fifth`、`postgres-sixth`、`postgres-seventh`、`postgres-eighth`、`postgres-ninth`、`postgres-tenth`、`postgres-eleventh`、`postgres-twelfth`、`postgres-thirteenth`、`postgres-fourteenth`、`postgres-fifteenth`、`postgres-sixteenth`、`postgres`、`web`、`web-probes-first`、`web-probes-second`、`web-probes-third`、`web-probes-fourth`、`web-probes`、`web-firefox`、`web-webkit`、`connected`、`contracts`。另有 `staging-network`、`staging-release` 和 `pgrestart`。
 
 **前端反例分四段。** `web-probes` 单作业近几次用时 25 至 35 分钟，2026-12-24 一次超过 40 分钟上限被取消。分成两段后，较慢的一段在 2026-12-25 仍用了 39 分钟。现按测试文件分成 `web-probes-first` 至 `web-probes-fourth`，同一测试文件的反例不拆开，时限不变。`web-probes` 汇合四份回执，规则与上文相同。清单 2,035 项，增删须修改 `scripts/probe_trade.py` 的 `EXPECTED`。
 
