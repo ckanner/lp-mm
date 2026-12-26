@@ -193,13 +193,13 @@ func TestOpsHealth(t *testing.T) {
 		_, e := d.a.Exec(t.Context(), sql)
 		requireOK(t, e)
 	}
-	mark("INSERT INTO channel_health(entity_id,provider,channel,status) VALUES('issuer','other','KYT','ONLINE'),('other','sumsub','KYC','ONLINE')")
+	mark("INSERT INTO channel_health(entity_id,provider,environment,channel,status) VALUES('issuer','other','sandbox','KYT','ONLINE'),('other','sumsub','sandbox','KYC','ONLINE')")
 	vendor("UNKNOWN", "送审进程没有运行过")
-	mark("INSERT INTO channel_health(entity_id,provider,channel,status) VALUES('issuer','before','KYC','ONLINE')")
+	mark("INSERT INTO channel_health(entity_id,provider,environment,channel,status) VALUES('issuer','before','sandbox','KYC','ONLINE')")
 	vendor("ONLINE", "已响应")
-	mark("INSERT INTO channel_health(entity_id,provider,channel,status,error_code) VALUES('issuer','sumsub','KYC','UNKNOWN','NOT_CONFIGURED')")
+	mark("INSERT INTO channel_health(entity_id,provider,environment,channel,status,error_code) VALUES('issuer','sumsub','UNCONFIGURED','KYC','UNKNOWN','NOT_CONFIGURED')")
 	vendor("UNKNOWN", "未配置渠道凭据，已停止送审")
-	mark("UPDATE channel_health SET status='ONLINE',error_code=NULL WHERE entity_id='issuer' AND channel='KYC'")
+	mark("UPDATE channel_health SET status='ONLINE',error_code=NULL WHERE entity_id='issuer' AND provider='before'")
 	vendor("ONLINE", "已响应")
 	emit("ONLINE", 0, 60)
 	last := health("ONLINE").LastHealthyAt

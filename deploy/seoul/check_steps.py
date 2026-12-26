@@ -654,7 +654,7 @@ def pending(steps):
 def frozen(steps):
     """The database takes connections and never answers. No block may wait for ever."""
     before = must("root", STATE)
-    says = (("U2", "主库仍在运行但读不到", {}), ("U3", "读不到主库，或 15 秒内没有应答", {}), ("W5", "读不到主库，或 15 秒内没有应答", {"WHO": "operator"}))
+    says = (("U2", "主库仍在运行但读不到", {}), ("U3", "读不到主库，或 15 秒内没有应答", {}), ("W5", "读不到主库，或 15 秒内没有应答", {}))
     must("root", SUSPEND)
     try:
         for name, text, given in says:
@@ -1087,13 +1087,17 @@ done
 
 def switches(steps):
     if must("lpmm", f"{SQL} -c \"SELECT to_regclass('public.wallet_controls') IS NOT NULL\"") != "t":
-        steps.refuse("W5", "当前版本没有停发开关表", "跳过 W5", WHO="operator")
+        steps.refuse("W5", "当前版本没有停发开关表", "跳过 W5")
         return
-    steps.empty("W5", "WHO")
-    steps.run("W5", WHO="operator")
-    rows = must("lpmm", f"{SQL} -c 'SELECT control,version,halted,changed_by FROM wallet_control_events ORDER BY 1'")
-    require(rows == "PAYOUT|1|t|operator\nWITHDRAWAL|1|t|operator", "停发开关或历史不符")
-    steps.refuse("W5", "重复执行", "不重复写入", WHO="operator")
+    steps.run("W5")
+    # Nobody can write a switch by hand. The rows here are there without any trigger.
+    write = """psql -X -q -v ON_ERROR_STOP=1 -h /srv/lpmm -p 59871 -U lpmm_test -d postgres -c "SET session_replication_role=replica; %s" """
+    row = "INSERT INTO wallet_controls(entity_id,control,halted,proposal_id,requested_by,reason) VALUES('issuer','%s',%s,'p1','operator','test')"
+    must("lpmm", write % (row % ("WITHDRAWAL", "true")))
+    steps.run("W5")
+    must("lpmm", write % (row % ("PAYOUT", "false")))
+    steps.refuse("W5", "开关已开启", "PAYOUT 1。首次部署不应开启")
+    must("lpmm", write % "DELETE FROM wallet_controls")
 
 
 # How the database ends when its main process never reacts. With "late" a session still commits

@@ -1,4 +1,4 @@
-"""Run all Go mutations locally or verify six complete CI parts."""
+"""Run all Go mutations locally or verify eight complete CI parts."""
 import os
 import sys
 
@@ -9,9 +9,9 @@ else:
     import mutate_routing
     import parts
 
-PARTS = ("first", "second", "third", "fourth", "fifth", "sixth")
+PARTS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 # mutate_go and mutate_routing. Update only after reviewing the inventory.
-EXPECTED = (3264, 11)
+EXPECTED = (3342, 11)
 
 
 def registered(module):

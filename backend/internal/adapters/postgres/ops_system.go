@@ -144,7 +144,7 @@ func auditBoundary(raw string, empty int64) int64 {
 }
 
 // A historical ledger key can be 128 bytes before adding its currency.
-var auditRef = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}:[A-Z][A-Z0-9]{1,11})$`)
+var auditRef = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}:[A-Z][A-Z0-9]{1,11}|[A-Z][A-Z_]{0,39}:[A-Z][A-Z0-9_]{0,31}(?:/[A-Z][A-Z0-9_]{0,31}){0,2})$`)
 
 func (f *Facts) logPage(ctx context.Context, s ops.Operator, q ops.Query, c opCursor, limit int32) (ops.AuditLog, error) {
 	start, end := auditBoundary(q.From, 0), auditBoundary(q.Until, math.MaxInt64)

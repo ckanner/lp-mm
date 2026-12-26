@@ -545,8 +545,12 @@ func TestOpsWalletSession(t *testing.T) {
 	}
 	check := []sqlStep{sessionSQL("LockSession", profile, 320000), meterSQL, auditSQL, sessionSQL("ReadSession", profile, 320000)}
 	runAccess(t, append(slices.Clone(check), rowOf("HedgeClock", orderUS), listOf[db.WalletCustomersRow]("WalletCustomers"), activeSQL), call, nil, 2)
-	for _, c := range []ops.Command{ops.WalletDecision{}, ops.RecoveryDecision{}, ops.FieldView{}, ops.PaperView{}} {
-		in = ops.Request{Command: c}
+	for _, c := range []struct {
+		command ops.Command
+		grant   string
+	}{{ops.WalletDecision{}, id.WalletCompliance}, {ops.RecoveryDecision{}, id.WalletCompliance}, {ops.FieldView{}, id.WalletCompliance}, {ops.PaperView{}, id.WalletCompliance}, {ops.PolicyProposal{}, id.WalletPolicies}, {ops.PolicyDecision{}, id.WalletPolicies}, {ops.PolicyStop{}, id.WalletStops}} {
+		in, profile.Grants = ops.Request{Command: c.command}, []string{c.grant}
+		check := []sqlStep{sessionSQL("LockSession", profile, 320000), meterSQL, auditSQL, sessionSQL("ReadSession", profile, 320000)}
 		var failure *ops.Failure
 		runAccess(t, append(slices.Clone(check), auditSQL), func(s *Store) error {
 			if err := call(s); !errors.As(err, &failure) || failure.Code != "INVALID_CONFIG" {

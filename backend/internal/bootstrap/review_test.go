@@ -45,7 +45,7 @@ func TestWalletStaff(t *testing.T) {
 	if want := []string{"customer", "dealer", "operator", "ops-reader", "platform-reader"}; !slices.Equal(slices.Sorted(maps.Keys(users)), want) || users["operator"].Username != "finance" || users["ops-reader"].Username != "observer" {
 		t.Error("another first file", slices.Sorted(maps.Keys(users)))
 	}
-	if !slices.Equal(slices.Sorted(maps.Keys(staff)), []string{"compliance-a", "compliance-b", "wallet-viewer"}) {
+	if !slices.Equal(slices.Sorted(maps.Keys(staff)), []string{"compliance-a", "compliance-b", "payout-viewer", "policy-a", "policy-b", "wallet-duty", "wallet-viewer"}) {
 		t.Fatal("other staff", len(staff))
 	}
 	secrets := map[string]bool{}
@@ -55,7 +55,7 @@ func TestWalletStaff(t *testing.T) {
 		}
 		secrets[u.Password], secrets[u.Secret] = true, true
 	}
-	reviewers := 0
+	reviewers, deciders := 0, 0
 	for _, change := range x.identities {
 		p := change.Profile
 		_, mine := staff[p.Principal]
@@ -68,6 +68,15 @@ func TestWalletStaff(t *testing.T) {
 				t.Error("this one must not decide", p.Principal)
 			}
 		}
+		if slices.Contains(p.Grants, id.WalletPolicies) {
+			deciders++
+			if p.Role != id.Operator || !mine || slices.Contains(p.Grants, id.WalletStops) {
+				t.Error("this one must not decide", p.Principal)
+			}
+		}
+		if slices.Contains(p.Grants, id.WalletPayoutsRead) && p.Role != id.OpsReader {
+			t.Error("a reader who writes", p.Principal)
+		}
 		if slices.Contains(p.Grants, id.WalletCustomers) && p.Role != id.OpsReader {
 			t.Error("a reader who writes", p.Principal)
 		}
@@ -77,8 +86,8 @@ func TestWalletStaff(t *testing.T) {
 			}
 		}
 	}
-	if reviewers != 2 {
-		t.Error("two people have to look", reviewers)
+	if reviewers != 2 || deciders != 2 {
+		t.Error("two people have to look", reviewers, deciders)
 	}
 	if err := x.enrollStaff(dir); !errors.Is(err, os.ErrExist) {
 		t.Error("replaced the logins", err)

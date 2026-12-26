@@ -4905,6 +4905,214 @@
         ],
         "type": "object"
       },
+      "PolicyDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "consent": {
+            "enum": [
+              "AGREE",
+              "REFUSE"
+            ],
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "consent",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "PolicyProposal": {
+        "additionalProperties": false,
+        "dependentSchemas": {
+          "kind": {
+            "oneOf": [
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletLimitContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "USD",
+                      "USDT"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "WITHDRAW_LIMITS"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletFeeContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "USD_ABA",
+                      "USD_SWIFT/SHA",
+                      "USD_SWIFT/OUR",
+                      "ERC20",
+                      "TRC20",
+                      "SOL"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "WITHDRAW_FEES"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletControlContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "WITHDRAWAL",
+                      "PAYOUT"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "WALLET_CONTROL"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletReconContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "WALLET"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "RECON_LIMITS"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              }
+            ]
+          }
+        },
+        "properties": {
+          "content": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WalletLimitContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletFeeContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletControlContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletReconContent"
+              }
+            ]
+          },
+          "expectedVersion": {
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "USD",
+              "USDT",
+              "USD_ABA",
+              "USD_SWIFT/SHA",
+              "USD_SWIFT/OUR",
+              "ERC20",
+              "TRC20",
+              "SOL",
+              "WITHDRAWAL",
+              "PAYOUT",
+              "WALLET"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "WITHDRAW_LIMITS",
+              "WITHDRAW_FEES",
+              "WALLET_CONTROL",
+              "RECON_LIMITS"
+            ],
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "kind",
+          "key",
+          "expectedVersion",
+          "content",
+          "reason"
+        ],
+        "type": "object"
+      },
       "PolicySchedule": {
         "additionalProperties": false,
         "else": {
@@ -4977,6 +5185,43 @@
             }
           }
         },
+        "type": "object"
+      },
+      "PolicyStop": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "enum": [
+              "USD",
+              "USDT",
+              "WITHDRAWAL",
+              "PAYOUT"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "WITHDRAW_LIMITS",
+              "WALLET_CONTROL"
+            ],
+            "type": "string"
+          },
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "kind",
+          "key",
+          "reason"
+        ],
         "type": "object"
       },
       "PolicyTier": {
@@ -5296,7 +5541,11 @@
               "EXECUTION_MISMATCH",
               "SECOND_REVIEW_AWAITED",
               "SECOND_REVIEW_REFUSED",
-              "SECOND_REVIEW_EXPIRED"
+              "SECOND_REVIEW_EXPIRED",
+              "PROPOSED",
+              "PUBLISHED",
+              "REJECTED",
+              "UNCHANGED"
             ],
             "type": "string"
           }
@@ -8681,6 +8930,23 @@
         ],
         "type": "object"
       },
+      "WalletControlContent": {
+        "additionalProperties": false,
+        "description": "停发开关",
+        "properties": {
+          "halted": {
+            "enum": [
+              "true",
+              "false"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "halted"
+        ],
+        "type": "object"
+      },
       "WalletCustomer": {
         "additionalProperties": false,
         "properties": {
@@ -8980,6 +9246,42 @@
         ],
         "type": "object"
       },
+      "WalletFeeContent": {
+        "additionalProperties": false,
+        "description": "一条轨道的提现费率。费用按 fixed_fee + 申请总额 × fee_rate 计算，向上取到最小单位。最低金额须高于其费用",
+        "properties": {
+          "fee_rate": {
+            "description": "比例，小于 1，最多 8 位小数",
+            "pattern": "^0(\\.[0-9]{1,8})?$",
+            "type": "string"
+          },
+          "fixed_fee": {
+            "description": "每笔固定费用",
+            "maxLength": 39,
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "max_amount": {
+            "description": "含费的申请总额上限",
+            "maxLength": 39,
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "min_amount": {
+            "description": "含费的申请总额下限",
+            "maxLength": 39,
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fixed_fee",
+          "fee_rate",
+          "min_amount",
+          "max_amount"
+        ],
+        "type": "object"
+      },
       "WalletField": {
         "additionalProperties": false,
         "properties": {
@@ -9008,6 +9310,63 @@
           "tier",
           "section",
           "value"
+        ],
+        "type": "object"
+      },
+      "WalletLimitContent": {
+        "additionalProperties": false,
+        "description": "一个币种的提现阈值。四项额度须满足单笔不高于单客户日累计与全局小时累计，后两者不高于全局日累计。四项全为 0 即全部转人工",
+        "properties": {
+          "client_day_limit": {
+            "description": "单客户 24 小时内免人工的累计上限，含费",
+            "maxLength": 39,
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "global_day_limit": {
+            "description": "全局 24 小时内免人工的累计上限，含费",
+            "maxLength": 39,
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "global_hour_limit": {
+            "description": "全局 1 小时内免人工的累计上限，含费",
+            "maxLength": 39,
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "review_single_limit": {
+            "anyOf": [
+              {
+                "maxLength": 39,
+                "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "人工审核时一人可批的单笔上限，含费。null 表示尚无定值，每笔都须两人"
+          },
+          "single_limit": {
+            "description": "免人工的单笔上限，含费",
+            "maxLength": 39,
+            "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
+            "type": "string"
+          },
+          "target_cooldown_hours": {
+            "description": "目标首次经人工核验后，再满多少小时才可免人工，0 到 720。没有核验过的目标一律转人工",
+            "pattern": "^(0|[1-9][0-9]{0,2})$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "single_limit",
+          "client_day_limit",
+          "global_hour_limit",
+          "global_day_limit",
+          "target_cooldown_hours",
+          "review_single_limit"
         ],
         "type": "object"
       },
@@ -9109,6 +9468,676 @@
           "uploadedAt",
           "scannedAt",
           "purgedAt"
+        ],
+        "type": "object"
+      },
+      "WalletPolicy": {
+        "additionalProperties": false,
+        "dependentSchemas": {
+          "kind": {
+            "oneOf": [
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletLimitContent"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "USD",
+                      "USDT"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "WITHDRAW_LIMITS"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletFeeContent"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "USD_ABA",
+                      "USD_SWIFT/SHA",
+                      "USD_SWIFT/OUR",
+                      "ERC20",
+                      "TRC20",
+                      "SOL"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "WITHDRAW_FEES"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletControlContent"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "WITHDRAWAL",
+                      "PAYOUT"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "WALLET_CONTROL"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletReconContent"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "WALLET"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "RECON_LIMITS"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              }
+            ]
+          }
+        },
+        "properties": {
+          "approvedBy": {
+            "type": "string"
+          },
+          "content": {
+            "description": "没有版本时为 null，不是 0",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WalletLimitContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletFeeContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletControlContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletReconContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "enum": [
+              "USD",
+              "USDT",
+              "USD_ABA",
+              "USD_SWIFT/SHA",
+              "USD_SWIFT/OUR",
+              "ERC20",
+              "TRC20",
+              "SOL",
+              "WITHDRAWAL",
+              "PAYOUT",
+              "WALLET"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "WITHDRAW_LIMITS",
+              "WITHDRAW_FEES",
+              "WALLET_CONTROL",
+              "RECON_LIMITS"
+            ],
+            "type": "string"
+          },
+          "proposalId": {
+            "type": "string"
+          },
+          "publishedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "requestedBy": {
+            "type": "string"
+          },
+          "stoppable": {
+            "type": "boolean"
+          },
+          "stopped": {
+            "type": "boolean"
+          },
+          "version": {
+            "description": "0 表示尚未发布",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "key",
+          "version",
+          "content",
+          "stoppable",
+          "stopped",
+          "proposalId",
+          "reason",
+          "requestedBy",
+          "approvedBy",
+          "publishedAt"
+        ],
+        "type": "object"
+      },
+      "WalletPolicyPage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WalletPolicy"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "asOf",
+          "items"
+        ],
+        "type": "object"
+      },
+      "WalletProposal": {
+        "additionalProperties": false,
+        "dependentSchemas": {
+          "kind": {
+            "oneOf": [
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletLimitContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "USD",
+                      "USDT"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "WITHDRAW_LIMITS"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletFeeContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "USD_ABA",
+                      "USD_SWIFT/SHA",
+                      "USD_SWIFT/OUR",
+                      "ERC20",
+                      "TRC20",
+                      "SOL"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "WITHDRAW_FEES"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletControlContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "WITHDRAWAL",
+                      "PAYOUT"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "WALLET_CONTROL"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              },
+              {
+                "properties": {
+                  "content": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WalletReconContent"
+                      }
+                    ]
+                  },
+                  "key": {
+                    "enum": [
+                      "WALLET"
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "RECON_LIMITS"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "content"
+                ]
+              }
+            ]
+          }
+        },
+        "properties": {
+          "actions": {
+            "items": {
+              "enum": [
+                "AGREE",
+                "REFUSE"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "content": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WalletLimitContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletFeeContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletControlContent"
+              },
+              {
+                "$ref": "#/components/schemas/WalletReconContent"
+              }
+            ]
+          },
+          "currentVersion": {
+            "description": "0 表示当时没有版本",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "decidedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decidedBy": {
+            "type": "string"
+          },
+          "decisionReason": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "description": "0 表示当时没有版本",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "USD",
+              "USDT",
+              "USD_ABA",
+              "USD_SWIFT/SHA",
+              "USD_SWIFT/OUR",
+              "ERC20",
+              "TRC20",
+              "SOL",
+              "WITHDRAWAL",
+              "PAYOUT",
+              "WALLET"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "WITHDRAW_LIMITS",
+              "WITHDRAW_FEES",
+              "WALLET_CONTROL",
+              "RECON_LIMITS"
+            ],
+            "type": "string"
+          },
+          "proposalId": {
+            "type": "string"
+          },
+          "publishedVersion": {
+            "description": "0 表示尚未发布",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "requestedAt": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "requestedBy": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PROPOSED",
+              "PUBLISHED",
+              "REJECTED",
+              "WITHDRAWN",
+              "STALE",
+              "EXPIRED"
+            ],
+            "type": "string"
+          },
+          "stop": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "proposalId",
+          "kind",
+          "key",
+          "expectedVersion",
+          "currentVersion",
+          "publishedVersion",
+          "content",
+          "stop",
+          "reason",
+          "status",
+          "requestedBy",
+          "requestedAt",
+          "expiresAt",
+          "decidedBy",
+          "decidedAt",
+          "decisionReason",
+          "actions"
+        ],
+        "type": "object"
+      },
+      "WalletProposalPage": {
+        "additionalProperties": false,
+        "properties": {
+          "asOf": {
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WalletProposal"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asOf",
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "WalletReconContent": {
+        "additionalProperties": false,
+        "description": "钱包对账数值，时间以秒计。null 表示尚无定值，即没有宽限：余额按过期、等待按差异、日终按缺失处理",
+        "properties": {
+          "booked_ahead_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本地已入账而外部未列出"
+          },
+          "confirming_lag_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "充值等待确认数"
+          },
+          "cost_listed_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "外部已列出通道成本而本地未入账"
+          },
+          "health_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "通道探活的最长时龄"
+          },
+          "kyt_pending_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "充值等待 KYT 筛查"
+          },
+          "payout_listed_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "外部已列出付款而本地未入账"
+          },
+          "platform_unclaimed_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "平台自有资金尚未认领"
+          },
+          "return_listed_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "外部已列出退汇而本地未入账"
+          },
+          "statement_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "外部余额的最长时龄"
+          },
+          "window_seconds": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,4}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "业务日结束后多久内仍可更新日终结果，最长 82800，即最短一天的 23 小时"
+          },
+          "zone": {
+            "description": "业务日所用时区，IANA 名称",
+            "pattern": "^(UTC|[A-Z][A-Za-z_]{1,31}(/[A-Z][A-Za-z0-9_+-]{1,31}){1,2})$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone",
+          "window_seconds",
+          "statement_seconds",
+          "health_seconds",
+          "kyt_pending_seconds",
+          "confirming_lag_seconds",
+          "payout_listed_seconds",
+          "cost_listed_seconds",
+          "return_listed_seconds",
+          "booked_ahead_seconds",
+          "platform_unclaimed_seconds"
         ],
         "type": "object"
       },
@@ -10058,7 +11087,7 @@
             "required": false,
             "schema": {
               "description": "trading 仅接受普通订单编号，最长 64 位。可按原报价号、派生报价号或拒绝关联号查询。",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}|[A-Z][A-Z_]{0,39}:[A-Z][A-Z0-9_]{0,31}/[A-Z][A-Z0-9_]{0,31})$",
               "type": "string"
             }
           },
@@ -14290,6 +15319,368 @@
         },
         "summary": "查看一组开户资料的完整内容，逐次记录",
         "x-required-grant": "WALLET_COMPLIANCE，操作人编号须为小写"
+      }
+    },
+    "/ops/v1/wallet/policies": {
+      "get": {
+        "operationId": "readWalletPolicyPage",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletPolicyPage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "钱包提现阈值、费率、停发开关与对账数值当前生效的版本，每个序列都列出。没有版本时 version 为 0、content 为 null，不给默认值，能停用的序列按停用处理",
+        "x-required-grant": "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_APPROVER、WALLET_POLICY_ADMIN、WALLET_STOP"
+      }
+    },
+    "/ops/v1/wallet/policy-proposals": {
+      "get": {
+        "operationId": "readWalletProposalPage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "PROPOSED",
+                "PUBLISHED",
+                "REJECTED",
+                "WITHDRAWN",
+                "STALE",
+                "EXPIRED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "description": "kind 与 key 须同时给出，或都不给。",
+              "enum": [
+                "WITHDRAW_LIMITS",
+                "WITHDRAW_FEES",
+                "WALLET_CONTROL",
+                "RECON_LIMITS"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "description": "kind 与 key 须同时给出，或都不给。",
+              "enum": [
+                "USD",
+                "USDT",
+                "USD_ABA",
+                "USD_SWIFT/SHA",
+                "USD_SWIFT/OUR",
+                "ERC20",
+                "TRC20",
+                "SOL",
+                "WITHDRAWAL",
+                "PAYOUT",
+                "WALLET"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletProposalPage"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "钱包策略的提议，新的在前。已发布的提议即版本历史。STALE 表示提出之后版本已变，或该序列已被停用，后者的 decidedBy 与 decisionReason 是停用人与停用理由。EXPIRED 表示满 7 天无人决定",
+        "x-required-grant": "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_APPROVER、WALLET_POLICY_ADMIN、WALLET_STOP"
+      },
+      "post": {
+        "operationId": "submitPolicyProposal",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyProposal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "提议钱包策略的新版本，不改变当前生效的版本。内容须写全该类的每一列。与当前版本相同答 POLICY_SAME，expectedVersion 已变答 VERSION_CONFLICT。7 天内无人批准即过期",
+        "x-required-grant": "WALLET_POLICY_ADMIN，操作人编号须为小写"
+      }
+    },
+    "/ops/v1/wallet/policy-proposals/{id}/decisions": {
+      "post": {
+        "operationId": "submitPolicyDecision",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "决定一份提议。另一人同意即发布并立即生效，任一人可驳回，提议人驳回自己的提议即撤回。提议人不能批准自己的提议，答 SAME_PERSON。FIRST_REVIEW_LAPSED 表示提议人在提出之后曾离职或失去授权，重新授权也不恢复，须重新提议。提出之后版本已变，或该序列已被停用，批准答 VERSION_CONFLICT",
+        "x-required-grant": "WALLET_POLICY_ADMIN，操作人编号须为小写"
+      }
+    },
+    "/ops/v1/wallet/policy-stops": {
+      "post": {
+        "operationId": "submitPolicyStop",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "format": "uri",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyStop"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            },
+            "description": "授权后返回已提交结果"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "422": {
+            "$ref": "#/components/responses/Problem422"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "由一人立即停用，不等第二人，也不核对页面所见的版本。阈值归零后全部提现转人工，其余字段保持不变。已停用或没有版本时以成功结果答 UNCHANGED。该序列此前未决的提议一律随之作废。恢复须重新提议并由另一人批准",
+        "x-required-grant": "WALLET_STOP，操作人编号须为小写"
       }
     },
     "/ops/v1/wallet/recoveries": {

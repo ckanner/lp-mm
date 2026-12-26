@@ -158,10 +158,9 @@ func (d *walletTables) cashflows(t *testing.T) {
   ('wallet:w1','CLIENT','w1','wallet_available'),('wallet:w1:frozen','CLIENT','w1','wallet_withdraw_frozen'),('wallet:w1:hold','CLIENT','w1','wallet_compliance_hold'),
   ('wallet:w2','CLIENT','w2','wallet_available'),('wallet:w2:frozen','CLIENT','w2','wallet_withdraw_frozen'),('wallet:w2:hold','CLIENT','w2','wallet_compliance_hold'),
   ('wallet:nobody','CLIENT','unmatched','wallet_compliance_hold')) AS v(key,category,owner,sub) CROSS JOIN unnest(ARRAY['USD','USDT','TRX']) c WHERE c<>'TRX' OR v.category IN ('CUSTODY','FEE')`,
-		"INSERT INTO wallet_controls(entity_id,control,halted,changed_by,reason) VALUES('issuer','PAYOUT',true,'admin','not open yet')",
-		"UPDATE wallet_controls SET halted=false,version=2,reason='opened' WHERE control='PAYOUT'",
-		"INSERT INTO wallet_controls(entity_id,control,halted,changed_by,reason) VALUES('issuer','WITHDRAWAL',false,'admin','open')",
-		"INSERT INTO withdraw_auto_policies(entity_id,currency,version,single_limit,client_day_limit,global_hour_limit,global_day_limit,target_cooldown_hours,requested_by,approved_by) VALUES('issuer','USDT',1,1000,5000,10000,50000,24,'admin','lead')",
+		policyPeople, switched("payouts-1", "PAYOUT", "true"), switched("payouts-2", "PAYOUT", "false"), switched("requests-1", "WITHDRAWAL", "false"),
+		"SELECT test_publish('limits-1','WITHDRAW_LIMITS','USDT',"+policyLimits("1000", "5000", "10000", "50000", "24", "NULL")+")",
+		"SELECT test_publish('fees-1','WITHDRAW_FEES','TRC20',"+policyFees("1", "0.001", "10", "50000")+"),test_publish('fees-2','WITHDRAW_FEES','USD_SWIFT/SHA',"+policyFees("25", "0", "100", "50000")+")",
 		// 10000 USDT for w1, screened and credited.
 		walletTransfer("t1", "USDT", "TRC20", "tx1", "10000", "DEPOSIT")+walletDeposit("d1", "t1", "'w1'", "USDT", "TRC20", "10000"),
 		walletStep("deposit", "d1", "CONFIRMING", ""), walletStep("deposit", "d1", "KYT_PENDING", walletFinal("USDT")),
@@ -197,7 +196,7 @@ func TestWalletCashflowTables(t *testing.T) {
 	d := openTables(t, "00040_wallet_channels")
 	d.reversible(t, "00041_wallet_cashflows")
 	tables := []string{"channel_transfers", "wallet_deposit_policies", "wallet_deposits", "wallet_deposit_events", "wallet_hold_actions", "withdraw_auto_policies", "wallet_withdrawals", "wallet_withdrawal_events",
-		"withdraw_quota_reservations", "wallet_payouts", "wallet_payout_facts", "wallet_payout_bounces", "wallet_controls", "wallet_control_events"}
+		"withdraw_fee_policies", "withdraw_quota_reservations", "wallet_payouts", "wallet_payout_facts", "wallet_payout_bounces", "wallet_controls", "wallet_control_events", "wallet_policy_proposals"}
 	d.names = append(d.names, tables...)
 	d.cashflows(t)
 	d.hold(t, "d2", "w1", "USD", "USD_ABA", "100")
@@ -305,7 +304,7 @@ func ruleRefusals() []refusal {
 		return refusal{name, "23514 " + rule, "SET LOCAL session_replication_role=replica;UPDATE wallet_" + table + "s SET " + set + " WHERE " + strings.TrimPrefix(table, "hold_") + "_id='" + id + "'"}
 	}
 	stage, hold, result := "wallet_withdrawal_stage", "wallet_deposit_hold", "wallet_hold_result"
-	policy := "INSERT INTO withdraw_auto_policies(entity_id,currency,version,target_cooldown_hours,requested_by,approved_by,single_limit,client_day_limit,global_hour_limit,global_day_limit) VALUES('issuer','USDT',2,24,'admin','lead',"
+	policy := "SET LOCAL session_replication_role=replica;INSERT INTO withdraw_auto_policies(entity_id,currency,version,target_cooldown_hours,proposal_id,requested_by,approved_by,single_limit,client_day_limit,global_hour_limit,global_day_limit) VALUES('issuer','USDT',2,24,'limits-1','admin','lead',"
 	return []refusal{
 		alone("returned beside a release", hold, "deposit", "d2", "status='RETURNED'"),
 		alone("available with money on hold", hold, "deposit", "d2", "released=50,remaining=10"),
@@ -514,7 +513,7 @@ func withdrawalRefusals(quota string) []refusal {
 	partial := "WALLET_WITHDRAW_PARTIAL"
 	request, x9 := walletRequest("x9", "client-x9"), "INSERT INTO wallet_withdrawal_events"
 	fact := walletFact("p-x6", "1", "998", "SUCCEEDED", "998", "0")
-	policy := "INSERT INTO withdraw_auto_policies(entity_id,currency,version,single_limit,client_day_limit,global_hour_limit,global_day_limit,target_cooldown_hours,requested_by,approved_by) VALUES('issuer','USDT',"
+	policy := "INSERT INTO withdraw_auto_policies(entity_id,currency,version,single_limit,client_day_limit,global_hour_limit,global_day_limit,target_cooldown_hours,requested_by,approved_by,proposal_id) VALUES('issuer','USDT',"
 	return []refusal{
 		{"request number with other content", "23505 wallet_withdrawal_request", walletRequest("x9", "client-x1")},
 		{"request changed", "LP003", "UPDATE wallet_withdrawals SET requested=1 WHERE withdrawal_id='x4'"},
@@ -588,23 +587,24 @@ func withdrawalRefusals(quota string) []refusal {
 		{"quota without a policy", "23503 withdraw_quota_reservations_entity_id_currency_policy_vers_fkey", quota + "'x5','w1','USDT',1000,2)"},
 		{"quota reduced", "LP003", "UPDATE withdraw_quota_reservations SET amount=1"},
 		{"policy rewritten", "LP003", "UPDATE withdraw_auto_policies SET single_limit=9"},
-		{"policy version repeated", "LP013 must continue", policy + "1,1,1,1,1,24,'admin','lead')"},
-		{"policy version skipped", "LP013 must continue", policy + "3,1,1,1,1,24,'admin','lead')"},
-		{"policy by one person", "23514 withdraw_policy_two_people", policy + "2,1,1,1,1,24,'admin','admin')"},
-		{"policy limits crossed", "23514 withdraw_policy_order", policy + "2,2,1,3,3,24,'admin','lead')"},
-		{"policy for gas", "23514 withdraw_auto_policies_currency_check", strings.Replace(policy, "'USDT'", "'TRX'", 1) + "1,1,1,1,1,24,'admin','lead')"},
-		{"policy too precise", "23514 withdraw_auto_policies_client_day_limit_amount", policy + "2,1,1.0000001,2,3,24,'admin','lead')"},
+		{"policy version repeated", "LP013 must continue", policy + "1,1,1,1,1,24,'admin','lead','limits-1')"},
+		{"policy version skipped", "LP013 must continue", policy + "3,1,1,1,1,24,'admin','lead','limits-1')"},
+		{"policy by one person", "23514 withdraw_policy_two_people", policy + "2,1,1,1,1,24,'admin','admin','limits-1')"},
+		{"policy limits crossed", "23514 withdraw_policy_order", policy + "2,2,1,3,3,24,'admin','lead','limits-1')"},
+		{"policy for gas", "23514 withdraw_auto_policies_currency_check", strings.Replace(policy, "'USDT'", "'TRX'", 1) + "1,1,1,1,1,24,'admin','lead','limits-1')"},
+		{"policy too precise", "23514 withdraw_auto_policies_client_day_limit_amount", policy + "2,1,1.0000001,2,3,24,'admin','lead','limits-1')"},
 		{"switch version repeated", "LP013 changed by someone else", "UPDATE wallet_controls SET halted=true WHERE control='PAYOUT'"},
 		{"switch version goes back", "LP013 changed by someone else", "UPDATE wallet_controls SET halted=true,version=1 WHERE control='PAYOUT'"},
-		{"switch changed for no reason", "23514 wallet_controls_reason_check", "UPDATE wallet_controls SET version=version+1,reason=' ' WHERE control='PAYOUT'"},
+		{"switch changed for no reason", "23514 wallet_controls_reason_check", "SET LOCAL session_replication_role=replica;UPDATE wallet_controls SET version=version+1,reason=' ' WHERE control='PAYOUT'"},
 		{"change of a deposit without its event", "LP016 needs its event", "UPDATE wallet_deposits SET revision=revision+1 WHERE deposit_id='d3'"},
 		{"change of a withdrawal without its event", "LP016 needs its event", "UPDATE wallet_withdrawals SET revision=revision+1 WHERE withdrawal_id='x4'"},
 		{"switch removed", "LP003", "DELETE FROM wallet_controls"},
-		{"switch starts late", "LP013 was already decided", "INSERT INTO wallet_controls(entity_id,control,version,halted,changed_by,reason) VALUES('other','WITHDRAWAL',2,false,'admin','start')"},
-		{"request while stopped", "LP013 withdrawals are stopped", "UPDATE wallet_controls SET halted=true,version=2 WHERE control='WITHDRAWAL';" + walletRequest("x9", "client-x9")},
-		{"request allowed by a temporary table", "LP013 withdrawals are stopped", "UPDATE wallet_controls SET halted=true,version=2 WHERE control='WITHDRAWAL';CREATE TEMP TABLE wallet_controls ON COMMIT DROP AS SELECT 'issuer'::text AS entity_id,'WITHDRAWAL'::text AS control,false AS halted;" + walletRequest("x9", "client-x9")},
+		{"switch starts late", "LP013 was already decided", "INSERT INTO wallet_controls(entity_id,control,version,halted,proposal_id,requested_by,reason) VALUES('other','WITHDRAWAL',2,false,'requests-1','admin','start')"},
+		{"request while stopped", "LP013 withdrawals are stopped", halted("stop-1", "WITHDRAWAL") + ";" + walletRequest("x9", "client-x9")},
+		{"request allowed by a temporary table", "LP013 withdrawals are stopped", halted("stop-1", "WITHDRAWAL") + ";CREATE TEMP TABLE wallet_controls ON COMMIT DROP AS SELECT 'issuer'::text AS entity_id,'WITHDRAWAL'::text AS control,false AS halted;" + walletRequest("x9", "client-x9")},
+		{"request to a revoked target", "LP013 not open for withdrawals", "UPDATE wallet_beneficiaries SET revoked_at=now(),revoked_by='compliance',revoke_reference='case-1' WHERE beneficiary_id='b1';" + walletRequest("x9", "client-x9")},
 		{"request without a switch", "LP013 withdrawals are stopped", "SET LOCAL session_replication_role=replica;DELETE FROM wallet_controls WHERE control='WITHDRAWAL';SET LOCAL session_replication_role=origin;" + walletRequest("x9", "client-x9")},
-		{"switch history invented", "LP003 write its history", "INSERT INTO wallet_control_events(entity_id,control,version,halted,changed_by,reason,changed_at) VALUES('issuer','PAYOUT',3,true,'other','fake',now())"},
+		{"switch history invented", "LP003 write its history", "INSERT INTO wallet_control_events(entity_id,control,version,halted,proposal_id,requested_by,reason,changed_at) VALUES('issuer','PAYOUT',3,true,'payouts-1','other','fake',now())"},
 		{"switch history rewritten", "LP003", "UPDATE wallet_control_events SET halted=false"},
 		{"second payment", "23505 wallet_payout_withdrawal", walletPayout("p-9", "x5")},
 		{"second payment after success", "LP014 does not permit", walletPayout("p-9", "x1")},
@@ -619,7 +619,7 @@ func withdrawalRefusals(quota string) []refusal {
 		{"sending right given back", "LP013 was already decided", "UPDATE wallet_payouts SET dispatched_at=NULL WHERE payout_id='p-x6'"},
 		{"sending right taken over", "LP013 was already decided", "UPDATE wallet_payouts SET dispatched_by='other' WHERE payout_id='p-x6'"},
 		{"sent by nobody", "23514 wallet_payout_sent", "UPDATE wallet_payouts SET status='DISPATCHED',dispatched_at=now() WHERE payout_id='p-x5'"},
-		{"sent while stopped", "LP013 payments are stopped", "UPDATE wallet_controls SET halted=true,version=3 WHERE control='PAYOUT';" + walletSend("p-x5")},
+		{"sent while stopped", "LP013 payments are stopped", halted("stop-1", "PAYOUT") + ";" + walletSend("p-x5")},
 		{"sent payment cancelled", "LP013 cannot move", "UPDATE wallet_payouts SET status='CANCELLED' WHERE payout_id='p-x6'"},
 		{"failed payment succeeds", "LP013 decision of its own", walletFact("p-x7", "2", "998", "SUCCEEDED", "998", "0") + ";UPDATE wallet_payouts SET status='SUCCEEDED' WHERE payout_id='p-x7'"},
 		{"payment ends without a report", "LP013 no final report", "UPDATE wallet_payouts SET status='FAILED_UNPAID' WHERE payout_id='p-x6'"},
@@ -710,11 +710,11 @@ func TestWalletCashflowRaces(t *testing.T) {
 
 	// Stop against send. Once the stop is committed nothing else leaves.
 	d.run(t, walletRequest("x5", "x5"), walletStep("withdrawal", "x5", "PENDING_PAYOUT", ""), walletPayout("p5", "x5"), walletStep("withdrawal", "x5", "DISPATCHING", ""))
-	d.onlyOne(t, "UPDATE wallet_controls SET halted=true,version=3 WHERE control='PAYOUT'", walletSend("p5"), "LP013 payments are stopped")
+	d.onlyOne(t, halted("stop-1", "PAYOUT"), walletSend("p5"), "LP013 payments are stopped")
 
 	// A debt that is being recorded stops the request that comes with it.
 	d.onlyOne(t, walletStep("deposit", "d1", "AVAILABLE", "recovery_due=10000,recovery_reference='case-1',recovery_at=now()"), strings.TrimSuffix(walletRequest("x9", "x9"), ";"), "LP013 recovered first")
-	d.onlyOne(t, "UPDATE wallet_controls SET halted=true,version=2 WHERE control='WITHDRAWAL'", strings.TrimSuffix(walletRequest("x9", "x9"), ";"), "LP013 withdrawals are stopped")
+	d.onlyOne(t, halted("stop-2", "WITHDRAWAL"), strings.TrimSuffix(walletRequest("x9", "x9"), ";"), "LP013 withdrawals are stopped")
 
 	// Success and failure of one payment arrive together.
 	d.run(t, walletFact("p1", "1", "998", "SUCCEEDED", "998", "0"))

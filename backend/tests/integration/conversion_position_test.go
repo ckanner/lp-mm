@@ -3,7 +3,9 @@
 package integration
 
 import (
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,6 +108,41 @@ func TestConversionPosition(t *testing.T) {
 	if p := find(view()); p.Unrealized != nil {
 		t.Fatal("coin valued without a range", p)
 	}
+}
+
+// The exporter has numbers only. An unknown sum has to leave it as -1, since the
+// alert waits for that, and least() alone would make the upper bound of it.
+func TestExposureExported(t *testing.T) {
+	d := openTables(t, "00044_hedge_endings").database
+	ctx := t.Context()
+	source, err := os.ReadFile("../../../scripts/metrics.py")
+	requireOK(t, err)
+	var ask string
+	for line := range strings.Lines(string(source)) {
+		if strings.Contains(line, "total_exposure('issuer')") {
+			ask = "SELECT " + strings.TrimSuffix(strings.TrimSpace(line), ",")
+		}
+	}
+	tx, err := d.a.Begin(ctx)
+	requireOK(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	shown := func(want int64, change string) {
+		t.Helper()
+		_, err := tx.Exec(ctx, change)
+		requireOK(t, err)
+		var got int64
+		requireOK(t, tx.QueryRow(ctx, ask).Scan(&got))
+		if got != want {
+			t.Fatal("exported", got, "want", want)
+		}
+	}
+	shown(0, "SET LOCAL session_replication_role=replica")
+	shown(-1, "INSERT INTO position_heads(entity_id,instrument,net,average,open_cost,revision,lot_count,lot_total) VALUES('issuer','ETH/EUR',1,1,1,1,1,1)")
+	sum := func(total string) string {
+		return "CREATE OR REPLACE FUNCTION total_exposure(org text, synthetic text DEFAULT '', OUT own numeric, OUT total numeric) LANGUAGE sql STABLE AS 'SELECT 0::numeric," + total + "::numeric'"
+	}
+	shown(511, sum("510.2"))
+	shown(1e18, sum("1e30"))
 }
 
 // The limit of the institutions no longer covers everything that is held, so

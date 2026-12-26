@@ -287,7 +287,7 @@ def quote_audit_journey(probe):
     http = "internal/adapters/httpapi"
     probe(http, "desk.go", "Code: code, RequestId: r.RequestID", 'Code: "QUOTE_DIRECTION_LIMIT", RequestId: r.RequestID', test)
     probe("internal/adapters/postgres", "desk.go", "ref := req.RequestID", "ref := scope.Subject", test)
-    probe(http, "ops_console.go", 'case "resourceId":\n\t\t\tq.ResourceID = v', 'case "resourceId":\n\t\t\tcontinue', test)
+    probe(http, "ops_console.go", 'case "resourceId", "key":\n\t\t\tq.ResourceID = v', 'case "resourceId", "key":\n\t\t\tcontinue', test)
     probe("internal/gen/db", "ops_trade_audit.sql.go", "OR a.reference=$4 ", "", test)
 
 
@@ -1196,11 +1196,14 @@ def wallet_console(probe):
     store, ops, sql = "internal/adapters/postgres", "internal/app/operations", "internal/gen/db"
     for case in [
         (store, 'permission.go', 'if r.Surface == identity.Operations {\n\t\terr = retry', 'if false {\n\t\terr = retry', 'TestWalletConsoleDeadlock/goes_on'),
+        (store, 'ops_wallet.go', 'Content: ops.ContentNone, Email', 'Content: ops.ContentLocked, Email', 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', "coalesce(d.application_id, '')", "coalesce(a.application_id, '')", 'TestWalletConsoleList'),
+        (sql, 'ops_wallet.sql.go', "coalesce(a.applicant_type, d.applicant_type, '')", "coalesce(a.applicant_type, '')", 'TestWalletConsoleList'),
         (store, 'ops_wallet.go', 'Balances: s.Has("BALANCE_READ")', 'Balances: true', 'TestWalletConsoleList'),
         (store, 'ops_wallet.go', 'if d.keys == nil {\n\t\treturn ops.ContentLocked', 'if d.keys == nil {\n\t\treturn ops.ContentShown', 'TestWalletConsoleKeys'),
         (store, 'ops_wallet.go', 'intent = intent.Proposal()', '_ = intent.Proposal()', 'TestWalletConsolePairs'),
         (store, 'ops_wallet.go', 'was == nil || *was != in {', 'was == nil {', 'TestWalletConsoleReview'),
-        (store, 'ops.go', 'if ops.Compliance(row.Action) {', 'if false {', 'TestWalletConsoleReview'),
+        (store, 'ops.go', 'read = cmp.Or(ops.WalletGrant(row.Action), read)', '_ = cmp.Or(read)', 'TestWalletConsoleReview'),
         (ops, 'access.go', 'a.Resource = id.WalletCompliance', '_ = id.WalletCompliance', 'TestWalletConsoleRoles'),
         (store, 'ops_wallet.go', 'if in.Action == kyc.Approve && !d.Preview {', 'if false {', 'TestWalletConsoleApproval'),
         (store, 'ops_wallet.go', 'return len(left) == 0, err', 'return len(left) >= 0, err', 'TestWalletConsoleApproval'),
@@ -1268,7 +1271,7 @@ def wallet_console(probe):
         (store, 'ops_recovery.go', 'recoveryRules.Cooldown', 'walletauth.Day/2', 'TestWalletRecoveryConsole'),
         (store, 'ops_recovery.go', 'FundRevision: at.FundRevision}', '}', 'TestWalletRecoveryFund'),
         (store, 'ops_recovery.go', 'c.Last, c.At = rows[size-1].RecoveryID, rows[size-1].SubmittedUs', 'c.Last, c.At = "0", rows[size-1].SubmittedUs', 'TestWalletRecoveryList'),
-        (store, 'hedge_resume.go', 'if ops.Compliance(action) {', 'if false {', 'TestWalletRecoveryConsole'),
+        (store, 'hedge_resume.go', 'return cmp.Or(ops.WalletGrant(action), action)', 'return cmp.Or(action)', 'TestWalletRecoveryConsole'),
         (store, 'wallet_auth.go', 'Valid: who.sources[0].current != nil', 'Valid: true', 'TestWalletRecoveryDeadline'),
         (ops, 'access.go', ' || q.Resource == "wallet-recovery"', '', 'TestWalletRecoveryConsole'),
         (sql, 'ops_wallet.sql.go', "CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text", 'r.review_reason::text', 'TestWalletRecoveryConsole'),
@@ -1287,6 +1290,7 @@ def wallet_console(probe):
         (sql, 'identity.sql.go', "coalesce(v.profile->'Grants' @> to_jsonb($4::text),false)", '$4::text IS NOT NULL', 'TestWalletReviewerLeaves'),
         (sql, 'identity.sql.go', 'SELECT (NOT EXISTS(SELECT FROM ops_commands c', 'SELECT (false AND NOT EXISTS(SELECT FROM ops_commands c', 'TestWalletReviewerLeaves'),
         (store, 'wallet_review.go', 'err != nil || !there {', 'err != nil || !there && false {', 'TestWalletReviewerLeaves'),
+        (store, 'wallet_review.go', 'row.ProposedBy, identity.WalletCompliance', 'row.ProposedBy, identity.WalletPolicies', 'TestWalletReviewerLeaves'),
         (sql, 'identity.sql.go', 'SELECT FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE', 'SELECT FROM access_users WHERE entity_id=$1 AND principal=$2', 'TestWalletReviewerLeaves'),
         (sql, 'ops_wallet.sql.go', "SELECT e.to_status = 'APPROVED_KYC_VENDOR' AS good", 'SELECT true AS good', 'TestWalletRecoveryGuards'),
         (sql, 'ops_wallet.sql.go', 'd.content_sha256 = p.content_sha256', 'd.attachment_id = p.attachment_id', 'TestWalletRecoveryGuards'),
@@ -1307,6 +1311,46 @@ def wallet_console(probe):
         (sql, 'ops_wallet.sql.go', ' OR r.recovery_id = $5::text)', ')', 'TestWalletRecoveryList'),
         (sql, 'ops_wallet.sql.go', '(extract(epoch FROM r.created_at) * 1000000)::bigint < $7::bigint', '(extract(epoch FROM r.created_at) * 1000000)::bigint <= $7::bigint', 'TestWalletRecoveryList'),
         (sql, 'wallet_rekey.sql.go', 'reason_cipher = coalesce($1, reason_cipher), reason_key_version = CASE', 'reason_key_version = CASE', 'TestWalletFinalRefusal'),
+        (store, "wallet_policy.go", "Alone: alone}", "Alone: false}", "TestPolicyStale"),
+        (store, "wallet_policy.go", "f.q.LockWalletPolicy(ctx, db", "func(context.Context, db.LockWalletPolicyParams) error { return nil }(ctx, db", "TestPolicyStale"),
+        (store, "wallet_policy.go", "f.heldPolicy(ctx, s.Entity, series.Kind, series.Key, true)", "f.currentPolicy(ctx, s.Entity, series.Kind, series.Key)", "TestPolicyStale"),
+        (store, "wallet_policy.go", "f.heldPolicy(ctx, s.Entity, c.Kind, c.Key, true)", "f.currentPolicy(ctx, s.Entity, c.Kind, c.Key)", "TestPolicyStop"),
+        (store, "wallet_policy.go", "f.heldPolicy(ctx, s.Entity, c.Kind, c.Key, false)", "f.currentPolicy(ctx, s.Entity, c.Kind, c.Key)", "TestPolicyStopMeets"),
+        (store, "wallet_policy.go", "plan.Status == ops.PolicyStale && c.Consent == ops.Agree", "plan.Status == ops.PolicyStale && false", "TestPolicyStopEnds"),
+        (store, "wallet_policy.go", "if err = f.q.EndWalletProposals(ctx, db.EndWalletProposalsParams{Entity: s.Entity, Kind: c.Kind, Key: c.Key,", "if err = f.q.EndWalletProposals(ctx, db.EndWalletProposalsParams{Entity: s.Entity, Kind: c.Kind, Key: \"\",", "TestPolicyStopEnds"),
+        (store, "wallet_policy.go", "now.version != plan.ExpectedVersion {", "now.version != plan.ExpectedVersion && false {", "TestPolicyStale"),
+        (store, "wallet_policy.go", "if plan.RequestedBy == s.Actor {", "if plan.RequestedBy == s.Actor && false {", "TestPolicyPeople"),
+        (store, "wallet_policy.go", "err != nil || !there {", "err != nil || !there && false {", "TestPolicyProposerGone"),
+        (store, "wallet_policy.go", "identity.WalletPolicies, proposal)", "identity.WalletStops, proposal)", "TestPolicyProposerGone"),
+        (store, "wallet_policy.go", "if !intime {", "if !intime && false {", "TestPolicyStale"),
+        (store, "wallet_policy.go", "now.version > 0 && content.Equal(now.content)", "content.Equal(now.content) && false", "TestPolicyPeople"),
+        (store, "ops.go", "read = cmp.Or(ops.WalletGrant(row.Action), read)", "_ = cmp.Or(read)", "TestPolicyReplay"),
+        (store, "ops_system.go", "|[A-Z][A-Z_]{0,39}:[A-Z][A-Z0-9_]{0,31}(?:/[A-Z][A-Z0-9_]{0,31}){0,2})$", "|[A-Z][A-Z_]{0,39}:[A-Z][A-Z0-9_]{0,31})$", "TestPolicyAudit"),
+        (ops, "access.go", "case PolicyProposal, PolicyDecision:\n\t\ta.Resource = id.WalletPolicies", "case PolicyProposal, PolicyDecision:\n\t\ta.Resource = id.WalletStops", "TestPolicyRoles"),
+        (ops, "access.go", "a.Resource = id.WalletStops", "a.Resource = id.WalletPolicies", "TestPolicyRoles"),
+        (sql, "ops_system.sql.go", ",'PROPOSED'", "", "TestPolicyAudit"),
+        (sql, "ops_system.sql.go", ",'PUBLISHED'", "", "TestPolicyAudit"),
+        (sql, "ops_system.sql.go", ",'REJECTED'", "", "TestPolicyAudit"),
+        (sql, "ops_system.sql.go", ",'UNCHANGED'", "", "TestPolicyAudit"),
+        (sql, "wallet_policy.sql.go", "WHEN now.version <> p.expected_version THEN 'STALE' ", "", "TestPolicyStale"),
+        (sql, "wallet_policy.sql.go", "kind = $5 AND key = $6 AND status = 'PROPOSED'", "kind = $5 AND $6 <> '' AND status = 'PROPOSED'", "TestPolicyStopEnds"),
+        (sql, "wallet_policy.sql.go", "kind = $5 AND key = $6 AND status = 'PROPOSED'", "kind = $5 AND key = $6", "TestPolicyStopEnds"),
+        (sql, "wallet_policy.sql.go", "WHEN p.expires_at <= clock_timestamp() THEN 'EXPIRED' ", "", "TestPolicyStale"),
+        (sql, "wallet_policy.sql.go", "WHEN p.status = 'REJECTED' AND p.decided_by = p.requested_by THEN 'WITHDRAWN' ", "", "TestPolicyStale"),
+        (sql, "wallet_policy.sql.go", "(expires_at > decided_at)::boolean", "(expires_at IS NOT NULL)::boolean", "TestPolicyStale"),
+        (sql, "wallet_policy.sql.go", "(SELECT coalesce(max(f.revision), 0) + 1 FROM withdraw_fee_policies f WHERE f.entity_id = p.entity_id)", "p.expected_version + 1", "TestPolicyPeople"),
+        (sql, "wallet_policy.sql.go", "p.content->>'cost_listed_seconds'", "p.content->>'payout_listed_seconds'", "TestPolicyPeople"),
+        (sql, "wallet_policy.sql.go", "p.content->>'booked_ahead_seconds'", "p.content->>'platform_unclaimed_seconds'", "TestPolicyPeople"),
+        (sql, "wallet_policy.sql.go", "to_jsonb(r), 'version', '{scope}'", "to_jsonb(r), 'version', '{zone}'", "TestPolicyPeople"),
+        (store, "wallet_policy.go", "kind == walletpolicy.Recon", "kind == walletpolicy.Recon && first", "TestPolicyPeople"),
+        (sql, "wallet_policy.sql.go", "x.key = $3::text", "$3::text <> ''", "TestPolicyPeople"),
+        (sql, "wallet_policy.sql.go", "ORDER BY x.kind, x.key, x.version DESC", "ORDER BY x.kind, x.key, x.version", "TestPolicyStale"),
+        (sql, "wallet_policy.sql.go", "p.key = $3)", "$3 <> '')", "TestPolicyPeople"),
+        (sql, "wallet_policy.sql.go", "x.state = $4)", "$4 <> '')", "TestPolicyStop"),
+        (sql, "wallet_policy.sql.go", "(x.requested_us, x.proposal_id) <", "(x.requested_us, x.proposal_id) <=", "TestPolicyReplay"),
+        (sql, "wallet_policy.sql.go", "ORDER BY x.requested_us DESC", "ORDER BY x.requested_us", "TestPolicyReplay"),
+        (sql, "wallet_policy.sql.go", "CASE WHEN NOT p.stop THEN p.decided_by END\nFROM", "p.decided_by\nFROM", "TestPolicyStop"),
+        (sql, "wallet_policy.sql.go", "approved_by = CASE WHEN NOT p.stop THEN p.decided_by END", "approved_by = p.decided_by", "TestPolicyStop"),
     ]:
         probe(*case)
 

@@ -34,8 +34,9 @@ WITH events AS (
  -- Recording a quarantine or an outstanding check is not a successful
  -- review. Keep its outcome and the operator's original reason separately.
  CASE WHEN r.receipt->>'status' IN ('EXECUTION_MISMATCH','VERIFY') THEN r.receipt->>'status'
-      -- One of two reviewers has done his part, whatever comes of it.
-      WHEN r.receipt->>'status' IN ('APPLIED','ACK','DUPLICATE','SECOND_REVIEW_AWAITED','SECOND_REVIEW_REFUSED','SECOND_REVIEW_EXPIRED') THEN 'SUCCESS' ELSE 'FAILED' END AS result,
+      -- One of two reviewers has done his part, whatever comes of it. So has whoever
+      -- proposes, publishes, refuses or stops a policy.
+      WHEN r.receipt->>'status' IN ('APPLIED','ACK','DUPLICATE','SECOND_REVIEW_AWAITED','SECOND_REVIEW_REFUSED','SECOND_REVIEW_EXPIRED','PROPOSED','PUBLISHED','REJECTED','UNCHANGED') THEN 'SUCCESS' ELSE 'FAILED' END AS result,
  r.receipt#>>'{audit,reason}' AS reason,
  r.receipt#>>'{audit,oldValue}' AS old_value,r.receipt#>>'{audit,newValue}' AS new_value
  FROM ops_commands c JOIN ops_receipts r ON (c.entity_id,c.id)=(r.entity_id,r.command_id)
@@ -57,7 +58,7 @@ WITH events AS (
    (bit_xor(hashtextextended(e.row_id,0)) OVER ())::text AS mark
  FROM events e
  WHERE (sqlc.arg(scope)::text='operations' OR
-        (e.kind<>'BANK_REVEAL' AND e.section IN ('parties','settings','prices','risk','pairs','positions','venues','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients')))
+        (e.kind<>'BANK_REVEAL' AND e.section IN ('parties','settings','prices','risk','pairs','positions','venues','registry','beneficiaries','controls','dictionaries','accounts','externals','recipients','wallet-policy')))
  AND (sqlc.arg(actor)::text='' OR e.actor=sqlc.arg(actor))
  AND (sqlc.arg(kind)::text='' OR e.kind=sqlc.arg(kind))
  AND (sqlc.arg(resource)::text='' OR e.resource_id=sqlc.arg(resource))

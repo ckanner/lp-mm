@@ -43,6 +43,20 @@
         "status": "UNSUBMITTED",
         "group": "UNSUBMITTED",
         "registeredAt": "2026-12-17T01:02:03.004Z"
+      },
+      {
+        "uid": "SYNTHETICUID0004",
+        "applicationId": "SYNTHETICAPPLICATION000004",
+        "version": "",
+        "kind": "BUSINESS",
+        "name": "",
+        "content": "NONE",
+        "country": "",
+        "email": "d***@example.net",
+        "balance": null,
+        "status": "UNSUBMITTED",
+        "group": "UNSUBMITTED",
+        "registeredAt": "2026-12-16T01:02:03.004Z"
       }
     ],
     "nextCursor": ""
