@@ -319,17 +319,12 @@ func (h *Handoff) send(ctx context.Context, job Job) (Result, halt) {
 
 // open reads the very bytes that were scanned.
 func (h *Handoff) open(ctx context.Context, held Held) ([]byte, error) {
-	sealed, err := h.Files.Get(ctx, docstore.Clean, held.Object)
-	if err != nil {
-		return nil, err
+	plain, err := readPaper(ctx, h.Files, h.Entity, held)
+	if err == nil || errors.Is(err, errDamaged) { // The store has given it out.
+		h.proof = held.Object
+		h.back()
 	}
-	h.proof = held.Object
-	h.back()
-	plain, ok := unseal(held.Key, place(h.Entity, held.UID, held.Paper), sealed)
-	if !ok {
-		return nil, errDamaged
-	}
-	return plain, nil
+	return plain, err
 }
 
 // stuck tells a document that nobody can read from a store that is away. The first is

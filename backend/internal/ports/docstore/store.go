@@ -35,11 +35,17 @@ type Writer interface {
 	Put(ctx context.Context, area Area, name string, sealed []byte) error
 }
 
+// Reader is all that the console of the operator holds. Its identity at the store
+// opens the clean area only.
+type Reader interface {
+	Get(ctx context.Context, area Area, name string) ([]byte, error)
+}
+
 // Keeper belongs to the process that checks documents. Putting the same name
 // again replaces the object, and deleting what is not there succeeds.
 type Keeper interface {
 	Writer
-	Get(ctx context.Context, area Area, name string) ([]byte, error)
+	Reader
 	Delete(ctx context.Context, area Area, name string) error
 	// List returns the next objects in the order of their names. None means that
 	// there are no more.

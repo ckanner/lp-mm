@@ -27,6 +27,20 @@ def lpmm(text="", *, path=release.MODULE + "/cmd/lpmm", build=BUILD, name=releas
     return f"ELF {name}\0{info}\n{text}".encode()
 
 
+PDFIUM = b"\0asm\1\0\0\0drawing"
+CODE = "code/wazero-v1.12.0-amd64-linux/" + "a" * 64
+
+
+def drawer(text=PDFIUM.decode(), **changes):
+    """What the check of the other program reads in a real one, with a short stand-in for PDFium."""
+    return lpmm(**{"path": release.MODULE + "/cmd/lpmm-page", "name": release.MODULE + "/internal/adapters/pageimage/render.Main", **changes}) + text.encode()
+
+
+def shown(**changes):
+    files = {"lpmm-page": drawer(), CODE: b"compiled", "LICENSES.txt": b"terms", **changes}
+    return {**files, "SHA256SUMS": release.page_sums(files)}
+
+
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -39,6 +53,10 @@ class ReleaseTest(unittest.TestCase):
             (self.site / key).write_bytes(data)
         (self.site / "site.mjs").write_bytes(b"launch")
         self.write_site()
+        for name, value in (("MODULE_SIZE", len(PDFIUM)), ("MODULE_DIGEST", release.digest(PDFIUM))):
+            change = patch.object(release, name, value)
+            change.start()
+            self.addCleanup(change.stop)
 
     def write_site(self):
         files = {key: release.digest(data) for key, data in self.assets.items()}
@@ -137,6 +155,91 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "合成盘口"):
                 release.program(lpmm() + marker)
 
+    def test_only_the_reviewed_pdfium_is_released(self):
+        release.page_program(drawer())
+        # Its signature alone also appears elsewhere in the program.
+        release.page_program(drawer("\0asm\1\0\0\0other" + PDFIUM.decode()))
+        for reason, data in (("PDFium", drawer("")), ("PDFium", drawer(PDFIUM.decode().replace("drawing", "drawinG"))), ("发布方式", lpmm(PDFIUM.decode())),
+                             ("构建标签", drawer(build=BUILD + "build\t-tags=simulation\n")), ("函数名", drawer(name=""))):
+            with self.subTest(reason=reason, data=data), self.assertRaisesRegex(ValueError, reason):
+                release.page_program(data)
+
+    def test_the_page_program_is_complete_or_absent(self):
+        release.page_files(shown(), "amd64")
+        release.page_files({}, "arm64")
+        without = lambda name: {key: data for key, data in shown().items() if key != name}  # noqa: E731
+        for reason, files, arch in (
+            ("只有 amd64", shown(), "arm64"), ("不全", {}, "amd64"), *(("不全", without(name), "amd64") for name in shown()),
+            ("不全", shown(**{CODE[:-1] + "b": b"other"}), "amd64"), ("不全", shown(readme=b"x"), "amd64"),
+            ("清单不符", {**shown(), "LICENSES.txt": b"other"}, "amd64"), ("清单不符", shown(**{"LICENSES.txt": b""}), "amd64"),
+            ("PDFium", shown(**{"lpmm-page": drawer("")}), "amd64"),
+        ):
+            with self.subTest(reason=reason, files=sorted(files), arch=arch), self.assertRaisesRegex(ValueError, reason):
+                release.page_files(files, arch)
+
+    def test_amd64_is_built_where_its_code_can_be_compiled(self):
+        with patch.object(release, "native", return_value=False), patch.object(release, "snapshot") as snapshot:
+            with self.assertRaisesRegex(ValueError, "须在 linux/amd64 上构建"):
+                release.compile_packages(self.base, self.base, "amd64")
+            snapshot.assert_not_called()
+        for system, machine, here in (("Linux", "x86_64", True), ("Linux", "aarch64", False), ("Darwin", "x86_64", False)):
+            with patch.object(release.os, "uname", return_value=os.uname_result((system, "", "", "", machine))):
+                self.assertIs(release.native(), here)
+
+    def test_the_page_program_is_packed_with_its_code_and_terms(self):
+        def run(cmd, *, cwd, env, check, timeout=0):
+            self.assertTrue(check)
+            if cmd[0] == "go":
+                self.assertEqual((cmd[1:5], cmd[-1], env), (["build", "-mod=readonly", "-buildvcs=false", "-trimpath"], "./cmd/lpmm-page", {"GOARCH": "amd64"}))
+                cmd[-2].write_bytes(drawer())
+                return
+            self.assertEqual((cmd[1:3], env, timeout > 0), (["-compile", "-code"], {}, True))
+            target = cmd[3].parent / CODE
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"compiled")
+
+        with patch.object(release.subprocess, "run", run), patch.object(release, "licenses", return_value=b"terms"):
+            files = release.compile_page(self.base, self.base, {"GOARCH": "amd64"})
+        self.assertEqual(files, {"page/" + name: data for name, data in shown().items()})
+
+    def test_every_part_has_its_terms(self):
+        backend, places = self.base / "backend", {}
+        parts = backend / "cmd/lpmm-page/licenses"
+        parts.mkdir(parents=True)
+        for name, files in {"example.test/a v1.0.0": ("LICENSE", "NOTICE", "go.mod"), "goroot": ("LICENSE", "PATENTS")}.items():
+            places[name] = self.base / name.replace("/", "-")
+            places[name].mkdir()
+            for file in files:
+                (places[name] / file).write_text(f"{file} of {name}\n")
+
+        def printed(cmd, *, cwd, env, text):
+            self.assertEqual((cwd, env, text), (backend, {"GOARCH": "amd64"}, True))
+            if cmd[1] == "env":
+                return f"{places['goroot']}\n"
+            self.assertEqual(cmd[-1], "./cmd/lpmm-page")
+            return f"\nexample.test/a v1.0.0\t{places['example.test/a v1.0.0']}\n" * 2
+
+        def terms():
+            with patch.object(release.subprocess, "check_output", printed):
+                return release.licenses(backend, {"GOARCH": "amd64"}).decode()
+
+        with self.assertRaisesRegex(ValueError, "PDFium 的许可"):
+            terms()
+        for name in ("pdfium", "freetype"):
+            (parts / (name + ".txt")).write_text(name)
+        found = terms()
+        self.assertEqual(re.findall("==== (.*) ====", found), ["Go: LICENSE", "Go: PATENTS", "example.test/a v1.0.0: LICENSE", "example.test/a v1.0.0: NOTICE",
+                                                               "PDFium: freetype", "PDFium: pdfium"])
+        self.assertIn("NOTICE of example.test/a", found)
+        (places["example.test/a v1.0.0"] / "LICENSE").unlink()
+        with self.assertRaisesRegex(ValueError, "example.test/a v1.0.0 没有许可文本"):
+            terms()
+        # What the upstream package of the same PDFium lists, and what its module adds.
+        listed = {path.stem for path in (ROOT / "backend/cmd/lpmm-page/licenses").iterdir()}
+        self.assertGreaterEqual(listed, {"abseil", "agg23", "brotli", "emscripten", "freetype", "harfbuzz", "icu", "lcms", "libjpeg_turbo", "libopenjpeg", "libpng", "musl", "pdfium", "zlib",
+                                         # The C++ library and the helpers of the compiler are linked into the module.
+                                         "libcxx", "libcxxabi", "compiler-rt"})
+
     def test_the_program_is_read_from_the_finished_image(self):
         good = lpmm()
 
@@ -149,7 +252,10 @@ class ReleaseTest(unittest.TestCase):
                     archive.addfile(info, io.BytesIO(data))
             return raw.getvalue()
 
-        def check(copied, entry=b'["/lpmm","--runtime","/srv/lpmm"]', broken="", slow=""):
+        place = ("page", tarfile.DIRTYPE, b"")
+        pages = files(place, *(("page/" + name, tarfile.REGTYPE, data) for name, data in shown().items()))
+
+        def check(copied, entry=b'["/lpmm","--runtime","/srv/lpmm"]', broken="", slow="", page=pages, arch=b'"amd64"'):
             asked = []
 
             def docker(cmd, *, capture_output, timeout):
@@ -157,7 +263,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertTrue(cmd[0] == "docker" and capture_output and 0 < timeout <= 30)
                 if cmd[1] == slow:
                     raise subprocess.TimeoutExpired(cmd, timeout)
-                reply = {"image": entry, "create": b"c0ffee\n", "cp": copied, "rm": b""}[cmd[1]]
+                reply = {"image": b"[" + entry + b"," + arch + b"]", "create": b"c0ffee\n", "cp": page if cmd[2] == "c0ffee:/page" else copied, "rm": b""}[cmd[1]]
                 return subprocess.CompletedProcess(cmd, int(cmd[1] == broken), reply, b"daemon says no")
 
             with patch.object(release.subprocess, "run", docker):
@@ -171,11 +277,14 @@ class ReleaseTest(unittest.TestCase):
         plain = files(("lpmm", tarfile.REGTYPE, good))
         found, asked = check(plain)
         self.assertEqual(found, release.digest(good))
-        self.assertEqual(asked[1:3], [["create", "--pull=never", "--network=none", "local/backend@sha256:1"], ["cp", "c0ffee:/lpmm", "-"]])
+        self.assertEqual(asked[1:4], [["create", "--pull=never", "--network=none", "local/backend@sha256:1"], ["cp", "c0ffee:/lpmm", "-"], ["cp", "c0ffee:/page", "-"]])
+        self.assertEqual(check(plain, page=files(place), arch=b'"arm64"')[0], release.digest(good))
         for reason, copied, options in (
             ("构建标签", files(("lpmm", tarfile.REGTYPE, lpmm(build=BUILD + "build\t-tags=simulation\n"))), {}),
             ("只供测试的包 adapters/simvenue", files(("lpmm", tarfile.REGTYPE, lpmm(release.MODULE + "/internal/adapters/simvenue.New"))), {}),
             ("普通文件", files(("lpmm", tarfile.SYMTYPE, b"")), {}), ("普通文件", files(("lpmm", tarfile.DIRTYPE, b""), ("lpmm/lpmm", tarfile.REGTYPE, good)), {}),
+            ("不全", plain, {"page": files(place)}), ("只有 amd64", plain, {"arch": b'"arm64"'}), ("普通文件以外", plain, {"page": files(place, ("page/lpmm-page", tarfile.SYMTYPE, b""))}),
+            ("清单不符", plain, {"page": files(*(("page/" + name, tarfile.REGTYPE, b"x" if name == CODE else data) for name, data in shown().items()))}),
             ("入口", plain, {"entry": b'["/other","/lpmm"]'}), ("入口", plain, {"entry": b"null"}),
             ("docker cp 失败 daemon says no", plain, {"broken": "cp"}), ("docker create 失败", plain, {"broken": "create"}), ("docker image 失败", plain, {"broken": "image"}),
         ):
@@ -210,6 +319,10 @@ class ReleaseTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "只供测试的包 .*" + name):
                     release.graph(clean + package)
         release.program(lpmm(release.MODULE + "/internal/adapters/simvenuex.New"))
+        for package in (release.MODULE + "/internal/adapters/pageimage/render", "github.com/klippa-app/go-pdfium/webassembly", "github.com/tetratelabs/wazero"):
+            with self.subTest(package=package), self.assertRaisesRegex(ValueError, "解析客户文件"):
+                release.graph(clean + package)
+        release.graph(clean + release.MODULE + "/internal/adapters/pageimage")
         with self.assertRaisesRegex(ValueError, "不是 lpmm"):
             release.graph("fmt\nnet/http\n")
 

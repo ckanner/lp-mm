@@ -5,8 +5,9 @@ import re
 import sys
 
 if __package__:
-    from . import mutate_postgres, parts, probe_budget
+    from . import mutate_go, mutate_postgres, parts, probe_budget
 else:
+    import mutate_go
     import mutate_postgres
     import parts
     import probe_budget
@@ -19,7 +20,7 @@ PARTS = ("first", "second", "third", "fourth", "fifth", "sixth",
 # only mutate.
 SUITES = ("suite", "repeat", "again")
 # Update only after reviewing the change to the mutation inventory.
-EXPECTED = (1222, 794)
+EXPECTED = (1266, 832)
 
 
 def plan(part):
@@ -71,6 +72,7 @@ def expected():
 
 def run(part):
     overlays, migrations = plan(part)
+    mutate_go.baseline([(*case, "tests/integration") for case in overlays])
     seen = []
     for case in overlays:
         mutate_postgres.probe(*case)

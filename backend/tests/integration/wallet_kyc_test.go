@@ -24,6 +24,14 @@ func kycFirst(app string, version int, uid string) string {
 	return fmt.Sprintf(";%s'%s',%d,'%s','CUSTOMER','UNSUBMITTED','PENDING_INTERNAL','',1,'',NULL,NULL)", kycReview, app, version, uid)
 }
 
+// kycListed adds what an approval has to say, and what else it writes.
+func kycListed(insert, to string) (string, string) {
+	if to != "APPROVED_INTERNAL" {
+		return insert, ""
+	}
+	return strings.Replace(insert, "reference)", "reference,checklist_version,checklist_items)", 1), ",1,'documentValid,nameMatches'"
+}
+
 // kycMove changes the status together with its event. A person has a reason.
 func kycMove(app string, version int, source, from, to string) string {
 	row := fmt.Sprintf(" WHERE application_id='%s' AND version=%d", app, version)
@@ -44,6 +52,8 @@ func kycMove(app string, version int, source, from, to string) string {
 		answer, basis = kycPair(app, version, kind)+";"+kycAgree(app, version, kind)+";", basis+",'"+kind+":'||application_id||':'||version||':'||revision-1"
 		review = strings.Replace(kycReview, "reference)", "reference,paired_review)", 1)
 	}
+	review, listed := kycListed(review, to)
+	basis += listed
 	return answer + "UPDATE kyc_applications SET revision=revision+1,status='" + to + "'" + row + ";" + strings.Replace(review, "VALUES('issuer',", "SELECT 'issuer',", 1) +
 		fmt.Sprintf("application_id,version,'ops-1','%s','%s','%s','%s',revision,%s FROM kyc_applications", source, from, to, reason, basis) + row
 }
@@ -137,21 +147,33 @@ func (d *walletTables) applicants(t *testing.T) {
 	)
 }
 
+// Somebody opens a document, or a part of the answers.
+const (
+	kycSeen = "INSERT INTO kyc_attachment_views(entity_id,uid,attachment_id,application_id,version,recovery_id,viewer,purpose,request_id,reference,page) VALUES('issuer',"
+	kycRead = "INSERT INTO kyc_field_views(entity_id,application_id,version,owner_id,section,viewer,purpose,request_id,reference) VALUES('issuer',"
+)
+
 func TestWalletKYCTables(t *testing.T) {
 	d := openTables(t, "00038_wallet_auth")
 	d.reversible(t, "00039_wallet_kyc")
 	tables := []string{"kyc_drafts", "kyc_applications", "kyc_beneficial_owners", "kyc_attachments", "kyc_application_attachments", "kyc_paired_reviews", "kyc_review_events",
-		"kyc_attachment_views", "wallet_accounts", "wallet_provisioning_steps"}
+		"kyc_attachment_views", "kyc_field_views", "wallet_accounts", "wallet_provisioning_steps"}
 	d.names = append(d.names, tables...)
 	d.applicants(t)
+	d.past(t, "INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) SELECT 'issuer','ops-1','v'||n,1,'WALLET_VIEW_PAPER',repeat('0',64) FROM generate_series(1,5) n")
 	d.run(t,
-		"INSERT INTO kyc_attachment_views(entity_id,uid,attachment_id,viewer,purpose,request_id) VALUES('issuer','u1',@a1@,'compliance','REVIEW','r1')",
+		kycSeen+"'u1',@a1@,'app1',1,NULL,'worker-1','KYC_SUBMIT','app1:1',NULL,NULL)",
+		kycSeen+"'u1',@a1@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v1','CASE-1',1)", "UPDATE kyc_attachment_views SET pages=2,shown_at='2001-01-01' WHERE request_id='v1'",
+		kycRead+"'app2',1,@o1@,'OWNER','ops-1','RECHECK','v4','CASE-1')",
 		"INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('issuer','w1','u1','party1'),('issuer','w2','u2','party2')",
 		"UPDATE wallet_accounts SET status='ACTIVE' WHERE wallet_account_id='w2'",
 	)
 	// Another customer waits for the bank and for addresses.
 	d.run(t, kycApplies("app4", "u4")...)
 	d.run(t, kycPath("app4", 1, "PENDING_VA_PROVIDER")...)
+	d.run(t, kycAttachment+"@r1@,'u4','recoveryIdentity',NULL,'image/png',1,#r1#,'kyc/r1',~r1~,1)", kycClean+"@r1@",
+		"INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r1','u4','LOST_TOTP',@r1@,1)",
+		kycSeen+"'u4',@r1@,NULL,NULL,'r1','ops-1','RECOVERY_REVIEW','v2','CASE-1',1)", kycSeen+"'u4',@u4doc@,'app4',1,'r1','ops-1','RECOVERY_REVIEW','v3','CASE-1',1)")
 	const claim = "UPDATE wallet_provisioning_steps SET status='SENDING',attempts=1,level=(SELECT 'L1' WHERE step LIKE 'KYC%'),provider='sim',environment='sandbox',lease_owner='w1',lease_until="
 	d.run(t,
 		claim+"{600} WHERE step='VA_OPEN'",
@@ -209,11 +231,13 @@ func TestWalletKYCTables(t *testing.T) {
 		{"document of another application's owner", "LP014 unlisted owner", kycAttachment + "@a9@,'u1','ownerId',@o1@,'image/png',1,#a9#,'kyc/a9',~a9~,1);" + kycClean + "@a9@;" + kycBind + "'app1',1,'u1',@a9@)"},
 		{"binding removed", "LP003", "DELETE FROM kyc_application_attachments"},
 		{"submitted document deleted", "LP013 must be kept", "UPDATE kyc_attachments SET detached_at=now(),deleted_at=now() WHERE attachment_id=@a1@"},
-		{"recovery document deleted", "LP013 must be kept", "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r1','u1','LOST_TOTP',@a3@,1); UPDATE kyc_attachments SET detached_at=now(),deleted_at=now() WHERE attachment_id=@a3@"},
-		{"recovery with another user's document", "23503 wallet_recovery_document", "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r1','u2','LOST_TOTP',@a3@,1)"},
+		{"recovery document deleted", "LP013 must be kept", "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r9','u1','LOST_TOTP',@a3@,1); UPDATE kyc_attachments SET detached_at=now(),deleted_at=now() WHERE attachment_id=@a3@"},
+		{"recovery with another user's document", "23503 wallet_recovery_document", "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r9','u2','LOST_TOTP',@a3@,1)"},
 		{"recovery on an unchecked document", "LP013 is not checked", "UPDATE kyc_attachments SET detached_at=now() WHERE attachment_id=@a3@;" + kycAttachment + "@a9@,'u1','recoveryIdentity',NULL,'image/png',1,#a9#,'kyc/a9',~a9~,1),('issuer',@a9@,'u2','recoveryIdentity',NULL,'image/png',1,#a9#,'kyc/b9',~a9~,1);" +
-			kycClean + "@a9@ AND uid='u2'; INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r1','u1','LOST_TOTP',@a9@,1);" +
-			"UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_reason='seen'; UPDATE wallet_recoveries SET status='APPROVED',decided_by='second',decided_at=now(),reason='seen'"},
+			kycClean + "@a9@ AND uid='u2'; INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r9','u1','LOST_TOTP',@a9@,1);" +
+			"UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_reason='seen',review_request='q1',review_application='app1',review_version=1,review_approvals=1 WHERE recovery_id='r9'; UPDATE wallet_recoveries SET status='APPROVED',decided_by='second',decided_at=now(),reason='seen' WHERE recovery_id='r9'"},
+		{"recovery compared with nothing", "23514 wallet_recovery_compared", "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r9','u1','LOST_TOTP',@a3@,1); UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_reason='seen',review_request='q1' WHERE recovery_id='r9'"},
+		{"recovery compared with another customer", "23503 wallet_recovery_version", "INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r9','u1','LOST_TOTP',@a3@,1); UPDATE wallet_recoveries SET reviewed_by='first',reviewed_at=now(),review_reason='seen',review_request='q1',review_application='app2',review_version=1,review_approvals=1 WHERE recovery_id='r9'"},
 		{"deleted document restored", "LP013 was already decided", "UPDATE kyc_attachments SET deleted_at=NULL WHERE attachment_id=@a2@"},
 		{"replaced document submitted", "LP013 cannot be submitted", "UPDATE kyc_attachments SET detached_at=now() WHERE attachment_id=@a1@;" + again + "2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1,3);" + kycBind + "'app1',2,'u1',@a1@)"},
 		{"replaced document taken up again", "LP013 was already decided", "UPDATE kyc_attachments SET detached_at=now() WHERE attachment_id=@a2@"},
@@ -228,7 +252,35 @@ func TestWalletKYCTables(t *testing.T) {
 		{"object purged twice", "LP013 was already decided", "UPDATE kyc_attachments SET purged_at=now() WHERE attachment_id=@a2@; UPDATE kyc_attachments SET purged_at=now() WHERE attachment_id=@a2@"},
 		{"scan without its engine", "23514 kyc_attachment_scanned", "UPDATE kyc_attachments SET scan_status='REJECTED',scanned_at=now() WHERE attachment_id=@raw1@"},
 		{"scan report rewritten", "LP013 was already decided", "UPDATE kyc_attachments SET scan_report='other 1' WHERE attachment_id=@a1@"},
-		{"view of a document under another user", "23503", "INSERT INTO kyc_attachment_views(entity_id,uid,attachment_id,viewer,purpose,request_id) VALUES('issuer','u2',@a1@,'compliance','REVIEW','r2')"},
+		{"view of a document under another user", "LP013 cannot be opened", kycSeen + "'u2',@a1@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v5','CASE-1',1)"},
+		{"view of a document before its scan", "LP013 cannot be opened", kycSeen + "'u1',@raw1@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v5','CASE-1',1)"},
+		{"view of a document that is gone", "LP013 cannot be opened", "UPDATE kyc_attachments SET purged_at=now() WHERE attachment_id=@a2@;" + kycSeen + "'u1',@a2@,'app1',1,NULL,'worker-1','KYC_SUBMIT','v5',NULL,NULL)"},
+		{"view of a page that was drawn before", "LP013 cannot be opened", strings.Replace(kycSeen, "page)", "page,pages,shown_at)", 1) + "'u1',@a1@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v5','CASE-1',1,1,now())"},
+		{"view of a document of another version", "23503 kyc_view_version", kycSeen + "'u1',@a3@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v5','CASE-1',1)"},
+		{"view without its version", "23514 kyc_view_of", kycSeen + "'u1',@a1@,'app1',NULL,NULL,'ops-1','INITIAL_REVIEW','v5','CASE-1',1)"},
+		{"view of nothing", "23514 kyc_view_of", kycSeen + "'u1',@a1@,NULL,NULL,NULL,'ops-1','INITIAL_REVIEW','v5','CASE-1',1)"},
+		{"view for a recovery that names none", "23514 kyc_view_of", kycSeen + "'u1',@a1@,'app1',1,NULL,'ops-1','RECOVERY_REVIEW','v5','CASE-1',1)"},
+		{"view for another purpose", "23514 kyc_attachment_views_purpose_check", kycSeen + "'u1',@a1@,'app1',1,NULL,'ops-1','REVIEW','v5','CASE-1',1)"},
+		{"view for the recovery of somebody else", "LP014 not part of the recovery", kycSeen + "'u2',@b1@,'app2',1,'r1','ops-1','RECOVERY_REVIEW','v5','CASE-1',1)"},
+		{"view for a recovery without its version", "LP014 not part of the recovery", kycSeen + "'u4',@u4doc@,NULL,NULL,'r1','ops-1','RECOVERY_REVIEW','v5','CASE-1',1)"},
+		{"view for a recovery that is over", "LP014 not part of the recovery", "UPDATE wallet_recoveries SET status='REJECTED',decided_by='ops-1',decided_at=now(),reason='no';" + kycSeen + "'u4',@r1@,NULL,NULL,'r1','ops-1','RECOVERY_REVIEW','v5','CASE-1',1)"},
+		{"view without a case", "23514 kyc_view_person", kycSeen + "'u1',@a1@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v5',NULL,1)"},
+		{"view without a page", "23514 kyc_view_person", kycSeen + "'u1',@a1@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v5','CASE-1',NULL)"},
+		{"view by a worker with a case", "23514 kyc_view_person", kycSeen + "'u1',@a1@,'app1',1,NULL,'worker-1','KYC_SUBMIT','v5','CASE-1',1)"},
+		{"view without a command", "23503 kyc_view_command", kycSeen + "'u1',@a1@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v9','CASE-1',1)"},
+		{"two views by one command", "23505 kyc_view_once", kycSeen + "'u1',@a1@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v1','CASE-1',2)"},
+		{"view of a page beyond the last", "23514 kyc_view_shown", kycSeen + "'u1',@a1@,'app1',1,NULL,'ops-1','INITIAL_REVIEW','v5','CASE-1',3); UPDATE kyc_attachment_views SET pages=2,shown_at=now() WHERE request_id='v5'"},
+		{"page drawn without a count", "23514 kyc_view_shown", "UPDATE kyc_attachment_views SET shown_at=now() WHERE request_id='v2'"},
+		{"page drawn twice", "LP013 was already decided", "UPDATE kyc_attachment_views SET pages=1 WHERE request_id='v1'"},
+		{"view moved to another page", "LP003", "UPDATE kyc_attachment_views SET page=2 WHERE request_id='v1'"},
+		{"answers of an unknown version", "23503", kycRead + "'app1',9,NULL,'NAME','ops-1','INITIAL_REVIEW','v5','CASE-1')"},
+		{"answers of another owner", "23503 kyc_field_view_owner", kycRead + "'app1',1,@o1@,'OWNER','ops-1','INITIAL_REVIEW','v5','CASE-1')"},
+		{"answers without a command", "23503 kyc_field_view_command", kycRead + "'app1',1,NULL,'NAME','ops-1','INITIAL_REVIEW','v9','CASE-1')"},
+		{"answers twice by one command", "23505 kyc_field_view_once", kycRead + "'app1',1,NULL,'NAME','ops-1','INITIAL_REVIEW','v4','CASE-1')"},
+		{"answers for a recovery", "23514 kyc_field_views_purpose_check", kycRead + "'app1',1,NULL,'NAME','ops-1','RECOVERY_REVIEW','v5','CASE-1')"},
+		{"look at the answers erased", "LP003", "DELETE FROM kyc_field_views"},
+		{"look at the answers changed", "LP003", "UPDATE kyc_field_views SET section='NAME'"},
+		{"approval that nobody looked for", "23514 kyc_review_viewed", strings.Replace(kycMove("app1", 1, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL"), "'TEST'", "'ATTACHMENTS_NOT_VIEWED'", 1)},
 		{"document replaced", "LP003", "UPDATE kyc_attachments SET content_sha256=#other# WHERE attachment_id=@raw1@"},
 		{"document cleared twice", "LP013 cannot move", "UPDATE kyc_attachments SET scan_status='REJECTED' WHERE attachment_id=@a1@"},
 		{"document arrives clean", "LP013 cannot start", strings.Replace(kycAttachment, "key_version)", "key_version,scan_status,scan_report,scanned_at)", 1) + "@a9@,'u1','wealthProof',NULL,'image/png',1,#a9#,'kyc/a9',~a9~,1,'CLEAN','x',now())"},
@@ -242,7 +294,12 @@ func TestWalletKYCTables(t *testing.T) {
 		{"owner share too precise", "23514 kyc_beneficial_owners_ownership_percent_check", kycOwner + "'app2',1,@o2@,~o2~,1,false,25.001,false)"},
 		{"owner without a reason", "23514 kyc_owner_reason", kycOwner + "'app2',1,@o2@,~o2~,1,false,NULL,false)"},
 		{"rejection without a reason", "23514 kyc_rejection_reason", strings.Replace(kycRefuse("app1", 1), "The document is unreadable.", " ", 1)},
-		{"note without its key", "23514 kyc_note_key", strings.Replace(kycReview, "reference)", "reference,note_cipher)", 1) + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','',2,'','r1','case-1',~n~)"},
+		{"note without its key", "23514 kyc_note_key", strings.Replace(kycReview, "reference)", "reference,note_cipher)", 1) + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','x',2,'TEST','r1','case-1',~n~)"},
+		{"approval without a list", "23514 kyc_review_checklist", kycReview + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','',2,'','r1','case-1')"},
+		{"approval of nothing", "23514 kyc_review_checklist", strings.Replace(kycReview, "reference)", "reference,checklist_version)", 1) + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','APPROVED_INTERNAL','',2,'','r1','case-1',1)"},
+		{"refusal with a list", "23514 kyc_review_checklist", strings.Replace(kycReview, "reference)", "reference,checklist_version,checklist_items)", 1) + "'app1',1,'ops-1','OPERATOR','PENDING_INTERNAL','REJECTED_INTERNAL','x',2,'TEST','r1','case-1',1,'a')"},
+		{"approval by an odd list", "23514 kyc_review_events_checklist_items_check", strings.Replace(kycMove("app1", 1, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL"), "nameMatches'", "Name matches'", 1)},
+		{"approval by list 0", "23514 kyc_review_events_checklist_version_check", strings.Replace(kycMove("app1", 1, "OPERATOR", "PENDING_INTERNAL", "APPROVED_INTERNAL"), ",1,'documentValid", ",0,'documentValid", 1)},
 		{"review erased", "LP003", "DELETE FROM kyc_review_events"},
 		{"view erased", "LP003", "DELETE FROM kyc_attachment_views"},
 		{"second account", "23505 wallet_one_account", "INSERT INTO wallet_accounts(entity_id,wallet_account_id,uid,legal_party_id) VALUES('issuer','w9','u1','party1')"},
@@ -282,7 +339,7 @@ func TestWalletKYCTables(t *testing.T) {
 		"UPDATE kyc_attachments SET detached_at=now() WHERE uid='u1' AND attachment_id=@a1@;"+kycAttachment+"@a9@,'u1','passport',NULL,'image/png',1,#a9#,'kyc/a9',~a9~,1)",
 		"UPDATE kyc_attachments SET purged_at=now() WHERE attachment_id=@a2@",
 		"UPDATE kyc_attachments SET detached_at=now(),deleted_at=now() WHERE uid='u2' AND attachment_id=@a1@",
-		"INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r1','u1','LOST_TOTP',@a3@,1); UPDATE kyc_attachments SET detached_at=now(),deleted_at=now() WHERE attachment_id=@raw1@",
+		"INSERT INTO wallet_recoveries(entity_id,recovery_id,uid,kind,attachment_id,identity_revision) VALUES('issuer','r9','u1','LOST_TOTP',@a3@,1); UPDATE kyc_attachments SET detached_at=now(),deleted_at=now() WHERE attachment_id=@raw1@",
 	)
 	d.run(t, kycPath("app2", 2, "ACTIVE")...)
 	d.run(t, kycMove("app2", 2, "OPERATOR", "ACTIVE", "SUSPENDED"), kycMove("app2", 2, "OPERATOR", "SUSPENDED", "ACTIVE"),

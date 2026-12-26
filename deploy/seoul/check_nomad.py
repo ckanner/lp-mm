@@ -268,7 +268,9 @@ class TestSeoul(unittest.TestCase):
             self.assertEqual(api["args"][:3:2], ["--action", "--" + site])
             self.assertEqual(api["args"][1], site)
             self.assertEqual(api["args"][3].split(":")[0], api["ipv4_address"])
-            self.assertEqual(api["args"][-1], web["Config"]["ipv4_address"])
+            self.assertEqual(api["args"][7], web["Config"]["ipv4_address"])
+            # The operations API alone finds the program that shows documents in its image.
+            self.assertEqual(api["args"][8:], ["--preview-dir", "/page"] if site == "ops" else [])
             self.assertEqual(web["Env"]["LPMM_SITE_API"], "https://" + api["args"][3])
             self.assertEqual(web["Env"]["LPMM_SITE_ORIGIN"], api["args"][5])
             # The small wallet group was measured with this option. The others keep Node's defaults.

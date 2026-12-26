@@ -54,14 +54,8 @@ type walletFile struct {
 	} `json:"smtp"`
 	// Each process has an identity of its own at the store. That of the wallet only
 	// writes to quarantine.
-	Documents *struct {
-		Endpoint      string `json:"endpoint"`
-		Region        string `json:"region"`
-		AccessKey     string `json:"accessKey"`
-		SecretKey     string `json:"secretKey"`
-		AuthorityFile string `json:"authorityFile"`
-	} `json:"documents"`
-	Scanner *struct {
+	Documents *documentStore `json:"documents"`
+	Scanner   *struct {
 		Address       string `json:"address"`
 		AuthorityFile string `json:"authorityFile"`
 	} `json:"scanner"`

@@ -36,13 +36,13 @@ type Runtime struct {
 	WalletAddr, WalletOrigin, WalletProxy string
 	WalletFile, Operator, Reference       string
 	ReviewFile                            string
-	ApproveUnviewed                       bool
+	ReviewTerms
 }
 
 type persistentConfig struct {
 	customers                                        *walletSetup
-	reviewer                                         *postgres.ReviewKeys
-	unviewed                                         bool
+	reviewer                                         *reviewer
+	terms                                            ReviewTerms
 	notices                                          riskListener
 	Market                                           string
 	Sandbox                                          testnetVenue
@@ -109,9 +109,9 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 	if !customers.fits(r.Action) {
 		return errConfig
 	}
-	var reviewer *postgres.ReviewKeys
+	var who *reviewer
 	if r.console() {
-		if reviewer, err = readReview(r.ReviewFile); err != nil {
+		if who, err = readReview(r.ReviewFile); err != nil {
 			return errConfig
 		}
 	}
@@ -154,7 +154,7 @@ func (r Runtime) start(ctx context.Context, deps runtimeDeps, env []string) erro
 		return nil
 	}
 	run.notices = riskListener{config: cfg.ConnConfig, runtime: r, fingerprint: fingerprint}
-	run.customers, run.reviewer, run.unviewed = customers, reviewer, r.ApproveUnviewed
+	run.customers, run.reviewer, run.terms = customers, who, r.ReviewTerms
 	run.ready = workerSignal(os.Stdout)
 	start := func(ctx context.Context, pin pinGeneration) error {
 		run.Pin = pin
@@ -215,10 +215,7 @@ func (r Runtime) valid(env []string) bool {
 	// Only these hold the keys of the customers: the wallet process, those that check
 	// and hand on the documents, and the command that replaces the keys.
 	rekey, derive := r.Action == walletRekey, r.Action == walletReviewKeys
-	if r.ReviewFile != "" && !r.console() && !derive || r.WalletFile != "" && r.Action != "wallet" && !r.background() && !rekey && !derive || r.Operator+r.Reference != "" && !rekey {
-		return false
-	}
-	if r.ApproveUnviewed && (!r.console() || r.ReviewFile == "") {
+	if r.ReviewTerms != (ReviewTerms{}) && (!r.console() || !r.ReviewTerms.valid()) || r.ReviewFile != "" && !r.console() && !derive || r.WalletFile != "" && r.Action != "wallet" && !r.background() && !rekey && !derive || r.Operator+r.Reference != "" && !rekey {
 		return false
 	}
 	dir, err := os.Lstat(r.Root)

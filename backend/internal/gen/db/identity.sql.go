@@ -334,8 +334,8 @@ func (q *Queries) HaltSession(ctx context.Context, arg HaltSessionParams) (HaltS
 	return i, err
 }
 
-const holdReviewer = `-- name: HoldReviewer :one
-SELECT profile,enabled FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE
+const holdReviewer = `-- name: HoldReviewer :exec
+SELECT FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE
 `
 
 type HoldReviewerParams struct {
@@ -343,18 +343,11 @@ type HoldReviewerParams struct {
 	Principal string
 }
 
-type HoldReviewerRow struct {
-	Profile []byte
-	Enabled bool
-}
-
 // The agreement of a first person takes effect by the decision of a second one.
 // Nobody takes the right away from the first one in between.
-func (q *Queries) HoldReviewer(ctx context.Context, arg HoldReviewerParams) (HoldReviewerRow, error) {
-	row := q.db.QueryRow(ctx, holdReviewer, arg.EntityID, arg.Principal)
-	var i HoldReviewerRow
-	err := row.Scan(&i.Profile, &i.Enabled)
-	return i, err
+func (q *Queries) HoldReviewer(ctx context.Context, arg HoldReviewerParams) error {
+	_, err := q.db.Exec(ctx, holdReviewer, arg.EntityID, arg.Principal)
+	return err
 }
 
 const identityTime = `-- name: IdentityTime :one
@@ -596,6 +589,35 @@ func (q *Queries) ReadSession(ctx context.Context, arg ReadSessionParams) (ReadS
 		&i.AtMs,
 	)
 	return i, err
+}
+
+const reviewerLapsed = `-- name: ReviewerLapsed :one
+SELECT (NOT EXISTS(SELECT FROM ops_commands c WHERE c.entity_id=$1 AND c.operation_id=$2 AND c.actor=$3)
+ OR EXISTS(SELECT FROM ops_commands c JOIN access_revisions v ON v.entity_id=c.entity_id AND v.principal=c.actor AND v.revision>c.auth_revision
+  WHERE c.entity_id=$1 AND c.operation_id=$2
+   AND NOT (v.enabled AND coalesce(v.profile->'Grants' @> to_jsonb($4::text),false))))::boolean AS lapsed
+`
+
+type ReviewerLapsedParams struct {
+	Entity    string
+	Request   string
+	Principal string
+	GrantName string
+}
+
+// Whether somebody has been without this right since the request, if only for a while.
+// Ask it once the row of HoldReviewer is locked. A request that is not on record
+// proves nothing.
+func (q *Queries) ReviewerLapsed(ctx context.Context, arg ReviewerLapsedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, reviewerLapsed,
+		arg.Entity,
+		arg.Request,
+		arg.Principal,
+		arg.GrantName,
+	)
+	var lapsed bool
+	err := row.Scan(&lapsed)
+	return lapsed, err
 }
 
 const saveIdentityHistory = `-- name: SaveIdentityHistory :exec

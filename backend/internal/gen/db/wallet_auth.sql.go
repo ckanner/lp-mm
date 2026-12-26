@@ -979,20 +979,31 @@ func (q *Queries) ReturnWalletTurn(ctx context.Context, arg ReturnWalletTurnPara
 }
 
 const reviewWalletRecovery = `-- name: ReviewWalletRecovery :exec
-UPDATE wallet_recoveries SET reviewed_by = $1, reviewed_at = clock_timestamp(), review_reason = $2 WHERE entity_id = $3 AND recovery_id = $4
+UPDATE wallet_recoveries SET reviewed_by = $1, reviewed_at = clock_timestamp(), review_reason = $2, review_request = $3,
+    review_application = nullif($4::text, ''), review_version = nullif($5::bigint, 0), review_approvals = nullif($6::bigint, 0)
+WHERE entity_id = $7 AND recovery_id = $8
 `
 
 type ReviewWalletRecoveryParams struct {
-	Reviewer   pgtype.Text
-	Reason     string
-	EntityID   string
-	RecoveryID string
+	Reviewer      pgtype.Text
+	Reason        string
+	Request       pgtype.Text
+	ApplicationID string
+	Version       int64
+	Approvals     int64
+	EntityID      string
+	RecoveryID    string
 }
 
+// An earlier agreement that does not hold any more leaves its own record.
 func (q *Queries) ReviewWalletRecovery(ctx context.Context, arg ReviewWalletRecoveryParams) error {
 	_, err := q.db.Exec(ctx, reviewWalletRecovery,
 		arg.Reviewer,
 		arg.Reason,
+		arg.Request,
+		arg.ApplicationID,
+		arg.Version,
+		arg.Approvals,
 		arg.EntityID,
 		arg.RecoveryID,
 	)

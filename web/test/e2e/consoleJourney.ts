@@ -3,7 +3,10 @@ import sample from "../fixtures/operations-new.json" with { type: "json" };
 import { reviewOperations } from "./opsJourney";
 
 const origin = "http://127.0.0.1:4176";
-type MockReply = { json: unknown; status?: number } | undefined;
+type MockReply =
+  | { json: unknown; status?: number }
+  | { body: Buffer; headers: Record<string, string> }
+  | undefined;
 export async function openConsole(
   page: Page,
   width: number,

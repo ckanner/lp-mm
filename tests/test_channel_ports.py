@@ -72,6 +72,17 @@ class ChannelPorts(unittest.TestCase):
                 with self.subTest(package=package, edge=edge), self.assertRaisesRegex(ValueError, "forbidden dependency"):
                     check_layer(f"{MODULE}/internal/{package}", [f"{MODULE}/internal/{edge}"])
 
+    def test_only_its_own_program_opens_documents(self):
+        for package, edges in (("cmd/lpmm-page", ["adapters/pageimage/render"]), ("adapters/pageimage/render", ["adapters/pageimage"]), ("bootstrap", ["adapters/pageimage"])):
+            name = package if package.startswith("cmd/") else "internal/" + package
+            check_layer(f"{MODULE}/{name}", [f"{MODULE}/internal/{edge}" for edge in edges])
+        check_layer(f"{MODULE}/internal/adapters/pageimage/render", ["github.com/klippa-app/go-pdfium", "github.com/tetratelabs/wazero"])
+        for name, edge in (("cmd/lpmm-page", MODULE + "/internal/bootstrap"), ("cmd/lpmm", MODULE + "/internal/adapters/pageimage/render"),
+                           ("internal/bootstrap", MODULE + "/internal/adapters/pageimage/render"), ("internal/adapters/pageimage", MODULE + "/internal/adapters/pageimage/render"),
+                           ("internal/bootstrap", "github.com/tetratelabs/wazero/api"), ("internal/adapters/pageimage", "github.com/klippa-app/go-pdfium")):
+            with self.subTest(name=name, edge=edge), self.assertRaisesRegex(ValueError, "forbidden dependency"):
+                check_layer(f"{MODULE}/{name}", [edge])
+
     def test_every_adapter_is_production_or_simulated(self):
         present = {path.parent.relative_to(INTERNAL / "adapters").as_posix() for path in (INTERNAL / "adapters").rglob("*.go")}
         self.assertEqual(present, PRODUCTION | LOCAL_VENUE | SIMULATED)

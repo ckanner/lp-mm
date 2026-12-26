@@ -21,6 +21,7 @@ import {
 import { PendingWrite } from "./Remote";
 import { Archive } from "./ReviewDetails";
 import { Workbench } from "./Workbench";
+import { givenUp, walletPage } from "./walletWrites";
 import "@lpmm/operations/cash.css";
 import { type Command, canInspect, type Outcome, transactions } from "./transactions";
 import "@lpmm/operations/operations.css";
@@ -78,6 +79,7 @@ function Workspace({ access }: { access: Access }) {
   const [selection, select] = useState<View>();
   const [result, update] = useState(() => restore(service));
   const [busy, report] = useState(false);
+  const [round, restart] = useState(0);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   // Observe departures before the first request, not just after its response.
@@ -93,17 +95,20 @@ function Workspace({ access }: { access: Access }) {
       }),
     [],
   );
-  async function run(command?: Command, operationId?: string) {
+  async function run(command?: Command, operationId?: string, again?: "again") {
     if (request.current) return;
+    const sent = command ?? service.original();
     const opened = document.hidden ? -1 : privacy.current;
     const controller = new AbortController();
     request.current = controller;
     progress("");
     report(true);
     try {
-      const outcome = await (command
-        ? service.submit(command, operationId, controller.signal)
-        : service.inspect(controller.signal));
+      const outcome = await (again
+        ? service.resend(controller.signal)
+        : command
+          ? service.submit(command, operationId, controller.signal)
+          : service.inspect(controller.signal));
       if (controller.signal.aborted) return;
       if (outcome.kind === "saved" && outcome.disclosure && privacy.current !== opened) {
         delete outcome.disclosure;
@@ -113,7 +118,7 @@ function Workspace({ access }: { access: Access }) {
       select(
         outcome.kind === "unknown"
           ? undefined
-          : destination(routes, outcome.pointer, command, outcome.resource, outcome.pin),
+          : destination(routes, outcome.pointer, sent, outcome.resource, outcome.pin),
       );
       if (outcome.kind === "saved" && outcome.download) {
         try {
@@ -132,6 +137,14 @@ function Workspace({ access }: { access: Access }) {
         report(false);
       }
     }
+  }
+  function giveUp(pointer: Outcome["pointer"]) {
+    const target = destination(routes, pointer, service.original());
+    service.abandon(pointer);
+    select(target);
+    // The page may be up already, and it has to read again.
+    restart(round + 1);
+    update({ kind: "rejected", pointer, message: givenUp });
   }
   if (busy)
     return (
@@ -227,13 +240,38 @@ function Workspace({ access }: { access: Access }) {
             {result.note && <p>{result.note}</p>}
             {canInspect(access, result.pointer) ? (
               <>
-                <p>请查询原操作。确认前可查阅其他页面，不能再次提交或手工解除资金占用。</p>
+                <p>
+                  {walletPage(result.pointer.page)
+                    ? "请查询原操作。本页还记得原内容时，也可以用原操作号重新提交，同一操作号只生效一次。确认前不能提交其他操作。"
+                    : "请查询原操作。确认前可查阅其他页面，不能再次提交或手工解除资金占用。"}
+                </p>
                 <div className="ops-progress" role="status">
                   <strong>原操作号　{result.pointer.operationId}</strong>
                   <button className="ops-secondary" type="button" onClick={() => run()}>
                     查询原操作
                   </button>
+                  {service.original() && (
+                    <button
+                      className="ops-secondary"
+                      type="button"
+                      onClick={() => run(undefined, undefined, "again")}
+                    >
+                      用原操作号重新提交
+                    </button>
+                  )}
+                  {result.absent && (
+                    <button
+                      className="ops-secondary"
+                      type="button"
+                      onClick={() => giveUp(result.pointer)}
+                    >
+                      放弃这次操作
+                    </button>
+                  )}
                 </div>
+                {result.absent && (
+                  <p>放弃后，本页不再保留原操作号，并重新读取申请。先前请求仍可能生效。</p>
+                )}
               </>
             ) : (
               <p role="alert">原操作授权已失效，已保留待核实记录。请联系有权人员处理。</p>
@@ -266,6 +304,7 @@ function Workspace({ access }: { access: Access }) {
               {result && !pending && result.review && <Archive receipt={result.review} />}
               <PendingWrite value={pending}>
                 <Page
+                  key={round}
                   access={access}
                   active={active}
                   submit={run}

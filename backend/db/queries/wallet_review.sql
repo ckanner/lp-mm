@@ -10,7 +10,8 @@ WHERE a.entity_id = sqlc.arg(entity_id) AND a.application_id = sqlc.arg(applicat
 -- name: KycReviewRequest :one
 -- What an earlier request with this number has decided.
 SELECT a.uid, e.application_id, e.version, e.revision, e.actor, e.from_status, e.to_status, e.reason_code, e.customer_reason, e.reference::text AS reference, coalesce(e.paired_review, '')::text AS paired_review,
-    e.note_cipher, coalesce(e.note_key_version, 0)::integer AS note_key_version, e.created_at
+    e.note_cipher, coalesce(e.note_key_version, 0)::integer AS note_key_version, e.created_at,
+    coalesce(e.checklist_version, 0)::bigint AS checklist_version, coalesce(e.checklist_items, '')::text AS checklist_items
 FROM kyc_review_events e JOIN kyc_applications a USING (entity_id, application_id, version)
 WHERE e.entity_id = sqlc.arg(entity_id) AND e.request_id = sqlc.arg(request_id)::text;
 
@@ -21,10 +22,11 @@ WHERE entity_id = sqlc.arg(entity_id) AND application_id = sqlc.arg(application_
 
 -- name: AddKycReview :one
 INSERT INTO kyc_review_events (entity_id, application_id, version, revision, actor, source, from_status, to_status, reason_code, customer_reason, request_id, reference,
-    note_cipher, note_key_version, paired_review)
+    note_cipher, note_key_version, paired_review, checklist_version, checklist_items)
 VALUES (sqlc.arg(entity_id), sqlc.arg(application_id), sqlc.arg(version), sqlc.arg(revision), sqlc.arg(actor), sqlc.arg(source), sqlc.arg(from_status), sqlc.arg(to_status),
     sqlc.arg(reason_code), sqlc.arg(customer_reason), nullif(sqlc.arg(request_id)::text, ''), nullif(sqlc.arg(reference)::text, ''),
-    sqlc.arg(note_cipher), CASE WHEN sqlc.arg(note_cipher)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END, nullif(sqlc.arg(paired_review)::text, ''))
+    sqlc.arg(note_cipher), CASE WHEN sqlc.arg(note_cipher)::bytea IS NOT NULL THEN sqlc.arg(key_version)::integer END, nullif(sqlc.arg(paired_review)::text, ''),
+    nullif(sqlc.arg(checklist_version)::bigint, 0), nullif(sqlc.arg(checklist_items)::text, ''))
 RETURNING created_at;
 
 -- name: AddKycPair :one
@@ -202,8 +204,8 @@ FROM kyc_application_attachments b JOIN kyc_attachments a USING (entity_id, uid,
 WHERE b.entity_id = sqlc.arg(entity_id) AND b.application_id = sqlc.arg(application_id) AND b.version = sqlc.arg(version) AND a.scan_status = 'CLEAN' ORDER BY a.attachment_id;
 
 -- name: ViewKycPaper :exec
-INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, viewer, purpose, request_id)
-VALUES (sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(attachment_id), sqlc.arg(viewer), 'KYC_SUBMIT', sqlc.arg(request_id));
+INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, application_id, version, viewer, purpose, request_id)
+VALUES (sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(attachment_id), sqlc.arg(application_id)::text, sqlc.arg(version)::bigint, sqlc.arg(viewer), 'KYC_SUBMIT', sqlc.arg(request_id));
 
 -- name: MarkChannel :exec
 -- The last look at a channel. The database adds the time.

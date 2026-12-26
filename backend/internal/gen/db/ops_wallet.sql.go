@@ -11,22 +11,134 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addFieldView = `-- name: AddFieldView :one
+INSERT INTO kyc_field_views (entity_id, application_id, version, owner_id, section, viewer, purpose, request_id, reference)
+VALUES ($1, $2, $3, nullif($4::text, ''), $5, $6, $7, $8, $9)
+RETURNING (extract(epoch FROM created_at) * 1000000)::bigint AS viewed_us
+`
+
+type AddFieldViewParams struct {
+	Entity        string
+	ApplicationID string
+	Version       int64
+	OwnerID       string
+	Section       string
+	Viewer        string
+	Purpose       string
+	RequestID     string
+	Reference     string
+}
+
+func (q *Queries) AddFieldView(ctx context.Context, arg AddFieldViewParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addFieldView,
+		arg.Entity,
+		arg.ApplicationID,
+		arg.Version,
+		arg.OwnerID,
+		arg.Section,
+		arg.Viewer,
+		arg.Purpose,
+		arg.RequestID,
+		arg.Reference,
+	)
+	var viewed_us int64
+	err := row.Scan(&viewed_us)
+	return viewed_us, err
+}
+
+const addPaperView = `-- name: AddPaperView :one
+INSERT INTO kyc_attachment_views (entity_id, uid, attachment_id, application_id, version, recovery_id, viewer, purpose, request_id, reference, page)
+VALUES ($1, $2, $3, nullif($4::text, ''), nullif($5::bigint, 0), nullif($6::text, ''),
+    $7, $8, $9, $10::text, $11::integer)
+RETURNING view_id
+`
+
+type AddPaperViewParams struct {
+	Entity        string
+	Uid           string
+	AttachmentID  string
+	ApplicationID string
+	Version       int64
+	RecoveryID    string
+	Viewer        string
+	Purpose       string
+	RequestID     string
+	Reference     string
+	Page          int32
+}
+
+func (q *Queries) AddPaperView(ctx context.Context, arg AddPaperViewParams) (int64, error) {
+	row := q.db.QueryRow(ctx, addPaperView,
+		arg.Entity,
+		arg.Uid,
+		arg.AttachmentID,
+		arg.ApplicationID,
+		arg.Version,
+		arg.RecoveryID,
+		arg.Viewer,
+		arg.Purpose,
+		arg.RequestID,
+		arg.Reference,
+		arg.Page,
+	)
+	var view_id int64
+	err := row.Scan(&view_id)
+	return view_id, err
+}
+
+const holdViewer = `-- name: HoldViewer :exec
+SELECT pg_advisory_xact_lock(hashtextextended('kyc-views:' || $1::text || ':' || $2::text, 0))
+`
+
+type HoldViewerParams struct {
+	Entity string
+	Viewer string
+}
+
+// One look of a person after the other, or two would count the same.
+func (q *Queries) HoldViewer(ctx context.Context, arg HoldViewerParams) error {
+	_, err := q.db.Exec(ctx, holdViewer, arg.Entity, arg.Viewer)
+	return err
+}
+
+const paperShown = `-- name: PaperShown :execrows
+UPDATE kyc_attachment_views SET pages = $1::integer, shown_at = clock_timestamp() WHERE entity_id = $2 AND view_id = $3 AND shown_at IS NULL AND created_at > clock_timestamp() - interval '1 minute'
+`
+
+type PaperShownParams struct {
+	Pages  int32
+	Entity string
+	ViewID int64
+}
+
+// The page was drawn. Whoever asked for it can see it now. After a minute the look
+// counts no more, so nobody may get anything out of it either.
+func (q *Queries) PaperShown(ctx context.Context, arg PaperShownParams) (int64, error) {
+	result, err := q.db.Exec(ctx, paperShown, arg.Pages, arg.Entity, arg.ViewID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sameRecoveryReason = `-- name: SameRecoveryReason :one
-SELECT (CASE WHEN $1::boolean THEN review_reason ELSE reason END = $2::text)::boolean AS same
-FROM wallet_recoveries WHERE entity_id = $3 AND recovery_id = $4
+SELECT (coalesce(l.review_reason, CASE WHEN r.review_request = $1::text THEN r.review_reason ELSE r.reason END) = $2::text)::boolean AS same
+FROM wallet_recoveries r LEFT JOIN wallet_recovery_lapses l ON l.entity_id = r.entity_id AND l.review_request = $1::text
+WHERE r.entity_id = $3 AND r.recovery_id = $4
 `
 
 type SameRecoveryReasonParams struct {
-	First      bool
+	Request    string
 	Reason     string
 	Entity     string
 	RecoveryID string
 }
 
-// Whether the first or the last person has said exactly this. It never leaves the database.
+// Whether exactly this was said with this number, by whoever has decided or by one
+// who has agreed first. It never leaves the database.
 func (q *Queries) SameRecoveryReason(ctx context.Context, arg SameRecoveryReasonParams) (bool, error) {
 	row := q.db.QueryRow(ctx, sameRecoveryReason,
-		arg.First,
+		arg.Request,
 		arg.Reason,
 		arg.Entity,
 		arg.RecoveryID,
@@ -36,13 +148,63 @@ func (q *Queries) SameRecoveryReason(ctx context.Context, arg SameRecoveryReason
 	return same, err
 }
 
+const unseenPapers = `-- name: UnseenPapers :many
+SELECT p.id::text AS attachment_id FROM unnest($1::text[]) AS p(id)
+WHERE NOT coalesce((SELECT count(DISTINCT v.page) >= max(v.pages) FROM kyc_attachment_views v
+    WHERE v.entity_id = $2 AND v.uid = $3 AND v.attachment_id = p.id AND v.viewer = $4 AND v.shown_at IS NOT NULL
+        AND CASE WHEN $5::text = '' THEN v.purpose = 'INITIAL_REVIEW' AND v.application_id = $6::text AND v.version = $7::bigint
+            ELSE v.recovery_id = $5::text END), false)
+ORDER BY p.id COLLATE "C"
+`
+
+type UnseenPapersParams struct {
+	Papers        []string
+	Entity        string
+	Uid           string
+	Viewer        string
+	RecoveryID    string
+	ApplicationID string
+	Version       int64
+}
+
+// Which of these documents somebody has not seen in full, for this version or for
+// this recovery.
+func (q *Queries) UnseenPapers(ctx context.Context, arg UnseenPapersParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, unseenPapers,
+		arg.Papers,
+		arg.Entity,
+		arg.Uid,
+		arg.Viewer,
+		arg.RecoveryID,
+		arg.ApplicationID,
+		arg.Version,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var attachment_id string
+		if err := rows.Scan(&attachment_id); err != nil {
+			return nil, err
+		}
+		items = append(items, attachment_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const walletApplication = `-- name: WalletApplication :one
 SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, a.uid, a.version, a.applicant_type, a.schema_version, a.purpose, a.status, a.revision, a.refusal_final, (a.released_at IS NOT NULL)::boolean AS released,
     (extract(epoch FROM a.submitted_at) * 1000000)::bigint AS submitted_us, (extract(epoch FROM a.status_at) * 1000000)::bigint AS status_us, a.payload_cipher, a.payload_key_version,
     (extract(epoch FROM u.registered_at) * 1000000)::bigint AS registered_us, u.email_masked, u.status AS user_status, coalesce(w.status, '')::text AS account_status,
     (SELECT max(v.version) FROM kyc_applications v WHERE v.entity_id = a.entity_id AND v.application_id = a.application_id)::bigint AS latest,
     (SELECT jsonb_agg(jsonb_build_object('Revision', e.revision, 'At', (extract(epoch FROM e.created_at) * 1000000)::bigint, 'Actor', e.actor, 'Source', e.source, 'From', e.from_status, 'To', e.to_status,
-            'Code', e.reason_code, 'Reference', coalesce(e.reference, ''), 'Reason', e.customer_reason, 'Note', e.note_cipher IS NOT NULL, 'Pair', coalesce(e.paired_review, '')) ORDER BY e.revision)
+            'Code', e.reason_code, 'Reference', coalesce(e.reference, ''), 'Reason', e.customer_reason, 'Note', e.note_cipher IS NOT NULL, 'Pair', coalesce(e.paired_review, ''),
+            'Checklist', coalesce(e.checklist_version, 0), 'Checked', coalesce(e.checklist_items, '')) ORDER BY e.revision)
         FROM kyc_review_events e WHERE e.entity_id = a.entity_id AND e.application_id = a.application_id AND e.version = a.version)::jsonb AS events,
     (SELECT coalesce(jsonb_agg(jsonb_build_object('ID', p.review_id, 'Kind', p.kind, 'Status', CASE WHEN p.status = 'PENDING' AND now.at >= p.created_at + interval '168 hours' THEN 'EXPIRED' ELSE p.status END,
             'Revision', p.revision, 'By', p.proposed_by, 'At', (extract(epoch FROM p.created_at) * 1000000)::bigint, 'Due', (extract(epoch FROM p.created_at + interval '168 hours') * 1000000)::bigint,
@@ -170,8 +332,8 @@ type WalletCustomersRow struct {
 }
 
 // What the operator console shows of the wallet customers. No statement here
-// selects an address, a note or a reason in its sealed form: this process shows
-// only that there is one.
+// selects an address. Of a note or a reason a page shows only that there is one.
+// Whoever wants to read it asks for that, and leaves a record.
 // A customer once, with the last version of the application that opens his
 // account. A renewal does not change where he stands.
 func (q *Queries) WalletCustomers(ctx context.Context, arg WalletCustomersParams) ([]WalletCustomersRow, error) {
@@ -206,6 +368,72 @@ func (q *Queries) WalletCustomers(ctx context.Context, arg WalletCustomersParams
 			&i.PayloadCipher,
 			&i.PayloadKeyVersion,
 			&i.Balance,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walletNotes = `-- name: WalletNotes :many
+SELECT event_id, application_id, version, revision, actor, source, from_status, to_status, reason_code, customer_reason,
+    coalesce(request_id, '')::text AS request_id, coalesce(reference, '')::text AS reference, note_cipher, coalesce(note_key_version, 0)::integer AS note_key_version
+FROM kyc_review_events WHERE entity_id = $1 AND application_id = $2 AND version = $3 AND note_cipher IS NOT NULL ORDER BY revision
+`
+
+type WalletNotesParams struct {
+	Entity        string
+	ApplicationID string
+	Version       int64
+}
+
+type WalletNotesRow struct {
+	EventID        int64
+	ApplicationID  string
+	Version        int64
+	Revision       int64
+	Actor          string
+	Source         string
+	FromStatus     string
+	ToStatus       string
+	ReasonCode     string
+	CustomerReason string
+	RequestID      string
+	Reference      string
+	NoteCipher     []byte
+	NoteKeyVersion int32
+}
+
+// What the staff has written down about one version, still sealed. The columns are
+// those that belong to the seal.
+func (q *Queries) WalletNotes(ctx context.Context, arg WalletNotesParams) ([]WalletNotesRow, error) {
+	rows, err := q.db.Query(ctx, walletNotes, arg.Entity, arg.ApplicationID, arg.Version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalletNotesRow
+	for rows.Next() {
+		var i WalletNotesRow
+		if err := rows.Scan(
+			&i.EventID,
+			&i.ApplicationID,
+			&i.Version,
+			&i.Revision,
+			&i.Actor,
+			&i.Source,
+			&i.FromStatus,
+			&i.ToStatus,
+			&i.ReasonCode,
+			&i.CustomerReason,
+			&i.RequestID,
+			&i.Reference,
+			&i.NoteCipher,
+			&i.NoteKeyVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -264,6 +492,50 @@ func (q *Queries) WalletOwners(ctx context.Context, arg WalletOwnersParams) ([]W
 	return items, nil
 }
 
+const walletPaper = `-- name: WalletPaper :one
+SELECT a.uid, a.attachment_id, a.slot, coalesce(a.owner_id, '')::text AS owner_id, a.media_type, a.size_bytes, a.content_sha256, a.object_key, a.dek_cipher, a.dek_key_version
+FROM kyc_attachments a WHERE a.entity_id = $1 AND a.uid = $2 AND a.attachment_id = $3 AND a.scan_status = 'CLEAN' AND a.purged_at IS NULL FOR SHARE
+`
+
+type WalletPaperParams struct {
+	Entity       string
+	Uid          string
+	AttachmentID string
+}
+
+type WalletPaperRow struct {
+	Uid           string
+	AttachmentID  string
+	Slot          string
+	OwnerID       string
+	MediaType     string
+	SizeBytes     int32
+	ContentSha256 []byte
+	ObjectKey     string
+	DekCipher     []byte
+	DekKeyVersion int32
+}
+
+// A document with its place in the store and its sealed key. It is not cleared before
+// the record of whoever opens it is there.
+func (q *Queries) WalletPaper(ctx context.Context, arg WalletPaperParams) (WalletPaperRow, error) {
+	row := q.db.QueryRow(ctx, walletPaper, arg.Entity, arg.Uid, arg.AttachmentID)
+	var i WalletPaperRow
+	err := row.Scan(
+		&i.Uid,
+		&i.AttachmentID,
+		&i.Slot,
+		&i.OwnerID,
+		&i.MediaType,
+		&i.SizeBytes,
+		&i.ContentSha256,
+		&i.ObjectKey,
+		&i.DekCipher,
+		&i.DekKeyVersion,
+	)
+	return i, err
+}
+
 const walletPapers = `-- name: WalletPapers :many
 SELECT a.attachment_id, a.slot, coalesce(a.owner_id, '')::text AS owner_id, a.media_type, a.size_bytes, CASE WHEN a.purged_at IS NOT NULL THEN 'PURGED' ELSE a.scan_status END::text AS state,
     (extract(epoch FROM a.created_at) * 1000000)::bigint AS uploaded_us, coalesce(extract(epoch FROM a.scanned_at) * 1000000, 0)::bigint AS scanned_us, coalesce(extract(epoch FROM a.purged_at) * 1000000, 0)::bigint AS purged_us
@@ -310,6 +582,79 @@ func (q *Queries) WalletPapers(ctx context.Context, arg WalletPapersParams) ([]W
 			&i.UploadedUs,
 			&i.ScannedUs,
 			&i.PurgedUs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walletReasons = `-- name: WalletReasons :many
+SELECT review_id, application_id, version, kind, revision, proposed_by, reason_code, reference, reason_cipher, reason_key_version, status, coalesce(decided_by, '')::text AS decided_by,
+    coalesce(decision_request, '')::text AS decision_request, coalesce(decision_code, '')::text AS decision_code, coalesce(decision_reference, '')::text AS decision_reference,
+    decision_cipher, coalesce(decision_key_version, 0)::integer AS decision_key_version
+FROM kyc_paired_reviews WHERE entity_id = $1 AND application_id = $2 AND version = $3 AND status <> 'PENDING' ORDER BY created_at, review_id
+`
+
+type WalletReasonsParams struct {
+	Entity        string
+	ApplicationID string
+	Version       int64
+}
+
+type WalletReasonsRow struct {
+	ReviewID           string
+	ApplicationID      string
+	Version            int64
+	Kind               string
+	Revision           int64
+	ProposedBy         string
+	ReasonCode         string
+	Reference          string
+	ReasonCipher       []byte
+	ReasonKeyVersion   int32
+	Status             string
+	DecidedBy          string
+	DecisionRequest    string
+	DecisionCode       string
+	DecisionReference  string
+	DecisionCipher     []byte
+	DecisionKeyVersion int32
+}
+
+// The same for the reviews by two people. One that still waits is not among them,
+// because the second person comes to an own view.
+func (q *Queries) WalletReasons(ctx context.Context, arg WalletReasonsParams) ([]WalletReasonsRow, error) {
+	rows, err := q.db.Query(ctx, walletReasons, arg.Entity, arg.ApplicationID, arg.Version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalletReasonsRow
+	for rows.Next() {
+		var i WalletReasonsRow
+		if err := rows.Scan(
+			&i.ReviewID,
+			&i.ApplicationID,
+			&i.Version,
+			&i.Kind,
+			&i.Revision,
+			&i.ProposedBy,
+			&i.ReasonCode,
+			&i.Reference,
+			&i.ReasonCipher,
+			&i.ReasonKeyVersion,
+			&i.Status,
+			&i.DecidedBy,
+			&i.DecisionRequest,
+			&i.DecisionCode,
+			&i.DecisionReference,
+			&i.DecisionCipher,
+			&i.DecisionKeyVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -407,7 +752,10 @@ SELECT (extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS now_us, 
     CASE WHEN r.decided_by = 'system:expired' OR r.status = 'PENDING_REVIEW' AND r.created_at + $1::bigint * interval '1 microsecond' <= clock_timestamp() THEN 'EXPIRED'
     WHEN r.decided_by = 'system:identity-change' THEN 'SUPERSEDED' ELSE r.status END::text AS progress,
     (extract(epoch FROM r.created_at) * 1000000)::bigint AS submitted_us, ((extract(epoch FROM r.created_at) * 1000000)::bigint + $1::bigint)::bigint AS due_us,
-    coalesce(r.reviewed_by, '')::text AS reviewed_by, coalesce(extract(epoch FROM r.reviewed_at) * 1000000, 0)::bigint AS reviewed_us, CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text AS review_reason,
+    coalesce(r.reviewed_by, '')::text AS reviewed_by, coalesce(extract(epoch FROM r.reviewed_at) * 1000000, 0)::bigint AS reviewed_us, coalesce(r.review_request, '')::text AS review_request,
+    coalesce(r.review_application, '')::text AS review_application, coalesce(r.review_version, 0)::bigint AS review_version, coalesce(r.review_approvals, 0)::bigint AS review_approvals,
+    ((SELECT count(*) FROM wallet_recovery_lapses l WHERE l.entity_id = r.entity_id AND l.recovery_id = r.recovery_id) + (r.reviewed_by IS NOT NULL)::integer)::bigint AS agreements,
+    (SELECT count(*) FROM kyc_review_events e JOIN kyc_applications v USING (entity_id, application_id, version) WHERE v.entity_id = r.entity_id AND v.uid = r.uid AND e.to_status = 'APPROVED_INTERNAL')::bigint AS approvals, CASE WHEN r.status = 'PENDING_REVIEW' THEN '' ELSE r.review_reason END::text AS review_reason,
     coalesce(r.decided_by, '')::text AS decided_by, coalesce(extract(epoch FROM r.decided_at) * 1000000, 0)::bigint AS decided_us, r.reason,
     coalesce(a.attachment_id, '')::text AS attachment_id, coalesce(a.slot, '')::text AS slot, coalesce(a.media_type, '')::text AS media_type, coalesce(a.size_bytes, 0)::integer AS size_bytes,
     CASE WHEN a.purged_at IS NOT NULL THEN 'PURGED' ELSE coalesce(a.scan_status, '') END::text AS state, coalesce(extract(epoch FROM a.created_at) * 1000000, 0)::bigint AS uploaded_us,
@@ -418,10 +766,13 @@ FROM wallet_recoveries r JOIN wallet_users u USING (entity_id, uid)
     LEFT JOIN LATERAL (SELECT v.application_id, v.version, v.status, p.papers FROM kyc_applications v CROSS JOIN LATERAL (
             SELECT array_agg(p.attachment_id ORDER BY p.attachment_id COLLATE "C") AS papers FROM kyc_application_attachments b JOIN kyc_attachments p USING (entity_id, uid, attachment_id)
             WHERE b.entity_id = v.entity_id AND b.application_id = v.application_id AND b.version = v.version AND p.slot = ANY ($2::text[]) AND p.purged_at IS NULL
-                AND NOT EXISTS (SELECT FROM kyc_applications w JOIN kyc_application_attachments x USING (entity_id, uid, application_id, version) JOIN kyc_attachments d USING (entity_id, uid, attachment_id)
-                    WHERE w.entity_id = p.entity_id AND w.uid = p.uid AND w.status = 'REJECTED_KYC_VENDOR' AND d.content_sha256 = p.content_sha256)) p
+                AND coalesce((SELECT c.good FROM kyc_application_attachments x JOIN kyc_attachments d USING (entity_id, uid, attachment_id) CROSS JOIN LATERAL (
+                        SELECT e.to_status = 'APPROVED_KYC_VENDOR' AS good, e.created_at AS decided_at FROM kyc_review_events e
+                        WHERE e.entity_id = x.entity_id AND e.application_id = x.application_id AND e.version = x.version AND e.source = 'KYC_VENDOR'
+                        UNION ALL SELECT false, s.status_at FROM wallet_provisioning_steps s
+                        WHERE s.entity_id = x.entity_id AND s.application_id = x.application_id AND s.version = x.version AND s.step = 'KYC_SUBMIT' AND s.error_code = 'DIVERGENT') c
+                    WHERE x.entity_id = p.entity_id AND x.uid = p.uid AND d.content_sha256 = p.content_sha256 ORDER BY c.decided_at DESC, c.good LIMIT 1), true)) p
         WHERE v.entity_id = r.entity_id AND v.uid = r.uid AND p.papers IS NOT NULL
-            AND NOT EXISTS (SELECT FROM wallet_provisioning_steps s WHERE s.entity_id = v.entity_id AND s.application_id = v.application_id AND s.version = v.version AND s.step = 'KYC_SUBMIT' AND s.error_code = 'DIVERGENT')
             AND EXISTS (SELECT FROM kyc_review_events e WHERE e.entity_id = v.entity_id AND e.application_id = v.application_id AND e.version = v.version AND e.to_status = 'APPROVED_INTERNAL')
         ORDER BY v.submitted_at DESC, v.version DESC LIMIT 1) k ON true
 WHERE r.entity_id = $3 AND r.recovery_id = $4
@@ -448,6 +799,12 @@ type WalletRecoveryCaseRow struct {
 	DueUs             int64
 	ReviewedBy        string
 	ReviewedUs        int64
+	ReviewRequest     string
+	ReviewApplication string
+	ReviewVersion     int64
+	ReviewApprovals   int64
+	Agreements        int64
+	Approvals         int64
 	ReviewReason      string
 	DecidedBy         string
 	DecidedUs         int64
@@ -468,10 +825,12 @@ type WalletRecoveryCaseRow struct {
 
 // A decision reads it under the lock of the user, which every change of it takes
 // first. While it waits, the reason of the first person stays here. The document
-// of the request is compared with the last version that passed the internal review
-// and about which the provider does not contradict itself, by those documents of it
-// that are left. What the provider has refused with any version proves nothing, also
-// when the same file was sent again under another number.
+// of the request is compared with the last version that passed the internal review,
+// by those documents of it that are left and that the provider has not refused or
+// contradicted when it last decided about the same file of this customer, whatever
+// its number and version. The number of versions that have ever passed the internal
+// review only grows, whatever the provider says of them afterwards. So does the
+// number of agreements, with those that do not hold any more.
 func (q *Queries) WalletRecoveryCase(ctx context.Context, arg WalletRecoveryCaseParams) (WalletRecoveryCaseRow, error) {
 	row := q.db.QueryRow(ctx, walletRecoveryCase,
 		arg.LifeUs,
@@ -494,6 +853,12 @@ func (q *Queries) WalletRecoveryCase(ctx context.Context, arg WalletRecoveryCase
 		&i.DueUs,
 		&i.ReviewedBy,
 		&i.ReviewedUs,
+		&i.ReviewRequest,
+		&i.ReviewApplication,
+		&i.ReviewVersion,
+		&i.ReviewApprovals,
+		&i.Agreements,
+		&i.Approvals,
 		&i.ReviewReason,
 		&i.DecidedBy,
 		&i.DecidedUs,
@@ -511,5 +876,71 @@ func (q *Queries) WalletRecoveryCase(ctx context.Context, arg WalletRecoveryCase
 		&i.ApplicationStatus,
 		&i.Papers,
 	)
+	return i, err
+}
+
+const walletVersion = `-- name: WalletVersion :one
+SELECT a.uid, a.status, EXISTS (SELECT FROM kyc_application_attachments b WHERE b.entity_id = a.entity_id AND b.application_id = a.application_id AND b.version = a.version
+    AND b.attachment_id = $1::text)::boolean AS bound
+FROM kyc_applications a WHERE a.entity_id = $2 AND a.application_id = $3 AND a.version = $4
+`
+
+type WalletVersionParams struct {
+	AttachmentID  string
+	Entity        string
+	ApplicationID string
+	Version       int64
+}
+
+type WalletVersionRow struct {
+	Uid    string
+	Status string
+	Bound  bool
+}
+
+// Whose version this is and where it stands, and whether it came with the document.
+func (q *Queries) WalletVersion(ctx context.Context, arg WalletVersionParams) (WalletVersionRow, error) {
+	row := q.db.QueryRow(ctx, walletVersion,
+		arg.AttachmentID,
+		arg.Entity,
+		arg.ApplicationID,
+		arg.Version,
+	)
+	var i WalletVersionRow
+	err := row.Scan(&i.Uid, &i.Status, &i.Bound)
+	return i, err
+}
+
+const walletViews = `-- name: WalletViews :one
+WITH pages AS (
+    SELECT v.attachment_id, v.page, count(*) FILTER (WHERE v.created_at > clock_timestamp() - interval '1 hour') AS hour, count(*) AS day
+    FROM kyc_attachment_views v WHERE v.entity_id = $1 AND v.viewer = $2 AND v.operation_id IS NOT NULL AND v.created_at > clock_timestamp() - interval '24 hours'
+        AND (v.shown_at IS NOT NULL OR v.created_at > clock_timestamp() - interval '1 minute')
+    GROUP BY v.attachment_id, v.page
+), looks AS (
+    SELECT max(p.hour) AS hour, max(p.day) AS day FROM pages p GROUP BY p.attachment_id
+    UNION ALL SELECT count(*) FILTER (WHERE v.created_at > clock_timestamp() - interval '1 hour'), count(*)
+    FROM kyc_field_views v WHERE v.entity_id = $1 AND v.viewer = $2 AND v.created_at > clock_timestamp() - interval '24 hours'
+)
+SELECT coalesce(sum(l.hour), 0)::bigint AS hour, coalesce(sum(l.day), 0)::bigint AS day FROM looks l
+`
+
+type WalletViewsParams struct {
+	Entity string
+	Viewer string
+}
+
+type WalletViewsRow struct {
+	Hour int64
+	Day  int64
+}
+
+// How often somebody has looked within an hour and a day. The pages of a document
+// are one look, however many they are. Another look at the same page is another one.
+// What was not drawn within a minute never will be, and nobody has seen it.
+func (q *Queries) WalletViews(ctx context.Context, arg WalletViewsParams) (WalletViewsRow, error) {
+	row := q.db.QueryRow(ctx, walletViews, arg.Entity, arg.Viewer)
+	var i WalletViewsRow
+	err := row.Scan(&i.Hour, &i.Day)
 	return i, err
 }

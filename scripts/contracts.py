@@ -240,6 +240,10 @@ def spec_sources(root):
     known = [json.loads(text, object_pairs_hook=unique_keys)["version"] for text in (*old, texts["KycFields"])]
     if sorted(known) != list(range(min(known), max(known) + 1)) or known[-1] != max(known):
         raise SystemExit(f"字段表版本缺失或重复: {known}")
+    # How the staff go through an application. The pages of the customers do not get it.
+    review = (root / "kyc-review.json").read_text(encoding="utf-8")
+    json.loads(review, object_pairs_hook=unique_keys)
+    go.extend(("", "// KycReview is what the staff confirm, and which answers they see together.", f"const KycReview = {json.dumps(review, ensure_ascii=False)}"))
     go.extend(("", "// KycArchive holds the earlier versions of KycFields.", "var KycArchive = []string{"))
     go.extend(json.dumps(text, ensure_ascii=False) + "," for text in old)
     go.append("}")

@@ -379,15 +379,26 @@ lpmm --runtime /srv/lpmm --database-file /srv/lpmm/db --action wallet-channels -
 lpmm --runtime /srv/lpmm --action wallet-review-keys --wallet-file /srv/lpmm/wallet.json --review-file /srv/lpmm/review-2.json
 ```
 
+要能预览附件，再在该文件里手工加入 `documents`，凭据用运营端专用的只读身份。均为占位：
+
+```json
+"documents": {"endpoint": "https://<桶名>.s3.<区域>.amazonaws.com", "region": "<区域>",
+              "accessKey": "<运营端的访问标识>", "secretKey": "<运营端的访问密钥>", "authorityFile": ""}
+```
+
+该身份只给已放行区 `clean/*` 的 `GetObject` 与对应密钥的 `kms:Decrypt`，不能列举、写入或删除，也不能读隔离区。**桶与身份须先取得用户授权后创建。** 重新派生得到的是新文件，不含 `documents`，每次都要再加。
+
 文件权限为 0600，经受控通道送到运营 API 主机，启动时加 `--review-file /srv/lpmm/review-2.json`。文件仍能打开全部开户资料，按密钥保管。
 
+- 预览附件另需 `--preview-dir`，指向发布包的 `page` 目录，镜像里是 `/page`。可选参数：`--preview-pages`（页数上限，默认 20，待业务确认）、`--views-per-hour` 与 `--views-per-day`（每人查看次数，默认 60 与 200，待合规确认）。每小时上限不得超过每天上限，每天上限不得超过 10000，否则拒绝启动。只改每天上限且低于 60 时，须同时改每小时上限。启用前先完成[部署须知](../docs/delivery/OC07.md#部署须知)里的实测。
+- 缺少 `documents`、`--preview-dir`，或转换程序核对失败时，运营端照常启动，日志有一行「附件预览不可用」并写明原因。
 - 不带该参数时运营端照常启动，日志有一行「运营端未配置开户复核密钥」。名单可看，申请内容、通过、拒绝与两人放行不可用。
 - 带了参数但文件无效、权限过宽或误用钱包配置时，拒绝启动。
 - **换密钥时运营端跟着走**，每次用新文件名重新派生：
   1. 钱包配置加入新版本、`currentKey` 不变之后，派生并重启运营端，使它先能读新版本。
   2. 全部钱包进程切换 `currentKey` 后，再派生并重启一次，使运营端也用新版本加密备注与理由。
   3. 执行 `wallet-rekey`。旧密钥移除后，再派生一次，去掉旧版本，删除旧文件。
-- 查看附件的功能上线前，初审的「通过」默认关闭。`--approve-unviewed` 可在合成资料的测试环境打开，真实客户的环境不得带此参数，见[说明](../docs/delivery/OC07.md#a-批)。
+- 通过初审与放行丢失动态码的申请，都要求复核人本人看过全部附件。进程不能转换附件时这两项不可用，其余功能照常，见[说明](../docs/delivery/OC07.md#通过与同意的条件)。`--approve-unviewed` 已删除，启动参数里还有它时须去掉，否则不能启动。
 - 离职的复核人只停用，不删除，编号不得再分配给别人。
 
 ### 网页

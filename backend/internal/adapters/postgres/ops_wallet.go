@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -20,25 +21,28 @@ import (
 // reviewDesk is what the operator console has of the wallet. Without keys the
 // list still works, and shows that the names are missing.
 type reviewDesk struct {
-	keys     *Vault
-	forms    kyc.Archive
-	unviewed bool // Whether somebody approves without having seen the documents.
-	seen     Viewing
+	keys *Vault
+	Reviewing
+}
+
+// Reviewing is what the console knows about applications and their documents.
+type Reviewing struct {
+	Forms kyc.Archive
+	Guide kyc.Guide
+	Views kyc.ViewRules
+	// Whether this process can draw a document. Without that nobody has seen one,
+	// so nobody approves anything here.
+	Preview bool
 }
 
 // ReviewWallet lets the console open applications. Call it before the store
 // serves requests. Without keys it only knows how to say so.
-func (s *Store) ReviewWallet(keys *ReviewKeys, forms kyc.Archive) {
-	s.reviews.forms = forms
+func (s *Store) ReviewWallet(keys *ReviewKeys, with Reviewing) {
+	s.reviews.Reviewing = with
 	if keys != nil {
 		s.reviews.keys = keys.vault
 	}
 }
-
-// ApproveUnviewed lets the staff approve although nobody can look at the
-// documents yet. It is for made-up customers only, and ends with that. Call it
-// before the store serves requests.
-func (s *Store) ApproveUnviewed() { s.reviews.unviewed = true }
 
 func opWalletResource(name string) bool {
 	return name == "wallet-customers" || name == "wallet-application" || name == "wallet-recoveries" || name == "wallet-recovery"
@@ -67,7 +71,8 @@ func (f *Facts) readWallet(ctx context.Context, s ops.Operator, d reviewDesk, q 
 	if err != nil {
 		return nil, opPublicError(err)
 	}
-	return f.walletDetail(ctx, s.Entity, d, at)
+	f.opened = q.Resource + ":" + q.ID + ":" + opNumber(at.Version)
+	return f.walletDetail(ctx, s, d, at)
 }
 
 func (f *Facts) walletCustomers(ctx context.Context, s ops.Operator, d reviewDesk, q ops.Query) (ops.WalletCustomerPage, error) {
@@ -109,7 +114,7 @@ func (f *Facts) walletCustomers(ctx context.Context, s ops.Operator, d reviewDes
 			var in kyc.Dossier
 			x.Content = d.open(r.PayloadKeyVersion, kycVersionPlace(s.Entity, r.Uid, r.ApplicationID, r.Version, r.ApplicantType, r.SchemaVersion), r.PayloadCipher, &in)
 			if x.Content == ops.ContentShown {
-				if x.Name, x.Country, known = d.forms.Caption(r.SchemaVersion, r.ApplicantType, in.Fields); !known {
+				if x.Name, x.Country, known = d.Forms.Caption(r.SchemaVersion, r.ApplicantType, in.Fields); !known {
 					x.Content = ops.ContentUnknown
 				}
 			}
@@ -138,6 +143,8 @@ type dossier struct {
 	content string
 	fields  []ops.WalletField
 	owners  []ops.WalletOwner
+	// The answers as they are, by owner. The applicant himself has none.
+	plain map[string]map[string]string
 }
 
 func (f *Facts) walletApplication(ctx context.Context, entity string, d reviewDesk, id string, version int64) (dossier, error) {
@@ -145,7 +152,7 @@ func (f *Facts) walletApplication(ctx context.Context, entity string, d reviewDe
 	if err != nil {
 		return dossier{}, err
 	}
-	out := dossier{WalletApplicationRow: row, id: id}
+	out := dossier{WalletApplicationRow: row, id: id, plain: map[string]map[string]string{}}
 	owners, err := f.q.WalletOwners(ctx, db.WalletOwnersParams{Entity: entity, ApplicationID: id, Version: row.Version})
 	if err != nil {
 		return dossier{}, err
@@ -154,28 +161,30 @@ func (f *Facts) walletApplication(ctx context.Context, entity string, d reviewDe
 	if out.content = d.open(row.PayloadKeyVersion, kycVersionPlace(entity, row.Uid, id, row.Version, row.ApplicantType, row.SchemaVersion), row.PayloadCipher, &in); out.content != ops.ContentShown {
 		return out, nil
 	}
-	fields, known := d.forms.Fields(row.SchemaVersion, row.ApplicantType, in.Fields)
-	out.fields = opFields(fields)
+	out.plain[""] = in.Fields
+	fields, known := d.Forms.Fields(row.SchemaVersion, row.ApplicantType, in.Fields)
+	out.fields = d.opFields(row.ApplicantType, false, fields)
 	for _, o := range owners {
 		var answers map[string]string
 		if state := d.open(o.DetailsKeyVersion, kycOwnerPlace(entity, row.Uid, id, row.Version, o.OwnerID, o.Principal, o.Percent, o.Controls), o.DetailsCipher, &answers); state != ops.ContentShown {
-			out.content, out.fields, out.owners = state, nil, nil
+			out.content, out.fields, out.owners, out.plain = state, nil, nil, nil
 			return out, nil
 		}
-		shown, complete := d.forms.Owner(row.SchemaVersion, answers)
+		out.plain[o.OwnerID] = answers
+		shown, complete := d.Forms.Owner(row.SchemaVersion, answers)
 		known = known && complete
-		out.owners = append(out.owners, ops.WalletOwner{OwnerID: o.OwnerID, Principal: o.Principal, Controls: o.Controls, Percent: o.Percent, Fields: opFields(shown)})
+		out.owners = append(out.owners, ops.WalletOwner{OwnerID: o.OwnerID, Principal: o.Principal, Controls: o.Controls, Percent: o.Percent, Fields: d.opFields(row.ApplicantType, true, shown)})
 	}
 	if !known { // Half of a form would look like all of it.
-		out.content, out.fields, out.owners = ops.ContentUnknown, nil, nil
+		out.content, out.fields, out.owners, out.plain = ops.ContentUnknown, nil, nil, nil
 	}
 	return out, nil
 }
 
-func opFields(all []kyc.Shown) []ops.WalletField {
+func (d reviewDesk) opFields(applicant string, owner bool, all []kyc.Shown) []ops.WalletField {
 	out := []ops.WalletField{}
 	for _, x := range all {
-		out = append(out, ops.WalletField{Field: x.ID, Tier: x.Tier, Value: x.Value})
+		out = append(out, ops.WalletField{Field: x.ID, Tier: x.Tier, Section: d.Guide.Section(applicant, owner, x.ID), Value: x.Value})
 	}
 	return out
 }
@@ -186,6 +195,8 @@ type (
 		Revision, At                                           int64
 		Actor, Source, From, To, Code, Reference, Reason, Pair string
 		Note                                                   bool
+		Checklist                                              int64
+		Checked                                                string
 	}
 	walletReview struct {
 		ID, Kind, Status, By, Code, Reference, Decider, DecisionCode, DecisionReference string
@@ -197,7 +208,7 @@ type (
 	}
 )
 
-func (f *Facts) walletDetail(ctx context.Context, entity string, d reviewDesk, at dossier) (ops.WalletApplication, error) {
+func (f *Facts) walletDetail(ctx context.Context, s ops.Operator, d reviewDesk, at dossier) (ops.WalletApplication, error) {
 	var events []walletEvent
 	var reviews []walletReview
 	var steps []walletStep
@@ -205,35 +216,51 @@ func (f *Facts) walletDetail(ctx context.Context, entity string, d reviewDesk, a
 	if json.Unmarshal(at.Events, &events) != nil || json.Unmarshal(at.Reviews, &reviews) != nil || json.Unmarshal(at.Steps, &steps) != nil {
 		return none, ErrInvalid
 	}
-	papers, err := f.q.WalletPapers(ctx, db.WalletPapersParams{Entity: entity, ApplicationID: at.id, Version: at.Version})
+	papers, err := f.q.WalletPapers(ctx, db.WalletPapersParams{Entity: s.Entity, ApplicationID: at.id, Version: at.Version})
 	if err != nil {
 		return none, err
 	}
-	look, err := f.q.OpsKycHealth(ctx, entity)
+	look, err := f.q.OpsKycHealth(ctx, s.Entity)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return none, err
 	}
 	out := ops.WalletApplication{AsOf: opStamp(at.NowUs), UID: at.Uid, ApplicationID: at.id, Version: opNumber(at.Version), LatestVersion: opNumber(at.Latest), SchemaVersion: opNumber(int64(at.SchemaVersion)),
 		Kind: at.ApplicantType, Purpose: at.Purpose, Status: at.Status, Group: kyc.Group(at.Status), Revision: opNumber(at.Revision), SubmittedAt: opStamp(at.SubmittedUs), StatusAt: opStamp(at.StatusUs),
 		RegisteredAt: opStamp(at.RegisteredUs), Email: at.EmailMasked, UserStatus: at.UserStatus, AccountStatus: at.AccountStatus, FinalRefusal: at.RefusalFinal, Released: at.Released, Content: at.content,
-		Fields: append([]ops.WalletField{}, at.fields...), Owners: append([]ops.WalletOwner{}, at.owners...), Papers: []ops.WalletPaper{}, Events: []ops.WalletEvent{}, Reviews: []ops.WalletReview{}, Steps: []ops.WalletStep{},
+		Fields: append([]ops.WalletField{}, at.fields...), Owners: append([]ops.WalletOwner{}, at.owners...), Papers: []ops.WalletPaper{}, Events: []ops.WalletEvent{}, Reviews: []ops.WalletReview{}, Steps: []ops.WalletStep{}, Preview: d.preview(), Unseen: []string{},
 		// Nobody has looked yet where no provider was ever set up.
 		Channel: ops.WalletChannel{Status: cmp.Or(look.Status, "UNKNOWN"), Code: look.ErrorCode, LastCheckAt: opOptionalTime(look.CheckedAt.Time.UnixMicro())}}
 	for _, p := range papers {
 		out.Papers = append(out.Papers, opPaper(p))
 	}
 	for _, e := range events {
+		list, checked := "", []string{}
+		if e.Checklist > 0 {
+			list, checked = opNumber(e.Checklist), strings.Split(e.Checked, ",")
+		}
 		out.Events = append(out.Events, ops.WalletEvent{Revision: opNumber(e.Revision), At: opStamp(e.At), Actor: e.Actor, Source: e.Source, From: e.From, To: e.To, ReasonCode: e.Code, Reference: e.Reference,
-			CustomerReason: e.Reason, HasNote: e.Note, PairID: e.Pair})
+			CustomerReason: e.Reason, HasNote: e.Note, PairID: e.Pair, ChecklistVersion: list, Checklist: checked})
 	}
 	for _, r := range reviews {
 		out.Reviews = append(out.Reviews, ops.WalletReview{PairID: r.ID, Action: r.Kind, State: r.Status, Revision: opNumber(r.Revision), ProposedBy: r.By, ProposedAt: opStamp(r.At), DueAt: opStamp(r.Due), ReasonCode: r.Code,
 			Reference: r.Reference, DecidedBy: r.Decider, DecidedAt: opOptionalTime(r.Decided), DecisionCode: r.DecisionCode, DecisionReference: r.DecisionReference})
 	}
-	for _, s := range steps {
-		out.Steps = append(out.Steps, ops.WalletStep{Step: s.Step, Status: s.Status, Attempts: opNumber(s.Attempts), Applicant: kyc.Remote(s.External), ErrorCode: s.Code, SentAt: opOptionalTime(s.Sent), NextAt: opOptionalTime(s.Next)})
+	for _, x := range steps {
+		out.Steps = append(out.Steps, ops.WalletStep{Step: x.Step, Status: x.Status, Attempts: opNumber(x.Attempts), Applicant: kyc.Remote(x.External), ErrorCode: x.Code, SentAt: opOptionalTime(x.Sent), NextAt: opOptionalTime(x.Next)})
 	}
-	out.Actions, err = f.walletActions(ctx, entity, d, at, steps)
+	out.Checklist = ops.WalletChecklist{Version: opNumber(d.Guide.Version), Confirmed: d.Guide.Confirmed, Items: []ops.WalletCheck{}}
+	for _, c := range d.Guide.Checklist(at.ApplicantType) {
+		out.Checklist.Items = append(out.Checklist.Items, ops.WalletCheck{CheckID: c.ID, Text: c.Text})
+	}
+	if at.Status == kyc.Submitted {
+		if out.Unseen, err = f.unseenOf(ctx, s, at, papers); err != nil {
+			return none, err
+		}
+	}
+	out.Actions, out.Disputed, err = f.walletActions(ctx, s.Entity, d, at, steps)
+	if len(out.Unseen) > 0 {
+		out.Actions = slices.DeleteFunc(out.Actions, func(a string) bool { return a == string(kyc.Approve) })
+	}
 	return out, err
 }
 
@@ -247,31 +274,32 @@ func opPaper(p db.WalletPapersRow) ops.WalletPaper {
 func needsContent(a kyc.Action) bool { return a == kyc.Approve || a == kyc.Reject || a.Paired() }
 
 // walletActions leaves out what would be refused for certain. Whoever decides
-// is checked again under the locks.
-func (f *Facts) walletActions(ctx context.Context, entity string, d reviewDesk, at dossier, steps []walletStep) ([]string, error) {
+// is checked again under the locks. It also says whether a contradiction of the
+// provider is why nobody can resume.
+func (f *Facts) walletActions(ctx context.Context, entity string, d reviewDesk, at dossier, steps []walletStep) ([]string, bool, error) {
 	sent := walletStep{}
 	if i := slices.IndexFunc(steps, func(s walletStep) bool { return s.Step == "KYC_SUBMIT" }); i >= 0 {
 		sent = steps[i]
 	}
 	open := slices.ContainsFunc(steps, func(s walletStep) bool { return s.Status == "SENDING" || s.Status == "UNKNOWN" })
-	out := []string{}
+	out, contradicted := []string{}, false
 	for _, action := range []kyc.Action{kyc.Approve, kyc.Reject, kyc.Suspend, kyc.Resume, kyc.Close, kyc.Retry, kyc.Release} {
-		if action.From(at.Status) == "" || action == kyc.Approve && !d.unviewed || needsContent(action) && at.content != ops.ContentShown || action == kyc.Release && (!at.RefusalFinal || at.Released) || action == kyc.Close && open ||
+		if action.From(at.Status) == "" || action == kyc.Approve && !d.Preview || needsContent(action) && at.content != ops.ContentShown || action == kyc.Release && (!at.RefusalFinal || at.Released) || action == kyc.Close && open ||
 			action == kyc.Retry && (sent.Status != "FAILED" || sent.Code == kyc.Lost || sent.Code == kyc.Divergent) {
 			continue
 		}
 		if action == kyc.Resume {
-			disputed, err := (kycDesk{entity, d.keys}).disputed(ctx, f, at.Uid)
-			if err != nil {
-				return nil, err
+			var err error
+			if contradicted, err = (kycDesk{entity, d.keys}).disputed(ctx, f, at.Uid); err != nil {
+				return nil, false, err
 			}
-			if disputed {
+			if contradicted {
 				continue
 			}
 		}
 		out = append(out, string(action))
 	}
-	return out, nil
+	return out, contradicted, nil
 }
 
 // decideWallet records the decision, its receipt and the application together.
@@ -289,8 +317,8 @@ func (f *Facts) decideWallet(ctx context.Context, s ops.Operator, d reviewDesk, 
 	}
 	return f.WriteOperations(ctx, s, preparedCommand{protectedIntent: intent,
 		apply: func(ctx context.Context) (opResult, error) {
-			if in.Action == kyc.Approve && !d.unviewed {
-				return opResult{}, opError(kyc.NotOpen)
+			if in.Action == kyc.Approve && !d.Preview {
+				return opResult{}, opError(kyc.NoPreview)
 			}
 			at, err := f.walletApplication(ctx, s.Entity, d, in.ID, in.Version)
 			if err != nil {
@@ -298,6 +326,13 @@ func (f *Facts) decideWallet(ctx context.Context, s ops.Operator, d reviewDesk, 
 			}
 			if needsContent(in.Action) && at.content != ops.ContentShown {
 				return opResult{}, opError(kyc.Unopened)
+			}
+			if in.Action == kyc.Approve {
+				if whole, err := f.reviewed(ctx, s, d, at, in); err != nil {
+					return opResult{}, err
+				} else if !whole {
+					return opResult{}, opError(kyc.HalfReviewed)
+				}
 			}
 			out, _, refused, err := desk.review(ctx, f, in)
 			if err = reviewFailure(refused, err); err != nil {
@@ -320,6 +355,23 @@ func (f *Facts) decideWallet(ctx context.Context, s ops.Operator, d reviewDesk, 
 			}
 			return nil
 		}})
+}
+
+// reviewed says whether this person has confirmed the whole list and seen every
+// document that came with this version.
+func (f *Facts) reviewed(ctx context.Context, s ops.Operator, d reviewDesk, at dossier, in kyc.Order) (bool, error) {
+	if !d.Guide.Complete(at.ApplicantType, in.Checklist, in.Checked) {
+		return false, nil
+	}
+	if at.Status != kyc.Submitted { // Nobody can approve it any more, and that is the better answer.
+		return true, nil
+	}
+	papers, err := f.q.WalletPapers(ctx, db.WalletPapersParams{Entity: s.Entity, ApplicationID: at.id, Version: at.Version})
+	if err != nil {
+		return false, err
+	}
+	left, err := f.unseenOf(ctx, s, at, papers)
+	return len(left) == 0, err
 }
 
 // reviewFailure gives a refusal its name on the console. What the database says

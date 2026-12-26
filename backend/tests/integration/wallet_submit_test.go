@@ -363,7 +363,8 @@ func TestWalletSubmittedEvent(t *testing.T) {
 	next := kycRefuse("app1", 1) + ";" + kycSubmit + "'app1',2,'u1','INDIVIDUAL','sub2',1,#c#,2,~p~,1,0,1,3);" + kycBind + "'app1',2,'u1',@a1@)" + kycFirst("app1", 2, "u1")
 	// Each of these is the first event of its version otherwise.
 	event := func(source, from, to, basis string) string {
-		return fmt.Sprintf("%s;%s'app1',2,'u1','%s','%s','%s','x',1,%s)", strings.TrimSuffix(next, kycFirst("app1", 2, "u1")), kycReview, source, from, to, basis)
+		insert, listed := kycListed(kycReview, to)
+		return fmt.Sprintf("%s;%s'app1',2,'u1','%s','%s','%s','x',1,%s%s)", strings.TrimSuffix(next, kycFirst("app1", 2, "u1")), insert, source, from, to, basis, listed)
 	}
 	d.refuse(t, []refusal{
 		{"customer who approves", "23514 kyc_review_move", event("CUSTOMER", "UNSUBMITTED", "APPROVED_INTERNAL", "'',NULL,NULL")},

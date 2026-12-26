@@ -67,10 +67,12 @@ MODELS = {
     "limitLowered": "Receipt",
     "endedCase": "ReviewCase", "hedgeResume": "HedgeResume", "resumed": "Receipt",
     "wallet.customers": "WalletCustomerPage", "wallet.application": "WalletApplication", "wallet.suspended": "WalletApplication",
-    "wallet.decision": "WalletDecision", "wallet.proposal": "WalletDecision", "wallet.consent": "WalletDecision",
+    "wallet.decision": "WalletDecision", "wallet.proposal": "WalletDecision", "wallet.consent": "WalletDecision", "wallet.approval": "WalletDecision",
     "wallet.decided": "Receipt", "wallet.proposed": "Receipt",
     "wallet.recoveries": "WalletRecoveryPage", "wallet.recovery": "WalletRecovery", "wallet.released": "WalletRecovery",
     "wallet.agreement": "RecoveryDecision", "wallet.refusal": "RecoveryDecision", "wallet.agreed": "Receipt", "wallet.expired": "Receipt",
+    "wallet.fieldView": "FieldView", "wallet.fieldLook": "FieldLook", "wallet.fieldAgain": "FieldLook",
+    "wallet.paperView": "PaperView", "wallet.proofView": "PaperView", "wallet.paperAgain": "Receipt",
 }
 REGISTRY = "OPS_CONTEXT + REGISTRY_READ"
 BENEFICIARY = "OPS_CONTEXT + BENEFICIARY_READ"
@@ -139,8 +141,10 @@ WRITE = {
     "Followup": ("追加差异跟进记录", "RECON_READ + RECON_FOLLOWUP"),
     "Review": ("按原单和证据编号核查外部回报", "EXTERNAL_READ + EXTERNAL_REVIEW"),
     "HedgeResume": ("确认原外单终态后恢复对冲。只唤醒持仓，按当前敞口另算新单，不重发原单", "EXTERNAL_READ + 法人全范围 + 交易台负责人 + RESUME_SENDING"),
-    "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。尚不能查看附件，默认不开放通过，答 APPROVAL_NOT_OPEN", "WALLET_COMPLIANCE，操作人编号须为小写"),
-    "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。APPROVAL_NOT_OPEN 表示尚不能查看证件，只能驳回。FIRST_REVIEW_LAPSED 表示第一人已离职或失去授权，其同意失效", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "WalletDecision": ("开户申请的人工决定。解除暂停与解锁最终拒绝须两名不同人员同意，单据满 7 天即过期（待合规确认）。供应商的结论不能由人工改成通过。通过前本人须按当前版本看完全部附件并逐项确认清单，否则答 KYC_REVIEW_INCOMPLETE。本机不能预览附件时答 PREVIEW_UNAVAILABLE", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "RecoveryDecision": ("恢复申请的复核。同意须两名不同人员，驳回一人即可。同意须带页面所见的 expectedVersion，与现状不符答 RECOVERY_STALE，本人再次同意答 SAME_PERSON。满 7 天的申请以成功结果答 SECOND_REVIEW_EXPIRED。找回两步验证的申请，两人都须看完申请证件与比对证件，否则答 DOCUMENTS_NOT_VIEWED。本机不能预览附件时答 PREVIEW_UNAVAILABLE，只能驳回", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "FieldView": ("查看一组开户资料的完整内容，逐次记录", "WALLET_COMPLIANCE，操作人编号须为小写"),
+    "PaperView": ("查看开户或恢复附件的一页图像，逐次记录", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
@@ -213,7 +217,8 @@ ENUMS = {
     "WalletRecovery.userStatus": ["ACTIVE", "DISABLED"],
     "WalletRecovery.applicationStatus": ["", *WALLET["status"][1:]],
     "WalletRecovery.actions": ["AGREE", "REFUSE"], "RecoveryDecision.consent": ["AGREE", "REFUSE"],
-    "WalletRecovery.blocked": ["", "CONFLICT", "FORBIDDEN", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "APPROVAL_NOT_OPEN", "FIRST_REVIEW_LAPSED"],
+    "WalletRecovery.blocked": ["", "CONFLICT", "SAME_PERSON", "ATTACHMENT_NOT_READY", "NO_ENROLLED_DOCUMENT", "DOCUMENTS_NOT_VIEWED", "PREVIEW_UNAVAILABLE"],
+    "WalletApplication.preview": ["READY", "UNAVAILABLE"], "WalletRecovery.preview": ["READY", "UNAVAILABLE"],
     "Receipt.notice": ["BAND_TIGHTENED"],
 }
 ID = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
@@ -419,6 +424,10 @@ def field_type(model, name, go):
         require(go == "[]string", "invalid fiat preview list")
         return {"type": "array", "items": {"type": "string", "enum": FIAT_CODES}, "uniqueItems": True,
                 "maxItems": len(FIAT_CODES), "description": "当前法人已配置且关闭的法币，按代码严格升序，允许为空。"}
+    if model in ("WalletDecision", "WalletEvent") and name == "checklist":
+        require(go == "[]string", "invalid checklist")
+        return {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-zA-Z0-9]{0,39}$"}, "uniqueItems": True, "maxItems": 30,
+                "description": "通过时逐项确认的编号，须与该版清单完全一致，否则答 KYC_REVIEW_INCOMPLETE。其余动作为空"}
     if go.startswith("[]"):
         return {"type": "array", "items": field_type(model, name, go[2:])}
     if go == "any":
@@ -429,6 +438,8 @@ def field_type(model, name, go):
     if model == "Alert" and name == "observedOnly":
         require(go == "bool", "invalid alert observation marker")
         return {"type": "boolean", "description": "为 true 时 since 必须等于本次风险快照 asOf，仅记录观察时点，不能推断告警起点或通知送达。"}
+    if model == "WalletApplication" and name == "disputed":
+        return {"type": "boolean", "description": "身份核验机构对这位客户的结论互相矛盾，因此 actions 不含 RESUME。待决的恢复复核单仍可不同意或撤回。只在申请原本可以恢复时才核对"}
     if go in ("int", "bool"):
         return {"type": "boolean"} if go == "bool" else {"type": "integer", "minimum": 0, "maximum": 18}
     if go != "string":
@@ -446,8 +457,16 @@ def field_type(model, name, go):
         spec.update(format="date-time", pattern=STAMP)
     if model in ("WalletCustomer", "WalletApplication") and name in ("version", "latestVersion", "revision", "schemaVersion"):
         spec.update(pattern="^[1-9][0-9]*$" if model == "WalletApplication" else "^([1-9][0-9]*)?$")
+    if model == "WalletChecklist" and name == "version":
+        spec.update(pattern="^[1-9][0-9]*$", description="初审清单的版本。confirmed 为 false 时页面须标「待合规确认」")
+    if model == "WalletField" and name == "section":
+        spec.update(pattern="^[A-Z]{0,40}$", description="查看完整资料时按这一组打开。未打码的字段为空")
+    if model == "PlainField" and name == "field":
+        spec.update(description="字段编号。备注为 EVENT:<事件 revision>，两人单为 REVIEW:<pairId>:REASON 或 REVIEW:<pairId>:DECISION")
     if model == "WalletRecovery" and name == "version":
         spec.update(pattern="^([1-9][0-9]*)?$", description="enrolled 所属的开户申请版本。没有可比对的证件时为空")
+    if model == "WalletRecovery" and name == "revision":
+        spec.update(pattern="^[1-9][0-9]*$", description="同意状态的版本。有人同意、同意作废都会变大。偶数表示已有一人同意有效，再有一人同意即生效")
     if model == "WalletRecovery" and name == "blocked":
         spec.update(description="当前人员不能同意的原因。留空即可以同意，或申请已经结束。提交时服务端重新核对。")
     if model == "WalletCustomer" and name == "balance":
@@ -510,16 +529,30 @@ def field_type(model, name, go):
             spec["pattern"] = "^(0|[1-9][0-9]*)$" if create else "^[1-9][0-9]*$"
         if name == "reason":
             spec.update(minLength=1, maxLength=120)
+        if model == "RecoveryDecision" and name == "expectedVersion":
+            spec["description"] = "作决定时页面所见的 WalletRecovery.revision。驳回也要带，但不据此拒绝"
         if model == "RecoveryDecision" and name == "reason":
             spec.update(maxLength=500, description="内部理由，两人都必填。不进回执与日志")
         if model == "WalletDecision":
             spec.update({
                 "version": {"pattern": "^[1-9][0-9]*$"},
                 "pairId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "答复哪一张两人复核单。留空即发起新单"},
-                "reasonCode": {"pattern": "^([A-Z][A-Z0-9_]{0,47})?$", "description": "通过必须留空，由服务端记为 ATTACHMENTS_NOT_VIEWED。其余动作必填"},
+                "reasonCode": {"pattern": "^([A-Z][A-Z0-9_]{0,47})?$", "description": "通过必须留空，其余动作必填"},
+                "checklistVersion": {"pattern": "^([1-9][0-9]*)?$", "description": "只用于通过，填详情给出的清单版本。其余动作留空"},
                 "reference": {"pattern": ID, "description": "依据编号，不填自由文本"},
                 "customerReason": {"maxLength": 500, "description": "只用于拒绝，客户可见"},
                 "note": {"maxLength": 2000, "description": "内部备注，加密保存。两人复核的双方必填。不进回执与日志"},
+            }.get(name, {}))
+        if model in ("FieldView", "PaperView"):
+            spec.update({
+                "version": {"pattern": "^[1-9][0-9]*$" if model == "FieldView" else "^([1-9][0-9]*)?$"},
+                "applicationId": {"pattern": ID if model == "FieldView" else "^(" + ID[1:-1] + ")?$"},
+                "recoveryId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "恢复申请编号。与 applicationId、version 二选一，另一组留空"},
+                "ownerId": {"pattern": "^(" + ID[1:-1] + ")?$", "description": "受益所有人编号，只用于企业申请的个人栏目"},
+                "attachmentId": {"pattern": ID},
+                "section": {"pattern": "^[A-Z]{1,40}$", "description": "详情里该字段的 section。NOTES 为内部备注与已有结果的两人单理由，此时 ownerId 留空"},
+                "page": {"pattern": "^([1-9][0-9]{0,2}|1000)$", "description": "从 1 起的页码"},
+                "reference": {"pattern": ID, "description": "工单或案件编号，不填自由文本"},
             }.get(name, {}))
         if model == "HedgeResume" and name == "filled":
             spec.update(pattern=NUM, description="查得的累计成交量，未成交填 0。与服务端当前值不同即拒绝")
@@ -587,6 +620,8 @@ def schemas():
     for path in sorted(DTO.glob("*.go")):
         if not path.name.endswith("_test.go"):
             blocks.update(re.findall(r"^type (\w+) struct \{\n(.*?)^\}", path.read_text(), re.M | re.S))
+    for internal in ("PaperLook", "PaperPage"):
+        del blocks[internal]  # The page is a picture, see picture().
     directory = (SRC / "app/registry/model.go").read_text().split("// Movement is", 1)[0]
     shared = dict(re.findall(r"^type (\w+) struct \{\n(.*?)^\}", directory, re.M | re.S))
     for internal in ("Query", "Result"):
@@ -854,6 +889,15 @@ def schemas():
     return result
 
 
+def picture():
+    return {"description": "这一页的图像，带查看人、时间与操作编号的水印。同一操作编号再次提交不再给图，改答 JSON 回执",
+            "headers": {
+                "X-Page-Count": {"required": True, "description": "文件总页数", "schema": {"type": "integer", "minimum": 1}},
+                "X-Page-Plain": {"required": True, "description": "整页几乎同色，内容可能没有画出来，审核人须要求重交或另行核对", "schema": {"type": "boolean"}},
+                "X-Page-Expires": {"required": True, "description": "页面须在此刻前清除图像", "schema": {"type": "string", "format": "date-time", "pattern": STAMP}}},
+            "content": {"image/png": {}, "application/json": {"schema": ref("Receipt")}}}
+
+
 def content(model, desc):
     return {"description": desc, "content": {"application/json": {"schema": ref(model)}}}
 
@@ -954,7 +998,7 @@ def routes():
                 prop = {"type": "string", "enum": ["parties", "settings", "prices", "risk", "pairs", "positions"]}
             parameters.append({"name": name, "in": "query", "required": arg.endswith("!"), "schema": prop})
         detail = "仅返回试算，不生成登记、凭证或申请回执" if body == "PreviewMovement" else "授权后返回已提交结果"
-        replies = {"200": content(response, detail)}
+        replies = {"200": picture() if response == "PaperPage" else content(response, detail)}
         replies.update({status: {"$ref": "#/components/responses/Problem" + status} for status in ERRORS})
         op = {"operationId": op_id, "summary": title, "x-required-grant": grant,
               "parameters": parameters, "responses": replies}
@@ -971,6 +1015,13 @@ def routes():
         if writing:
             parameters.append({"name": "Origin", "in": "header", "required": True, "schema": {"type": "string", "format": "uri"}})
             op["requestBody"] = {"required": True, "content": {"application/json": {"schema": ref(body)}}}
+        if body in ("FieldView", "PaperView"):
+            op["description"] = ("每人每小时与每天的次数有上限，超过答 429 VIEW_LIMITED。先记录后显示，记录写不进去就不给内容。页面满 2 分钟须清除内容。"
+                                 "同一操作编号再次提交只答回执，要再看须换新编号。")
+        if body == "PaperView":
+            op["description"] += ("429 PREVIEW_BUSY 表示正在转换另一页，稍后用新编号重试。409 DOCUMENT_UNAVAILABLE 为附件取不到或校验不符，"
+                                  "409 PREVIEW_FAILED 为转换超时或中止，409 PREVIEW_UNAVAILABLE 为本机不能预览。422 DOCUMENT_ENCRYPTED、DOCUMENT_UNREADABLE、"
+                                  "DOCUMENT_TOO_MANY_PAGES、DOCUMENT_TOO_LARGE 需请客户重交，422 NO_SUCH_PAGE 为页码超出。任何失败都不返回原件，也不计入看过。")
         if body == "CashEvent":
             op["deprecated"] = True
         actions[method.lower()] = op

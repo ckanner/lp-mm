@@ -89,6 +89,8 @@ var consoleRoutes = []opsRoute{
 	{"GET", "/ops/v1/wallet/customers", "wallet-customers", "status kind search from until limit cursor", "", "WalletCustomerPage"},
 	{"GET", "/ops/v1/wallet/applications/:id", "wallet-application", "version", "", "WalletApplication"},
 	{"POST", "/ops/v1/wallet/applications/:id/decisions", "", "", "WalletDecision", "Receipt"},
+	{"POST", "/ops/v1/wallet/field-views", "", "", "FieldView", "FieldLook"},
+	{"POST", "/ops/v1/wallet/attachment-views", "", "", "PaperView", "PaperPage"},
 	{"GET", "/ops/v1/wallet/recoveries", "wallet-recoveries", "status kind search from until limit cursor", "", "WalletRecoveryPage"},
 	{"GET", "/ops/v1/wallet/recoveries/:id", "wallet-recovery", "", "", "WalletRecovery"},
 	{"POST", "/ops/v1/wallet/recoveries/:id/decisions", "", "", "RecoveryDecision", "Receipt"},
@@ -151,6 +153,16 @@ func (o OpsConsole) handleConsole(route opsRoute) app.HandlerFunc {
 			opsProblem(c, req, &ops.Failure{Code: v.Status, CurrentVersion: v.Audit.Version})
 			return
 		}
+		switch v := data.(type) {
+		case ops.PaperPage:
+			c.Header("X-Page-Count", strconv.Itoa(v.Pages))
+			c.Header("X-Page-Plain", strconv.FormatBool(v.Plain))
+			c.Header("X-Page-Expires", v.ExpiresAt)
+			c.Data(200, "image/png", v.PNG)
+			return
+		case ops.PaperLook: // The number was used before. There is no second picture.
+			data = v.Receipt
+		}
 		body, err := json.Marshal(data)
 		if err != nil || data == nil {
 			failure(c, req, err)
@@ -172,9 +184,11 @@ func opsProblem(c *app.RequestContext, r id.Request, err error) {
 	case "FORBIDDEN":
 		status = 403
 	case "VERSION_CONFLICT", "OPERATION_MISMATCH", "DUPLICATE_CASH_EVENT", "ALREADY_REVERSED", "ALREADY_RESUMED", "EXECUTION_MISMATCH",
-		kyc.Stale, kyc.RequestOpen, kyc.BankOpen, kyc.Disputed, kyc.Lost, kyc.Awaited, kyc.Conflict, kyc.NotOpen, kyc.Lapsed,
-		ops.RecoveryUnchecked, ops.RecoveryUnmatched, ops.RecoveryUnseen:
+		kyc.Stale, kyc.RequestOpen, kyc.BankOpen, kyc.Disputed, kyc.Lost, kyc.Awaited, kyc.Conflict, kyc.NoPreview, kyc.PreviewFailed, kyc.DocumentAway, kyc.Lapsed, kyc.HalfReviewed, kyc.SamePerson,
+		ops.RecoveryStale, ops.RecoveryUnchecked, ops.RecoveryUnmatched, ops.RecoveryUnseen:
 		status = 409
+	case kyc.ManyViews, kyc.PreviewBusy:
+		status = 429
 	}
 	body, _ := json.Marshal(struct {
 		ops.Failure
@@ -400,6 +414,10 @@ func opsBody(kind string, raw []byte, ref, finding string) (ops.Command, error) 
 		x, e := decodeOps[ops.WalletDecision](raw)
 		x.ApplicationID = ref
 		return x, e
+	case "FieldView":
+		return decodeOps[ops.FieldView](raw)
+	case "PaperView":
+		return decodeOps[ops.PaperView](raw)
 	case "RecoveryDecision":
 		x, e := decodeOps[ops.RecoveryDecision](raw)
 		x.RecoveryID = ref

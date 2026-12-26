@@ -983,6 +983,15 @@ def main():
         check_browser(root, base)
 
 
+def report_memory(procs):
+    """The most real memory that each program has taken so far. The limits of the containers are checked against it."""
+    for role, proc in zip(svc.ROLES, procs, strict=True):
+        status = Path(f"/proc/{proc.pid}/status")
+        if status.exists():  # Only Linux says so, and only there the limits apply.
+            most = re.search(r"^VmHWM:\s+(\d+) kB$", status.read_text(), re.MULTILINE)
+            print(f"{role} 内存峰值 {int(most[1]) // 1024} MiB")
+
+
 def check_browser(root, base):
     # Browser writes belong to a separate, fresh installation.
     fresh = svc.home(base / "browser", True)
@@ -1004,6 +1013,7 @@ def check_browser(root, base):
         subprocess.run([shutil.which("node"), svc.WEB / "test/service-browser.mjs"], cwd=fresh,
                        env=session, input=(fresh / "users.json").read_bytes(), timeout=150, check=True)
         local.healthy(procs)
+        report_memory(procs)
     if destination:
         film.render(fresh, destination)
 
