@@ -162,7 +162,7 @@ def exchange_ledgers(probe):
 def risk_boundaries(probe):
     probe("internal/adapters/postgres", "risk_control.go", "c, _ := in.Config.Fit(m)", "c := in.Config", "TestRiskBandAboveDollarLimit")
     probe("internal/adapters/postgres", "risk_control.go", '"band_tightened": d.BandTightened', '"band_tightened": false', "TestRiskBandAboveDollarLimit")
-    probe("internal/gen/db", "risk.sql.go", " AND instrument<>'USDT/USD'", "", "TestWalletConvertDesk")
+    probe("internal/gen/db", "risk.sql.go", " AND (instrument='USDT/USD')=$3::boolean", " AND $3::boolean IS NOT NULL", "TestWalletConvertDesk")
     probe("internal/gen/db", "ops_risk.sql.go", "THEN '，持仓带已按美元上限收紧' ELSE ''", "THEN '' ELSE ''", "TestRiskBandAboveDollarLimit")
     probe("internal/adapters/postgres", "orders_gate.go", "Short: o.High", "Short: o.Price", "TestWalletConvertDesk")
     probe("internal/domain/risk", "decision.go", 'd.Reason = "FLAT"', 'd.Reason = "IN_BAND"', "TestRiskCustomerFlatBeforePlanning")
@@ -296,8 +296,8 @@ def dollar_warnings(probe):
     probe('internal/adapters/postgres', 'policy_apply.go', 'p.ShortUSD = value', 'p.LongUSD = value', 'TestNetUSDBoard')
     probe('internal/domain/orders', 'routes.go', 'next.Cmp(long) > 0 && next.Cmp(g.NetUSD) > 0', 'false', 'TestNetUSDBoard')
     probe('internal/domain/orders', 'routes.go', 'next.Cmp(short.Neg()) < 0 && next.Cmp(g.NetUSD) < 0', 'false', 'TestNetUSDBoard')
-    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $2::boolean AND entity_id=$1', 'WHERE ($2::boolean OR true) AND entity_id=$1', 'TestNetUSDWarning')
-    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $2::boolean AND entity_id=$1', 'WHERE $2::boolean', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $3::boolean AND entity_id=$1', 'WHERE ($3::boolean OR true) AND entity_id=$1', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', 'WHERE $3::boolean AND entity_id=$1', 'WHERE $3::boolean', 'TestNetUSDWarning')
     probe('internal/gen/db', 'ops_risk.sql.go', 'JOIN trading_policies p ON p.entity_id=$1', 'JOIN trading_policies p ON true', 'TestNetUSDWarning')
     probe('internal/gen/db', 'ops_risk.sql.go', 'ORDER BY institution_id DESC,subject_id DESC,pair DESC,revision DESC', 'ORDER BY institution_id DESC,subject_id DESC,pair DESC,revision ASC', 'TestNetUSDWarning')
     probe('internal/gen/db', 'ops_risk.sql.go', 'DISTINCT ON (institution_id,subject_id,pair)', 'DISTINCT ON (institution_id)', 'TestNetUSDWarning')
@@ -305,7 +305,11 @@ def dollar_warnings(probe):
     probe('internal/gen/db', 'ops_risk.sql.go', "i ON i.definition->>'Enabled'='true'", 'i ON true', 'TestNetUSDWarning')
     probe('internal/gen/db', 'ops_risk.sql.go', "SELECT DISTINCT p.definition->>'LongUSD'", "SELECT p.definition->>'LongUSD'", 'TestNetUSDWarning')
     probe('internal/adapters/postgres', 'ops_recon.go', 'f.readRiskFrame(ctx, s.Entity, true)', 'f.readRiskFrame(ctx, s.Entity, false)', 'TestNetUSDWarning')
-    probe('internal/adapters/postgres', 'ops_risk.go', 'dollarWarnings(&r, summary.USDLimits)', '', 'TestNetUSDWarning')
+    probe('internal/adapters/postgres', 'ops_risk.go', 'dollarWarnings(&r, summary.OwnUSD, summary.USDLimits)', '', 'TestNetUSDWarning')
+    probe('internal/gen/db', 'ops_risk.sql.go', "CASE WHEN EXISTS(SELECT FROM current_risk r WHERE r.instrument<>'USDT/USD') THEN e.own::text END", 'e.own::text', 'TestTraderRiskFrame')
+    # A conversion neither uses up nor frees the dollars of the institutions.
+    probe('internal/gen/db', 'orders.sql.go', " AND left(account_key,7)<>'wallet:'\n AND category", '\n AND category', 'TestWalletConvertNetUSD')
+    probe('internal/gen/db', 'ops_risk.sql.go', "sum(balance) FILTER(WHERE left(account_key,7)<>'wallet:')", 'sum(balance)', 'TestWalletConvertNetUSD')
 
 
 def deposit_details(probe):
@@ -436,7 +440,8 @@ def trader_risk_times(probe):
     ]:
         probe("internal/gen/db", "ops_risk.sql.go", before, after, "TestTraderRiskLateLots")
     probe("internal/gen/db", "ops_risk.sql.go", "h.active AND pair IN", "pair IN", "TestTraderRiskFrame")
-    probe("internal/gen/db", "risk.sql.go", " AND instrument<>'USDT/USD'", "", "TestConversionPosition")
+    probe("internal/gen/db", "risk.sql.go", " AND (instrument='USDT/USD')=$3::boolean", " AND NOT $3::boolean AND instrument<>'USDT/USD'", "TestConversionPosition")
+    probe("internal/gen/db", "ops_risk.sql.go", "FROM current_risk WHERE instrument<>'USDT/USD')", "FROM current_risk)", "TestConversionPosition")
     probe("internal/gen/db", "ops_risk.sql.go", "CASE WHEN r.instrument='USDT/USD' THEN h.pair ELSE r.instrument END", "r.instrument", "TestConversionPosition")
     probe("internal/adapters/postgres", "orders_gate.go", "Short: o.High, Source: o.Origin", "Short: o.Price, Source: o.Origin", "TestConversionPosition")
 
@@ -1690,9 +1695,27 @@ def register(probe):
     probe('internal/adapters/postgres', 'market_lease.go', 'FROM hedge_stalled s WHERE', 'FROM hedge_withdrawals s WHERE', 'TestHedgeResumeNeverSent')
     probe('internal/adapters/postgres', 'market_lease.go', 'FROM hedge_stalled s WHERE s.entity_id=$4', 'FROM hedge_stalled s WHERE s.entity_id=$4 AND false', 'TestHedgeStall')
     probe('internal/gen/db', 'dispatch.sql.go', 'o.plan_id=p.id)\n ON CONFLICT DO NOTHING RETURNING entity_id,plan_id', 'o.plan_id=-p.id)\n ON CONFLICT DO NOTHING RETURNING entity_id,plan_id', 'TestHedgeResumeNeverSent')
-    probe('internal/adapters/postgres', 'market_lease.go', 'e.entity_id=$4 AND e.command_id IS NULL', 'e.entity_id=$4 AND false', 'TestHedgeResumeOrigins')
-    probe('internal/adapters/postgres', 'market_lease.go', 'e.entity_id=$4 AND e.command_id IS NULL', 'e.entity_id=$4', 'TestHedgeResumeOrigins')
-    probe('internal/adapters/postgres', 'market_lease.go', 'NOT EXISTS(SELECT FROM hedge_endings e WHERE e.entity_id=$4 AND e.command_id IS NULL)', 'NOT EXISTS(SELECT FROM venue_orders o JOIN hedge_endings e ON (e.entity_id,e.order_id)=(o.entity_id,o.id) WHERE o.entity_id=$4 AND e.command_id IS NULL)', 'TestHedgeResumeLongHistory')
+    probe('internal/adapters/postgres', 'market_lease.go', ' AND e.command_id IS NULL AND ', ' AND false AND ', 'TestHedgeResumeOrigins')
+    probe('internal/adapters/postgres', 'market_lease.go', ' AND e.command_id IS NULL AND ', ' AND ', 'TestHedgeResumeOrigins')
+    probe('internal/adapters/postgres', 'market_lease.go', 'EXISTS(SELECT FROM hedge_endings e " + sentPlan("e")', 'EXISTS(SELECT FROM venue_orders o JOIN hedge_endings e ON (e.entity_id,e.order_id)=(o.entity_id,o.id) " + sentPlan("e")', 'TestHedgeResumeLongHistory')
+    # What the other desk sent from another account is no obstacle and no work.
+    lease = 'internal/adapters/postgres', 'market_lease.go'
+    probe(*lease, 'ON (d.entity_id,d.order_id)=(" + of + ".entity_id," + of + ".order_id)', 'ON (d.entity_id,d.order_id+0)=(" + of + ".entity_id," + of + ".order_id)', 'TestHedgeResumeLongHistory')
+    probe(*lease, '"(p.instrument<>\'" + market.StableDollar + "\' OR "', '"(\'" + market.StableDollar + "\'=\'\' OR "', 'TestHedgeAccounts')
+    probe(*lease, 'account + "=\'\' OR (p', 'account + "=\'-\' OR (p', 'TestHedgeAccounts')
+    probe(*lease, '(p.venue,p.venue_account)=(" + venue + "," + account + "))"', 'p.venue=" + venue + ")"', 'TestHedgeAccounts')
+    probe(*lease, '(p.venue,p.venue_account)=(" + venue + "," + account + "))"', 'false AND p.venue=" + venue + ")"', 'TestHedgeAccounts')
+    probe(*lease, "AND s.instrument<>'` + market.StableDollar + `'", "AND s.instrument<>'` + market.SyntheticOrigin + `'", 'TestHedgeAccounts')
+    queue = 'internal/gen/db', 'recovery.sql.go'
+    probe(*queue, "((o.pair='USDT/USD')=$2::boolean OR o.venue||' '||o.venue_account=ANY($3::text[]))", "$2::boolean IS NOT NULL AND o.venue||' '||o.venue_account=ANY($3::text[])", 'TestHedgeAccounts')
+    probe(*queue, "((o.pair='USDT/USD')=$2::boolean OR o.venue||' '||o.venue_account=ANY($3::text[]))", "(o.pair='USDT/USD')=$2::boolean AND $3::text[] IS NOT NULL", 'TestHedgeAccounts')
+    probe(*queue, "((o.pair='USDT/USD')=$2::boolean OR o.venue||' '||o.venue_account=ANY($3::text[]))", "$2::boolean IS NOT NULL AND $3::text[] IS NOT NULL", 'TestHedgeAccounts')
+    probe('internal/adapters/postgres', 'recovery.go', 'Conversion: scope.Desk == risk.ConversionDesk', 'Conversion: false', 'TestHedgeAccounts')
+    probe('internal/gen/db', 'ops_risk.sql.go', "(o.pair<>'USDT/USD' OR EXISTS(", "(true OR EXISTS(", 'TestHedgeAccounts')
+    probe('internal/gen/db', 'ops_risk.sql.go', "WHERE (r->>'Venue',r->>'Account')=(o.venue,o.venue_account)", "WHERE r->>'Venue'=o.venue", 'TestHedgeAccounts')
+    probe('internal/gen/db', 'ops_risk.sql.go', "WHERE (r->>'Venue',r->>'Account')=(o.venue,o.venue_account)", "WHERE false", 'TestHedgeAccounts')
+    probe(*queue, "WHERE q.entity_id=$1 AND o.venue||' '||o.venue_account=ANY($2::text[])", "WHERE q.entity_id=$1 AND $2::text[] IS NOT NULL", 'TestHedgeAccounts')
+    probe(*queue, "p.venue||' '||p.venue_account=ANY($3::text[])", "$3::text[] IS NOT NULL", 'TestHedgeAccounts')
     probe('internal/adapters/postgres', 'market_lease.go', '(h.origin<>\'testnet\' OR h.sandbox_until > (extract(epoch FROM clock_timestamp())*1000000)::bigint)', 'true', 'TestHedgeResumeOrigins')
     probe('internal/adapters/postgres', 'market_lease.go', '(h.origin=\'` + market.SyntheticOrigin', '(h.origin<>\'` + market.SyntheticOrigin', 'TestHedgeResumeOrigins')
     probe('internal/gen/db', 'ops_risk.sql.go', 'e.entity_id=$1 AND e.command_id IS NULL', 'e.entity_id=$1', 'TestHedgeResume')

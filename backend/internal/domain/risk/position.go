@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
+	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 )
 
 var (
@@ -29,6 +30,26 @@ type Key struct{ Entity, Instrument string }
 func (k Key) Valid() bool {
 	b, q, _ := strings.Cut(k.Instrument, "/")
 	return subject.MatchString(k.Entity) && asset.MatchString(b) && asset.MatchString(q) && b != q
+}
+
+// Desk separates the positions of the institutions from those of the wallet's
+// conversions. Each desk has limits, prices and hedges of its own.
+type Desk string
+
+const (
+	TradingDesk    Desk = "TRADING"
+	ConversionDesk Desk = "CONVERSION"
+)
+
+func (d Desk) Valid() bool { return d == TradingDesk || d == ConversionDesk }
+
+// DeskOf counts whatever is no conversion as trading, so an unknown instrument
+// is limited and never overlooked.
+func DeskOf(instrument string) Desk {
+	if instrument == market.StableDollar {
+		return ConversionDesk
+	}
+	return TradingDesk
 }
 
 // Window freezes the approved holding period at confirmation. The zero

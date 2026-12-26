@@ -279,7 +279,8 @@
     "aggregate": {
       "asset": "USDT",
       "exposure": null,
-      "limit": "5000000.00"
+      "limit": "5000000.00",
+      "combined": null
     },
     "positions": [
       {

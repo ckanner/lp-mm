@@ -111,6 +111,7 @@ test("持仓保留有符号金额，余额缺项即未知，外单待核实时�
     { ...earlier, broker: null, custody: null, client: null },
   ]);
   expect(snapshot.positions).toEqual(snap.positions);
+  expect(snapshot.aggregate).toEqual(snap.aggregate);
   const { externalOrderId: _x, ...pending } = position;
   const base = { ...pending, since: snap.asOf, pending: "0" };
   expect(
@@ -177,7 +178,12 @@ test("缺少风控事实保留未知，禁止推断为零，等待时间可独�
       ],
     }),
   );
-  expect(snapshot.aggregate).toEqual({ asset: "USDT", exposure: null, limit: null });
+  expect(snapshot.aggregate).toEqual({
+    asset: "USDT",
+    exposure: null,
+    limit: null,
+    combined: null,
+  });
   expect(snapshot.positions[0]).toMatchObject({
     band: null,
     limit: null,

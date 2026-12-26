@@ -18,10 +18,14 @@ type Risk struct {
 	Alerts            []Alert            `json:"alerts"`
 	Differences       []Difference       `json:"differences"`
 }
+
+// Aggregate limits what the institutions hold. Combined adds the conversions of
+// the wallet, which have a limit of their own.
 type Aggregate struct {
 	Asset    string  `json:"asset"`
 	Exposure *string `json:"exposure"`
 	Limit    *string `json:"limit"`
+	Combined *string `json:"combined"`
 }
 type Position struct {
 	Pair            string  `json:"pair"`

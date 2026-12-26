@@ -39,7 +39,7 @@ func (p *pressureRun) prepare(group, pair string, step int, ready int64, merged 
 	begin := p.now()
 	t, d := p.t, p.d
 	db := postgres.New(d.b)
-	wakes, err := db.DueRisk(p.ctx, p.s.Entity, orderClock(t, d), postgres.RiskWake{}, 10)
+	wakes, err := db.DueRisk(p.ctx, p.s.Entity, risk.TradingDesk, orderClock(t, d), postgres.RiskWake{}, 10)
 	requireOK(t, err)
 	var due time.Time
 	for _, w := range wakes {
@@ -374,14 +374,16 @@ func (p *pressureRun) restart(s *pressureSend, report hedge.Report) {
 		return rWithClock(s.req), s.api, nil
 	}}
 	first := p.now()
-	failed := nextProbe(t, worker)
+	desk := demoDesk(p.s.Entity)
+	desk.Accounts = []hedge.Account{{Venue: s.order.Key.Venue, Name: s.order.Key.Account}}
+	failed := nextProbeOf(t, worker, desk)
 	if failed.Reason != hedge.Unavailable || failed.ClientID() != id || failed.Next.IsZero() {
 		t.Fatal(failed)
 	}
 	expect(t, d.a, "(SELECT sum(held)>0 FROM hedge_holds) AND (SELECT sum(net)=-0.1 FROM positions)")
 	p.observe("limited-" + s.group)
 	p.emit("attempt", pressureRow{"group": s.group, "client": id, "start_ns": first, "done_ns": p.now(), "outcome": "QUERY_LIMIT", "writes": 0, "until_utc_ns": failed.Next.UnixNano()})
-	got := nextProbe(t, worker)
+	got := nextProbeOf(t, worker, desk)
 	end := p.now()
 	after, _, _ := p.market.stats()
 	if got.Assessment.Outcome != hedge.Applied || got.ClientID() != id || got.Started.Before(failed.Next) || after != posts {

@@ -30,3 +30,11 @@ func TestRiskNetWire(t *testing.T) {
 		t.Fatalf("lost signed posted net, zero or unknown: %s", payload)
 	}
 }
+
+func TestRiskTotals(t *testing.T) {
+	all := "768"
+	got := riskWire(operations.Risk{Aggregate: operations.Aggregate{Asset: "USD", Combined: &all}}).Aggregate
+	if got.Combined == nil || *got.Combined != all || got.Exposure != nil || got.Limit != nil {
+		t.Fatalf("want 768 for both desks together and nothing for the institutions, got %v", got)
+	}
+}

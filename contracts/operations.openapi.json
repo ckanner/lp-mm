@@ -312,6 +312,16 @@
           "asset": {
             "type": "string"
           },
+          "combined": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "exposure": {
             "anyOf": [
               {
@@ -336,7 +346,8 @@
         "required": [
           "asset",
           "exposure",
-          "limit"
+          "limit",
+          "combined"
         ],
         "type": "object"
       },

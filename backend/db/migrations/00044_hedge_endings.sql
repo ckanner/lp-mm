@@ -192,6 +192,52 @@ $$;
 CREATE TRIGGER hedge_stall_idle AFTER INSERT ON risk_actions
     FOR EACH ROW WHEN (NEW.reason IN ('FLAT','IN_BAND','BELOW_MINIMUM')) EXECUTE FUNCTION clear_idle_stall();
 
+-- What is held, in US dollars at the worst live price. "own" is what the limit
+-- of the institutions covers, "total" adds the conversions of the wallet. The
+-- risk page and the monitoring read both here, so they cannot disagree. NULL
+-- means that a position has no price right now, and nothing held is zero. A pair
+-- like USD/JPY holds dollars and needs no market. A book counts only as long as
+-- its reader would accept it: five seconds for a public one, the time of its
+-- policy for that of a broker, and never across the end of a session or a pause.
+-- synthetic names the book of a test installation. A release has none.
+-- +goose StatementBegin
+CREATE FUNCTION total_exposure(org text, synthetic text DEFAULT '', OUT own numeric, OUT total numeric) LANGUAGE sql STABLE AS $$
+    WITH moment AS (SELECT (extract(epoch FROM statement_timestamp())*1000000)::bigint AS us),
+    books AS (
+        SELECT h.pair,(b.levels#>>'{Bids,0,Price}')::numeric AS bid,(b.levels#>>'{Asks,0,Price}')::numeric AS ask,
+            CASE WHEN (b.levels#>>'{Peg,Until}')::bigint>m.us THEN (b.levels#>>'{Peg,Bid}')::numeric END AS low,
+            CASE WHEN (b.levels#>>'{Peg,Until}')::bigint>m.us THEN (b.levels#>>'{Peg,Ask}')::numeric END AS high
+        FROM moment m CROSS JOIN market_heads h JOIN market_books b USING(venue,pair,generation,sequence_no)
+        JOIN market_source_versions v USING(venue,pair,revision)
+        CROSS JOIN LATERAL (SELECT b.levels->>'Origin' AS name,b.levels->>'Origin' IN ('binance','bitstamp','kraken','testnet') AS public) o
+        WHERE h.active AND (o.public OR o.name IN ('fix',nullif(synthetic,'')))
+          AND h.captured_us>m.us-least((v.definition->>'TTL')::bigint/1000,CASE WHEN o.public THEN 5000000 END)
+          AND ((v.definition#>>'{Hours,Always}')::boolean OR EXISTS(
+            SELECT FROM jsonb_array_elements(nullif(v.definition#>'{Hours,Sessions}','null')) w
+            WHERE (w->>'Start')::bigint<=h.opened_us AND m.us<(w->>'End')::bigint))
+          AND NOT EXISTS(SELECT FROM jsonb_array_elements(nullif(v.definition->'Pauses','null')) w
+            WHERE (w->>'Start')::bigint<=m.us AND h.opened_us<(w->>'End')::bigint)),
+    held AS (
+        -- Rounded up to the 18 places of every amount.
+        SELECT p.instrument<>'USDT/USD' AS mine,ceil(abs(p.net)*CASE WHEN p.instrument LIKE 'USD/%' THEN 1 ELSE (
+            SELECT max(CASE WHEN p.instrument='USDT/USD' THEN CASE WHEN p.net>0 THEN k.low ELSE k.high END
+                WHEN p.instrument LIKE '%/USDT' THEN CASE WHEN p.net>0 THEN k.bid*k.low ELSE k.ask*k.high END
+                WHEN p.instrument LIKE '%/USD' THEN CASE WHEN p.net>0 THEN k.bid ELSE k.ask END END)
+            FROM books k WHERE p.instrument IN ('USDT/USD',k.pair)) END*1000000000000000000)*0.000000000000000001 AS value
+        FROM positions p WHERE p.entity_id=org AND p.net<>0)
+    SELECT CASE WHEN count(*) FILTER (WHERE mine)=count(value) FILTER (WHERE mine) THEN trim_scale(coalesce(sum(value) FILTER (WHERE mine),0)) END,
+        CASE WHEN count(*)=count(value) THEN trim_scale(coalesce(sum(value),0)) END FROM held;
+$$;
+-- +goose StatementEnd
+-- Names in it mean the tables here, never a temporary one of the caller.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    EXECUTE format('ALTER FUNCTION total_exposure(text,text) SET search_path = pg_catalog, %I, pg_temp',current_schema());
+END;
+$$;
+-- +goose StatementEnd
+
 -- +goose Down
 -- +goose StatementBegin
 DO $$
@@ -212,7 +258,7 @@ DROP TRIGGER hedge_ending_reopen ON hedge_reports;
 DROP TRIGGER hedge_ending_open ON venue_orders;
 DROP VIEW hedge_stalled;
 DROP TABLE hedge_stalls,hedge_stall_limits,hedge_endings;
-DROP FUNCTION clear_idle_stall(),clear_sent_stall(),count_hedge_stall(),limit_hedge_stalls(),
+DROP FUNCTION total_exposure(text,text),clear_idle_stall(),clear_sent_stall(),count_hedge_stall(),limit_hedge_stalls(),
  require_hedge_confirmation(),look_again(),reopen_hedge_ending(),open_hedge_ending();
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION guard_venue_order() RETURNS trigger LANGUAGE plpgsql AS $$

@@ -11,6 +11,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	"github.com/ckanner/lp-mm/backend/internal/app/spot"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -38,7 +39,7 @@ func (w *localWheel) newSweep() *wheelSweep {
 
 func (s *wheelSweep) recover(ctx context.Context) error {
 	w := s.w
-	result, err := s.recovery.RunOne(ctx, issuer, s.id)
+	result, err := s.recovery.RunOne(ctx, tradingDesk(), s.id)
 	if err != nil {
 		return err
 	}
@@ -55,7 +56,7 @@ func (s *wheelSweep) recover(ctx context.Context) error {
 		// No automatic replacement of a definitive negative outcome.
 		w.stopped = true
 	}
-	w.note.Open, err = w.db.HasOpenProbes(ctx, issuer)
+	w.note.Open, err = w.db.HasOpenProbes(ctx, tradingDesk())
 	return err
 }
 
@@ -77,7 +78,7 @@ func (s *wheelSweep) step(ctx context.Context, at time.Time) (bool, error) {
 		}
 		return true, nil
 	}
-	queued, err := w.db.UnsentHedges(ctx, issuer, 0, 2)
+	queued, err := w.db.UnsentHedges(ctx, tradingDesk(), 0, 2)
 	if err != nil {
 		return false, err
 	}
@@ -121,7 +122,7 @@ func (s *wheelSweep) step(ctx context.Context, at time.Time) (bool, error) {
 	if w.note.Pending {
 		return true, s.dispatch(ctx, queued[0].Intent)
 	}
-	due, err := w.db.DueRisk(ctx, issuer, at, postgres.RiskWake{}, 2)
+	due, err := w.db.DueRisk(ctx, issuer, risk.TradingDesk, at, postgres.RiskWake{}, 2)
 	if err != nil || len(due) == 0 {
 		return false, err
 	}

@@ -162,7 +162,7 @@ func routingSetup(t *testing.T, side venue.Side, reasons [3]string, lost bool) *
 	var receipt orders.Receipt
 	apply(ctx, d.a, executeOrder(d.scope, orders.Intent{ClientOrderID: req.Intent.Trigger, QuoteID: q.QuoteID, Quantity: "0.05", SeenPrice: q.Levels[0].Price}, &receipt)).check(t, nil, false)
 	store := postgres.New(d.b)
-	wakes, err := store.DueRisk(ctx, btcRisk.Entity, orderClock(t, d.database), postgres.RiskWake{}, 2)
+	wakes, err := store.DueRisk(ctx, btcRisk.Entity, risk.TradingDesk, orderClock(t, d.database), postgres.RiskWake{}, 2)
 	requireOK(t, err)
 	if len(wakes) != 1 || wakes[0].Key != btcRisk || !wakes[0].At.Equal(receipt.FilledAt) {
 		t.Fatal("missing wake", wakes, receipt)

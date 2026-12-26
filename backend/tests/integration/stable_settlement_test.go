@@ -20,6 +20,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/catalog"
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 )
 
 // Give each asset a complete, separately named observation and an approved
@@ -222,7 +223,7 @@ func TestStableDollarSettlement(t *testing.T) {
 		trace.Legs[0].Pair != key.Pair || trace.Legs[0].Quantity != "1" || trace.Legs[0].Price != "1" || len(trace.Legs[0].External) != 0 {
 		t.Fatal("an accounting anchor must not acquire a fabricated order", trace.Legs)
 	}
-	wakes, e := postgres.New(d.b).DueRisk(ctx, s.Entity, orderClock(t, d), postgres.RiskWake{}, 2)
+	wakes, e := postgres.New(d.b).DueRisk(ctx, s.Entity, risk.TradingDesk, orderClock(t, d), postgres.RiskWake{}, 2)
 	requireOK(t, e)
 	if len(wakes) > 0 {
 		t.Fatal("no risk leg should be dispatchable", wakes)

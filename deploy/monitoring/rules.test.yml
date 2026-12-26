@@ -212,3 +212,46 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: 存在待归属余额}
+  - name: exposure is known and conversions stay below their alarm
+    interval: 5s
+    input_series:
+      - {series: lpmm_database_up, values: "1+0x30"}
+      - {series: lpmm_total_exposure_usd, values: "0+0x12 -1+0x6 25000+0x10"}
+      - {series: lpmm_convert_limit_state, values: "0+0x30"}
+    alert_rule_test:
+      - {eval_time: 60s, alertname: LPExposureUnknown, exp_alerts: []}
+      - {eval_time: 95s, alertname: LPExposureUnknown, exp_alerts: []}
+      - {eval_time: 120s, alertname: LPExposureUnknown, exp_alerts: []}
+      - {eval_time: 60s, alertname: LPConvertLimitNear, exp_alerts: []}
+      - {eval_time: 60s, alertname: LPConvertLimitReached, exp_alerts: []}
+      - {eval_time: 60s, alertname: LPConvertUncovered, exp_alerts: []}
+  - name: exposure unknown, conversions near, at and without a limit
+    interval: 5s
+    input_series:
+      - {series: lpmm_database_up, values: "1+0x40"}
+      - {series: lpmm_total_exposure_usd, values: "-1+0x40"}
+      - {series: lpmm_convert_limit_state, values: "1+0x9 2+0x9 -1+0x20"}
+    alert_rule_test:
+      - {eval_time: 55s, alertname: LPExposureUnknown, exp_alerts: []}
+      - eval_time: 60s
+        alertname: LPExposureUnknown
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 有持仓缺少有效价格，合计敞口未知，不等于零}
+      - eval_time: 10s
+        alertname: LPConvertLimitNear
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: 兑换持仓到告警线，安排平补或调整条款}
+      - {eval_time: 45s, alertname: LPConvertLimitReached, exp_alerts: []}
+      - eval_time: 60s
+        alertname: LPConvertLimitReached
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 兑换持仓达到上限，同方向的兑换不再成交}
+      - {eval_time: 60s, alertname: LPConvertLimitNear, exp_alerts: []}
+      - eval_time: 110s
+        alertname: LPConvertUncovered
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: 有兑换持仓却没有对应方向的条款，也就没有上限}

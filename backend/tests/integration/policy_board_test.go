@@ -394,7 +394,7 @@ func TestBoardRuleWakesOpenPosition(t *testing.T) {
 	var old string
 	requireOK(t, d.a.QueryRow(ctx, "SELECT lots::text FROM positions WHERE entity_id='issuer' AND instrument='BTC/USDT' AND net=-0.05 AND wake_us>(extract(epoch FROM clock_timestamp())*1e6)::bigint").Scan(&old))
 	due := func(n int) {
-		rows, e := postgres.New(d.a).DueRisk(ctx, "issuer", orderClock(t, d.database), postgres.RiskWake{}, 8)
+		rows, e := postgres.New(d.a).DueRisk(ctx, "issuer", risk.TradingDesk, orderClock(t, d.database), postgres.RiskWake{}, 8)
 		requireOK(t, e)
 		if len(rows) != n || n == 1 && rows[0].Key != btcRisk {
 			t.Fatalf("pending policy reassessment: want %d, got %+v", n, rows)

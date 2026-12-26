@@ -126,6 +126,7 @@ export function localMonitoring(readCash?: () => CashSnapshot, readReview?: () =
           asset: "USD",
           exposure: decimal(5000n + 70080n * unhedged, 2),
           limit: "100000.00",
+          combined: decimal(5000n + 70080n * unhedged, 2),
         },
         alerts:
           status === "UNVERIFIED"

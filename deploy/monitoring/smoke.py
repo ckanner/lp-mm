@@ -60,8 +60,8 @@ def main():
 
         expected = {"binance": "0.25", "bitstamp": "-1", "kraken": "-1"}
         wait(lambda: ages(request(prom, query)) == expected, "Collector → Prometheus 三个场所样本正确")
-        wait(lambda: len(request(grafana, "api/dashboards/uid/lpmm")["dashboard"]["panels"]) == 11,
-             "Grafana 十个面板就绪")
+        wait(lambda: len(request(grafana, "api/dashboards/uid/lpmm")["dashboard"]["panels"]) == 13,
+             "Grafana 十三个面板就绪")
         wait(lambda: ages(request(grafana, "api/datasources/proxy/uid/lpmm/" + query)) == expected,
              "Grafana 通过配置的数据源查到相同样本")
 
