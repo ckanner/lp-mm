@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ckanner/lp-mm/backend/internal/adapters/postgres"
 	"github.com/ckanner/lp-mm/backend/internal/app/kyc"
@@ -28,8 +29,8 @@ import (
 // own, with its receipt. test_propose writes down what somebody proposes about the
 // current version, test_decide what a second person says, and test_apply writes the
 // version itself. Whatever change names there differs from the proposal.
-const policyPeople = `CREATE FUNCTION test_command(person text,number text) RETURNS void LANGUAGE sql AS $$
- WITH c AS (INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) VALUES('issuer',person,number,1,'WALLET_POLICY_TEST',repeat('0',64)) RETURNING id)
+const policyPeople = `CREATE FUNCTION test_command(person text,number text,act text DEFAULT 'WALLET_POLICY_TEST') RETURNS void LANGUAGE sql AS $$
+ WITH c AS (INSERT INTO ops_commands(entity_id,actor,operation_id,auth_revision,action,fingerprint) VALUES('issuer',person,number,1,act,repeat('0',64)) RETURNING id)
  INSERT INTO ops_receipts(entity_id,command_id,party,subject_id,account_key,global_access,receipt) SELECT 'issuer',id,'','','',false,jsonb_build_object('operationId',number,'audit','{}'::jsonb) FROM c$$;
 CREATE FUNCTION test_version(kind text,item text) RETURNS bigint LANGUAGE sql AS $$
  SELECT coalesce(max(v),0) FROM (SELECT version FROM withdraw_auto_policies WHERE kind='WITHDRAW_LIMITS' AND currency=item UNION ALL
@@ -117,6 +118,9 @@ func TestPolicyTables(t *testing.T) {
 		return "SELECT test_stop('s1','WITHDRAW_LIMITS','USDT'," + policyLimits("0", "0", "0", "0", "24", "'2000'") + ",'" + change + "')"
 	}
 	stopped := strings.Replace(stop("{}"), "'24'", "'25'", 1)
+	answered := func(by, status string) string {
+		return "UPDATE wallet_policy_proposals SET status='" + status + "',decided_by='" + by + "',decided_at=now(),decision_id='open-ok',decision_reason='checked' WHERE proposal_id='open'"
+	}
 	cases := []refusal{
 		// People.
 		{"decided by its author", "23514 wallet_policy_proposal_people", "SELECT test_decide('admin','open')"},
@@ -127,6 +131,20 @@ func TestPolicyTables(t *testing.T) {
 		{"decided twice", "LP013 was already decided", "SELECT test_decide('lead','open');SELECT test_command('other','open-no');UPDATE wallet_policy_proposals SET decided_by='other',decision_id='open-no' WHERE proposal_id='open'"},
 		{"approved by somebody else", "LP013 nobody has approved this version of withdraw_auto_policies", decided("p1", limitsKind, "USDT", limitsOf("900"), `{"approved_by":"other"}`)},
 		{"proposed by somebody else", "LP013 nobody has approved this version of withdraw_auto_policies", decided("p1", limitsKind, "USDT", limitsOf("900"), `{"requested_by":"other"}`)},
+		// The person behind a number is the one who has sent the command.
+		{"proposed for another", "LP013 somebody else has sent this command", strings.Replace(command, "admin", "other", 1) + proposal},
+		{"approved by its author for another", "LP013 somebody else has sent this command", "SELECT test_command('admin','open-ok');" + answered("lead", "PROPOSED") + ";SELECT test_apply('open')"},
+		{"refused for another", "LP013 somebody else has sent this command", "SELECT test_command('other','open-ok');" + answered("lead", "REJECTED")},
+		{"taken back for its author", "LP013 somebody else has sent this command", "SELECT test_command('other','open-ok');" + answered("admin", "REJECTED")},
+		{"a stop for another", "LP013 somebody else has sent this command", "SELECT test_command('other','s1');INSERT INTO wallet_policy_proposals(entity_id,proposal_id,kind,key,expected_version,content,stop,reason,requested_by,expires_at,decided_by,decided_at,decision_id,decision_reason) VALUES('issuer','s1','WALLET_CONTROL','PAYOUT',1,'{\"halted\":\"true\"}',true,'case-1','admin',now()+interval '1 day','admin',now(),'s1','case-1');SELECT test_apply('s1')"},
+		// Only a stop ends what others have proposed.
+		{"ended without a stop", "LP013 nobody has stopped this", "SELECT test_command('other','open-ok');" + answered("other", "STALE")},
+		{"approved and then ended", "LP013 nobody has stopped this", "SELECT test_decide('lead','open');UPDATE wallet_policy_proposals SET status='STALE' WHERE proposal_id='open'"},
+		{"ended for another", "LP013 somebody else has sent this command", "SELECT test_command('other','open-ok','WALLET_POLICY_STOP');" + answered("lead", "STALE")},
+		{"ended by nobody", "23514 wallet_policy_proposal_decision", "UPDATE wallet_policy_proposals SET status='STALE' WHERE proposal_id='open'"},
+		{"ended and then refused", "LP013 was already decided", "SELECT test_command('other','open-ok','WALLET_POLICY_STOP');" + answered("other", "STALE") + ";UPDATE wallet_policy_proposals SET status='REJECTED' WHERE proposal_id='open'"},
+		{"ended and carried out", "LP013 nobody has approved this version of withdraw_auto_policies", "SELECT test_command('other','open-ok','WALLET_POLICY_STOP');" + answered("other", "STALE") + ";SELECT test_apply('open')"},
+		{"a stop that is ended", "23514 wallet_policy_proposal_stop", command + "INSERT INTO wallet_policy_proposals(entity_id,proposal_id,kind,key,expected_version,content,stop,reason,requested_by,expires_at,decided_by,decided_at,decision_id,decision_reason) VALUES('issuer','c0','WITHDRAW_LIMITS','USDT',1,'{\"a\":\"1\"}',true,'case','admin',now()+interval '1 day','admin',now(),'c0','case');UPDATE wallet_policy_proposals SET status='STALE' WHERE proposal_id='c0'"},
 		// Ways around.
 		{"version without a decision", "LP013 nobody has approved this version of withdraw_auto_policies", direct + "'open','admin','lead')"},
 		{"version of an earlier proposal", "LP013 nobody has approved this version of withdraw_auto_policies", direct + "'l1','admin','lead')"},
@@ -206,6 +224,28 @@ func TestPolicyLocks(t *testing.T) {
 		has("wallet/halt/issuer/WITHDRAWAL", "ShareLock", request),
 		has("wallet/halt/issuer/PAYOUT", "ShareLock", strings.Join([]string{request, walletStep("withdrawal", "x1", "PENDING_PAYOUT", ""), walletPayout("p1", "x1"), walletStep("withdrawal", "x1", "DISPATCHING", ""), walletSend("p1")}, ";")),
 	})
+}
+
+// Whoever has looked at the switch before the stop does not act under it afterwards,
+// also where a transaction sees everything as it was when it began.
+func TestPolicySnapshot(t *testing.T) {
+	d := openTables(t, "00041_wallet_cashflows")
+	d.cashflows(t)
+	d.run(t, walletRequest("x1", "client-x1"), walletStep("withdrawal", "x1", "PENDING_PAYOUT", ""), walletPayout("p1", "x1"), walletStep("withdrawal", "x1", "DISPATCHING", ""))
+	for control, act := range map[string]string{"WITHDRAWAL": walletRequest("x2", "client-x2"), "PAYOUT": walletSend("p1")} {
+		tx, err := d.a.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+		requireOK(t, err)
+		var open bool
+		requireOK(t, tx.QueryRow(t.Context(), "SELECT NOT halted FROM wallet_controls WHERE control=$1", control).Scan(&open))
+		_, err = d.b.Exec(t.Context(), halted("stop-"+control, control))
+		requireOK(t, err)
+		_, err = tx.Exec(t.Context(), walletSQL(act))
+		if failure, ok := errors.AsType[*pgconn.PgError](err); !open || !ok || failure.Code != "40001" {
+			t.Errorf("%s after the stop: %v", control, err)
+		}
+		requireOK(t, tx.Rollback(t.Context()))
+	}
+	expect(t, d.b, "(SELECT count(*)=1 FROM wallet_withdrawals) AND (SELECT dispatched_at IS NULL FROM wallet_payouts)")
 }
 
 // The kinds of the program and the triggers of the database are the same, with the same
@@ -362,7 +402,7 @@ func TestPolicyPeople(t *testing.T) {
 		if after := d.viewer.policy(t, c.kind, c.key); !reflect.DeepEqual(after, before) {
 			t.Fatalf("%+v", after)
 		}
-		d.ann.does(t, answerTo(in.OperationID, ops.Agree), kyc.SamePerson)
+		d.ann.does(t, answerTo(in.OperationID, ops.Agree), "SAME_PERSON")
 		got := d.ben.does(t, answerTo(in.OperationID, ops.Agree), ops.PolicyPublished)
 		now := d.viewer.policy(t, c.kind, c.key)
 		if got.Audit.Version != now.Version || got.Audit.ResourceID != c.kind+":"+c.key || got.Audit.OldValue != "" || got.Audit.NewValue != c.content || got.Audit.Actor != "policy-b" {
@@ -395,7 +435,7 @@ func TestPolicyPeople(t *testing.T) {
 // Who sees the pages, who decides, and who stops.
 func TestPolicyRoles(t *testing.T) {
 	d := openPolicies(t)
-	in, stop := proposed(t, controlKind, "PAYOUT", "0", openJSON), stopOf(controlKind, "PAYOUT")
+	in, stop := proposed(t, controlKind, "PAYOUT", "0", openJSON), stopOf(controlKind, "WITHDRAWAL")
 	approver := d.staff(t, d.store, "approver", id.Operator, id.WalletPayouts)
 	compliance := d.staff(t, d.store, "compliance", id.Operator, id.WalletCompliance)
 	d.ann.does(t, in, ops.PolicyProposed)
@@ -596,6 +636,96 @@ func TestPolicyStop(t *testing.T) {
 	expect(t, d.b, "(SELECT version=4 AND single_limit=0 AND target_cooldown_hours=48 AND review_single_limit=5 FROM withdraw_auto_policies ORDER BY version DESC LIMIT 1)")
 }
 
+// A stop ends whatever was proposed until then, also where nothing was open. Starting
+// again takes a new proposal.
+func TestPolicyStopEnds(t *testing.T) {
+	d := openPolicies(t)
+	d.publishes(t, controlKind, "WITHDRAWAL", "0", openJSON)
+	d.guard.does(t, stopOf(controlKind, "WITHDRAWAL"), ops.PolicyPublished)
+	other := proposed(t, limitsKind, "USD", "0", limitsJSON)
+	d.ann.does(t, other, ops.PolicyProposed)
+	for control, version := range map[string]string{"PAYOUT": "0", "WITHDRAWAL": "2"} { // Never published, and stopped.
+		in, late, stop := proposed(t, controlKind, control, version, openJSON), proposed(t, controlKind, control, version, openJSON), stopOf(controlKind, control)
+		d.ann.does(t, in, ops.PolicyProposed)
+		d.ben.does(t, late, ops.PolicyProposed)
+		d.guard.does(t, stop, ops.PolicyUnchanged)
+		_, err := d.ben.send(t, ops.Request{Command: answerTo(in.OperationID, ops.Agree)})
+		if failure, ok := errors.AsType[*ops.Failure](err); !ok || failure.Code != "VERSION_CONFLICT" || failure.CurrentVersion != version {
+			t.Fatal(control, err)
+		}
+		d.ben.does(t, answerTo(in.OperationID, ops.Refuse), ops.PolicyDecided)
+		d.ann.does(t, answerTo(late.OperationID, ops.Agree), "VERSION_CONFLICT")
+		items := d.ben.proposals(t, ops.Query{Kind: controlKind, ResourceID: control, Status: "STALE"}).Items
+		if len(items) != 2 || items[0].DecidedBy != "duty" || items[0].DecisionReason != stop.Reason || items[0].DecidedAt == nil || len(items[0].Actions) != 0 || items[1].ProposalID != in.OperationID {
+			t.Fatalf("%+v", items)
+		}
+		if now := d.viewer.policy(t, controlKind, control); !now.Stopped || now.Version != version {
+			t.Fatalf("%+v", now)
+		}
+		// The same stop once more is not a new one.
+		in = proposed(t, controlKind, control, version, openJSON)
+		d.ann.does(t, in, ops.PolicyProposed)
+		d.guard.does(t, stop, ops.PolicyUnchanged)
+		d.ben.does(t, answerTo(in.OperationID, ops.Agree), ops.PolicyPublished)
+	}
+	// A stop that writes a version records it in the same way, and touches no other series.
+	in := proposed(t, controlKind, "PAYOUT", "1", haltJSON)
+	d.ann.does(t, in, ops.PolicyProposed)
+	stop := stopOf(controlKind, "PAYOUT")
+	d.guard.does(t, stop, ops.PolicyPublished)
+	expect(t, d.b, "(SELECT (status,decided_by,decision_id)=('STALE','duty','"+stop.OperationID+"') FROM wallet_policy_proposals WHERE proposal_id='"+in.OperationID+"')")
+	d.guard.does(t, stopOf(limitsKind, "USDT"), ops.PolicyUnchanged)
+	d.ben.does(t, answerTo(other.OperationID, ops.Agree), ops.PolicyPublished)
+	// Whoever stops may have proposed it too. That is no withdrawal.
+	lead := d.staff(t, d.store, "lead", id.Operator, id.WalletPolicies, id.WalletStops)
+	in = proposed(t, limitsKind, "USDT", "0", limitsJSON)
+	lead.does(t, in, ops.PolicyProposed)
+	lead.does(t, stopOf(limitsKind, "USDT"), ops.PolicyUnchanged)
+	if got := d.viewer.proposals(t, ops.Query{Kind: limitsKind, ResourceID: "USDT"}).Items; len(got) != 1 || got[0].Status != "STALE" || got[0].DecidedBy != "lead" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// An approval and a stop at the same moment: whoever is first, it is stopped afterwards.
+func TestPolicyStopMeets(t *testing.T) {
+	d := openPolicies(t)
+	for i := range 12 {
+		control := []string{"PAYOUT", "WITHDRAWAL"}[i%2]
+		in := proposed(t, controlKind, control, d.viewer.policy(t, controlKind, control).Version, openJSON)
+		d.ann.does(t, in, ops.PolicyProposed)
+		var approved error
+		if first, second := both(func() error {
+			_, approved = d.ben.send(t, ops.Request{Command: answerTo(in.OperationID, ops.Agree)})
+			return nil
+		}, func() error {
+			_, err := d.guard.send(t, ops.Request{Command: stopOf(controlKind, control)})
+			return err
+		}); first != nil || second != nil || approved != nil && consoleCode(approved) != "VERSION_CONFLICT" {
+			t.Fatal(first, second, approved)
+		}
+		if now := d.viewer.policy(t, controlKind, control); !now.Stopped {
+			t.Fatalf("%+v", now)
+		}
+	}
+	expect(t, d.b, "NOT EXISTS (SELECT FROM wallet_policy_proposals WHERE status='PROPOSED')")
+	// A stop that is under way comes before the approval that waits for it, and before a
+	// proposal that is still being written.
+	in := proposed(t, controlKind, "PAYOUT", d.viewer.policy(t, controlKind, "PAYOUT").Version, openJSON)
+	d.ann.does(t, in, ops.PolicyProposed)
+	alone := "SELECT wallet_policy_lock('WALLET_CONTROL','issuer','PAYOUT',true)"
+	ends := "SELECT test_command('duty','ends','WALLET_POLICY_STOP');UPDATE wallet_policy_proposals SET status='STALE',decided_by='duty',decided_at=now(),decision_id='ends',decision_reason='on duty' WHERE proposal_id='" + in.OperationID + "'"
+	if err := d.overtakes(t, alone, ends, func() error {
+		_, err := d.ben.send(t, ops.Request{Command: answerTo(in.OperationID, ops.Agree)})
+		return err
+	}); consoleCode(err) != "VERSION_CONFLICT" {
+		t.Fatal(err)
+	}
+	requireOK(t, d.overtakes(t, alone, "SELECT 1", func() error {
+		_, err := d.ann.send(t, ops.Request{Command: proposed(t, controlKind, "PAYOUT", in.ExpectedVersion, openJSON)})
+		return err
+	}))
+}
+
 // A stream of customers without a gap does not delay a stop, and nobody is still at work
 // under the open switch once it is committed.
 func TestPolicyStopUnderLoad(t *testing.T) {
@@ -621,7 +751,7 @@ func TestPolicyStopUnderLoad(t *testing.T) {
 						begun <- true
 					}
 					read := "SELECT halted FROM wallet_controls WHERE control='WITHDRAWAL'"
-					err := tx.QueryRow(t.Context(), read).Scan(&before)
+					err := tx.QueryRow(t.Context(), read+" FOR SHARE").Scan(&before) // As the tables do it.
 					time.Sleep(work)
 					if err = errors.Join(err, tx.QueryRow(t.Context(), read).Scan(&after)); err == nil && before != after {
 						err = errors.New("stopped under a customer")

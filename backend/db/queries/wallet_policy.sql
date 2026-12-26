@@ -31,6 +31,16 @@ INSERT INTO wallet_policy_proposals (entity_id, proposal_id, kind, key, expected
 VALUES (sqlc.arg(entity), sqlc.arg(proposal_id), sqlc.arg(kind), sqlc.arg(key), sqlc.arg(expected), sqlc.arg(content), true, sqlc.arg(reason)::text, sqlc.arg(actor)::text,
     clock_timestamp() + sqlc.arg(life_us)::bigint * interval '1 microsecond', sqlc.arg(actor)::text, clock_timestamp(), sqlc.arg(proposal_id), sqlc.arg(reason)::text);
 
+-- name: EndWalletProposals :exec
+-- A stop ends every proposal of the series that is still open, also where it changes
+-- nothing itself. Whoever approves one later is told that it is overtaken.
+UPDATE wallet_policy_proposals SET status = 'STALE', decided_by = sqlc.arg(actor)::text, decided_at = clock_timestamp(), decision_id = sqlc.arg(decision_id)::text, decision_reason = sqlc.arg(reason)::text
+WHERE entity_id = sqlc.arg(entity) AND kind = sqlc.arg(kind) AND key = sqlc.arg(key) AND status = 'PROPOSED';
+
+-- name: WalletProposalSeries :one
+-- What to lock before the proposal itself. It never changes.
+SELECT kind, key FROM wallet_policy_proposals WHERE entity_id = sqlc.arg(entity) AND proposal_id = sqlc.arg(proposal_id);
+
 -- name: LockWalletProposal :one
 SELECT kind, key, expected_version, content, status, requested_by
 FROM wallet_policy_proposals WHERE entity_id = sqlc.arg(entity) AND proposal_id = sqlc.arg(proposal_id) FOR UPDATE;
@@ -74,7 +84,7 @@ RETURNING c.version;
 
 -- name: WalletProposals :many
 -- The newest first. Being overtaken or too late follows from the current version and
--- from the clock, and whoever refuses his own proposal takes it back.
+-- from the clock, unless a stop has ended it already, and whoever refuses his own proposal takes it back.
 SELECT x.* FROM (
     SELECT p.proposal_id, p.kind, p.key, p.expected_version, p.content, p.stop, p.reason, p.requested_by, (extract(epoch FROM p.requested_at) * 1000000)::bigint AS requested_us,
         (extract(epoch FROM p.expires_at) * 1000000)::bigint AS expires_us, coalesce(p.decided_by, '')::text AS decided_by, coalesce(p.decision_reason, '')::text AS decision_reason,

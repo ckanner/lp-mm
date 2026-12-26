@@ -40,6 +40,34 @@ func (q *Queries) DecideWalletProposal(ctx context.Context, arg DecideWalletProp
 	return in_time, err
 }
 
+const endWalletProposals = `-- name: EndWalletProposals :exec
+UPDATE wallet_policy_proposals SET status = 'STALE', decided_by = $1::text, decided_at = clock_timestamp(), decision_id = $2::text, decision_reason = $3::text
+WHERE entity_id = $4 AND kind = $5 AND key = $6 AND status = 'PROPOSED'
+`
+
+type EndWalletProposalsParams struct {
+	Actor      string
+	DecisionID string
+	Reason     string
+	Entity     string
+	Kind       string
+	Key        string
+}
+
+// A stop ends every proposal of the series that is still open, also where it changes
+// nothing itself. Whoever approves one later is told that it is overtaken.
+func (q *Queries) EndWalletProposals(ctx context.Context, arg EndWalletProposalsParams) error {
+	_, err := q.db.Exec(ctx, endWalletProposals,
+		arg.Actor,
+		arg.DecisionID,
+		arg.Reason,
+		arg.Entity,
+		arg.Kind,
+		arg.Key,
+	)
+	return err
+}
+
 const lockWalletProposal = `-- name: LockWalletProposal :one
 SELECT kind, key, expected_version, content, status, requested_by
 FROM wallet_policy_proposals WHERE entity_id = $1 AND proposal_id = $2 FOR UPDATE
@@ -295,6 +323,28 @@ func (q *Queries) WalletPolicies(ctx context.Context, arg WalletPoliciesParams) 
 	return items, nil
 }
 
+const walletProposalSeries = `-- name: WalletProposalSeries :one
+SELECT kind, key FROM wallet_policy_proposals WHERE entity_id = $1 AND proposal_id = $2
+`
+
+type WalletProposalSeriesParams struct {
+	Entity     string
+	ProposalID string
+}
+
+type WalletProposalSeriesRow struct {
+	Kind string
+	Key  string
+}
+
+// What to lock before the proposal itself. It never changes.
+func (q *Queries) WalletProposalSeries(ctx context.Context, arg WalletProposalSeriesParams) (WalletProposalSeriesRow, error) {
+	row := q.db.QueryRow(ctx, walletProposalSeries, arg.Entity, arg.ProposalID)
+	var i WalletProposalSeriesRow
+	err := row.Scan(&i.Kind, &i.Key)
+	return i, err
+}
+
 const walletProposals = `-- name: WalletProposals :many
 SELECT x.proposal_id, x.kind, x.key, x.expected_version, x.content, x.stop, x.reason, x.requested_by, x.requested_us, x.expires_us, x.decided_by, x.decision_reason, x.decided_us, x.published_version, x.current_version, x.state FROM (
     SELECT p.proposal_id, p.kind, p.key, p.expected_version, p.content, p.stop, p.reason, p.requested_by, (extract(epoch FROM p.requested_at) * 1000000)::bigint AS requested_us,
@@ -341,7 +391,7 @@ type WalletProposalsRow struct {
 }
 
 // The newest first. Being overtaken or too late follows from the current version and
-// from the clock, and whoever refuses his own proposal takes it back.
+// from the clock, unless a stop has ended it already, and whoever refuses his own proposal takes it back.
 func (q *Queries) WalletProposals(ctx context.Context, arg WalletProposalsParams) ([]WalletProposalsRow, error) {
 	rows, err := q.db.Query(ctx, walletProposals,
 		arg.Entity,

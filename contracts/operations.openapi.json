@@ -9207,7 +9207,7 @@
       },
       "WalletFeeContent": {
         "additionalProperties": false,
-        "description": "一条轨道的提现费率。费用按 fixed_fee + 请求金额 × fee_rate 计算，向上取到最小单位。最低金额须高于其费用",
+        "description": "一条轨道的提现费率。费用按 fixed_fee + 申请总额 × fee_rate 计算，向上取到最小单位。最低金额须高于其费用",
         "properties": {
           "fee_rate": {
             "description": "比例，小于 1，最多 8 位小数",
@@ -9221,13 +9221,13 @@
             "type": "string"
           },
           "max_amount": {
-            "description": "请求金额上限，不含费",
+            "description": "含费的申请总额上限",
             "maxLength": 39,
             "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
             "type": "string"
           },
           "min_amount": {
-            "description": "请求金额下限，不含费",
+            "description": "含费的申请总额下限",
             "maxLength": 39,
             "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,18})?$",
             "type": "string"
@@ -9314,7 +9314,7 @@
             "type": "string"
           },
           "target_cooldown_hours": {
-            "description": "目标首次使用后转人工的小时数，0 到 720",
+            "description": "目标首次经人工核验后，再满多少小时才可免人工，0 到 720。没有核验过的目标一律转人工",
             "pattern": "^(0|[1-9][0-9]{0,2})$",
             "type": "string"
           }
@@ -15113,7 +15113,7 @@
           }
         },
         "summary": "钱包提现阈值、费率与停发开关当前生效的版本，每个序列都列出。没有版本时 version 为 0、content 为 null，不给默认值，能停用的序列按停用处理",
-        "x-required-grant": "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_REVIEW、WALLET_POLICY_ADMIN、WALLET_STOP"
+        "x-required-grant": "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_APPROVER、WALLET_POLICY_ADMIN、WALLET_STOP"
       }
     },
     "/ops/v1/wallet/policy-proposals": {
@@ -15229,8 +15229,8 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "钱包策略的提议，新的在前。已发布的提议即版本历史。STALE 表示提出之后版本已变，EXPIRED 表示满 7 天无人决定",
-        "x-required-grant": "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_REVIEW、WALLET_POLICY_ADMIN、WALLET_STOP"
+        "summary": "钱包策略的提议，新的在前。已发布的提议即版本历史。STALE 表示提出之后版本已变，或该序列已被停用，后者的 decidedBy 与 decisionReason 是停用人与停用理由。EXPIRED 表示满 7 天无人决定",
+        "x-required-grant": "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_APPROVER、WALLET_POLICY_ADMIN、WALLET_STOP"
       },
       "post": {
         "operationId": "submitPolicyProposal",
@@ -15364,7 +15364,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "决定一份提议。另一人同意即发布并立即生效，任一人可驳回，提议人驳回自己的提议即撤回。提议人不能批准自己的提议，答 SAME_PERSON。FIRST_REVIEW_LAPSED 表示提议人已离职或失去授权",
+        "summary": "决定一份提议。另一人同意即发布并立即生效，任一人可驳回，提议人驳回自己的提议即撤回。提议人不能批准自己的提议，答 SAME_PERSON。FIRST_REVIEW_LAPSED 表示提议人在提出之后曾离职或失去授权，重新授权也不恢复，须重新提议。提出之后版本已变，或该序列已被停用，批准答 VERSION_CONFLICT",
         "x-required-grant": "WALLET_POLICY_ADMIN，操作人编号须为小写"
       }
     },
@@ -15428,7 +15428,7 @@
             "$ref": "#/components/responses/Problem503"
           }
         },
-        "summary": "由一人立即停用，不等第二人，也不核对页面所见的版本。阈值归零后全部提现转人工，其余字段保持不变。已停用或没有版本时以成功结果答 UNCHANGED。恢复须重新提议并由另一人批准",
+        "summary": "由一人立即停用，不等第二人，也不核对页面所见的版本。阈值归零后全部提现转人工，其余字段保持不变。已停用或没有版本时以成功结果答 UNCHANGED。该序列此前未决的提议一律随之作废。恢复须重新提议并由另一人批准",
         "x-required-grant": "WALLET_STOP，操作人编号须为小写"
       }
     },

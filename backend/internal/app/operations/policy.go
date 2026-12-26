@@ -57,6 +57,7 @@ const (
 	PolicyProposed  = "PROPOSED"
 	PolicyPublished = "PUBLISHED"
 	PolicyRejected  = "REJECTED"
+	PolicyStale     = "STALE" // Overtaken, or ended by a stop.
 	PolicyUnchanged = "UNCHANGED"
 )
 
@@ -112,8 +113,9 @@ func (s Operator) ReadsPolicies() bool {
 	return s.Valid() && s.Has(id.WalletPayoutsRead) || s.CanWrite(id.WalletPayouts) || s.CanWrite(id.WalletPolicies) || s.CanWrite(id.WalletStops)
 }
 
-// ProposalStates is where a proposal stands. Two of them are never recorded.
-var ProposalStates = []string{PolicyProposed, PolicyPublished, PolicyRejected, "WITHDRAWN", "STALE", "EXPIRED"}
+// ProposalStates is where a proposal stands. Being withdrawn or too
+// late is never recorded, and being overtaken only where a stop has done it.
+var ProposalStates = []string{PolicyProposed, PolicyPublished, PolicyRejected, "WITHDRAWN", PolicyStale, "EXPIRED"}
 
 // WalletPolicyPage has every series, also those that nobody has published.
 type WalletPolicyPage struct {

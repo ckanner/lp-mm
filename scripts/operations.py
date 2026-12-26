@@ -83,7 +83,7 @@ BOARD = "OPS_CONTEXT + CONFIG_READ + 法人全范围"
 LEAD = BOARD + " + 交易台负责人"
 FINANCE = "OPS_CONTEXT + OPS_ALL_PARTIES + OPS_ALL_ACCOUNTS + "
 PAYMENT = "OPS_CONTEXT + CASH_READ + REGISTRY_READ"
-WALLET_POLICY = "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_REVIEW、WALLET_POLICY_ADMIN、WALLET_STOP"
+WALLET_POLICY = "WALLET_PAYOUT_READ，或可写入的 WALLET_PAYOUT_APPROVER、WALLET_POLICY_ADMIN、WALLET_STOP"
 READ = {
     "MovementPendingPage": ("核对已独立导入、未经登记的收付组。按导入时间筛选，币种命中某一腿后返回整组。仅显示已授权组的代号，不含证明和流水原文", PAYMENT),
     "MovementPage": ("已登记资金动作，按操作、客户、日期和币种过滤", PAYMENT),
@@ -122,7 +122,7 @@ READ = {
     "WalletRecoveryPage": ("恢复申请列表，只说明是否已有一人同意，不含人员编号与理由。满 7 天即显示 EXPIRED", "WALLET_CUSTOMER_READ 或 WALLET_COMPLIANCE"),
     "WalletRecovery": ("一份恢复申请、随附证件与可比对的开户证件的状态。第一人的理由在作出决定后才显示。不含活体核验", "WALLET_COMPLIANCE"),
     "WalletPolicyPage": ("钱包提现阈值、费率与停发开关当前生效的版本，每个序列都列出。没有版本时 version 为 0、content 为 null，不给默认值，能停用的序列按停用处理", WALLET_POLICY),
-    "WalletProposalPage": ("钱包策略的提议，新的在前。已发布的提议即版本历史。STALE 表示提出之后版本已变，EXPIRED 表示满 7 天无人决定", WALLET_POLICY),
+    "WalletProposalPage": ("钱包策略的提议，新的在前。已发布的提议即版本历史。STALE 表示提出之后版本已变，或该序列已被停用，后者的 decidedBy 与 decisionReason 是停用人与停用理由。EXPIRED 表示满 7 天无人决定", WALLET_POLICY),
 }
 WRITE = {
     "PreviewMovement": ("核对已发生的收付与凭据，预览全部分录、净额与警告，不占用申请号", PAYMENT + " + CASH_REGISTER。付款须有 BENEFICIARY_READ，银行付款另需 BANK_REVEAL"),
@@ -152,8 +152,8 @@ WRITE = {
     "FieldView": ("查看一组开户资料的完整内容，逐次记录", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "PaperView": ("查看开户或恢复附件的一页图像，逐次记录", "WALLET_COMPLIANCE，操作人编号须为小写"),
     "PolicyProposal": ("提议钱包策略的新版本，不改变当前生效的版本。内容须写全该类的每一列。与当前版本相同答 POLICY_SAME，expectedVersion 已变答 VERSION_CONFLICT。7 天内无人批准即过期", "WALLET_POLICY_ADMIN，操作人编号须为小写"),
-    "PolicyDecision": ("决定一份提议。另一人同意即发布并立即生效，任一人可驳回，提议人驳回自己的提议即撤回。提议人不能批准自己的提议，答 SAME_PERSON。FIRST_REVIEW_LAPSED 表示提议人已离职或失去授权", "WALLET_POLICY_ADMIN，操作人编号须为小写"),
-    "PolicyStop": ("由一人立即停用，不等第二人，也不核对页面所见的版本。阈值归零后全部提现转人工，其余字段保持不变。已停用或没有版本时以成功结果答 UNCHANGED。恢复须重新提议并由另一人批准", "WALLET_STOP，操作人编号须为小写"),
+    "PolicyDecision": ("决定一份提议。另一人同意即发布并立即生效，任一人可驳回，提议人驳回自己的提议即撤回。提议人不能批准自己的提议，答 SAME_PERSON。FIRST_REVIEW_LAPSED 表示提议人在提出之后曾离职或失去授权，重新授权也不恢复，须重新提议。提出之后版本已变，或该序列已被停用，批准答 VERSION_CONFLICT", "WALLET_POLICY_ADMIN，操作人编号须为小写"),
+    "PolicyStop": ("由一人立即停用，不等第二人，也不核对页面所见的版本。阈值归零后全部提现转人工，其余字段保持不变。已停用或没有版本时以成功结果答 UNCHANGED。该序列此前未决的提议一律随之作废。恢复须重新提议并由另一人批准", "WALLET_STOP，操作人编号须为小写"),
     "Allocation": ("分配已核实收付，仅回本次核销与当时汇总。完整记录按履约单号分页查询", "SETTLEMENT_READ + SETTLEMENT_ALLOCATE"),
 }
 ERRORS = {
@@ -406,12 +406,12 @@ def policy_models():
             "一个币种的提现阈值。四项额度须满足单笔不高于单客户日累计与全局小时累计，后两者不高于全局日累计。四项全为 0 即全部转人工",
             single_limit={**number, "description": "免人工的单笔上限，含费"}, client_day_limit={**number, "description": "单客户 24 小时内免人工的累计上限，含费"},
             global_hour_limit={**number, "description": "全局 1 小时内免人工的累计上限，含费"}, global_day_limit={**number, "description": "全局 24 小时内免人工的累计上限，含费"},
-            target_cooldown_hours={"type": "string", "pattern": "^(0|[1-9][0-9]{0,2})$", "description": "目标首次使用后转人工的小时数，0 到 720"},
+            target_cooldown_hours={"type": "string", "pattern": "^(0|[1-9][0-9]{0,2})$", "description": "目标首次经人工核验后，再满多少小时才可免人工，0 到 720。没有核验过的目标一律转人工"},
             review_single_limit={"anyOf": [number, {"type": "null"}], "description": "人工审核时一人可批的单笔上限，含费。null 表示尚无定值，每笔都须两人"}),
         "WalletFeeContent": fields(
-            "一条轨道的提现费率。费用按 fixed_fee + 请求金额 × fee_rate 计算，向上取到最小单位。最低金额须高于其费用",
+            "一条轨道的提现费率。费用按 fixed_fee + 申请总额 × fee_rate 计算，向上取到最小单位。最低金额须高于其费用",
             fixed_fee={**number, "description": "每笔固定费用"}, fee_rate={"type": "string", "pattern": r"^0(\.[0-9]{1,8})?$", "description": "比例，小于 1，最多 8 位小数"},
-            min_amount={**number, "description": "请求金额下限，不含费"}, max_amount={**number, "description": "请求金额上限，不含费"}),
+            min_amount={**number, "description": "含费的申请总额下限"}, max_amount={**number, "description": "含费的申请总额上限"}),
         "WalletControlContent": fields("停发开关", halted={"type": "string", "enum": ["true", "false"]}),
     }
     columns = {name for model in out.values() for name in model["properties"]}

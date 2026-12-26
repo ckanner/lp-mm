@@ -566,7 +566,7 @@ CREATE TABLE wallet_policy_proposals (
         CHECK (jsonb_typeof(content) = 'object' AND content <> '{}' AND NOT jsonb_path_exists(content, '$.* ? (@.type() <> "string" && @.type() <> "null")')),
     stop boolean NOT NULL DEFAULT false,
     reason text NOT NULL CHECK (btrim(reason) <> '' AND length(reason) <= 120),
-    status text NOT NULL DEFAULT 'PROPOSED' CHECK (status IN ('PROPOSED', 'PUBLISHED', 'REJECTED')),
+    status text NOT NULL DEFAULT 'PROPOSED' CHECK (status IN ('PROPOSED', 'PUBLISHED', 'REJECTED', 'STALE')),
     requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     expires_at timestamptz NOT NULL,
@@ -582,9 +582,10 @@ CREATE TABLE wallet_policy_proposals (
     CONSTRAINT wallet_policy_proposal_decision CHECK (num_nulls(decided_by, decided_at, decision_id, decision_reason) IN (0, 4) AND (status = 'PROPOSED' OR decided_by IS NOT NULL)),
     CONSTRAINT wallet_policy_proposal_result CHECK ((status = 'PUBLISHED') = (published_version IS NOT NULL) AND published_version > expected_version),
     -- A stop is its own decision. Everything else needs a second command, and to take
-    -- effect a second person. Whoever proposed it may withdraw it.
-    CONSTRAINT wallet_policy_proposal_stop CHECK (NOT stop OR decided_by IS NOT NULL AND status <> 'REJECTED'),
-    CONSTRAINT wallet_policy_proposal_people CHECK (stop = (decision_id = proposal_id) AND (stop = (decided_by = requested_by) OR status = 'REJECTED'))
+    -- effect a second person. Whoever proposed it may withdraw it. A stop also ends what
+    -- was proposed before it, whoever proposed that.
+    CONSTRAINT wallet_policy_proposal_stop CHECK (NOT stop OR decided_by IS NOT NULL AND status NOT IN ('REJECTED', 'STALE')),
+    CONSTRAINT wallet_policy_proposal_people CHECK (stop = (decision_id = proposal_id) AND (stop = (decided_by = requested_by) OR status IN ('REJECTED', 'STALE')))
 );
 CREATE UNIQUE INDEX wallet_policy_published ON wallet_policy_proposals (entity_id, kind, key, published_version) WHERE status = 'PUBLISHED';
 CREATE INDEX wallet_policy_newest ON wallet_policy_proposals (entity_id, requested_at DESC, proposal_id DESC);
@@ -599,7 +600,26 @@ CREATE TRIGGER wallet_policy_proposals_once BEFORE UPDATE ON wallet_policy_propo
 CREATE TRIGGER wallet_policy_proposals_once_decided BEFORE UPDATE OF decided_by, decided_at, decision_id, decision_reason ON wallet_policy_proposals
     FOR EACH ROW WHEN (OLD.decided_by IS NOT NULL) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_policy_proposals_state BEFORE INSERT OR UPDATE ON wallet_policy_proposals
-    FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PROPOSED', 'PROPOSED>PUBLISHED', 'PROPOSED>REJECTED');
+    FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PROPOSED', 'PROPOSED>PUBLISHED', 'PROPOSED>REJECTED', 'PROPOSED>STALE');
+
+-- Whoever is named as the author, or as the one who decides, has sent the command. Only
+-- a stop ends the proposals of others without a decision about them.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_people() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM ops_commands c WHERE c.entity_id = NEW.entity_id
+        AND (c.operation_id = NEW.proposal_id AND c.actor <> NEW.requested_by OR c.operation_id = NEW.decision_id AND c.actor <> NEW.decided_by)) THEN
+        RAISE EXCEPTION 'somebody else has sent this command' USING ERRCODE = 'LP013';
+    END IF;
+    IF NEW.status = 'STALE' AND NOT EXISTS (SELECT FROM ops_commands c WHERE c.entity_id = NEW.entity_id AND c.operation_id = NEW.decision_id AND c.action = 'WALLET_POLICY_STOP') THEN
+        RAISE EXCEPTION 'nobody has stopped this' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER wallet_policy_proposals_people AFTER INSERT OR UPDATE OF status, decided_by, decision_id ON wallet_policy_proposals
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_people();
 
 -- Whoever has decided also carries it out, in the same transaction.
 -- +goose StatementBegin
@@ -755,7 +775,8 @@ $$;
 
 -- The fee of a rail as published, for a wire abroad also of who bears its charges. One
 -- count for the whole organization, so that a number alone names a fee. The smallest
--- amount leaves something after the fee, and so does every larger one.
+-- amount leaves something after the fee, and so does every larger one. Both bounds are
+-- of the amount asked for, which includes the fee.
 CREATE TABLE withdraw_fee_policies (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     revision bigint NOT NULL CHECK (revision > 0),
@@ -1484,9 +1505,10 @@ DECLARE
 BEGIN
     IF TG_OP = 'INSERT' THEN
         -- Without a switch in the open position nothing is accepted. The lock lets a stop
-        -- go before every request that comes later.
+        -- go before every request that comes later. The row itself refuses a transaction
+        -- that still sees it as it was before the stop.
         PERFORM wallet_policy_lock('WALLET_CONTROL', NEW.entity_id, 'WITHDRAWAL', false);
-        PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'WITHDRAWAL' AND NOT c.halted;
+        PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'WITHDRAWAL' AND NOT c.halted FOR SHARE;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'withdrawals are stopped' USING ERRCODE = 'LP013';
         END IF;
@@ -1724,7 +1746,7 @@ BEGIN
         -- Without a switch in the open position nothing is sent.
         IF NEW.dispatched_at IS DISTINCT FROM OLD.dispatched_at THEN
             PERFORM wallet_policy_lock('WALLET_CONTROL', NEW.entity_id, 'PAYOUT', false);
-            PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'PAYOUT' AND NOT c.halted;
+            PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'PAYOUT' AND NOT c.halted FOR SHARE;
             IF NOT FOUND THEN
                 RAISE EXCEPTION 'payments are stopped' USING ERRCODE = 'LP013';
             END IF;
@@ -1879,6 +1901,6 @@ DROP FUNCTION channel_transfer_guard(), channel_transfer_adopted(), channel_look
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text, text, text), wallet_payment_route(text, text, text, text),
     wallet_overpaid(text, text, text, text, text), wallet_overpaid_payment(), wallet_overpaid_source(), wallet_overpayment_guard(),
     wallet_bounce_guard(), wallet_bounce_journal(), wallet_bounce_ledger(), wallet_control_log(), withdraw_fee(text, numeric, numeric, numeric),
-    wallet_policy_carried(), wallet_policy_lock(text, text, text, boolean), wallet_policy_key(jsonb, text[]), wallet_policy_content(jsonb, text, text[]), wallet_policy_alone(), wallet_policy_publish(),
+    wallet_policy_carried(), wallet_policy_people(), wallet_policy_lock(text, text, text, boolean), wallet_policy_key(jsonb, text[]), wallet_policy_content(jsonb, text, text[]), wallet_policy_alone(), wallet_policy_publish(),
     wallet_check_journal(text, text, bigint, text, text, text, text, text, numeric, numeric, text, text[], jsonb);
 DROP FUNCTION valid_wallet_amount(text, numeric);

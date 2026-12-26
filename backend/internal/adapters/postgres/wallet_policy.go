@@ -48,10 +48,11 @@ func (f *Facts) currentPolicy(ctx context.Context, entity, kind, key string) (ap
 	return appliedPolicy{rows[0].Version, content}, err
 }
 
-// alonePolicy reads what applies with nobody else acting under it. The lock and the
-// version are two statements: one of them would read before it waits.
-func (f *Facts) alonePolicy(ctx context.Context, entity, kind, key string) (appliedPolicy, error) {
-	if err := f.q.LockWalletPolicy(ctx, db.LockWalletPolicyParams{Kind: kind, Entity: entity, Key: key, Alone: true}); err != nil {
+// heldPolicy reads what applies, and nobody publishes meanwhile. Alone, nobody else acts
+// under it either. The lock and the version are two statements: one of them would read
+// before it waits.
+func (f *Facts) heldPolicy(ctx context.Context, entity, kind, key string, alone bool) (appliedPolicy, error) {
+	if err := f.q.LockWalletPolicy(ctx, db.LockWalletPolicyParams{Kind: kind, Entity: entity, Key: key, Alone: alone}); err != nil {
 		return appliedPolicy{}, err
 	}
 	return f.currentPolicy(ctx, entity, kind, key)
@@ -103,8 +104,8 @@ func (f *Facts) proposePolicy(ctx context.Context, s ops.Operator, c ops.PolicyP
 	}
 	intent := c.Intent(s.Entity)
 	return f.writePolicy(ctx, s, intent, func(ctx context.Context) (ops.Receipt, error) {
-		// Without the lock this only spares a proposal that is overtaken already.
-		now, err := f.currentPolicy(ctx, s.Entity, c.Kind, c.Key)
+		// A stop at the same moment ends this one too, or comes before it.
+		now, err := f.heldPolicy(ctx, s.Entity, c.Kind, c.Key, false)
 		if err != nil {
 			return ops.Receipt{}, err
 		}
@@ -127,9 +128,23 @@ func (f *Facts) decidePolicy(ctx context.Context, s ops.Operator, c ops.PolicyDe
 	}
 	intent := c.Intent(s.Entity)
 	return f.writePolicy(ctx, s, intent, func(ctx context.Context) (ops.Receipt, error) {
+		var now appliedPolicy
+		if c.Consent == ops.Agree {
+			// A stop has the series alone before it ends the proposals, so this does too.
+			series, err := f.q.WalletProposalSeries(ctx, db.WalletProposalSeriesParams{Entity: s.Entity, ProposalID: c.ProposalID})
+			if err != nil {
+				return ops.Receipt{}, err
+			}
+			if now, err = f.heldPolicy(ctx, s.Entity, series.Kind, series.Key, true); err != nil {
+				return ops.Receipt{}, err
+			}
+		}
 		plan, err := f.q.LockWalletProposal(ctx, db.LockWalletProposalParams{Entity: s.Entity, ProposalID: c.ProposalID})
 		if err != nil {
 			return ops.Receipt{}, err
+		}
+		if plan.Status == ops.PolicyStale && c.Consent == ops.Agree {
+			return ops.Receipt{}, opVersion(now.version)
 		}
 		if plan.Status != ops.PolicyProposed {
 			return ops.Receipt{}, opError(ops.PolicyDecided)
@@ -139,7 +154,7 @@ func (f *Facts) decidePolicy(ctx context.Context, s ops.Operator, c ops.PolicyDe
 			_, err = f.q.DecideWalletProposal(ctx, decided) // It is never too late to clear one away.
 			return policyReceipt(ops.PolicyRejected, intent.Action(), plan.Kind, plan.Key, plan.ExpectedVersion, ops.PolicyProposed, ops.PolicyRejected), err
 		}
-		now, content, err := f.approvable(ctx, s, c.ProposalID, plan)
+		content, err := f.approvable(ctx, s, c.ProposalID, plan, now)
 		if err != nil {
 			return ops.Receipt{}, err
 		}
@@ -156,39 +171,36 @@ func (f *Facts) decidePolicy(ctx context.Context, s ops.Operator, c ops.PolicyDe
 	})
 }
 
-// approvable says what applies, once nothing is in the way of the proposal. From then on
-// nobody else publishes or acts under the version.
-func (f *Facts) approvable(ctx context.Context, s ops.Operator, proposal string, plan db.LockWalletProposalRow) (appliedPolicy, walletpolicy.Columns, error) {
+// approvable gives the content once nothing is in the way of the proposal. What applies
+// is held alone since before the proposal was read.
+func (f *Facts) approvable(ctx context.Context, s ops.Operator, proposal string, plan db.LockWalletProposalRow, now appliedPolicy) (walletpolicy.Columns, error) {
 	if plan.RequestedBy == s.Actor {
-		return appliedPolicy{}, nil, opError(kyc.SamePerson)
+		return nil, opError(kyc.SamePerson)
 	}
 	if there, err := f.stillMay(ctx, s.Entity, plan.RequestedBy, identity.WalletPolicies, proposal); err != nil || !there {
-		return appliedPolicy{}, nil, cmp.Or(err, opError(kyc.Lapsed))
-	}
-	now, err := f.alonePolicy(ctx, s.Entity, plan.Kind, plan.Key)
-	if err != nil {
-		return appliedPolicy{}, nil, err
+		return nil, cmp.Or(err, opError(kyc.Lapsed))
 	}
 	if now.version != plan.ExpectedVersion {
-		return appliedPolicy{}, nil, opVersion(now.version)
+		return nil, opVersion(now.version)
 	}
 	content, err := policyColumns(plan.Content)
 	if err != nil {
-		return appliedPolicy{}, nil, err
+		return nil, err
 	}
 	// The rules may have become stricter since the proposal.
 	kind, known := walletpolicy.Find(plan.Kind, plan.Key)
 	if !known {
-		return appliedPolicy{}, nil, opInvalid()
+		return nil, opInvalid()
 	}
 	if same, err := kind.Check(plan.Key, content); err != nil || !same.Equal(content) {
-		return appliedPolicy{}, nil, opInvalid()
+		return nil, opInvalid()
 	}
-	return now, content, nil
+	return content, nil
 }
 
 // stopPolicy takes effect at once. It goes by what applies under the lock, and leaves
-// everything else as it is there.
+// everything else as it is there. Whatever was proposed until then has ended, also where
+// nothing was open: starting again takes a new proposal and two people.
 func (f *Facts) stopPolicy(ctx context.Context, s ops.Operator, c ops.PolicyStop) (ops.Receipt, error) {
 	kind, known := walletpolicy.Find(c.Kind, c.Key)
 	if !known || kind.Stop == nil {
@@ -196,8 +208,11 @@ func (f *Facts) stopPolicy(ctx context.Context, s ops.Operator, c ops.PolicyStop
 	}
 	intent := c.Intent(s.Entity)
 	return f.writePolicy(ctx, s, intent, func(ctx context.Context) (ops.Receipt, error) {
-		now, err := f.alonePolicy(ctx, s.Entity, c.Kind, c.Key)
+		now, err := f.heldPolicy(ctx, s.Entity, c.Kind, c.Key, true)
 		if err != nil {
+			return ops.Receipt{}, err
+		}
+		if err = f.q.EndWalletProposals(ctx, db.EndWalletProposalsParams{Entity: s.Entity, Kind: c.Kind, Key: c.Key, Actor: s.Actor, DecisionID: c.OperationID, Reason: c.Reason}); err != nil {
 			return ops.Receipt{}, err
 		}
 		content := now.content

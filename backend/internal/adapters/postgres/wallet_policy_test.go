@@ -73,19 +73,19 @@ func TestPolicyProposal(t *testing.T) {
 		return err
 	}
 	now, write := applies(walletpolicy.Limits, "USD", 3, limitsNow), countOf("ProposeWalletPolicy", 1)
-	path := []sqlStep{opClaim(), now, write, opSave()}
+	path := []sqlStep{opClaim(), policyLock, now, write, opSave()}
 	deskPath(t, path, propose)
 	runSQL(t, path, propose, nil)
 	policyAudit(t, got, "PROPOSED", "WALLET_POLICY_PROPOSE", "WITHDRAW_LIMITS:USD", "3", limitsNow, limitsNext)
 	in.ExpectedVersion = "0"
-	runSQL(t, []sqlStep{opClaim(), noPolicy, write, opSave()}, propose, nil)
+	runSQL(t, []sqlStep{opClaim(), policyLock, noPolicy, write, opSave()}, propose, nil)
 	policyAudit(t, got, "PROPOSED", "WALLET_POLICY_PROPOSE", "WITHDRAW_LIMITS:USD", "0", "", limitsNext)
 	in = good
 	in.Content = contentOf(strings.Replace(limitsNow, `"100"`, `"100.00"`, 1))
-	deskFail(t, []sqlStep{opClaim(), now}, propose, ops.PolicySame)
+	deskFail(t, []sqlStep{opClaim(), policyLock, now}, propose, ops.PolicySame)
 	in = good
-	deskFail(t, []sqlStep{opClaim(), applies(walletpolicy.Limits, "USD", 4, limitsNow)}, propose, "VERSION_CONFLICT")
-	deskFail(t, []sqlStep{opClaim(), applies(walletpolicy.Limits, "USD", 3, "[]")}, propose, ops.PolicyRefused)
+	deskFail(t, []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 4, limitsNow)}, propose, "VERSION_CONFLICT")
+	deskFail(t, []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, "[]")}, propose, ops.PolicyRefused)
 	for name, change := range map[string]func(*ops.PolicyProposal){
 		"another kind": func(c *ops.PolicyProposal) { c.Kind = "OTHER" }, "a series of another kind": func(c *ops.PolicyProposal) { c.Key = "ERC20" }, "a version with a sign": func(c *ops.PolicyProposal) { c.ExpectedVersion = "-3" },
 		"a padded one": func(c *ops.PolicyProposal) { c.ExpectedVersion = "00" }, "no content": func(c *ops.PolicyProposal) { c.Content = nil }, "a contradiction": func(c *ops.PolicyProposal) {
@@ -119,8 +119,8 @@ func TestPolicyDecision(t *testing.T) {
 		got, err = f.decidePolicy(t.Context(), s, in)
 		return err
 	}
-	there, still, now, decided := countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", false), applies(walletpolicy.Limits, "USD", 3, limitsNow), rowOf("DecideWalletProposal", true)
-	path := []sqlStep{opClaim(), proposalOf(nil), there, still, policyLock, now, decided, rowOf("PublishWithdrawLimits", int64(4)), opSave()}
+	series, there, still, now, decided := rowOf("WalletProposalSeries", walletpolicy.Limits, "USD"), countOf("HoldReviewer", 1), rowOf("ReviewerLapsed", false), applies(walletpolicy.Limits, "USD", 3, limitsNow), rowOf("DecideWalletProposal", true)
+	path := []sqlStep{opClaim(), series, policyLock, now, proposalOf(nil), there, still, decided, rowOf("PublishWithdrawLimits", int64(4)), opSave()}
 	deskPath(t, path, decide)
 	runSQL(t, path, decide, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_APPROVE", "WITHDRAW_LIMITS:USD", "4", limitsNow, limitsNext)
@@ -129,18 +129,19 @@ func TestPolicyDecision(t *testing.T) {
 			row.Kind, row.Key, row.ExpectedVersion, row.Content = kind, key, expected, []byte(content)
 		})
 	}
-	runSQL(t, []sqlStep{opClaim(), other(walletpolicy.Fees, "USD_SWIFT/OUR", 0, feesNext), there, still, policyLock, noPolicy, decided, rowOf("PublishWithdrawFees", int64(1)), opSave()}, decide, nil)
+	runSQL(t, []sqlStep{opClaim(), rowOf("WalletProposalSeries", walletpolicy.Fees, "USD_SWIFT/OUR"), policyLock, noPolicy, other(walletpolicy.Fees, "USD_SWIFT/OUR", 0, feesNext), there, still, decided, rowOf("PublishWithdrawFees", int64(1)), opSave()}, decide, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_APPROVE", "WITHDRAW_FEES:USD_SWIFT/OUR", "1", "", feesNext)
-	runSQL(t, []sqlStep{opClaim(), other(walletpolicy.Control, "PAYOUT", 0, running), there, still, policyLock, noPolicy, decided, rowOf("StartWalletControl", int64(1)), opSave()}, decide, nil)
-	runSQL(t, []sqlStep{opClaim(), other(walletpolicy.Control, "PAYOUT", 3, running), there, still, policyLock, applies(walletpolicy.Control, "PAYOUT", 3, halted), decided, rowOf("MoveWalletControl", int64(4)), opSave()}, decide, nil)
+	runSQL(t, []sqlStep{opClaim(), rowOf("WalletProposalSeries", walletpolicy.Control, "PAYOUT"), policyLock, noPolicy, other(walletpolicy.Control, "PAYOUT", 0, running), there, still, decided, rowOf("StartWalletControl", int64(1)), opSave()}, decide, nil)
+	runSQL(t, []sqlStep{opClaim(), rowOf("WalletProposalSeries", walletpolicy.Control, "PAYOUT"), policyLock, applies(walletpolicy.Control, "PAYOUT", 3, halted), other(walletpolicy.Control, "PAYOUT", 3, running), there, still, decided, rowOf("MoveWalletControl", int64(4)), opSave()}, decide, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_APPROVE", "WALLET_CONTROL:PAYOUT", "4", halted, running)
-	held := []sqlStep{there, still, policyLock, now}
+	held := []sqlStep{there, still}
 	for name, c := range map[string]struct {
 		change func(*db.LockWalletProposalRow)
 		then   []sqlStep
 		code   string
 	}{
 		"decided":                    {func(row *db.LockWalletProposalRow) { row.Status = "REJECTED" }, nil, ops.PolicyDecided},
+		"stopped":                    {func(row *db.LockWalletProposalRow) { row.Status = "STALE" }, nil, "VERSION_CONFLICT"},
 		"the same person":            {func(row *db.LockWalletProposalRow) { row.RequestedBy = "ops-1" }, nil, kyc.SamePerson},
 		"has been without the right": {nil, []sqlStep{there, rowOf("ReviewerLapsed", true)}, kyc.Lapsed},
 		"overtaken":                  {func(row *db.LockWalletProposalRow) { row.ExpectedVersion = 2 }, held, "VERSION_CONFLICT"},
@@ -153,11 +154,12 @@ func TestPolicyDecision(t *testing.T) {
 		}, held, "INVALID_CONFIG"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			deskFail(t, append([]sqlStep{opClaim(), proposalOf(c.change)}, c.then...), decide, c.code)
+			deskFail(t, append([]sqlStep{opClaim(), series, policyLock, now, proposalOf(c.change)}, c.then...), decide, c.code)
 		})
 	}
 	// Refusing needs neither the lock nor what applies, and its author may do it.
 	in.Consent = ops.Refuse
+	deskFail(t, []sqlStep{opClaim(), proposalOf(func(row *db.LockWalletProposalRow) { row.Status = "STALE" })}, decide, ops.PolicyDecided)
 	for _, by := range []string{"ops-1", "ops-2"} {
 		runSQL(t, []sqlStep{opClaim(), proposalOf(func(row *db.LockWalletProposalRow) { row.RequestedBy = by }), rowOf("DecideWalletProposal", false), opSave()}, decide, nil)
 		policyAudit(t, got, "REJECTED", "WALLET_POLICY_REJECT", "WITHDRAW_LIMITS:USD", "3", "PROPOSED", "REJECTED")
@@ -176,17 +178,17 @@ func TestPolicyStop(t *testing.T) {
 		got, err = f.stopPolicy(t.Context(), s, in)
 		return err
 	}
-	write := countOf("StopWalletPolicy", 1)
-	path := []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNow), write, rowOf("PublishWithdrawLimits", int64(4)), opSave()}
+	write, ends := countOf("StopWalletPolicy", 1), countOf("EndWalletProposals", 2)
+	path := []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNow), ends, write, rowOf("PublishWithdrawLimits", int64(4)), opSave()}
 	deskPath(t, path, stop)
 	runSQL(t, path, stop, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_STOP", "WITHDRAW_LIMITS:USD", "4", limitsNow, limitsNone)
-	runSQL(t, []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNone), opSave()}, stop, nil)
+	runSQL(t, []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNone), ends, opSave()}, stop, nil)
 	policyAudit(t, got, "UNCHANGED", "WALLET_POLICY_STOP", "WITHDRAW_LIMITS:USD", "3", limitsNone, limitsNone)
 	in.Kind, in.Key = walletpolicy.Control, "PAYOUT"
-	runSQL(t, []sqlStep{opClaim(), policyLock, noPolicy, opSave()}, stop, nil)
+	runSQL(t, []sqlStep{opClaim(), policyLock, noPolicy, ends, opSave()}, stop, nil)
 	policyAudit(t, got, "UNCHANGED", "WALLET_POLICY_STOP", "WALLET_CONTROL:PAYOUT", "0", "", "")
-	runSQL(t, []sqlStep{opClaim(), policyLock, applies(walletpolicy.Control, "PAYOUT", 3, running), write, rowOf("MoveWalletControl", int64(4)), opSave()}, stop, nil)
+	runSQL(t, []sqlStep{opClaim(), policyLock, applies(walletpolicy.Control, "PAYOUT", 3, running), ends, write, rowOf("MoveWalletControl", int64(4)), opSave()}, stop, nil)
 	policyAudit(t, got, "PUBLISHED", "WALLET_POLICY_STOP", "WALLET_CONTROL:PAYOUT", "4", running, halted)
 	in.Kind, in.Key = walletpolicy.Fees, "ERC20"
 	deskFail(t, nil, stop, "INVALID_CONFIG")
@@ -203,7 +205,7 @@ func TestPolicyRefusal(t *testing.T) {
 	in := ops.PolicyStop{OperationID: "halt-1", Kind: walletpolicy.Limits, Key: "USD", Reason: "on duty"}
 	for code, refused := range map[string]bool{"LP013": true, "LP014": true, "23514": true, "23505": true, "40P01": false, "57014": false} {
 		want := &pgconn.PgError{Code: code}
-		steps := []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNow), sqlError("StopWalletPolicy", want)}
+		steps := []sqlStep{opClaim(), policyLock, applies(walletpolicy.Limits, "USD", 3, limitsNow), countOf("EndWalletProposals", 0), sqlError("StopWalletPolicy", want)}
 		stop := func(f *Facts) error {
 			_, err := f.stopPolicy(t.Context(), s, in)
 			return err
@@ -219,7 +221,7 @@ func TestPolicyRefusal(t *testing.T) {
 		}
 	}
 	if alarmed(t, func() {
-		deskFail(t, []sqlStep{opClaim(), sqlError("LockWalletProposal", pgx.ErrNoRows)}, func(f *Facts) error {
+		deskFail(t, []sqlStep{opClaim(), sqlError("WalletProposalSeries", pgx.ErrNoRows)}, func(f *Facts) error {
 			_, err := f.decidePolicy(t.Context(), reviewerOf("operator", id.WalletPolicies), ops.PolicyDecision{OperationID: "yes-1", ProposalID: "P-1", Consent: ops.Agree, Reason: "a"})
 			return err
 		}, "NOT_FOUND")
