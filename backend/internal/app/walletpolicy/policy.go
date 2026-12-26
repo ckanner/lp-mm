@@ -1,14 +1,17 @@
 // Package walletpolicy knows what two people decide about the wallet: the limits of
-// withdrawals that nobody looks at, what a withdrawal costs, and the two switches. It
-// knows neither the database nor the time.
+// withdrawals that nobody looks at, what a withdrawal costs, the two switches, and what a
+// reconciliation allows. It knows neither the database nor the time.
 package walletpolicy
 
 import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
+	"regexp"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 )
@@ -49,6 +52,7 @@ const (
 	Limits  = "WITHDRAW_LIMITS"
 	Fees    = "WITHDRAW_FEES"
 	Control = "WALLET_CONTROL"
+	Recon   = "RECON_LIMITS"
 )
 
 func text(s string) *string { return &s }
@@ -58,6 +62,7 @@ var Kinds = []Kind{
 	{Limits, []string{"USD", "USDT"}, Columns{"single_limit": text("0"), "client_day_limit": text("0"), "global_hour_limit": text("0"), "global_day_limit": text("0")}, limits},
 	{Fees, []string{"USD_ABA", "USD_SWIFT/SHA", "USD_SWIFT/OUR", "ERC20", "TRC20", "SOL"}, nil, fees},
 	{Control, []string{"WITHDRAWAL", "PAYOUT"}, Columns{"halted": text("true")}, control},
+	{Recon, []string{"WALLET"}, nil, recon},
 }
 
 // Find gives the kind that has this series.
@@ -156,6 +161,42 @@ func Fee(currency string, requested, fixed, rate amount.Decimal) (amount.Decimal
 	sum, tooMuch := fixed.Add(share)
 	fee, err := sum.Round(amount.CashScale(currency), amount.Ceiling)
 	return fee, errors.Join(tooLong, tooMuch, err)
+}
+
+// zoneName is the writing that the database takes.
+var zoneName = regexp.MustCompile("^(UTC|[A-Z][A-Za-z_]{1,31}(/[A-Z][A-Za-z0-9_+-]{1,31}){1,2})$")
+
+// recon says how the outside is compared with the books: when a day ends, how long its
+// result may change, and how old or how late something may be. Without a number nothing
+// may. The shortest day has 23 hours, and two days are never open at once.
+func recon(_ string, r *reading) {
+	zone := r.in["zone"]
+	r.out["zone"] = zone
+	known := zone != nil && zoneName.MatchString(*zone)
+	if known {
+		_, err := time.LoadLocation(*zone)
+		known = err == nil
+	}
+	r.must(known)
+	r.seconds("window_seconds", 23*60*60)
+	r.seconds("statement_seconds", math.MaxInt32)
+	r.seconds("health_seconds", math.MaxInt32)
+	r.seconds("kyt_pending_seconds", math.MaxInt32)
+	r.seconds("confirming_lag_seconds", math.MaxInt32)
+	r.seconds("payout_listed_seconds", math.MaxInt32)
+	r.seconds("cost_listed_seconds", math.MaxInt32)
+	r.seconds("return_listed_seconds", math.MaxInt32)
+	r.seconds("booked_ahead_seconds", math.MaxInt32)
+	r.seconds("platform_unclaimed_seconds", math.MaxInt32)
+}
+
+func (r *reading) seconds(name string, most int64) {
+	n := r.maybe(name, 0)
+	if n == nil {
+		return
+	}
+	span, err := strconv.ParseInt(n.String(), 10, 64)
+	r.must(err == nil && span > 0 && span <= most)
 }
 
 func control(_ string, r *reading) {

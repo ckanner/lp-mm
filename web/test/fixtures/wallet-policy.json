@@ -152,6 +152,31 @@
         "requestedBy": "",
         "approvedBy": "",
         "publishedAt": null
+      },
+      {
+        "kind": "RECON_LIMITS",
+        "key": "WALLET",
+        "version": "1",
+        "content": {
+          "zone": "Asia/Hong_Kong",
+          "window_seconds": "7200",
+          "statement_seconds": "43200",
+          "health_seconds": "300",
+          "kyt_pending_seconds": "3600",
+          "confirming_lag_seconds": "600",
+          "payout_listed_seconds": null,
+          "cost_listed_seconds": null,
+          "return_listed_seconds": null,
+          "booked_ahead_seconds": null,
+          "platform_unclaimed_seconds": null
+        },
+        "stoppable": false,
+        "stopped": false,
+        "proposalId": "wallet-policy-9",
+        "reason": "工单 1208",
+        "requestedBy": "policy-a",
+        "approvedBy": "policy-b",
+        "publishedAt": "2026-12-20T07:40:00.000Z"
       }
     ]
   },

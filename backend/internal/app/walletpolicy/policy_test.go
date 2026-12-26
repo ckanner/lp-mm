@@ -23,6 +23,7 @@ const (
 	limitsText  = `{"client_day_limit":"5000","global_day_limit":"50000","global_hour_limit":"10000","review_single_limit":null,"single_limit":"1000.5","target_cooldown_hours":"24"}`
 	feesText    = `{"fee_rate":"0.0015","fixed_fee":"1.5","max_amount":"100000","min_amount":"10"}`
 	controlText = `{"halted":"false"}`
+	reconText   = `{"booked_ahead_seconds":null,"confirming_lag_seconds":"600","cost_listed_seconds":null,"health_seconds":"300","kyt_pending_seconds":"3600","payout_listed_seconds":null,"platform_unclaimed_seconds":null,"return_listed_seconds":null,"statement_seconds":"43200","window_seconds":"7200","zone":"Asia/Hong_Kong"}`
 )
 
 func TestPolicyContent(t *testing.T) {
@@ -69,12 +70,26 @@ func TestPolicyContent(t *testing.T) {
 		"no fee":             {kind: Fees, key: "USD_ABA", base: feesText, change: Columns{"fixed_fee": nil}},
 		"too long":           {kind: Fees, key: "ERC20", base: feesText, change: Columns{"min_amount": text(strings.Repeat("9", 40)), "max_amount": text(strings.Repeat("9", 40))}},
 
-		"open":           {kind: Control, key: "PAYOUT", base: controlText, want: controlText},
-		"halt":           {kind: Control, key: "WITHDRAWAL", base: `{"halted":"true"}`, want: `{"halted":"true"}`},
-		"neither":        {kind: Control, key: "PAYOUT", base: `{"halted":"yes"}`},
-		"unknown switch": {kind: Control, key: "PAYOUT", base: `{"halted":null}`},
-		"no switch":      {kind: Control, key: "PAYOUT", base: `{}`},
-		"two switches":   {kind: Control, key: "PAYOUT", base: `{"halted":"true","paused":"true"}`},
+		"open":                 {kind: Control, key: "PAYOUT", base: controlText, want: controlText},
+		"halt":                 {kind: Control, key: "WITHDRAWAL", base: `{"halted":"true"}`, want: `{"halted":"true"}`},
+		"neither":              {kind: Control, key: "PAYOUT", base: `{"halted":"yes"}`},
+		"unknown switch":       {kind: Control, key: "PAYOUT", base: `{"halted":null}`},
+		"no switch":            {kind: Control, key: "PAYOUT", base: `{}`},
+		"recon":                {kind: Recon, key: "WALLET", base: reconText, want: reconText},
+		"nothing decided":      {kind: Recon, key: "WALLET", base: `{"zone":"UTC","booked_ahead_seconds":null,"confirming_lag_seconds":null,"cost_listed_seconds":null,"health_seconds":null,"kyt_pending_seconds":null,"payout_listed_seconds":null,"platform_unclaimed_seconds":null,"return_listed_seconds":null,"statement_seconds":null,"window_seconds":null}`, want: `{"booked_ahead_seconds":null,"confirming_lag_seconds":null,"cost_listed_seconds":null,"health_seconds":null,"kyt_pending_seconds":null,"payout_listed_seconds":null,"platform_unclaimed_seconds":null,"return_listed_seconds":null,"statement_seconds":null,"window_seconds":null,"zone":"UTC"}`},
+		"the longest window":   {kind: Recon, key: "WALLET", base: reconText, change: Columns{"window_seconds": text("82800")}, want: strings.Replace(reconText, `"7200"`, `"82800"`, 1)},
+		"two days open":        {kind: Recon, key: "WALLET", base: reconText, change: Columns{"window_seconds": text("82801")}},
+		"no time at all":       {kind: Recon, key: "WALLET", base: reconText, change: Columns{"kyt_pending_seconds": text("0")}},
+		"half a second":        {kind: Recon, key: "WALLET", base: reconText, change: Columns{"statement_seconds": text("0.5")}},
+		"the longest wait":     {kind: Recon, key: "WALLET", base: reconText, change: Columns{"statement_seconds": text("2147483647")}, want: strings.Replace(reconText, `"43200"`, `"2147483647"`, 1)},
+		"longer than there is": {kind: Recon, key: "WALLET", base: reconText, change: Columns{"statement_seconds": text("2147483648")}},
+		"seconds without end":  {kind: Recon, key: "WALLET", base: reconText, change: Columns{"statement_seconds": text(strings.Repeat("9", 30))}},
+		"a wait forgotten":     {kind: Recon, key: "WALLET", base: reconText, drop: "return_listed_seconds"},
+		"no zone":              {kind: Recon, key: "WALLET", base: reconText, drop: "zone"},
+		"a zone of nowhere":    {kind: Recon, key: "WALLET", base: reconText, change: Columns{"zone": text("Mars/Base")}},
+		"a zone by its offset": {kind: Recon, key: "WALLET", base: reconText, change: Columns{"zone": text("Local")}},
+		"a zone west":          {kind: Recon, key: "WALLET", base: reconText, change: Columns{"zone": text("Etc/GMT+12")}, want: strings.Replace(reconText, "Asia/Hong_Kong", "Etc/GMT+12", 1)},
+		"two switches":         {kind: Control, key: "PAYOUT", base: `{"halted":"true","paused":"true"}`},
 	} {
 		k, ok := Find(c.kind, c.key)
 		in := read(t, c.base)
@@ -85,7 +100,7 @@ func TestPolicyContent(t *testing.T) {
 			t.Errorf("%s: %v %s %v", name, ok, got.Text(), err)
 		}
 	}
-	for _, c := range [][2]string{{"", ""}, {Limits, "EUR"}, {Fees, "USD_SWIFT"}, {Control, "USD"}, {"CONVERT_TERMS", "USD"}} {
+	for _, c := range [][2]string{{"", ""}, {Limits, "EUR"}, {Fees, "USD_SWIFT"}, {Control, "USD"}, {Recon, "USD"}, {"CONVERT_TERMS", "USD"}} {
 		if _, ok := Find(c[0], c[1]); ok {
 			t.Error("found", c)
 		}
@@ -108,8 +123,10 @@ func TestPolicyStopped(t *testing.T) {
 			t.Error(c.kind, err)
 		}
 	}
-	if k, _ := Find(Fees, "SOL"); k.Stop != nil {
-		t.Error("a fee has no stop")
+	for _, c := range [][2]string{{Fees, "SOL"}, {Recon, "WALLET"}} {
+		if k, _ := Find(c[0], c[1]); k.Stop != nil {
+			t.Error(c, "has no stop")
+		}
 	}
 	null, zero := Columns{"a": nil}, Columns{"a": text("0")}
 	if null.Equal(zero) || zero.Equal(null) || !null.Equal(Columns{"a": nil}) || !zero.Equal(Columns{"a": text("0")}) || zero.Equal(Columns{"b": text("0")}) || zero.Equal(Columns{"a": text("1")}) {

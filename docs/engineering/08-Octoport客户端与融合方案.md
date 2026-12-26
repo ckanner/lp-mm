@@ -434,7 +434,7 @@ type Provider interface {
   - `00041_wallet_cashflows.sql`：`wallet_deposits`（三层身份与全生命周期）、`wallet_deposit_policies`（各网络的到账认定与最低金额）、`wallet_withdrawals`（四级身份与双轨状态机）、`wallet_policy_proposals`（阈值、费率与开关的提议和决定）、`withdraw_auto_policies`、`withdraw_fee_policies`、`withdraw_quota_reservations`；
   - `00038`～`00041` 的完整表清单、错误码 `LP013`～`LP016` 以及与第 4 节状态图的差异见 [OC02 交付记录](../delivery/OC02.md#第二批钱包业务表)，状态名以契约为准；
   - `00042_wallet_convert.sql`：`wallet_convert_policies`、`wallet_convert_quotes`、`wallet_convert_orders`、`risk_events` 扩展 `kind='WALLET'` 与风险腿/任务触发兼容；
-  - `00043_wallet_recon.sql`：`wallet_recon_runs`（独立于 `00016` 12 项数组）、通道健康快照与异常挂账追踪视图；同步更新 `infra_restart_test.go` 的 `managedMigrationCount = 43` 与恢复指纹。
+  - `00043_wallet_recon.sql`：`wallet_recon_runs` 与逐项明细（独立于 `00016` 12 项数组）、外部余额及其当前值与日终截点、通道健康与异常挂账追踪视图，见 [OC15](../delivery/OC15.md#b-批)；同步更新 `infra_restart_test.go` 的 `managedMigrationCount = 43` 与恢复指纹。
 - **双端共享品牌与 i18n 配置源**：放在 `contracts/brand.json`（暂定 `Octoport`）与 `contracts/i18n/{zh-CN,en-US}.json`，同时供 Go 邮件模板/错误码与 `web/apps/wallet` 前端消费。
 - **前端异常恢复矩阵（解决 P2-04）**：
   - **提现提交断线/超时**：客户端提交前先生成并持久化 `client_withdrawal_id` 至浏览器本地存储（键名用客户号的摘要，值只有编号；关掉标签页或重新登录后仍须查回原单，会话存储做不到），超时锁定按钮并展示「查询原提现单」，禁止静默换号重提；

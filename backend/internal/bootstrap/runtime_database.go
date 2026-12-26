@@ -95,7 +95,9 @@ const walletGrant = `
   wallet_beneficiaries,channel_webhook_events,channel_webhook_conflicts,channel_lookups,channel_facts,channel_fact_seals,channel_requests,channel_registrations,channel_accounts,channel_own_receivers,channel_cases,channel_transfers,wallet_deposit_policies,wallet_deposits,wallet_hold_actions,
   wallet_deposit_events,wallet_policy_proposals,withdraw_auto_policies,withdraw_fee_policies,wallet_withdrawals,wallet_payouts,wallet_payout_facts,wallet_payout_bounces,wallet_overpayments,wallet_controls,
   wallet_control_events,wallet_withdrawal_events,withdraw_quota_reservations,
-  wallet_convert_policies,wallet_convert_quotes,wallet_convert_orders,wallet_recon_runs,channel_balance_snapshots,channel_health FROM lpmm_app;
+  wallet_convert_policies,wallet_convert_quotes,wallet_convert_orders,
+  wallet_recon_policies,wallet_recon_runs,wallet_recon_items,wallet_recon_debts,wallet_recon_heads,wallet_recon_notes,wallet_recon_journals,
+  channel_balance_snapshots,channel_balance_heads,channel_day_cuts,channel_day_cut_pools,channel_health FROM lpmm_app;
  GRANT UPDATE(email_cipher,email_key_version,email_hmac,email_hmac_key_version,email_masked,email_verified_at,locale,status,identity_revision,login_revision,fund_revision) ON wallet_users TO lpmm_app;
  GRANT UPDATE(status,last_step,status_at,secret_cipher,secret_key_version) ON wallet_totp_factors TO lpmm_app;
  GRANT UPDATE(consumed_at,voided_at,target_email_hmac,target_email_hmac_key_version) ON wallet_email_tokens TO lpmm_app;
@@ -138,14 +140,15 @@ const walletGrant = `
  GRANT UPDATE(released_at) ON withdraw_quota_reservations TO lpmm_app;
  GRANT UPDATE(consumed_by) ON wallet_convert_quotes TO lpmm_app;
  GRANT UPDATE(intent_hmac,intent_hmac_key_version) ON wallet_convert_orders TO lpmm_app;
- GRANT UPDATE(result,compared,differences,missing,findings,failure,finished_at) ON wallet_recon_runs TO lpmm_app;
+ GRANT UPDATE(version,digest,confirmed_at) ON wallet_recon_heads TO lpmm_app;
+ GRANT UPDATE(snapshot_id,cut_no,as_of,prior_snapshot_id,prior_cut_no,prior_as_of,confirmed_at) ON channel_balance_heads TO lpmm_app;
  GRANT UPDATE(status,error_code,checked_at,last_success_at) ON channel_health TO lpmm_app;`
 
 const walletPrivileges = `
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_key_versions','INSERT,UPDATE')
  AND NOT has_any_column_privilege('lpmm_app','public.wallet_convert_policies','INSERT')
  AND NOT has_any_column_privilege('lpmm_app','public.channel_requests','INSERT,UPDATE')
- AND (SELECT count(*)=63 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
+ AND (SELECT count(*)=72 FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_')
  AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
    AND c.relname ~ '^(wallet|kyc|channel|withdraw)_' AND (

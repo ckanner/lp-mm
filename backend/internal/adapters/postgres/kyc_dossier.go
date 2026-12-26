@@ -70,10 +70,10 @@ func (c *KycChannel) Open(ctx context.Context, job kyc.Job, document string) (ou
 	return out, nil
 }
 
-// MarkKyc keeps the last look at the provider of identity reviews. It works
-// without a provider too, and then says that there is none.
-func (s *WalletAuth) MarkKyc(ctx context.Context, provider string, at kyc.Health) error {
+// MarkKyc keeps the last look at the provider of identity reviews in one of its
+// environments. It works without a provider too, and then says that there is none.
+func (s *WalletAuth) MarkKyc(ctx context.Context, provider, environment string, at kyc.Health) error {
 	return s.decide(ctx, "mark kyc channel", func(f *Facts) (walletauth.Refusal, error) {
-		return granted, f.q.MarkChannel(ctx, db.MarkChannelParams{EntityID: s.entity, Provider: provider, Channel: "KYC", Status: at.Status, ErrorCode: at.Code})
+		return granted, f.q.MarkChannel(ctx, db.MarkChannelParams{EntityID: s.entity, Provider: provider, Environment: environment, Channel: "KYC", Status: at.Status, ErrorCode: at.Code})
 	})
 }

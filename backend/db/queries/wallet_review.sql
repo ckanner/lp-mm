@@ -209,5 +209,5 @@ VALUES (sqlc.arg(entity_id), sqlc.arg(uid), sqlc.arg(attachment_id), sqlc.arg(ap
 
 -- name: MarkChannel :exec
 -- The last look at a channel. The database adds the time.
-INSERT INTO channel_health (entity_id, provider, channel, status, error_code) VALUES (sqlc.arg(entity_id), sqlc.arg(provider), sqlc.arg(channel), sqlc.arg(status), nullif(sqlc.arg(error_code)::text, ''))
-ON CONFLICT (entity_id, provider, channel) DO UPDATE SET status = excluded.status, error_code = excluded.error_code;
+INSERT INTO channel_health (entity_id, provider, environment, channel, status, error_code) VALUES (sqlc.arg(entity_id), sqlc.arg(provider), sqlc.arg(environment), sqlc.arg(channel), sqlc.arg(status), nullif(sqlc.arg(error_code)::text, ''))
+ON CONFLICT (entity_id, provider, environment, channel) DO UPDATE SET status = excluded.status, error_code = excluded.error_code;
