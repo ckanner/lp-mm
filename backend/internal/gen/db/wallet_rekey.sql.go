@@ -535,6 +535,40 @@ func (q *Queries) NextWalletMailKey(ctx context.Context, arg NextWalletMailKeyPa
 	return i, err
 }
 
+const nextWalletOrderKey = `-- name: NextWalletOrderKey :one
+SELECT withdrawal_id, wallet_account_id, intent_hmac, intent_hmac_key_version, request_cipher, request_key_version FROM wallet_withdrawals
+WHERE entity_id = $1 AND withdrawal_id > $2 AND least(intent_hmac_key_version, request_key_version) < $3::integer ORDER BY withdrawal_id LIMIT 1 FOR NO KEY UPDATE
+`
+
+type NextWalletOrderKeyParams struct {
+	EntityID   string
+	After      string
+	KeyVersion int32
+}
+
+type NextWalletOrderKeyRow struct {
+	WithdrawalID         string
+	WalletAccountID      string
+	IntentHmac           []byte
+	IntentHmacKeyVersion int32
+	RequestCipher        []byte
+	RequestKeyVersion    int32
+}
+
+func (q *Queries) NextWalletOrderKey(ctx context.Context, arg NextWalletOrderKeyParams) (NextWalletOrderKeyRow, error) {
+	row := q.db.QueryRow(ctx, nextWalletOrderKey, arg.EntityID, arg.After, arg.KeyVersion)
+	var i NextWalletOrderKeyRow
+	err := row.Scan(
+		&i.WithdrawalID,
+		&i.WalletAccountID,
+		&i.IntentHmac,
+		&i.IntentHmacKeyVersion,
+		&i.RequestCipher,
+		&i.RequestKeyVersion,
+	)
+	return i, err
+}
+
 const nextWalletPayeeKey = `-- name: NextWalletPayeeKey :one
 SELECT beneficiary_id, wallet_account_id, rail, display_target, intent_hmac, coalesce(intent_hmac_key_version, 0)::integer AS intent_hmac_key_version, target_cipher, target_key_version, target_hmac, target_hmac_key_version
 FROM wallet_beneficiaries WHERE entity_id = $1 AND beneficiary_id > $2
@@ -643,7 +677,6 @@ SELECT other.table_name::text AS table_name, other.rows::bigint AS rows FROM (
     UNION ALL SELECT 'channel_webhook_events', count(*) FROM channel_webhook_events WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer OR evidence_key_version <> $1::integer OR counterparty_key_version <> $1::integer
     UNION ALL SELECT 'channel_webhook_conflicts', count(*) FROM channel_webhook_conflicts WHERE content_hmac_key_version <> $1::integer OR raw_key_version <> $1::integer
     UNION ALL SELECT 'channel_fact_seals', count(*) FROM channel_fact_seals WHERE seal_hmac_key_version <> $1::integer
-    UNION ALL SELECT 'wallet_withdrawals', count(*) FROM wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer OR request_key_version <> $1::integer
     UNION ALL SELECT 'wallet_payouts', count(*) FROM wallet_payouts WHERE target_key_version <> $1::integer
     UNION ALL SELECT 'wallet_convert_orders', count(*) FROM wallet_convert_orders WHERE intent_hmac_key_version <> $1::integer
 ) other WHERE other.rows > 0 ORDER BY other.table_name
@@ -960,6 +993,30 @@ func (q *Queries) RekeyWalletMail(ctx context.Context, arg RekeyWalletMailParams
 	return err
 }
 
+const rekeyWalletOrder = `-- name: RekeyWalletOrder :exec
+UPDATE wallet_withdrawals SET intent_hmac = $1, intent_hmac_key_version = $2::integer, request_cipher = $3, request_key_version = $2::integer
+WHERE entity_id = $4 AND withdrawal_id = $5
+`
+
+type RekeyWalletOrderParams struct {
+	IntentHmac    []byte
+	KeyVersion    int32
+	RequestCipher []byte
+	EntityID      string
+	WithdrawalID  string
+}
+
+func (q *Queries) RekeyWalletOrder(ctx context.Context, arg RekeyWalletOrderParams) error {
+	_, err := q.db.Exec(ctx, rekeyWalletOrder,
+		arg.IntentHmac,
+		arg.KeyVersion,
+		arg.RequestCipher,
+		arg.EntityID,
+		arg.WithdrawalID,
+	)
+	return err
+}
+
 const rekeyWalletPayee = `-- name: RekeyWalletPayee :exec
 UPDATE wallet_beneficiaries SET target_cipher = $1, target_key_version = $2::integer, target_hmac = $3, target_hmac_key_version = $2::integer,
     intent_hmac = $4::bytea, intent_hmac_key_version = CASE WHEN $4::bytea IS NOT NULL THEN $2::integer END
@@ -1099,6 +1156,7 @@ SELECT held.table_name::text AS table_name, held.due::bigint AS due, held.kept::
     -- Withdrawals name a payout target for ever, also a deleted one.
     UNION ALL SELECT 'wallet_beneficiaries', count(*), 0 FROM wallet_beneficiaries WHERE intent_hmac_key_version <> $1::integer OR target_key_version <> $1::integer
         OR target_hmac_key_version <> $1::integer
+    UNION ALL SELECT 'wallet_withdrawals', count(*), 0 FROM wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer OR request_key_version <> $1::integer
 ) held WHERE held.table_name = ANY($2::text[]) ORDER BY array_position($2::text[], held.table_name)
 `
 

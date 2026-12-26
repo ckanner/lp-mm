@@ -848,3 +848,70 @@ func TestWithdrawalBlocks(t *testing.T) {
 	d.past(t, "DELETE FROM wallet_controls")
 	blocks("no switch at all", "HALTED TARGET_REVOKED ACCOUNT_SUSPENDED", "HALTED TARGET_REVOKED ACCOUNT_SUSPENDED")
 }
+
+// The command moves what was asked for and its digest, also of an order that is over, and
+// the next key alone is enough.
+func TestWithdrawalNewKey(t *testing.T) {
+	d := openTables(t, "00043_wallet_recon")
+	ctx := t.Context()
+	one, _ := d.submitters(t)
+	in := one.wants(t, "N1", "100", one.trusts(t, "T1", payeeChain("TRC20", payeeTron)))
+	first := one.accepted(t, in)
+	typed := one.typed(t, "N2", "100", payeeChain("ERC20", payeeEther))
+	second := one.accepted(t, typed)
+	service, owner := openCustomers(t, d.b, walletKey(2), walletKey(1)), postgres.New(d.a)
+	one.customers = service
+	last := one.wants(t, "N3", "100", in.Payee)
+	third := one.accepted(t, last)
+	d.past(t, "UPDATE wallet_withdrawals SET status='COMPLETED',settled=requested-fee,charged_fee=fee,remaining_frozen=0,completed_at=now(),revision=3 WHERE withdrawal_id='"+first.ID+"';"+
+		"INSERT INTO wallet_withdrawal_events(entity_id,withdrawal_id,revision,from_status,to_status,actor,settled,charged_fee,journal_id) SELECT entity_id,withdrawal_id,3,'SENT_PROCESSING','COMPLETED','cobo',settled,charged_fee,freeze_journal_id FROM wallet_withdrawals WHERE withdrawal_id='"+first.ID+"'")
+	facts := "(SELECT string_agg((to_jsonb(w)-'{intent_hmac,intent_hmac_key_version,request_cipher,request_key_version}'::text[])::text,';' ORDER BY withdrawal_id) FROM wallet_withdrawals w)"
+	var before string
+	requireOK(t, d.a.QueryRow(ctx, "SELECT "+facts).Scan(&before))
+	d.past(t, "DELETE FROM wallet_users WHERE uid NOT IN (SELECT uid FROM wallet_totp_factors);DELETE FROM wallet_virtual_accounts") // Theirs never opened.
+	d.past(t, "CREATE TABLE old_orders AS SELECT withdrawal_id,intent_hmac,request_cipher FROM wallet_withdrawals")
+	change := "UPDATE wallet_withdrawals SET request_cipher=set_byte(request_cipher,20,get_byte(request_cipher,20)#1) WHERE withdrawal_id='" + second.ID + "'"
+	d.past(t, change)
+	got, err := service.store.Rekey(ctx, owner, "owner", "case-1")
+	if !errors.Is(err, postgres.ErrRekeyLeft) || len(got) != 15 {
+		t.Fatal("replaced what does not open", got, err)
+	}
+	rekeyed(t, got[14:], "wallet_withdrawals 1 1 0;")
+	d.past(t, change)
+	got, err = service.store.Rekey(ctx, owner, "owner", "case-1")
+	requireOK(t, err)
+	rekeyed(t, got[14:], "wallet_withdrawals 1 0 0;")
+	// Of a row one half may have moved already.
+	d.past(t, "UPDATE wallet_withdrawals w SET request_cipher=o.request_cipher,request_key_version=1 FROM old_orders o WHERE w.withdrawal_id=o.withdrawal_id AND o.withdrawal_id='"+first.ID+"';"+
+		"UPDATE wallet_withdrawals w SET intent_hmac=o.intent_hmac,intent_hmac_key_version=1 FROM old_orders o WHERE w.withdrawal_id=o.withdrawal_id AND o.withdrawal_id='"+second.ID+"';DELETE FROM wallet_rekeys;DELETE FROM wallet_key_versions")
+	broken := change[:strings.Index(change, second.ID)] + first.ID + "';UPDATE wallet_withdrawals SET intent_hmac=set_byte(intent_hmac,0,get_byte(intent_hmac,0)#1) WHERE withdrawal_id='" + second.ID + "'"
+	d.past(t, broken)
+	if got, err = service.store.Rekey(ctx, owner, "owner", "case-1"); !errors.Is(err, postgres.ErrRekeyLeft) {
+		t.Fatal("replaced half of a row", got, err)
+	}
+	rekeyed(t, got[14:], "wallet_withdrawals 0 2 0;")
+	d.past(t, broken)
+	got, err = service.store.Rekey(ctx, owner, "owner", "case-1")
+	requireOK(t, err)
+	rekeyed(t, got[14:], "wallet_withdrawals 2 0 0;")
+	expect(t, d.a, "$1="+facts, before) // Nothing else of an order has changed.
+
+	one.customers = openCustomers(t, d.b, walletKey(2))
+	for _, c := range []struct {
+		in   withdrawals.Request
+		want withdrawals.Order
+	}{{in, first}, {typed, second}, {last, third}} {
+		if again := one.accepted(t, c.in); again.ID != c.want.ID {
+			t.Error("another order after the change", c.in.Number)
+		}
+		c.in.Amount = "101"
+		_, err = one.submit(t, c.in)
+		answered(t, err, "CONFLICT")
+	}
+	var sealed []byte
+	requireOK(t, d.a.QueryRow(ctx, "SELECT request_cipher FROM wallet_withdrawals WHERE withdrawal_id=$1", first.ID).Scan(&sealed))
+	text, err := labelSeal(t, 2, "octoport-payout-review/v1").Open(nil, sealed[:12], sealed[12:], []byte(ports.Canonical("wallet", "withdrawal", "issuer", "w1", first.ID).Reveal()))
+	if requireOK(t, err); !strings.Contains(string(text), in.Payee) || !strings.Contains(string(text), payeeTron) || !strings.Contains(string(text), "ann@example.test") {
+		t.Error("the request does not say what was asked for")
+	}
+}

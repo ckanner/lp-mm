@@ -1231,6 +1231,11 @@ def wallet_withdrawals(probe):
         ("internal/gen/db", "wallet_withdrawals.sql.go", "withdrawal_id = $2 FOR NO KEY UPDATE", "withdrawal_id = $2", "TestWithdrawalLockOrder"),
         ("internal/gen/db", "wallet_payees.sql.go", "AND b.deleted_at IS NULL AND b.revoked_at IS NULL", "AND b.deleted_at IS NULL", "TestWithdrawalRefused"),
         ("internal/gen/db", "wallet_payees.sql.go", "(b.revoked_at IS NOT NULL OR $5::boolean AND", "($5::boolean AND", "TestWithdrawalRefused"),
+        ("internal/gen/db", "wallet_rekey.sql.go", "least(intent_hmac_key_version, request_key_version) < $3::integer", "intent_hmac_key_version < $3::integer", "TestWithdrawalNewKey"),
+        ("internal/gen/db", "wallet_rekey.sql.go", "least(intent_hmac_key_version, request_key_version) < $3::integer", "request_key_version < $3::integer", "TestWithdrawalNewKey"),
+        ("internal/gen/db", "wallet_rekey.sql.go", "wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer OR request_key_version <> $1::integer", "wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer", "TestWithdrawalNewKey"),
+        ("internal/gen/db", "wallet_rekey.sql.go", "wallet_withdrawals WHERE intent_hmac_key_version <> $1::integer OR request_key_version <> $1::integer", "wallet_withdrawals WHERE request_key_version <> $1::integer", "TestWithdrawalNewKey"),
+        ("internal/adapters/postgres", "wallet_orders.go", "IntentHmac: intent(s.vault.keys[s.vault.current].digest)", "IntentHmac: row.IntentHmac", "TestWithdrawalNewKey"),
     ]:
         probe(*case)
 

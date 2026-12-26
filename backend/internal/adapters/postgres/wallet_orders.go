@@ -405,3 +405,19 @@ func (f *Facts) WithdrawalBlocks(ctx context.Context, entity, id string, use wit
 	}
 	return out, nil
 }
+
+func (s *WalletAuth) rekeyOrder(ctx context.Context, f *Facts, after string) (string, []int64, error) {
+	row, err := f.q.NextWalletOrderKey(ctx, db.NextWalletOrderKeyParams{EntityID: s.entity, After: after, KeyVersion: s.vault.current})
+	if err != nil {
+		return after, nil, err
+	}
+	raw, sealed, ok := s.vault.review.again(row.RequestKeyVersion, orderPlace(s.entity, row.WalletAccountID, row.WithdrawalID), row.RequestCipher)
+	c, broken := withdrawals.ReadContent(raw)
+	intent := func(key []byte) []byte { return orderIntent(key, s.entity, row.WalletAccountID, c) }
+	// Only the digest of this very request is made again.
+	if !ok || broken != nil || !s.matches(row.IntentHmacKeyVersion, row.IntentHmac, intent) {
+		return row.WithdrawalID, nil, nil
+	}
+	return row.WithdrawalID, []int64{1}, f.q.RekeyWalletOrder(ctx, db.RekeyWalletOrderParams{EntityID: s.entity, WithdrawalID: row.WithdrawalID, KeyVersion: s.vault.current,
+		IntentHmac: intent(s.vault.keys[s.vault.current].digest), RequestCipher: sealed})
+}
