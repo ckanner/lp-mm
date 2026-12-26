@@ -1282,6 +1282,7 @@ def wallet_console(probe):
         (sql, 'identity.sql.go', "coalesce(v.profile->'Grants' @> to_jsonb($4::text),false)", '$4::text IS NOT NULL', 'TestWalletReviewerLeaves'),
         (sql, 'identity.sql.go', 'SELECT (NOT EXISTS(SELECT FROM ops_commands c', 'SELECT (false AND NOT EXISTS(SELECT FROM ops_commands c', 'TestWalletReviewerLeaves'),
         (store, 'wallet_review.go', 'err != nil || !there {', 'err != nil || !there && false {', 'TestWalletReviewerLeaves'),
+        (store, 'wallet_review.go', 'row.ProposedBy, identity.WalletCompliance', 'row.ProposedBy, identity.WalletPolicies', 'TestWalletReviewerLeaves'),
         (sql, 'identity.sql.go', 'SELECT FROM access_users WHERE entity_id=$1 AND principal=$2 FOR SHARE', 'SELECT FROM access_users WHERE entity_id=$1 AND principal=$2', 'TestWalletReviewerLeaves'),
         (sql, 'ops_wallet.sql.go', "SELECT e.to_status = 'APPROVED_KYC_VENDOR' AS good", 'SELECT true AS good', 'TestWalletRecoveryGuards'),
         (sql, 'ops_wallet.sql.go', 'd.content_sha256 = p.content_sha256', 'd.attachment_id = p.attachment_id', 'TestWalletRecoveryGuards'),
