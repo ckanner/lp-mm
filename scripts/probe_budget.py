@@ -1384,6 +1384,8 @@ CASES = (
      "TestWalletReconClosing/covered_without_the_next_day", "want LP014 the coverage"),
     ("00043_wallet_recon", "run.business_day <> (NEW.confirmed_at AT TIME ZONE run.zone)::date", "false",
      "TestWalletReconConfirm/result_of_yesterday", "want LP013 this day has gone by"),
+    ("00043_wallet_recon", "(NEW.confirmed_at AT TIME ZONE run.zone)::date", "(NEW.confirmed_at AT TIME ZONE 'UTC')::date",
+     "TestWalletReconZones", "this day has gone by"),
     # An ended hedge stays open until a current receipt names it. Late fills may
     # only add to it, and hedges that never leave stop business.
     ('00044_hedge_endings', ' FOR EACH ROW WHEN (NEW.outcome<>\'DUPLICATE\')', ' FOR EACH ROW',

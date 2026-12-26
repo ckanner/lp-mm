@@ -155,19 +155,30 @@ func openRecon(t *testing.T) *walletTables {
 	return d
 }
 
+const hourOld = `SELECT test_cut('bank-1',1,now()-interval '1 hour','[{"currency":"USD","posted":100.25,"held":1}]'),test_cut('pool',1,now()-interval '1 hour','[{"network":"TRC20","currency":"USDT","vault":"HOT","posted":50}]')`
+
+// dayBefore makes yesterday's results of those of today.
+const dayBefore = `UPDATE wallet_recon_runs SET business_day=business_day-1,cut_at=(cut_at AT TIME ZONE zone-interval '1 day') AT TIME ZONE zone;
+UPDATE wallet_recon_items SET business_day=business_day-1;UPDATE wallet_recon_heads SET business_day=business_day-1;`
+
 // openRound has two pools with a balance of an hour ago, and limits that allow it.
 func openRound(t *testing.T) *walletTables {
 	t.Helper()
 	d := openRules(t)
-	d.run(t, `SELECT test_cut('bank-1',1,now()-interval '1 hour','[{"currency":"USD","posted":100.25,"held":1}]'),test_cut('pool',1,now()-interval '1 hour','[{"network":"TRC20","currency":"USDT","vault":"HOT","posted":50}]')`)
+	d.run(t, hourOld)
 	return d
 }
 
 // openRules has accounts and limits from long ago, and no balance yet.
 func openRules(t *testing.T) *walletTables {
 	t.Helper()
+	return openZone(t, reconZone())
+}
+
+func openZone(t *testing.T, zone string) *walletTables {
+	t.Helper()
 	d := openRecon(t)
-	_, err := d.a.Exec(t.Context(), strings.ReplaceAll(reconFunctions, "'ZONE'", "'"+reconZone()+"'"))
+	_, err := d.a.Exec(t.Context(), strings.ReplaceAll(reconFunctions, "'ZONE'", "'"+zone+"'"))
 	requireOK(t, err)
 	d.run(t, channelAccounts)
 	d.past(t, `SELECT test_policy_recon('{"window_seconds":72000,"statement_seconds":43200}')`)
@@ -548,8 +559,7 @@ func TestWalletReconConfirm(t *testing.T) {
 		{"balance that has grown old", "LP014 too old", amid(history("UPDATE channel_balance_heads SET as_of=now()-interval '12 hours 1 millisecond' WHERE provider='bank'"), confirm)},
 		{"pool that has appeared", "LP014 left out", amid("SELECT test_cut('pool-2',1,now(),'["+solPool+",\"posted\":1}]')", confirm)},
 		{"limits that have been replaced", "LP013 limits in force", amid(`SELECT test_policy_recon('{"statement_seconds":43200}')`, confirm)},
-		{"result of yesterday", "LP013 this day has gone by", amid(history(`UPDATE wallet_recon_runs SET business_day=business_day-1,cut_at=(cut_at AT TIME ZONE zone-interval '1 day') AT TIME ZONE zone;
-UPDATE wallet_recon_items SET business_day=business_day-1;UPDATE wallet_recon_heads SET business_day=business_day-1`), "SELECT test_confirm(test_today()-1,'INTRADAY')")},
+		{"result of yesterday", "LP013 this day has gone by", amid(history(dayBefore), "SELECT test_confirm(test_today()-1,'INTRADAY')")},
 		{"time of a balance made up", "LP003", oneSnapshot + "UPDATE wallet_recon_heads SET as_of=now(),confirmed_at=now()"},
 		{"pool left out", "LP014 left out", reconRound(today, bankFine, found(""), found("", usdTrial))},
 		{"pool that is said not to be configured", "LP014 left out", reconRound(today, found(`"run":{"result":"NOT_CONFIGURED"},`), hotFine, found("", usdTrial))},
@@ -584,6 +594,24 @@ UPDATE wallet_recon_items SET business_day=business_day-1;UPDATE wallet_recon_he
 	})
 	d.run(t, none(""))
 	expect(t, d.b, "(SELECT bool_and(result='MISSING_EXTERNAL' AND policy_version IS NULL AND as_of IS NULL) FROM wallet_recon_current)")
+}
+
+// The business day is that of the zone of the limits. At any time one of these two has
+// another date than UTC. Everything is in one transaction, so that no midnight comes
+// between a round and its confirmation.
+func TestWalletReconZones(t *testing.T) {
+	for _, zone := range []string{"Pacific/Kiritimati", "Etc/GMT+12"} {
+		t.Run(zone, func(t *testing.T) {
+			d := openZone(t, zone)
+			d.run(t, hourOld)
+			again := func(change, day string) string {
+				return reconRound("test_today()", bankFine, hotFine, coverFine) + ";" + history(change+"UPDATE wallet_recon_heads SET confirmed_at=confirmed_at-interval '1 second'") + ";SELECT test_confirm(" + day + ",'INTRADAY')"
+			}
+			d.refuse(t, []refusal{{"result of yesterday", "LP013 this day has gone by", again(dayBefore, "test_today()-1")}})
+			d.run(t, again("", "test_today()"))
+			expect(t, d.b, "(SELECT count(*)=3 AND bool_and(h.confirmed_at=r.cut_at AND r.business_day=(r.cut_at AT TIME ZONE '"+zone+"')::date) FROM wallet_recon_heads h JOIN wallet_recon_runs r USING (entity_id,business_day,check_code,version))")
+		})
+	}
 }
 
 // Of two rounds at the same time one is stored.
