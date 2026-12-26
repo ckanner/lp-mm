@@ -91,7 +91,10 @@ function Resume({
       <p className="ops-notice" data-warn="true">
         原单{ended[resume.terminal]}，
         {resume.terminal === "FILLED" ? "已无未成交" : `还有 ${money(item.released, base)} 未成交`}
-        。报价与对冲已停，等待确认恢复。
+        。
+        {item.pair === "USDT/USD"
+          ? "兑换对冲已停，等待确认恢复。与机构共用账户时，机构报价也已停。"
+          : "报价与对冲已停，等待确认恢复。"}
       </p>
       {canResume(desk.access) ? (
         <Confirm

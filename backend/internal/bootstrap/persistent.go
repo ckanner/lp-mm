@@ -354,7 +354,7 @@ func (r persistentService) trade(ctx context.Context, req id.Request, rules id.R
 
 func (r persistentService) leasedDesk(ctx context.Context) postgres.Desk {
 	source := feed()
-	return postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.enabled.limit(r.marketInputs(ctx)), LeasedFeed: &source}
+	return postgres.Desk{Trading: r.trading, Control: r.control, Snapshot: r.enabled.limit(r.marketInputs(ctx)), LeasedFeed: &source, LeasedAccount: hedgeAccount}
 }
 
 // Without a current USDT/USD range the depth stays visible, the settlement
@@ -368,12 +368,12 @@ func persistentMarket() string {
  h.origin,h.version,h.captured_us,h.bid,h.ask
  FROM (` + postgres.LeasedMarketHeads() + `) h LEFT JOIN LATERAL (
   SELECT max(trim_scale(available)::text) FILTER (WHERE asset=$3) AS available,max(observed_us) AS observed_us,min(expires_us) AS expires_us
-  FROM hedge_inventory WHERE venue=h.venue AND entity_id=$4 AND venue_account='demo' AND ledger_key='inventory'
+  FROM hedge_inventory WHERE venue=h.venue AND entity_id=$4 AND venue_account='` + hedgeAccount + `' AND ledger_key='inventory'
   AND asset IN (split_part(h.pair,'/',1),$3) AND NOT refresh_required
   AND expires_us > (extract(epoch FROM clock_timestamp())*1000000)::bigint
   HAVING count(*)=2) i ON true
  WHERE h.venue=$1 AND h.pair=$2
- AND ` + postgres.TradeAllowed()
+ AND ` + postgres.TradeAllowed("'"+hedgeAccount+"'")
 }
 
 func (r persistentService) marketInputs(ctx context.Context) func(string) desk.Inputs {

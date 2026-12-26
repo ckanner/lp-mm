@@ -49,7 +49,12 @@ AND (NOT sqlc.arg(require_clearing)::boolean AND NOT EXISTS(
 SELECT revision FROM hedge_inventory WHERE entity_id=$1 AND venue=$2 AND venue_account=$3 AND asset=$4 AND ledger_key=$5 FOR SHARE;
 
 -- name: CurrentUSD :one
-SELECT trim_scale(coalesce((SELECT net FROM currency_exposures WHERE entity_id=$1 AND currency='USD'),0))::text AS net_usd;
+-- The dollars of the institutions, in the same categories as currency_exposures.
+-- Every account of the wallet has this prefix and no journal mixes the books, so
+-- both sides of a conversion stay out, whichever way it moves the dollars.
+SELECT trim_scale(coalesce(sum(balance),0))::text AS net_usd FROM ledger_accounts
+WHERE entity_id=$1 AND currency='USD' AND left(account_key,7)<>'wallet:'
+ AND category IN ('BANK','BROKER','VENUE','CLIENT','MARGIN','CUSTODY');
 
 -- name: CreateQuote :one
 WITH created AS (

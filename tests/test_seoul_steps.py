@@ -202,7 +202,11 @@ class TestBlocks(unittest.TestCase):
             self.assertIn("U3", text)
         # What the runbook says about the ready line holds in the program.
         source = (ROOT / "backend/internal/bootstrap/testnet_hedge.go").read_text(encoding="utf-8")
-        self.assertIn("EXISTS(SELECT 1 FROM hedge_endings e WHERE e.entity_id=b.entity_id AND e.command_id IS NULL)", source)
+        self.assertIn('postgres.OpenEnding("b.entity_id", "b.venue", "b.venue_account")', source)
+        lease = (ROOT / "backend/internal/adapters/postgres/market_lease.go").read_text(encoding="utf-8")
+        self.assertIn('return "EXISTS(SELECT FROM hedge_endings e " + sentPlan("e") + " WHERE e.entity_id=" + entity + " AND e.command_id IS NULL AND " + TradingPlan(venue, account) + ")"', lease)
+        # Every hedge of the institutions counts. Only a conversion from another account does not.
+        self.assertIn("return \"(p.instrument<>'\" + market.StableDollar + \"' OR \" + account + \"='' OR (p.venue,p.venue_account)=(\" + venue + \",\" + account + \"))\"", lease)
         ends = (ROOT / "backend/db/migrations/00044_hedge_endings.sql").read_text(encoding="utf-8")
         self.assertIn("NEW.state IN ('CANCELED','REJECTED')", ends)
         self.assertEqual(README.count("未经确认的撤销、被拒委托"), 2)

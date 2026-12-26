@@ -59,19 +59,19 @@ func TestFrameValuation(t *testing.T) {
 	}
 	ether.Route.Pair = "ETH/USDT"
 	for _, tc := range []struct {
-		name, net, cost   string
-		books             []json.RawMessage
-		profit, committed string
+		name, net, cost string
+		books           []json.RawMessage
+		profit          string
 	}{
-		{"long takes the lowest bid", "2", "150", []json.RawMessage{far, near}, "40", "180"},
-		{"short takes the highest ask", "-2", "150", []json.RawMessage{near, far}, "-90", "264"},
-		{"flat needs no price", "0", "0", nil, "0", "0"},
-		{"no book", "2", "150", []json.RawMessage{}, "", ""},
-		{"no readable book", "2", "150", []json.RawMessage{json.RawMessage("[]"), book("rumour", "100", "110", orderUS+1)}, "", ""},
-		{"no dollar range", "2", "150", []json.RawMessage{late}, "-148", ""},
-		{"a coin takes the dollar range", "-10", "8", []json.RawMessage{near}, "-3", "11"},
-		{"a coin outlives its range", "-10", "8", []json.RawMessage{late}, "", ""},
-		{"other pair", "2", "150", []json.RawMessage{asJSON(ether)}, "", ""},
+		{"long takes the lowest bid", "2", "150", []json.RawMessage{far, near}, "40"},
+		{"short takes the highest ask", "-2", "150", []json.RawMessage{near, far}, "-90"},
+		{"flat needs no price", "0", "0", nil, "0"},
+		{"no book", "2", "150", []json.RawMessage{}, ""},
+		{"no readable book", "2", "150", []json.RawMessage{json.RawMessage("[]"), book("rumour", "100", "110", orderUS+1)}, ""},
+		{"the quote currency needs no dollar range", "2", "150", []json.RawMessage{late}, "-148"},
+		{"a coin takes the dollar range", "-10", "8", []json.RawMessage{near}, "-3"},
+		{"a coin outlives its range", "-10", "8", []json.RawMessage{late}, ""},
+		{"other pair", "2", "150", []json.RawMessage{asJSON(ether)}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			old := "777" // An evaluation from an earlier market never fills a gap.
@@ -81,15 +81,14 @@ func TestFrameValuation(t *testing.T) {
 			}
 			rows := []framePosition{{Position: ops.Position{Pair: pair, Net: tc.net, Unrealized: &old, Sendable: new("0")}, OpenCost: tc.cost, MarkUS: orderUS}}
 			var v ops.Risk
-			runSQL(t, []sqlStep{rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(ops.Aggregate{Asset: "USD"}), asJSON(rows), []byte("[]"), asJSON(tc.books))},
+			steps := []sqlStep{rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(ops.Aggregate{Asset: "USD"}), asJSON(rows), []byte("[]"), asJSON(tc.books))}
+			if pair == market.StableDollar {
+				steps = append(steps, rowOf("ConvertUsage", "100", int32(0)))
+			}
+			runSQL(t, steps,
 				func(f *Facts) error { var e error; v, e = f.readRiskFrame(t.Context(), "desk", true); return e }, nil)
-			for _, x := range []struct {
-				got  *string
-				want string
-			}{{v.Positions[0].Unrealized, tc.profit}, {v.Aggregate.Exposure, tc.committed}} {
-				if (x.got == nil) != (x.want == "") || x.got != nil && *x.got != x.want {
-					t.Fatalf("got %v, want %q", x.got, x.want)
-				}
+			if got := v.Positions[0].Unrealized; (got == nil) != (tc.profit == "") || got != nil && *got != tc.profit {
+				t.Fatalf("got %v, want %q", got, tc.profit)
 			}
 			if (v.ExpiresAt == v.AsOf) != (tc.profit == "") {
 				t.Fatal("an unpriced position left the view actionable", v.ExpiresAt)
@@ -97,11 +96,56 @@ func TestFrameValuation(t *testing.T) {
 			if pair != market.StableDollar {
 				return
 			}
-			if len(v.Alerts) != 1 || v.Alerts[0].Text != "该币对不自动对冲，待兑换功能处理" || v.Alerts[0].Since != v.AsOf || *v.Positions[0].Sendable != "0" {
+			if len(v.Alerts) != 1 || v.Alerts[0].Text != "该币对不自动对冲，待兑换功能处理" || v.Alerts[0].Since != v.AsOf || !v.Alerts[0].ObservedOnly || *v.Positions[0].Sendable != "0" {
 				t.Fatal("a position nobody hedges looks handled", v.Alerts)
 			}
 		})
 	}
+}
+
+// Two desks, two figures, both from the database. An unknown one stays unknown.
+// TestExposureTotal has the arithmetic.
+func TestFrameDesks(t *testing.T) {
+	var v ops.Risk
+	worth := ops.Aggregate{Asset: "USD", Limit: new("500"), Exposure: new("180"), Combined: new("191")}
+	run := func(btc, coin string, usage []sqlStep, want error) {
+		t.Helper()
+		rows := []framePosition{{Position: ops.Position{Pair: "BTC/USDT", Net: btc, Sendable: new("0")}, OpenCost: "150", MarkUS: orderUS},
+			{Position: ops.Position{Pair: market.StableDollar, Net: coin}, OpenCost: "8", SinceUS: orderUS - 2000000}}
+		frame := rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(worth), asJSON(rows), []byte("[]"), []byte("[]"))
+		runSQL(t, append([]sqlStep{frame}, usage...), func(f *Facts) error { var e error; v, e = f.readRiskFrame(t.Context(), "desk", true); return e }, want)
+	}
+	usage := func(limit string, state int32) []sqlStep { return []sqlStep{rowOf("ConvertUsage", limit, state)} }
+	run("2", "-10", usage("20", 0), nil)
+	if *v.Aggregate.Exposure != "180" || *v.Aggregate.Combined != "191" || *v.Aggregate.Limit != "500" || *v.Positions[1].Limit != "20" || len(v.Alerts) != 1 {
+		t.Fatal("the desks were mixed", v.Aggregate, v.Alerts)
+	}
+	// The console refuses an alarm without a recorded start that claims one.
+	if a := v.Alerts[0]; a.Since != opStamp(orderUS-2000000) || a.ObservedOnly {
+		t.Fatal("wrong start of the position", a)
+	}
+	worth.Combined = nil
+	run("0", "-10", usage("20", 0), nil)
+	if v.Aggregate.Exposure == nil || *v.Aggregate.Exposure != "180" || v.Aggregate.Combined != nil {
+		t.Fatal("an unpriced conversion hides the institutions, or looks like nothing", v.Aggregate)
+	}
+	run("0", "0", nil, nil)
+	if len(v.Alerts) != 0 || v.Positions[1].Limit != nil {
+		t.Fatal("an empty desk raises an alarm", v.Alerts)
+	}
+	for _, x := range []struct {
+		state       int32
+		limit, text string
+	}{{1, "12", "已到告警线，上限 12 USDT"}, {2, "10", "已达到上限，同方向的兑换不再成交，上限 10 USDT"}, {-1, "", "没有对应方向的兑换条款"}} {
+		run("2", "-10", usage(x.limit, x.state), nil)
+		if len(v.Alerts) != 2 {
+			t.Fatal("no alarm for the limit of the conversions", x)
+		}
+		if a := v.Alerts[1]; a.ID != "CONVERT-LIMIT" || a.Reference != "CONVERT_LIMIT" || a.Since != v.AsOf || !a.ObservedOnly || !strings.Contains(a.Text, "兑换持仓 -10 USDT ") || !strings.Contains(a.Text, x.text) {
+			t.Fatal("wrong alarm for the limit of the conversions", x, a)
+		}
+	}
+	run("2", "-10", []sqlStep{sqlError("ConvertUsage", io.EOF)}, io.EOF)
 }
 
 func TestDollarWarnings(t *testing.T) {
@@ -119,20 +163,21 @@ func TestDollarWarnings(t *testing.T) {
 		{"disabled", nil, nil, nil, ""},
 		{"unknown net", []frameLimits{standard}, nil, []string{"NET"}, "超出可表示范围"},
 		{"malformed net", []frameLimits{standard}, new("7?"), []string{"NET"}, "不可用"},
-		{"no USD", []frameLimits{standard}, nil, nil, ""},
+		{"no USD", []frameLimits{standard}, new("0"), nil, ""},
 		{"flat", []frameLimits{standard}, new("0"), nil, ""},
 		{"below", []frameLimits{standard}, new("7"), nil, ""},
-		{"exact long", []frameLimits{standard, wide}, &long, []string{"LONG"}, "净多头 " + long + " USD"},
-		{"exact short", []frameLimits{wide, standard}, new("-5"), []string{"SHORT"}, "净空头 5 USD"},
+		{"exact long", []frameLimits{standard, wide}, &long, []string{"LONG"}, "机构美元净多头 " + long + " USD"},
+		{"exact short", []frameLimits{wide, standard}, new("-5"), []string{"SHORT"}, "机构美元净空头 5 USD"},
 		{"overlap", []frameLimits{wide, standard}, new("-11"), []string{"SHORT"}, "净空头 11 USD"},
 		{"bad only", []frameLimits{bad, {LongUSD: "11", ShortUSD: "bad"}}, new("-10"), []string{"RULES"}, "有效的美元上限"},
 		{"mixed", []frameLimits{bad, standard, wide}, new("11"), []string{"RULES", "LONG"}, "净多头 11 USD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			summary := frameSummary{Aggregate: ops.Aggregate{Asset: "USD", Exposure: new("555"), Limit: new("999")}, USDLimits: tc.limits}
+			summary := frameSummary{Aggregate: ops.Aggregate{Asset: "USD", Exposure: new("555"), Limit: new("999")}, OwnUSD: tc.net, USDLimits: tc.limits}
+			// What the company holds in all, conversions included, is only shown.
 			balances := []ops.Balance{{Asset: "USDT", Net: new("8888")}}
 			if tc.name != "no USD" {
-				balances = append(balances, ops.Balance{Asset: "USD", Net: tc.net, Bank: new("900"), Margin: new("91")})
+				balances = append(balances, ops.Balance{Asset: "USD", Net: new("-7777"), Bank: new("900"), Margin: new("91")})
 			}
 			step := func() []sqlStep {
 				return []sqlStep{rowOf("RiskFrame", orderUS, orderUS+1000, false, asJSON(summary), []byte("[]"), asJSON(balances), []byte("[]"))}
@@ -143,7 +188,7 @@ func TestDollarWarnings(t *testing.T) {
 				report, err = f.readRiskFrame(t.Context(), "desk", true)
 				return err
 			}, nil)
-			if len(report.Alerts) != len(tc.want) || report.Aggregate.Exposure == nil || *report.Aggregate.Exposure != "555" || report.Aggregate.Limit == nil || *report.Aggregate.Limit != "999" {
+			if len(report.Alerts) != len(tc.want) || report.Aggregate.Exposure == nil || *report.Aggregate.Exposure != "555" || report.Aggregate.Limit == nil || *report.Aggregate.Limit != "999" || report.Aggregate.Combined != nil {
 				t.Fatal("signed net changed gross or duplicated warnings", report)
 			}
 			for i, code := range tc.want {

@@ -13,6 +13,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/app/hedge"
 	ops "github.com/ckanner/lp-mm/backend/internal/app/operations"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
 
@@ -37,7 +38,7 @@ func startDualVenue(t *testing.T, lostSpot bool) dualVenue {
 	if order.Pair != "BTC/EUR" || order.Side != "BUY" || order.Price != "50000" || order.Quantity != "0.02" || order.ClientOrderID != "dual-order" {
 		t.Fatal("wrong customer receipt")
 	}
-	wakes, err := b.db.DueRisk(ctx, b.a.Entity, orderClock(t, d), postgres.RiskWake{}, 3)
+	wakes, err := b.db.DueRisk(ctx, b.a.Entity, risk.TradingDesk, orderClock(t, d), postgres.RiskWake{}, 3)
 	requireOK(t, err)
 	if len(wakes) != 2 || wakes[0].Key != btcRisk || wakes[1].Key != b.r.Intent.Key || !wakes[0].At.Equal(order.FilledAt) || !wakes[1].At.Equal(order.FilledAt) {
 		t.Fatal("expected independent wakes at the customer fill", wakes)

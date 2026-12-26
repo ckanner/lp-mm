@@ -128,7 +128,7 @@ func venueTrace(events []simvenue.Event, key venue.Key, found bool) bool {
 
 func (v *venuePeer) dispatch(ctx context.Context, r *localSites, now time.Time, issuedMS int64) (string, error) {
 	req := r.venueRequest()
-	due, err := r.source.DueRisk(ctx, issuer, now, postgres.RiskWake{}, 2)
+	due, err := r.source.DueRisk(ctx, issuer, risk.TradingDesk, now, postgres.RiskWake{}, 2)
 	if err != nil {
 		return "", err
 	}

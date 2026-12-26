@@ -23,6 +23,7 @@ import (
 	"github.com/ckanner/lp-mm/backend/internal/domain/market"
 	"github.com/ckanner/lp-mm/backend/internal/domain/orders"
 	"github.com/ckanner/lp-mm/backend/internal/domain/recon"
+	"github.com/ckanner/lp-mm/backend/internal/domain/risk"
 	"github.com/ckanner/lp-mm/backend/internal/gen/db"
 	"github.com/ckanner/lp-mm/backend/internal/ports/venue"
 )
@@ -112,7 +113,7 @@ func lifecycleDispatch(t *testing.T, d *database, req postgres.HedgeRequest, ord
 	t.Helper()
 	ctx := t.Context()
 	control := postgres.New(d.b)
-	wakes, err := control.DueRisk(ctx, btcRisk.Entity, orderClock(t, d), postgres.RiskWake{}, 2)
+	wakes, err := control.DueRisk(ctx, btcRisk.Entity, risk.TradingDesk, orderClock(t, d), postgres.RiskWake{}, 2)
 	requireOK(t, err)
 	if len(wakes) != 1 || wakes[0].Key != btcRisk || !wakes[0].At.Equal(order.FilledAt) {
 		t.Fatal("expected the immediate wake of the customer fill")
@@ -164,7 +165,7 @@ func lifecycleDispatch(t *testing.T, d *database, req postgres.HedgeRequest, ord
 // Read the persisted queue from a new store, including the original order key.
 func lifecycleProbe(t *testing.T, d *database, clientID string, open bool) {
 	t.Helper()
-	active, err := postgres.New(d.b).HasOpenProbes(t.Context(), btcRisk.Entity)
+	active, err := postgres.New(d.b).HasOpenProbes(t.Context(), demoDesk(btcRisk.Entity))
 	requireOK(t, err)
 	if active != open {
 		t.Fatalf("wrong persisted recovery state: open=%v", active)
@@ -180,7 +181,7 @@ func lifecycleResidual(t *testing.T, d *database, req postgres.HedgeRequest) {
 	t.Helper()
 	ctx := t.Context()
 	store := postgres.New(d.b)
-	wakes, err := store.DueRisk(ctx, btcRisk.Entity, orderClock(t, d), postgres.RiskWake{}, 2)
+	wakes, err := store.DueRisk(ctx, btcRisk.Entity, risk.TradingDesk, orderClock(t, d), postgres.RiskWake{}, 2)
 	requireOK(t, err)
 	if len(wakes) != 1 || wakes[0].Key != btcRisk {
 		t.Fatal("canceled remainder did not wake the original instrument")
