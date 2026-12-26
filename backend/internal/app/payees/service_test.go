@@ -149,7 +149,7 @@ func TestAdd(t *testing.T) {
 	}
 	// What is wrong with a target waits until the number is known to be free.
 	in.Target.Code = "021000022"
-	if _, err := serviceFor(s).Add(t.Context(), origin, customer, in); err != nil || s.entry.Wrong != error(errTarget) {
+	if _, err := serviceFor(s).Add(t.Context(), origin, customer, in); err != nil || s.entry.Wrong != error(ErrTarget) {
 		t.Error("said too early", err, s.entry.Wrong)
 	}
 	in.Target.Rail = ""

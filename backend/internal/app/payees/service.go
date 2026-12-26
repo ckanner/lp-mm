@@ -77,12 +77,13 @@ type Service struct {
 	Page    int // The most of one page.
 }
 
-func (s Service) entry(number, label string, t Target) (Entry, error) {
+// Entry is a target before it has a number of the customer.
+func (s Service) Entry(label string, t Target) (Entry, error) {
 	full, place, err := s.Compare(t)
 	if err != nil {
 		return Entry{}, walletauth.ErrInvalid
 	}
-	return Entry{ID: rand.Text(), Number: number, Rail: t.Rail, Currency: t.Currency(), Shown: t.shown(),
+	return Entry{ID: rand.Text(), Rail: t.Rail, Currency: t.Currency(), Shown: t.shown(),
 		Content: Content{Label: label, Target: t, Full: full, Place: place}, Wrong: s.Checks.pass(t)}, nil
 }
 
@@ -92,7 +93,7 @@ func (s Service) Mail(ctx context.Context, from walletauth.Origin, who walletaut
 	if s.Letters == nil {
 		return time.Time{}, walletauth.ErrUnavailable
 	}
-	e, err := s.entry("", label, t)
+	e, err := s.Entry(label, t)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -104,10 +105,11 @@ func (s Service) Mail(ctx context.Context, from walletauth.Origin, who walletaut
 }
 
 func (s Service) Add(ctx context.Context, from walletauth.Origin, who walletauth.Session, in Request) (Payee, error) {
-	e, err := s.entry(in.Number, in.Label, in.Target)
+	e, err := s.Entry(in.Label, in.Target)
 	if err != nil {
 		return Payee{}, err
 	}
+	e.Number = in.Number
 	return walletauth.Numbered(ctx, s.Gate, s.Funds, from, who, in.FundPassword, in.Code,
 		func() (Payee, bool, error) { return s.Store.FindPayee(ctx, from, who, e) },
 		func(proof walletauth.Proof) (Payee, bool, error) {

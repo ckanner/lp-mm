@@ -8,11 +8,13 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ckanner/lp-mm/backend/internal/app/payees"
 	auth "github.com/ckanner/lp-mm/backend/internal/app/walletauth"
 	"github.com/ckanner/lp-mm/backend/internal/app/withdrawals"
 	"github.com/ckanner/lp-mm/backend/internal/domain/amount"
 	id "github.com/ckanner/lp-mm/backend/internal/domain/identity"
 	"github.com/ckanner/lp-mm/backend/internal/gen/wallet"
+	"github.com/ckanner/lp-mm/backend/internal/ports"
 )
 
 // payouts is the clerk for withdrawals, whose use cases share names with others.
@@ -28,6 +30,10 @@ func (k payouts) Read(_ context.Context, who auth.Session, id string) (withdrawa
 
 func (k payouts) Lookup(_ context.Context, who auth.Session, number string) (withdrawals.Order, error) {
 	return k.paid, k.ask("find order", auth.Origin{}, who, number)
+}
+
+func (k payouts) Submit(_ context.Context, _ auth.Origin, who auth.Session, in withdrawals.Request) (withdrawals.Order, error) {
+	return k.paid, k.ask("submit order", auth.Origin{}, who, in)
 }
 
 func TestWalletWithdrawals(t *testing.T) {
@@ -50,6 +56,8 @@ func TestWalletWithdrawals(t *testing.T) {
 		SettledAmount: "60", ChargedFeeAmount: "1.2", RefundedAmount: "38.8", ReturnedAmount: "5", DisplayStatus: "COMPLETED", DetailStatus: "PARTIAL_REFUNDED", CreatedAt: at, CompletedAt: &at,
 		FailureReasonCode: new("BANK_REJECTED"), ChargeBearer: new("SHA")}
 	body := &wallet.WithdrawalPreviewRequest{Rail: "USD_SWIFT", Amount: "100.00", ChargeBearer: new("SHA")}
+	order := &wallet.WithdrawalRequest{ClientWithdrawalId: "N1", Amount: "100.00", FeeRevision: "7", Destination: &wallet.WithdrawalRequest_Bank{Bank: &wallet.BankTarget{Rail: "USD_SWIFT", HolderName: "h", BankName: "b", AccountNumber: "0123", SwiftCode: new("BANKFRPP")}},
+		SaveBeneficiary: true, Label: new("mine"), MailToken: new("link"), ContactEmail: "ann@example.test", FundPassword: "fund", Otp: "123456", ChargeBearer: new("SHA")}
 	for route, want := range map[string]struct {
 		call   string
 		body   proto.Message
@@ -58,6 +66,8 @@ func TestWalletWithdrawals(t *testing.T) {
 		peeked int
 	}{
 		previewRoute: {"preview", body, ask, &wallet.WithdrawalPreview{Rail: "USD_SWIFT", Currency: "USD", RequestedAmount: "100", FeeAmount: "2.5", NetAmount: "97.5", Minimum: "10", Maximum: "1000", FeeRevision: "7", ChargeBearer: new("SHA")}, 0},
+		submitWithdrawalRoute: {"submit order", order, withdrawals.Request{Number: "N1", Amount: "100.00", FeeRevision: 7, Bearer: "SHA", Target: payees.Target{Rail: "USD_SWIFT", Holder: "h", Bank: "b", Number: "0123", Code: "BANKFRPP"},
+			Save: true, Label: "mine", Contact: "ann@example.test", FundPassword: ports.NewSecret("fund"), Code: ports.NewSecret("123456"), Token: ports.NewSecret("link")}, one, 0},
 		// A page that waits asks these over and over. That is no sign of the customer.
 		readWithdrawalRoute: {"read order", nil, "item-1", one, 1},
 		findWithdrawalRoute: {"find order", nil, "item-1", one, 1},
@@ -74,6 +84,21 @@ func TestWalletWithdrawals(t *testing.T) {
 		k.err = auth.ErrMissing
 		c.expect(route, c.call(route, want.body), 503, "NOT_FOUND")
 		k.err = nil
+	}
+	k.calls = nil
+	order = proto.CloneOf(order)
+	order.Destination, order.SaveBeneficiary, order.Label, order.MailToken, order.ChargeBearer = &wallet.WithdrawalRequest_BeneficiaryId{BeneficiaryId: "B7"}, false, nil, nil, nil
+	if got := c.call(submitWithdrawalRoute, order); got.status != 200 || k.asked != (withdrawals.Request{Number: "N1", Amount: "100.00", FeeRevision: 7, Payee: "B7", Contact: "ann@example.test", FundPassword: ports.NewSecret("fund"), Code: ports.NewSecret("123456"), Token: ports.NewSecret("")}) {
+		t.Error("a saved target", got)
+	}
+	k.calls = nil
+	order.FeeRevision = "9223372036854775808"
+	c.expect("no revision", c.call(submitWithdrawalRoute, order), 400, "INVALID_REQUEST")
+	c.expect("no order", c.call(submitWithdrawalRoute, &wallet.WalletSession{Uid: "U1"}), 400, "INVALID_REQUEST")
+	c.Accounts = broken{k}
+	c.expect("nobody has looked for the number", c.call(submitWithdrawalRoute, order), 503, "RESULT_UNKNOWN")
+	if c.Accounts = k; len(k.calls) != 0 {
+		t.Error("asked for no order", k.calls)
 	}
 	k.peeked = 0
 	if c.call(readRoute, nil); k.peeked != 0 {
@@ -99,7 +124,7 @@ func TestWalletWithdrawals(t *testing.T) {
 		c.expect("no number", c.call(route, nil), 400, "INVALID_REQUEST")
 	}
 	c.Decode, k.scope = decode, "RECOVERY"
-	for _, route := range []string{previewRoute, readWithdrawalRoute, findWithdrawalRoute} {
+	for _, route := range []string{previewRoute, submitWithdrawalRoute, readWithdrawalRoute, findWithdrawalRoute} {
 		c.expect("recovery session", c.call(route, nil), 403, "FORBIDDEN")
 	}
 	if len(k.calls) != 0 {

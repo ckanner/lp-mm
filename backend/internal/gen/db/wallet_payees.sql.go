@@ -14,8 +14,9 @@ import (
 const addWalletPayee = `-- name: AddWalletPayee :one
 INSERT INTO wallet_beneficiaries (entity_id, beneficiary_id, wallet_account_id, saved, client_beneficiary_id, intent_hmac, intent_hmac_key_version, currency, rail,
     target_cipher, target_key_version, target_hmac, target_hmac_key_version, display_target)
-VALUES ($1, $2, $3, true, $4::text, $5::bytea, $6::integer, $7, $8,
-    $9, $6::integer, $10, $6::integer, $11)
+VALUES ($1, $2, $3, $4, $5::text, $6::bytea,
+    CASE WHEN $6::bytea IS NOT NULL THEN $7::integer END, $8, $9,
+    $10, $7::integer, $11, $7::integer, $12)
 RETURNING created_at
 `
 
@@ -23,7 +24,8 @@ type AddWalletPayeeParams struct {
 	EntityID            string
 	BeneficiaryID       string
 	WalletAccountID     string
-	ClientBeneficiaryID string
+	Saved               bool
+	ClientBeneficiaryID pgtype.Text
 	IntentHmac          []byte
 	KeyVersion          int32
 	Currency            string
@@ -33,11 +35,13 @@ type AddWalletPayeeParams struct {
 	DisplayTarget       string
 }
 
+// One that a withdrawal has written has no number of the customer.
 func (q *Queries) AddWalletPayee(ctx context.Context, arg AddWalletPayeeParams) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, addWalletPayee,
 		arg.EntityID,
 		arg.BeneficiaryID,
 		arg.WalletAccountID,
+		arg.Saved,
 		arg.ClientBeneficiaryID,
 		arg.IntentHmac,
 		arg.KeyVersion,
@@ -162,43 +166,49 @@ func (q *Queries) WalletPayeeDeleted(ctx context.Context, arg WalletPayeeDeleted
 	return deleted, err
 }
 
-const walletPayeeSaved = `-- name: WalletPayeeSaved :one
-SELECT coalesce(bool_or(b.target_hmac = ANY($1::bytea[])), false)::boolean AS saved,
+const walletPayeePlace = `-- name: WalletPayeePlace :one
+SELECT coalesce(max(b.beneficiary_id) FILTER (WHERE b.revoked_at IS NULL AND b.target_hmac = ANY($1::bytea[])), '')::text AS saved,
+    coalesce(bool_or(b.revoked_at IS NOT NULL AND b.target_hmac = ANY($1::bytea[])), false)::boolean AS revoked,
     coalesce(max(b.target_hmac_key_version) FILTER (WHERE b.target_hmac_key_version <> ALL($2::bigint[])), 0)::integer AS unreadable
 FROM wallet_beneficiaries b
-WHERE b.entity_id = $3 AND b.wallet_account_id = $4 AND b.saved AND b.deleted_at IS NULL
+WHERE b.entity_id = $3 AND b.wallet_account_id = $4
+    AND (b.revoked_at IS NOT NULL OR $5::boolean AND b.saved AND b.deleted_at IS NULL)
 `
 
-type WalletPayeeSavedParams struct {
+type WalletPayeePlaceParams struct {
 	Digests         [][]byte
 	Held            []int64
 	EntityID        string
 	WalletAccountID string
+	Saves           bool
 }
 
-type WalletPayeeSavedRow struct {
-	Saved      bool
+type WalletPayeePlaceRow struct {
+	Saved      string
+	Revoked    bool
 	Unreadable int32
 }
 
 // One place has another digest under every key. A target under a key that this
-// process has not got might be the same one.
-func (q *Queries) WalletPayeeSaved(ctx context.Context, arg WalletPayeeSavedParams) (WalletPayeeSavedRow, error) {
-	row := q.db.QueryRow(ctx, walletPayeeSaved,
+// process has not got might be the same one. Whoever wants to save a target asks for
+// the saved one of the same place, and nobody may be paid where a revoked one was.
+func (q *Queries) WalletPayeePlace(ctx context.Context, arg WalletPayeePlaceParams) (WalletPayeePlaceRow, error) {
+	row := q.db.QueryRow(ctx, walletPayeePlace,
 		arg.Digests,
 		arg.Held,
 		arg.EntityID,
 		arg.WalletAccountID,
+		arg.Saves,
 	)
-	var i WalletPayeeSavedRow
-	err := row.Scan(&i.Saved, &i.Unreadable)
+	var i WalletPayeePlaceRow
+	err := row.Scan(&i.Saved, &i.Revoked, &i.Unreadable)
 	return i, err
 }
 
 const walletPayees = `-- name: WalletPayees :many
 SELECT b.wallet_account_id, b.beneficiary_id, b.client_beneficiary_id, b.rail, b.target_cipher, b.target_key_version, b.display_target, b.created_at, (b.verified_at IS NOT NULL)::boolean AS verified
 FROM wallet_beneficiaries b JOIN wallet_accounts a USING (entity_id, wallet_account_id)
-WHERE b.entity_id = $1 AND a.uid = $2 AND b.saved AND b.deleted_at IS NULL
+WHERE b.entity_id = $1 AND a.uid = $2 AND b.saved AND b.deleted_at IS NULL AND b.revoked_at IS NULL
     AND ($3::text = '' OR (b.created_at, b.beneficiary_id) < (SELECT l.created_at, l.beneficiary_id FROM wallet_beneficiaries l
         WHERE l.entity_id = b.entity_id AND l.wallet_account_id = b.wallet_account_id AND l.beneficiary_id = $3))
 ORDER BY b.created_at DESC, b.beneficiary_id DESC LIMIT $4

@@ -138,7 +138,7 @@ func addSteps(t *testing.T) (before, writes []sqlStep) {
 	t.Helper()
 	s := authFor(t, nil)
 	before = []sqlStep{userRow("ACTIVE", 3, 1, true), sqlError("WalletPayeeByNumber", pgx.ErrNoRows), payerRow("ACTIVE", true, true, noTime), rowOf("WalletCodeFresh", true), further(notLocked), further(notLocked),
-		rowOf("WalletTargetToken", s.linkFor(1, "W1", payeeContent)), rowOf("WalletPayeeSaved", false, int32(0))}
+		rowOf("WalletTargetToken", s.linkFor(1, "W1", payeeContent)), rowOf("WalletPayeePlace", "", false, int32(0))}
 	return before, []sqlStep{countOf("SpendWalletCode", 1), countOf("UseWalletToken", 1), rowOf("AddWalletPayee", stamp(walletAt)), countOf("AddWalletEvent", 1)}
 }
 
@@ -200,8 +200,13 @@ func TestWalletPayeeAdd(t *testing.T) {
 	if text := out.String(); !strings.Contains(text, "密钥版本读不到 what=link record=\"\" version=9\n") {
 		t.Error("nobody hears of the key", text)
 	}
-	refused("saved", append(slices.Clone(before[:7]), rowOf("WalletPayeeSaved", true, int32(9))), payees.ErrSaved)
-	refused("saved under a key that is gone", append(slices.Clone(before[:7]), rowOf("WalletPayeeSaved", false, int32(9))), walletauth.ErrUnavailable)
+	place := func(saved string, revoked bool, unreadable int32) []sqlStep {
+		return append(slices.Clone(before[:7]), rowOf("WalletPayeePlace", saved, revoked, unreadable))
+	}
+	refused("saved", place("B0", false, 0), payees.ErrSaved)
+	refused("closed by the staff", place("B0", true, 9), payees.ErrTarget)
+	// It might be the same place, and closed.
+	refused("saved under a key that is gone", place("B0", false, 9), walletauth.ErrUnavailable)
 	if !strings.Contains(out.String(), "密钥版本读不到 what=\"saved targets\" record=\"\" version=9\n") {
 		t.Error("nobody hears of the key", out)
 	}

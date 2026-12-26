@@ -216,12 +216,18 @@ func TestWalletWithdrawals(t *testing.T) {
 	checkLocal(t, err)
 	accounts, _, err := walletAccounts(full, localCluster{})
 	checkLocal(t, err)
+	targets, err := walletPayees(full, accounts, localCluster{})
+	checkLocal(t, err)
 	out.Reset()
-	service, err := walletWithdrawals(full, accounts, localCluster{})
-	if err != nil || service.Store == nil || len(service.Rails) != 0 || strings.Count(out.String(), "付款渠道") != 1 {
+	service, err := walletWithdrawals(full, accounts, targets, localCluster{})
+	// Both kinds of requests share their places.
+	if err != nil || service.Store == nil || service.Funds == nil || service.Gate != targets.Gate || len(service.Rails) != 0 || strings.Count(out.String(), "付款渠道") != 1 {
 		t.Error("open without a provider", err, out)
 	}
-	if _, err = walletWithdrawals(&walletSetup{}, accounts, localCluster{}); err == nil {
+	if e, err := service.Target("mine", payees.Target{Rail: "USD_ABA", Holder: "Ann", Bank: "First", Number: "123456789", Code: "021000021"}); err != nil || e.Content.Label != "mine" || e.Shown != "****6789" || e.Wrong != nil {
+		t.Error("nobody reads a typed target", err)
+	}
+	if _, err = walletWithdrawals(&walletSetup{}, accounts, targets, localCluster{}); err == nil {
 		t.Error("withdrawals without keys")
 	}
 }

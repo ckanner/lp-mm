@@ -218,10 +218,11 @@ func newPersistentService(cfg persistentConfig, db localCluster) (persistentServ
 	var courier *walletauth.Courier
 	if cfg.customers != nil {
 		service, letters, refused := walletAccounts(cfg.customers, db)
-		var unknown, unready, unserved error
+		var unknown, unserved error
 		papers, unknown = walletApplications(cfg.customers, db)
-		targets, unready = walletPayees(cfg.customers, service, db)
-		orders, unserved = walletWithdrawals(cfg.customers, service, db)
+		saved, unready := walletPayees(cfg.customers, service, db)
+		targets = saved
+		orders, unserved = walletWithdrawals(cfg.customers, service, saved, db)
 		accounts, courier = service, letters
 		if err = errors.Join(refused, unknown, unready, unserved); err != nil {
 			return persistentService{}, err

@@ -227,12 +227,13 @@ func walletPayees(in *walletSetup, accounts walletauth.Service, db localCluster)
 	return out, errors.Join(err, out.Ready())
 }
 
-// walletWithdrawals assembles the orders over the same store. No provider that pays
+// walletWithdrawals assembles the orders over the same store, with the same places for
+// requests as the targets, or both together would take every connection. No provider that pays
 // anybody is part of this program yet, so no rail is served and nothing is frozen.
-func walletWithdrawals(in *walletSetup, accounts walletauth.Service, db localCluster) (withdrawals.Service, error) {
+func walletWithdrawals(in *walletSetup, accounts walletauth.Service, targets payees.Service, db localCluster) (withdrawals.Service, error) {
 	store, err := postgres.NewWalletAuth(postgres.New(db.trading), issuer, in.vault, accounts.Rules)
 	slog.Warn("钱包未接通付款渠道，提现一律答复已停用")
-	return withdrawals.Service{Store: store}, err
+	return withdrawals.Service{Store: store, Funds: accounts, Target: targets.Entry, Gate: targets.Gate}, err
 }
 
 // compareTarget has the contract say what makes two targets the same.

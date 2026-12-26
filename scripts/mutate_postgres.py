@@ -1169,8 +1169,8 @@ def wallet_payees(probe):
     probe(sql, "wallet_payees.sql.go", "a.uid = $2 AND b.saved AND b.deleted_at IS NULL", "a.uid = $2 AND b.saved", "TestWalletPayees")
     probe(sql, "wallet_payees.sql.go", "a.uid = $2\n    AND b.beneficiary_id", "$2::text <> ''\n    AND b.beneficiary_id", "TestWalletPayees")
     probe(sql, "wallet_payees.sql.go", "b.beneficiary_id = $3 AND b.saved AND", "b.beneficiary_id = $3 AND", "TestWalletPayees")
-    probe(sql, "wallet_payees.sql.go", "b.wallet_account_id = $4 AND b.saved AND b.deleted_at IS NULL", "b.wallet_account_id = $4 AND b.deleted_at IS NULL", "TestWalletPayees")
-    probe(sql, "wallet_payees.sql.go", "b.wallet_account_id = $4 AND b.saved AND b.deleted_at IS NULL", "b.wallet_account_id = $4 AND b.saved", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "$5::boolean AND b.saved AND b.deleted_at IS NULL", "$5::boolean AND b.deleted_at IS NULL", "TestWalletPayees")
+    probe(sql, "wallet_payees.sql.go", "$5::boolean AND b.saved AND b.deleted_at IS NULL", "$5::boolean AND b.saved", "TestWalletPayees")
     probe(sql, "wallet_payees.sql.go", "interval '1 hour' > clock_timestamp())", "interval '1 hour' > clock_timestamp() + interval '1 day')", "TestWalletPayeeRefused")
     probe(sql, "wallet_payees.sql.go", "t.consumed_at IS NULL AND", "", "TestWalletPayeeRefused")
     probe(sql, "wallet_payees.sql.go", "t.expires_at > clock_timestamp()", "t.expires_at IS NOT NULL", "TestWalletPayeeRefused")
@@ -1184,15 +1184,15 @@ def wallet_payees(probe):
     probe(store, "wallet_payees.go", "Held: s.vault.versions()", "Held: append(s.vault.versions(), 2)", "TestWalletPayeeKeys")
     probe(store, "wallet_payees.go", "key, missing := s.vault.key(int32(number))", "key, missing := s.vault.key(s.vault.current)", "TestWalletPayeeKeys")
     probe(store, "wallet_payees.go", "\t\tif hmac.Equal([]byte(payeeLink(", "\t\tif true || hmac.Equal([]byte(payeeLink(", "TestWalletPayeeRefused")
-    probe(store, "wallet_payees.go", "\tif proof.Refusal != granted {", "\tif proof.Refusal != granted && errors.Is(e.Wrong, walletauth.ErrUnavailable) {", "TestWalletPayeeRefused")
-    probe(store, "wallet_payees.go", "\tcase row.Saved:", "\tcase false:", "TestWalletPayeeRefused")
+    probe(store, "wallet_payees.go", "proof); err != nil || refusal != granted {\n\t\treturn reason,", "proof); err != nil || refusal != granted && errors.Is(e.Wrong, walletauth.ErrUnavailable) {\n\t\treturn reason,", "TestWalletPayeeRefused")
+    probe(store, "wallet_payees.go", "\tif saved != \"\" {", "\tif saved != \"\" && false {", "TestWalletPayeeRefused")
     probe(store, "wallet_payees.go", "guardTarget + daily, s.rules.Targets,", "guardTarget + daily, 1000,", "TestWalletPayeeMail")
     probe(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "!*first {", "TestWalletPayeeCommitLost")
     probe(store, "wallet_auth.go", "errors.Is(err, ErrCommitUnknown) || !*first {", "errors.Is(err, ErrCommitUnknown) {", "TestWalletPayeeWaits")
 
 
 def wallet_withdrawals(probe):
-    """OC09: what a withdrawal costs now, and who sees it."""
+    """OC09: what a withdrawal costs, what it freezes under which locks, and who sees it."""
     for case in [
         ("internal/gen/db", "wallet_withdrawals.sql.go", "control = 'WITHDRAWAL' AND NOT halted", "control = 'WITHDRAWAL'", "TestWithdrawalPreview"),
         ("internal/gen/db", "wallet_withdrawals.sql.go", "entity_id = $1 AND control = 'WITHDRAWAL'", "$1::text <> '' AND control = 'WITHDRAWAL'", "TestWithdrawalPreview"),
@@ -1205,6 +1205,32 @@ def wallet_withdrawals(probe):
         ("internal/gen/db", "wallet_withdrawals.sql.go", "trim_scale(w.charged_fee)::text AS charged_fee", "trim_scale(w.fee)::text AS charged_fee", "TestWithdrawalReads"),
         ("internal/adapters/postgres", "wallet_auth.go", " && unseen && !quiet {", " && unseen {", "TestWalletSignIn"),
         ("internal/gen/db", "wallet_withdrawals.sql.go", "WHERE a.entity_id = $1 AND a.uid", "WHERE $1::text <> '' AND a.uid", "TestWithdrawalReads"),
+        ("internal/adapters/postgres", "wallet_payees.go", "\tif e.Number != \"\" {", "\tif true {", "TestWithdrawalSubmit"),
+        ("internal/adapters/postgres", "wallet_payees.go", "Saves: saves}", "Saves: true}", "TestWithdrawalSubmit"),
+        ("internal/adapters/postgres", "wallet_orders.go", "numbers{\"WITHDRAWAL_NUMBER\",", "numbers{guardNumber,", "TestWithdrawalNumbers"),
+        ("internal/adapters/postgres", "wallet_orders.go", "p.aim, p.limits, p.hold}", "p.aim, p.hold, p.limits}", "TestWithdrawalLockOrder"),
+        ("internal/adapters/postgres", "wallet_orders.go", "Entity: p.entity, Key: \"WITHDRAWAL\"}", "Entity: p.entity, Key: \"PAYOUT\"}", "TestWithdrawalLockOrder"),
+        ("internal/adapters/postgres", "wallet_orders.go", "Kind: \"WITHDRAW_FEES\"", "Kind: \"RECON_LIMITS\"", "TestWithdrawalOvertaken"),
+        ("internal/adapters/postgres", "wallet_orders.go", "Key: p.account + \"/\" + currency,", "Key: p.account,", "TestWithdrawalLockOrder"),
+        ("internal/adapters/postgres", "wallet_orders.go", "\tif err = p.f.lockAccounts(ctx, []Journal{p.journal()}); err != nil {", "\tif false {", "TestWithdrawalOvertaken"),
+        ("internal/adapters/postgres", "wallet_orders.go", "address.Spelling(p.ask.Rail, p.e.Content.Target.Target.Number)", "address.Spelling(\"\", p.e.Content.Target.Target.Number)", "TestWithdrawalReasons"),
+        ("internal/adapters/postgres", "wallet_orders.go", "controls = []string{\"WITHDRAWAL\", \"PAYOUT\"}", "controls = []string{\"PAYOUT\", \"WITHDRAWAL\"}", "TestWithdrawalLockOrder"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "b.beneficiary_id = $3 AND b.saved AND b.deleted_at IS NULL", "b.beneficiary_id = $3 AND b.deleted_at IS NULL", "TestWithdrawalSubmit"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "b.wallet_account_id = $2 AND b.beneficiary_id = $3", "$2::text <> '' AND b.beneficiary_id = $3", "TestWithdrawalRefused"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "b.beneficiary_id = $3 FOR SHARE", "b.beneficiary_id = $3", "TestWithdrawalLockOrder"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "clock_timestamp() - make_interval(hours => $1::integer)", "clock_timestamp() - 0 * make_interval(hours => $1::integer)", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "a.wallet_account_id = $2 FOR NO KEY UPDATE", "a.wallet_account_id = $2", "TestWithdrawalOvertaken"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "a.entity_id = $1 AND a.network = $2::text", "$1::text <> '' AND a.network = $2::text", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "THEN lower(a.address)", "THEN a.address", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "OR EXISTS (SELECT FROM channel_own_receivers", "OR false AND EXISTS (SELECT FROM channel_own_receivers", "TestWithdrawalReasons"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "AND NOT c.halted) <", ") <", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "c.entity_id = a.entity_id AND c.control", "c.control", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "c.entity_id = a.entity_id AND c.uid = a.uid AND", "c.entity_id = a.entity_id AND", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "c.hours * interval '1 hour' > clock", "c.hours * interval '2 hours' > clock", "TestWithdrawalBlocks"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "w.withdrawal_id = $2 FOR SHARE OF b", "w.withdrawal_id = $2", "TestWithdrawalLockOrder"),
+        ("internal/gen/db", "wallet_withdrawals.sql.go", "withdrawal_id = $2 FOR NO KEY UPDATE", "withdrawal_id = $2", "TestWithdrawalLockOrder"),
+        ("internal/gen/db", "wallet_payees.sql.go", "AND b.deleted_at IS NULL AND b.revoked_at IS NULL", "AND b.deleted_at IS NULL", "TestWithdrawalRefused"),
+        ("internal/gen/db", "wallet_payees.sql.go", "(b.revoked_at IS NOT NULL OR $5::boolean AND", "($5::boolean AND", "TestWithdrawalRefused"),
     ]:
         probe(*case)
 

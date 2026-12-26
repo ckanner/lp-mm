@@ -96,6 +96,12 @@ type Store interface {
 	Quote(ctx context.Context, who walletauth.Session, a Ask, served bool) (Quote, error)
 	// Order finds one by its number here or by that of the customer.
 	Order(ctx context.Context, uid, id, number string) (Order, error)
+	// FindWithdrawal looks for the number first, and then whether the customer may
+	// withdraw anything at all. Until it is certain that the number is free, a failure
+	// is RESULT_UNKNOWN. A refusal means that this request has frozen nothing.
+	FindWithdrawal(ctx context.Context, from walletauth.Origin, who walletauth.Session, e Entry) (o Order, found bool, err error)
+	// AddWithdrawal looks once more under the same lock that it freezes the money under.
+	AddWithdrawal(ctx context.Context, from walletauth.Origin, who walletauth.Session, e Entry, proof walletauth.Proof) (o Order, found bool, err error)
 }
 
 type Service struct {
@@ -103,6 +109,10 @@ type Service struct {
 	// Rails are those that this installation can pay on. Without a provider there are
 	// none, and nothing is ever frozen for one.
 	Rails map[string]bool
+	Funds walletauth.Prover
+	// Target reads a typed target as it is saved, with what it fails.
+	Target func(label string, t payees.Target) (payees.Entry, error)
+	Gate   *walletauth.Gate // The one of the payout targets.
 }
 
 func (s Service) Preview(ctx context.Context, who walletauth.Session, a Ask) (Quote, error) {

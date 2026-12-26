@@ -49,9 +49,9 @@ var openRoutes = []string{registerRoute, signInRoute,
 	forgotRoute, resetRoute}
 
 // numbered routes write something under a number that the customer keeps until it is
-// found, so UNAVAILABLE there promises that nothing was accepted under it. Withdrawals
-// and conversions join with their use cases.
-var numbered = []string{submitRoute, addPayeeRoute}
+// found, so UNAVAILABLE there promises that nothing was accepted under it. Conversions
+// join with their use cases.
+var numbered = []string{submitRoute, addPayeeRoute, submitWithdrawalRoute}
 
 // quietRoutes are those that a page asks over and over while the customer waits, or has
 // gone away. They keep no session alive.
@@ -155,7 +155,7 @@ func (w Wallet) calls() map[string]walletCall {
 		localeRoute: w.setLocale, readDraftRoute: w.readDraft, saveDraftRoute: w.saveDraft, dropPaperRoute: w.dropPaper,
 		submitRoute: w.submit, progressRoute: w.readProgress,
 		payeeMailRoute: w.mailPayee, addPayeeRoute: w.addPayee, payeesRoute: w.listPayees, findPayeeRoute: w.findPayee, deletePayeeRoute: w.deletePayee,
-		previewRoute: w.previewWithdrawal, readWithdrawalRoute: w.readWithdrawal, findWithdrawalRoute: w.findWithdrawal,
+		previewRoute: w.previewWithdrawal, submitWithdrawalRoute: w.submitWithdrawal, readWithdrawalRoute: w.readWithdrawal, findWithdrawalRoute: w.findWithdrawal,
 	}
 }
 

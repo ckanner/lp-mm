@@ -11,6 +11,250 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addWalletWithdrawal = `-- name: AddWalletWithdrawal :exec
+INSERT INTO wallet_withdrawals (entity_id, withdrawal_id, wallet_account_id, client_withdrawal_id, intent_hmac, intent_hmac_key_version, request_cipher, request_key_version, contact_email_masked,
+    beneficiary_id, rail, currency, charge_bearer, fee_revision, requested, fee, remaining_frozen, freeze_journal_id)
+VALUES ($1, $2, $3, $4, $5, $6::integer, $7, $6::integer,
+    $8, $9, $10, $11, $12, $13, $14::text::numeric, $15::text::numeric,
+    $14::text::numeric, $16)
+`
+
+type AddWalletWithdrawalParams struct {
+	EntityID           string
+	WithdrawalID       string
+	WalletAccountID    string
+	ClientWithdrawalID string
+	IntentHmac         []byte
+	KeyVersion         int32
+	RequestCipher      []byte
+	ContactEmailMasked string
+	BeneficiaryID      string
+	Rail               string
+	Currency           string
+	ChargeBearer       pgtype.Text
+	FeeRevision        int64
+	Requested          string
+	Fee                string
+	FreezeJournalID    int64
+}
+
+func (q *Queries) AddWalletWithdrawal(ctx context.Context, arg AddWalletWithdrawalParams) error {
+	_, err := q.db.Exec(ctx, addWalletWithdrawal,
+		arg.EntityID,
+		arg.WithdrawalID,
+		arg.WalletAccountID,
+		arg.ClientWithdrawalID,
+		arg.IntentHmac,
+		arg.KeyVersion,
+		arg.RequestCipher,
+		arg.ContactEmailMasked,
+		arg.BeneficiaryID,
+		arg.Rail,
+		arg.Currency,
+		arg.ChargeBearer,
+		arg.FeeRevision,
+		arg.Requested,
+		arg.Fee,
+		arg.FreezeJournalID,
+	)
+	return err
+}
+
+const addWithdrawalEvent = `-- name: AddWithdrawalEvent :exec
+INSERT INTO wallet_withdrawal_events (entity_id, withdrawal_id, revision, from_status, to_status, actor, reasons, policy_version)
+VALUES ($1, $2, $3, nullif($4::text, ''), $5, $6, coalesce($7::text[], '{}'), nullif($8::bigint, 0))
+`
+
+type AddWithdrawalEventParams struct {
+	EntityID      string
+	WithdrawalID  string
+	Revision      int64
+	FromStatus    string
+	ToStatus      string
+	Actor         string
+	Reasons       []string
+	PolicyVersion int64
+}
+
+func (q *Queries) AddWithdrawalEvent(ctx context.Context, arg AddWithdrawalEventParams) error {
+	_, err := q.db.Exec(ctx, addWithdrawalEvent,
+		arg.EntityID,
+		arg.WithdrawalID,
+		arg.Revision,
+		arg.FromStatus,
+		arg.ToStatus,
+		arg.Actor,
+		arg.Reasons,
+		arg.PolicyVersion,
+	)
+	return err
+}
+
+const availableBalance = `-- name: AvailableBalance :one
+SELECT trim_scale(-o.balance)::text AS available FROM ledger_accounts o WHERE o.entity_id = $1 AND o.account_key = $2 AND o.currency = $3
+`
+
+type AvailableBalanceParams struct {
+	EntityID   string
+	AccountKey string
+	Currency   string
+}
+
+// What we owe the customer is written as a negative balance.
+func (q *Queries) AvailableBalance(ctx context.Context, arg AvailableBalanceParams) (string, error) {
+	row := q.db.QueryRow(ctx, availableBalance, arg.EntityID, arg.AccountKey, arg.Currency)
+	var available string
+	err := row.Scan(&available)
+	return available, err
+}
+
+const holdWalletAccount = `-- name: HoldWalletAccount :one
+SELECT a.status FROM wallet_accounts a WHERE a.entity_id = $1 AND a.wallet_account_id = $2 FOR NO KEY UPDATE
+`
+
+type HoldWalletAccountParams struct {
+	EntityID        string
+	WalletAccountID string
+}
+
+func (q *Queries) HoldWalletAccount(ctx context.Context, arg HoldWalletAccountParams) (string, error) {
+	row := q.db.QueryRow(ctx, holdWalletAccount, arg.EntityID, arg.WalletAccountID)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
+const holdWalletPayee = `-- name: HoldWalletPayee :one
+SELECT (b.deleted_at IS NOT NULL)::boolean AS deleted, (b.revoked_at IS NOT NULL)::boolean AS revoked, (b.verified_at IS NOT NULL)::boolean AS verified,
+    coalesce(b.verified_at <= clock_timestamp() - make_interval(hours => $1::integer), false)::boolean AS settled
+FROM wallet_beneficiaries b WHERE b.entity_id = $2 AND b.beneficiary_id = $3 FOR SHARE
+`
+
+type HoldWalletPayeeParams struct {
+	Hours         int32
+	EntityID      string
+	BeneficiaryID string
+}
+
+type HoldWalletPayeeRow struct {
+	Deleted  bool
+	Revoked  bool
+	Verified bool
+	Settled  bool
+}
+
+// As it stays until the end. The cooldown runs by the clock of the database.
+func (q *Queries) HoldWalletPayee(ctx context.Context, arg HoldWalletPayeeParams) (HoldWalletPayeeRow, error) {
+	row := q.db.QueryRow(ctx, holdWalletPayee, arg.Hours, arg.EntityID, arg.BeneficiaryID)
+	var i HoldWalletPayeeRow
+	err := row.Scan(
+		&i.Deleted,
+		&i.Revoked,
+		&i.Verified,
+		&i.Settled,
+	)
+	return i, err
+}
+
+const holdWithdrawal = `-- name: HoldWithdrawal :exec
+SELECT FROM wallet_withdrawals WHERE entity_id = $1 AND withdrawal_id = $2 FOR NO KEY UPDATE
+`
+
+type HoldWithdrawalParams struct {
+	EntityID     string
+	WithdrawalID string
+}
+
+func (q *Queries) HoldWithdrawal(ctx context.Context, arg HoldWithdrawalParams) error {
+	_, err := q.db.Exec(ctx, holdWithdrawal, arg.EntityID, arg.WithdrawalID)
+	return err
+}
+
+const holdWithdrawalTarget = `-- name: HoldWithdrawalTarget :one
+SELECT w.wallet_account_id, (b.revoked_at IS NOT NULL)::boolean AS revoked FROM wallet_withdrawals w JOIN wallet_beneficiaries b USING (entity_id, wallet_account_id, beneficiary_id)
+WHERE w.entity_id = $1 AND w.withdrawal_id = $2 FOR SHARE OF b
+`
+
+type HoldWithdrawalTargetParams struct {
+	EntityID     string
+	WithdrawalID string
+}
+
+type HoldWithdrawalTargetRow struct {
+	WalletAccountID string
+	Revoked         bool
+}
+
+// The target of an order comes before the order itself. Which one it is never changes.
+func (q *Queries) HoldWithdrawalTarget(ctx context.Context, arg HoldWithdrawalTargetParams) (HoldWithdrawalTargetRow, error) {
+	row := q.db.QueryRow(ctx, holdWithdrawalTarget, arg.EntityID, arg.WithdrawalID)
+	var i HoldWithdrawalTargetRow
+	err := row.Scan(&i.WalletAccountID, &i.Revoked)
+	return i, err
+}
+
+const judgeWalletWithdrawal = `-- name: JudgeWalletWithdrawal :exec
+UPDATE wallet_withdrawals SET status = $1, revision = revision + 1 WHERE entity_id = $2 AND withdrawal_id = $3 AND status = 'FROZEN_EVALUATING'
+`
+
+type JudgeWalletWithdrawalParams struct {
+	Status       string
+	EntityID     string
+	WithdrawalID string
+}
+
+// The guards of the table compare this with the events when the transaction ends.
+func (q *Queries) JudgeWalletWithdrawal(ctx context.Context, arg JudgeWalletWithdrawalParams) error {
+	_, err := q.db.Exec(ctx, judgeWalletWithdrawal, arg.Status, arg.EntityID, arg.WithdrawalID)
+	return err
+}
+
+const ownWalletAddress = `-- name: OwnWalletAddress :one
+SELECT (EXISTS (SELECT FROM wallet_crypto_addresses a WHERE a.entity_id = $1 AND a.network = $2::text
+        AND CASE WHEN a.network = 'ERC20' THEN lower(a.address) ELSE a.address END = $3::text)
+    OR EXISTS (SELECT FROM channel_own_receivers r WHERE channel_place(r.network, r.provider, r.location) = channel_place($2::text, '', $3::text)))::boolean AS ours
+`
+
+type OwnWalletAddressParams struct {
+	EntityID string
+	Network  string
+	Address  string
+}
+
+// Where customers pay in, and the places of our own, also after their end.
+func (q *Queries) OwnWalletAddress(ctx context.Context, arg OwnWalletAddressParams) (bool, error) {
+	row := q.db.QueryRow(ctx, ownWalletAddress, arg.EntityID, arg.Network, arg.Address)
+	var ours bool
+	err := row.Scan(&ours)
+	return ours, err
+}
+
+const takeWithdrawQuota = `-- name: TakeWithdrawQuota :exec
+INSERT INTO withdraw_quota_reservations (entity_id, withdrawal_id, wallet_account_id, currency, amount, policy_version)
+VALUES ($1, $2, $3, $4, $5::text::numeric, $6)
+`
+
+type TakeWithdrawQuotaParams struct {
+	EntityID        string
+	WithdrawalID    string
+	WalletAccountID string
+	Currency        string
+	Amount          string
+	PolicyVersion   int64
+}
+
+func (q *Queries) TakeWithdrawQuota(ctx context.Context, arg TakeWithdrawQuotaParams) error {
+	_, err := q.db.Exec(ctx, takeWithdrawQuota,
+		arg.EntityID,
+		arg.WithdrawalID,
+		arg.WalletAccountID,
+		arg.Currency,
+		arg.Amount,
+		arg.PolicyVersion,
+	)
+	return err
+}
+
 const walletOwes = `-- name: WalletOwes :one
 SELECT wallet_owes($1, $2)::boolean AS owes
 `
@@ -93,6 +337,154 @@ func (q *Queries) WalletWithdrawal(ctx context.Context, arg WalletWithdrawalPara
 		&i.FailureReason,
 		&i.CreatedAt,
 		&i.CompletedAt,
+	)
+	return i, err
+}
+
+const withdrawLimitsNow = `-- name: WithdrawLimitsNow :one
+SELECT coalesce(l.version, 0)::bigint AS version, coalesce(trim_scale(l.single_limit), 0)::text AS single_limit, coalesce(trim_scale(l.client_day_limit), 0)::text AS client_day_limit,
+    coalesce(trim_scale(l.global_hour_limit), 0)::text AS global_hour_limit, coalesce(trim_scale(l.global_day_limit), 0)::text AS global_day_limit, coalesce(l.target_cooldown_hours, 0)::integer AS target_cooldown_hours
+FROM withdraw_limits_now($1::text, $2::text) l
+`
+
+type WithdrawLimitsNowParams struct {
+	EntityID string
+	Currency string
+}
+
+type WithdrawLimitsNowRow struct {
+	Version             int64
+	SingleLimit         string
+	ClientDayLimit      string
+	GlobalHourLimit     string
+	GlobalDayLimit      string
+	TargetCooldownHours int32
+}
+
+// The version is 0 when nobody has published any. The lock goes first, so the shares of
+// the others are added up by a statement of its own.
+func (q *Queries) WithdrawLimitsNow(ctx context.Context, arg WithdrawLimitsNowParams) (WithdrawLimitsNowRow, error) {
+	row := q.db.QueryRow(ctx, withdrawLimitsNow, arg.EntityID, arg.Currency)
+	var i WithdrawLimitsNowRow
+	err := row.Scan(
+		&i.Version,
+		&i.SingleLimit,
+		&i.ClientDayLimit,
+		&i.GlobalHourLimit,
+		&i.GlobalDayLimit,
+		&i.TargetCooldownHours,
+	)
+	return i, err
+}
+
+const withdrawUsed = `-- name: WithdrawUsed :one
+SELECT trim_scale(u.client_day)::text AS client_day, trim_scale(u.global_hour)::text AS global_hour, trim_scale(u.global_day)::text AS global_day
+FROM withdraw_used($1::text, $2::text, $3::text, $4::text, clock_timestamp()) u
+`
+
+type WithdrawUsedParams struct {
+	EntityID        string
+	WalletAccountID string
+	Currency        string
+	WithdrawalID    string
+}
+
+type WithdrawUsedRow struct {
+	ClientDay  string
+	GlobalHour string
+	GlobalDay  string
+}
+
+func (q *Queries) WithdrawUsed(ctx context.Context, arg WithdrawUsedParams) (WithdrawUsedRow, error) {
+	row := q.db.QueryRow(ctx, withdrawUsed,
+		arg.EntityID,
+		arg.WalletAccountID,
+		arg.Currency,
+		arg.WithdrawalID,
+	)
+	var i WithdrawUsedRow
+	err := row.Scan(&i.ClientDay, &i.GlobalHour, &i.GlobalDay)
+	return i, err
+}
+
+const withdrawalAccounts = `-- name: WithdrawalAccounts :one
+SELECT coalesce(max(o.account_key) FILTER (WHERE o.subaccount = 'wallet_available'), '')::text AS available, coalesce(max(o.account_key) FILTER (WHERE o.subaccount = 'wallet_withdraw_frozen'), '')::text AS frozen
+FROM ledger_accounts o WHERE o.entity_id = $1 AND o.business_scope = 'WALLET' AND o.category = 'CLIENT' AND o.currency = $2 AND o.owner_key = $3
+`
+
+type WithdrawalAccountsParams struct {
+	EntityID        string
+	Currency        string
+	WalletAccountID string
+}
+
+type WithdrawalAccountsRow struct {
+	Available string
+	Frozen    string
+}
+
+// The two sub-accounts of a customer, if both are open.
+func (q *Queries) WithdrawalAccounts(ctx context.Context, arg WithdrawalAccountsParams) (WithdrawalAccountsRow, error) {
+	row := q.db.QueryRow(ctx, withdrawalAccounts, arg.EntityID, arg.Currency, arg.WalletAccountID)
+	var i WithdrawalAccountsRow
+	err := row.Scan(&i.Available, &i.Frozen)
+	return i, err
+}
+
+const withdrawalHolds = `-- name: WithdrawalHolds :one
+SELECT ((SELECT count(*) FROM wallet_controls c WHERE c.entity_id = a.entity_id AND c.control = ANY($1::text[]) AND NOT c.halted) < cardinality($1::text[]))::boolean AS halted,
+    wallet_owes(a.entity_id, a.wallet_account_id)::boolean AS owes,
+    EXISTS (SELECT FROM wallet_security_cooldowns c WHERE c.entity_id = a.entity_id AND c.uid = a.uid AND c.created_at + c.hours * interval '1 hour' > clock_timestamp())::boolean AS cooling
+FROM wallet_accounts a WHERE a.entity_id = $2 AND a.wallet_account_id = $3
+`
+
+type WithdrawalHoldsParams struct {
+	Controls        []string
+	EntityID        string
+	WalletAccountID string
+}
+
+type WithdrawalHoldsRow struct {
+	Halted  bool
+	Owes    bool
+	Cooling bool
+}
+
+// What keeps the money of an account back for now. A switch without a row is stopped.
+func (q *Queries) WithdrawalHolds(ctx context.Context, arg WithdrawalHoldsParams) (WithdrawalHoldsRow, error) {
+	row := q.db.QueryRow(ctx, withdrawalHolds, arg.Controls, arg.EntityID, arg.WalletAccountID)
+	var i WithdrawalHoldsRow
+	err := row.Scan(&i.Halted, &i.Owes, &i.Cooling)
+	return i, err
+}
+
+const withdrawalPayee = `-- name: WithdrawalPayee :one
+SELECT b.rail, b.display_target, b.target_cipher, b.target_key_version FROM wallet_beneficiaries b
+WHERE b.entity_id = $1 AND b.wallet_account_id = $2 AND b.beneficiary_id = $3 AND b.saved AND b.deleted_at IS NULL
+`
+
+type WithdrawalPayeeParams struct {
+	EntityID        string
+	WalletAccountID string
+	BeneficiaryID   string
+}
+
+type WithdrawalPayeeRow struct {
+	Rail             string
+	DisplayTarget    string
+	TargetCipher     []byte
+	TargetKeyVersion int32
+}
+
+// A saved target as it is named, before anything is locked. Its rail never changes.
+func (q *Queries) WithdrawalPayee(ctx context.Context, arg WithdrawalPayeeParams) (WithdrawalPayeeRow, error) {
+	row := q.db.QueryRow(ctx, withdrawalPayee, arg.EntityID, arg.WalletAccountID, arg.BeneficiaryID)
+	var i WithdrawalPayeeRow
+	err := row.Scan(
+		&i.Rail,
+		&i.DisplayTarget,
+		&i.TargetCipher,
+		&i.TargetKeyVersion,
 	)
 	return i, err
 }

@@ -13,7 +13,8 @@ import (
 
 // withdrawals is this process with a provider for some of the rails.
 func (c *customers) withdrawals(rails ...string) withdrawals.Service {
-	out := withdrawals.Service{Store: c.store, Rails: map[string]bool{}}
+	targets := c.payees()
+	out := withdrawals.Service{Store: c.store, Rails: map[string]bool{}, Funds: c.Service, Target: targets.Entry, Gate: targets.Gate}
 	for _, rail := range rails {
 		out.Rails[rail] = true
 	}

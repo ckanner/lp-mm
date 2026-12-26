@@ -77,7 +77,13 @@ func TestStates(t *testing.T) {
 
 var errStore = errors.New("store")
 
-type shelf struct{ asked []any }
+type shelf struct {
+	asked []any
+	entry Entry
+	calls []string
+	found bool
+	err   error
+}
 
 func (s *shelf) Quote(_ context.Context, who walletauth.Session, a Ask, served bool) (Quote, error) {
 	s.asked = []any{who.UID, a, served}
