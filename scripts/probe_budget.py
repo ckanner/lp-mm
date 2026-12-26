@@ -2042,7 +2042,10 @@ def main(cases=CASES):
                               cwd=test_dir, capture_output=True, text=True, timeout=660)
         failed = sorted(name for name in names if f"--- PASS: {name} " not in proc.stdout)
         if proc.returncode or failed:
-            raise ValueError(f"These tests do not pass without a fault: {', '.join(failed)}\n{(proc.stdout + proc.stderr)[-20000:]}")
+            # The end of a long output rarely says which case it was.
+            lines = proc.stdout.splitlines()
+            told = [line for n, line in enumerate(lines) if "--- FAIL: " in line or n and "--- FAIL: " in lines[n - 1]]
+            raise ValueError("\n".join((f"These tests do not pass without a fault: {', '.join(failed)}", *told, (proc.stdout + proc.stderr)[-20000:])))
         completed = []
         for migration, old, new, test, symptom in cases:
             target = root / "db/migrations" / (migration + ".sql")

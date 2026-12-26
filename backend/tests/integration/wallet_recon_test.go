@@ -224,7 +224,8 @@ func TestWalletReconTables(t *testing.T) {
 		{"limits changed", "LP003", "UPDATE wallet_recon_policies SET statement_seconds=1"},
 		{"window of two days", "23514 wallet_recon_policies_window_seconds_check", policy(`"window_seconds":82801`)},
 		{"zone of nowhere", "LP014 time zone", policy(`"zone":"Mars/Base"`)},
-		{"zone by an abbreviation", "23514 wallet_recon_policies_zone_check", policy(`"zone":"GMT0"`)},
+		// Every build of the zone data has this name. Debian leaves out the old ones, such as GMT0.
+		{"zone by an abbreviation", "23514 wallet_recon_policies_zone_check", policy(`"zone":"GMT"`)},
 		{"second series", "23514 wallet_recon_policies_scope_check", policy(`"scope":"OTHER"`)},
 		{"no limit for old balances", "LP014 too old", reconRound(today, bankFine, hotFine, coverFine)},
 	})
