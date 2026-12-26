@@ -50,6 +50,10 @@ func opsExamples(t *testing.T) map[string]json.RawMessage {
 		t.Fatal("wallet fixtures")
 	}
 	examples["walletDecision"], examples["recoveryDecision"] = desk["decision"], desk["agreement"]
+	rates, err := os.ReadFile("../../../../web/test/fixtures/wallet-policy.json")
+	if err != nil || json.Unmarshal(rates, &examples) != nil {
+		t.Fatal("wallet policy fixtures")
+	}
 	examples["fieldView"], examples["paperView"] = desk["fieldView"], desk["paperView"]
 	entries, err := os.ReadFile("../../../../web/test/fixtures/movements.json")
 	var moves map[string]json.RawMessage
@@ -162,6 +166,15 @@ func TestOpsListener(t *testing.T) {
 			if c, ok := in.Command.(ops.PaperView); ok && (!c.Valid() || c.Page != "1") {
 				t.Fatal(c)
 			}
+			if c, ok := in.Command.(ops.PolicyProposal); ok && (c.Kind != "WITHDRAW_LIMITS" || c.Key != "USD" || c.ExpectedVersion != "3" || len(c.Content) != 6 || *c.Content["single_limit"] != "150" || c.Content["review_single_limit"] != nil) {
+				t.Fatal(c)
+			}
+			if c, ok := in.Command.(ops.PolicyDecision); ok && (c.ProposalID != "B-301" || c.Consent != "AGREE") {
+				t.Fatal(c)
+			}
+			if c, ok := in.Command.(ops.PolicyStop); ok && (c.Kind != "WALLET_CONTROL" || c.Key != "WITHDRAWAL") {
+				t.Fatal(c)
+			}
 			if c, ok := in.Command.(ops.Review); ok && c.ExternalID != "B-301" {
 				t.Fatal(c)
 			}
@@ -207,6 +220,26 @@ func TestOpsListener(t *testing.T) {
 			t.Fatal("test failed to alter the decision")
 		}
 		call("POST", customer+"recoveries/REC-1/decisions", altered, 400)
+	}
+	call("GET", customer+"policy-proposals?status=STALE&kind=WITHDRAW_FEES&key=USD_SWIFT%2FSHA&limit=20&cursor=next", "", 200)
+	if in.Query != (ops.Query{Resource: "wallet-proposals", Status: "STALE", Kind: "WITHDRAW_FEES", ResourceID: "USD_SWIFT/SHA", Limit: 20, Cursor: "next"}) {
+		t.Fatal("a filter of the proposals is lost", in.Query)
+	}
+	for _, bad := range []string{"policies?kind=WITHDRAW_FEES", "policies?limit=2", "policy-proposals?resourceId=USD", "policy-proposals?limit=201", "policy-proposals?key="} {
+		call("GET", customer+bad, "", 400)
+	}
+	// A number is text, every column is named once, and nobody says who asks.
+	for _, x := range []struct{ name, path, old, next string }{
+		{"policyProposal", "policy-proposals", `"150"`, `150`}, {"policyProposal", "policy-proposals", `"150"`, `{"n":"150"}`}, {"policyProposal", "policy-proposals", "{", `{"requestedBy":"policy-b",`},
+		{"policyProposal", "policy-proposals", `"single_limit"`, `"single_limit":"1","single_limit"`}, {"policyProposal", "policy-proposals", `"reason"`, `"Reason"`},
+		{"policyDecision", "policy-proposals/P-1/decisions", "{", `{"proposalId":"P-2",`}, {"policyDecision", "policy-proposals/P-1/decisions", `"AGREE"`, "null"},
+		{"policyStop", "policy-stops", "{", `{"content":{"halted":"false"},`}, {"policyStop", "policy-stops", "{", `{"expectedVersion":"1",`},
+	} {
+		altered := strings.Replace(string(examples[x.name]), x.old, x.next, 1)
+		if altered == string(examples[x.name]) {
+			t.Fatal("test failed to alter the command")
+		}
+		call("POST", customer+x.path, altered, 400)
 	}
 	const register = "/ops/v1/movements"
 	const preview = register + "/preview"
@@ -397,10 +430,14 @@ func TestOpsListener(t *testing.T) {
 	}
 	for code, status := range map[string]int{"FORBIDDEN": 403, "NOT_FOUND": 404, "VERSION_CONFLICT": 409, "ALREADY_RESUMED": 409, "TERMINAL_UNCONFIRMED": 422, "INVALID_CONFIG": 422,
 		kyc.Stale: 409, kyc.RequestOpen: 409, kyc.BankOpen: 409, kyc.Disputed: 409, kyc.Lost: 409, kyc.Awaited: 409, kyc.Conflict: 409, kyc.NoPreview: 409, kyc.PreviewFailed: 409, kyc.DocumentAway: 409, kyc.ManyViews: 429, kyc.PreviewBusy: 429, kyc.DocumentLocked: 422, kyc.NoSuchPage: 422, kyc.Lapsed: 409, kyc.HalfReviewed: 409, kyc.Unopened: 422,
-		kyc.SamePerson: 409, ops.RecoveryStale: 409, ops.RecoveryUnchecked: 409, ops.RecoveryUnmatched: 409, ops.RecoveryUnseen: 409} {
+		"SAME_PERSON": 409, ops.RecoveryStale: 409, ops.RecoveryUnchecked: 409, ops.RecoveryUnmatched: 409, ops.RecoveryUnseen: 409,
+		ops.PolicyDecided: 409, ops.PolicyLate: 409, ops.PolicySame: 422, ops.PolicyRefused: 422} {
 		fail = &ops.Failure{Code: code}
 		call("GET", "/ops/v1/risk", "", status)
 	}
+	// Whoever proposed a policy does not approve it, and the page is told so.
+	fail = &ops.Failure{Code: "SAME_PERSON"}
+	call("POST", "/ops/v1/wallet/policy-proposals/P-1/decisions", string(examples["policyDecision"]), 409, "Content-Type", "application/json")
 	fail = &ops.Failure{Code: "REPORT_TOO_LARGE", OperationID: "edit-one"}
 	denied := browserCall(h, b, "POST", "/ops/v1/rules", string(examples["ruleChange"]), "Cookie", cookie, "X-CSRF-Token", tk.CSRF())
 	var problem struct {

@@ -547,8 +547,191 @@ CREATE TABLE wallet_deposit_events (
     FOREIGN KEY (entity_id, deposit_id) REFERENCES wallet_deposits (entity_id, deposit_id)
 );
 
+-- What two people publish: the automatic limits, the fees and the switches. The first
+-- one proposes a version with all its columns, and somebody else approves exactly that.
+-- Only the narrowest step is taken by one person at once: a stop. The numbers are those
+-- of the commands, and every published version comes from exactly one proposal.
+-- Whether a proposal is too late or was overtaken follows from the clock and from the
+-- current version, so neither is recorded.
+CREATE TABLE wallet_policy_proposals (
+    entity_id text NOT NULL,
+    proposal_id text NOT NULL,
+    kind text NOT NULL CHECK (kind ~ '^[A-Z][A-Z_]{0,39}$'),
+    -- Which series of this kind: a currency, a rail, a switch.
+    key text NOT NULL CHECK (key ~ '^[A-Z][A-Z0-9_]{0,31}(/[A-Z][A-Z0-9_]{0,31}){0,2}$'),
+    -- The version that was current when it was written. Zero means none.
+    expected_version bigint NOT NULL CHECK (expected_version >= 0),
+    -- Every column of the published row that the proposal decides, as text or null.
+    content jsonb NOT NULL CONSTRAINT wallet_policy_proposals_content_text
+        CHECK (jsonb_typeof(content) = 'object' AND content <> '{}' AND NOT jsonb_path_exists(content, '$.* ? (@.type() <> "string" && @.type() <> "null")')),
+    stop boolean NOT NULL DEFAULT false,
+    reason text NOT NULL CHECK (btrim(reason) <> '' AND length(reason) <= 120),
+    status text NOT NULL DEFAULT 'PROPOSED' CHECK (status IN ('PROPOSED', 'PUBLISHED', 'REJECTED', 'STALE')),
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz NOT NULL,
+    decided_by text CHECK (decided_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    decided_at timestamptz,
+    decision_id text,
+    decision_reason text CHECK (btrim(decision_reason) <> '' AND length(decision_reason) <= 120),
+    published_version bigint CHECK (published_version > 0),
+    PRIMARY KEY (entity_id, proposal_id),
+    FOREIGN KEY (entity_id, proposal_id) REFERENCES ops_commands (entity_id, operation_id),
+    FOREIGN KEY (entity_id, decision_id) REFERENCES ops_commands (entity_id, operation_id),
+    CONSTRAINT wallet_policy_proposal_life CHECK (expires_at > requested_at AND expires_at <= requested_at + interval '7 days'),
+    CONSTRAINT wallet_policy_proposal_decision CHECK (num_nulls(decided_by, decided_at, decision_id, decision_reason) IN (0, 4) AND (status = 'PROPOSED' OR decided_by IS NOT NULL)),
+    CONSTRAINT wallet_policy_proposal_result CHECK ((status = 'PUBLISHED') = (published_version IS NOT NULL) AND published_version > expected_version),
+    -- A stop is its own decision. Everything else needs a second command, and to take
+    -- effect a second person. Whoever proposed it may withdraw it. A stop also ends what
+    -- was proposed before it, whoever proposed that.
+    CONSTRAINT wallet_policy_proposal_stop CHECK (NOT stop OR decided_by IS NOT NULL AND status NOT IN ('REJECTED', 'STALE')),
+    CONSTRAINT wallet_policy_proposal_people CHECK (stop = (decision_id = proposal_id) AND (stop = (decided_by = requested_by) OR status IN ('REJECTED', 'STALE')))
+);
+CREATE UNIQUE INDEX wallet_policy_published ON wallet_policy_proposals (entity_id, kind, key, published_version) WHERE status = 'PUBLISHED';
+CREATE INDEX wallet_policy_newest ON wallet_policy_proposals (entity_id, requested_at DESC, proposal_id DESC);
+CREATE TRIGGER wallet_policy_proposals_clock BEFORE INSERT OR UPDATE ON wallet_policy_proposals
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('requested_at', 'decided_at');
+CREATE TRIGGER wallet_policy_proposals_columns BEFORE UPDATE OR DELETE ON wallet_policy_proposals
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('status', 'decided_by', 'decided_at', 'decision_id', 'decision_reason', 'published_version');
+CREATE TRIGGER wallet_policy_proposals_direct BEFORE UPDATE ON wallet_policy_proposals
+    FOR EACH ROW WHEN (NEW.status = 'PUBLISHED') EXECUTE FUNCTION wallet_direct();
+CREATE TRIGGER wallet_policy_proposals_once BEFORE UPDATE ON wallet_policy_proposals
+    FOR EACH ROW WHEN (OLD.status <> 'PROPOSED') EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER wallet_policy_proposals_once_decided BEFORE UPDATE OF decided_by, decided_at, decision_id, decision_reason ON wallet_policy_proposals
+    FOR EACH ROW WHEN (OLD.decided_by IS NOT NULL) EXECUTE FUNCTION wallet_once();
+CREATE TRIGGER wallet_policy_proposals_state BEFORE INSERT OR UPDATE ON wallet_policy_proposals
+    FOR EACH ROW EXECUTE FUNCTION wallet_state('status', 'PROPOSED', 'PROPOSED>PUBLISHED', 'PROPOSED>REJECTED', 'PROPOSED>STALE');
+
+-- Whoever is named as the author, or as the one who decides, has sent the command. Only
+-- a stop ends the proposals of others without a decision about them.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_people() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM ops_commands c WHERE c.entity_id = NEW.entity_id
+        AND (c.operation_id = NEW.proposal_id AND c.actor <> NEW.requested_by OR c.operation_id = NEW.decision_id AND c.actor <> NEW.decided_by)) THEN
+        RAISE EXCEPTION 'somebody else has sent this command' USING ERRCODE = 'LP013';
+    END IF;
+    IF NEW.status = 'STALE' AND NOT EXISTS (SELECT FROM ops_commands c WHERE c.entity_id = NEW.entity_id AND c.operation_id = NEW.decision_id AND c.action = 'WALLET_POLICY_STOP') THEN
+        RAISE EXCEPTION 'nobody has stopped this' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER wallet_policy_proposals_people AFTER INSERT OR UPDATE OF status, decided_by, decision_id ON wallet_policy_proposals
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_people();
+
+-- Whoever has decided also carries it out, in the same transaction.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_carried() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM wallet_policy_proposals p WHERE p.entity_id = NEW.entity_id AND p.proposal_id = NEW.proposal_id AND p.status = 'PROPOSED') THEN
+        RAISE EXCEPTION 'this decision was not carried out' USING ERRCODE = 'LP013';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+CREATE CONSTRAINT TRIGGER wallet_policy_proposals_carried AFTER INSERT OR UPDATE ON wallet_policy_proposals
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status = 'PROPOSED' AND NEW.decided_by IS NOT NULL) EXECUTE FUNCTION wallet_policy_carried();
+
+-- The only place with the names of these locks. Whoever acts under a version holds its
+-- lock shared until the end of the transaction, and the next version takes it alone. A
+-- request to have it alone is served before every shared one that comes later, so an
+-- unbroken stream of customers does not delay it. Locks on rows give no such promise.
+-- Read the version with a statement of its own, after the lock: a statement sees what
+-- was committed before it began, not before it got the lock.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_lock(kind text, org text, item text, alone boolean) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+    name bigint := hashtextextended(CASE kind
+        WHEN 'WITHDRAW_LIMITS' THEN 'withdraw/quota/' || org || '/' || item
+        WHEN 'WITHDRAW_FEES' THEN 'withdraw/fees/' || org
+        WHEN 'WALLET_CONTROL' THEN 'wallet/halt/' || org || '/' || item END, 0);
+BEGIN
+    IF name IS NULL THEN
+        RAISE EXCEPTION 'nothing to lock for %', kind USING ERRCODE = 'LP014';
+    ELSIF alone THEN
+        PERFORM pg_advisory_xact_lock(name);
+    ELSE
+        PERFORM pg_advisory_xact_lock_shared(name);
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
+
+-- The name of a series, and the content of a published row: every column that the
+-- record itself does not explain, in the shortest writing. A column that is added later
+-- belongs to it at once, so no proposal without it can be published.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_key(fact jsonb, series text[]) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+    SELECT string_agg(fact ->> s.name, '/' ORDER BY s.n) FROM unnest(series) WITH ORDINALITY s(name, n);
+$$;
+-- +goose StatementEnd
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_content(fact jsonb, version text, series text[]) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+    SELECT jsonb_object_agg(c.key, CASE jsonb_typeof(c.value) WHEN 'number' THEN trim_scale((c.value #>> '{}')::numeric)::text ELSE c.value #>> '{}' END)
+    FROM jsonb_each(fact - version - series - '{entity_id,proposal_id,requested_by,approved_by,reason,created_at,changed_at}'::text[]) c;
+$$;
+-- +goose StatementEnd
+
+-- Arguments: kind, then the columns that name the series.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_alone() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM wallet_policy_lock(TG_ARGV[0], NEW.entity_id, wallet_policy_key(to_jsonb(NEW), TG_ARGV[1:]), true);
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- Publishes the proposal together with the row, or refuses the row. Arguments: kind,
+-- version column, what a stop writes ('' where one person cannot stop anything), then
+-- the columns that name the series.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_policy_publish() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    fact jsonb := to_jsonb(NEW);
+    series text[] := TG_ARGV[3:];
+    previous jsonb;
+    plan wallet_policy_proposals%ROWTYPE;
+BEGIN
+    SELECT * INTO plan FROM wallet_policy_proposals p WHERE p.entity_id = NEW.entity_id AND p.proposal_id = NEW.proposal_id FOR UPDATE;
+    IF plan.status IS DISTINCT FROM 'PROPOSED' OR (plan.kind, plan.key, plan.requested_by, plan.decided_by) IS DISTINCT FROM
+       (TG_ARGV[0], wallet_policy_key(fact, series), NEW.requested_by, coalesce(NEW.approved_by, NEW.requested_by)) THEN
+        RAISE EXCEPTION 'nobody has approved this version of %', TG_TABLE_NAME USING ERRCODE = 'LP013';
+    END IF;
+    -- The time of the decision is the database's own, and it was carried out at once.
+    IF plan.expires_at <= plan.decided_at THEN
+        RAISE EXCEPTION 'the proposal has expired' USING ERRCODE = 'LP013';
+    END IF;
+    -- The numbers of a series need not follow each other: fees share one count.
+    IF TG_OP = 'UPDATE' THEN
+        previous := to_jsonb(OLD);
+    ELSE
+        EXECUTE format('SELECT to_jsonb(s) FROM %s s WHERE s.entity_id = ($1).entity_id AND s.%2$I < ($1).%2$I AND %3$s ORDER BY s.%2$I DESC LIMIT 1',
+            TG_RELID::regclass, TG_ARGV[1], (SELECT string_agg(format('s.%1$I IS NOT DISTINCT FROM ($1).%1$I', k), ' AND ') FROM unnest(series) k))
+            INTO previous USING NEW;
+    END IF;
+    IF plan.expected_version <> coalesce((previous ->> TG_ARGV[1])::bigint, 0) THEN
+        RAISE EXCEPTION 'another version was published since the proposal' USING ERRCODE = 'LP013';
+    END IF;
+    IF plan.content IS DISTINCT FROM wallet_policy_content(fact, TG_ARGV[1], series) OR fact ? 'reason' AND fact ->> 'reason' <> plan.reason THEN
+        RAISE EXCEPTION 'this is not what was proposed' USING ERRCODE = 'LP013';
+    END IF;
+    IF plan.stop <> (NEW.approved_by IS NULL)
+       OR plan.stop AND plan.content IS DISTINCT FROM wallet_policy_content(previous, TG_ARGV[1], series) || nullif(TG_ARGV[2], '')::jsonb THEN
+        RAISE EXCEPTION 'one person may stop, and change nothing else' USING ERRCODE = 'LP013';
+    END IF;
+    UPDATE wallet_policy_proposals p SET status = 'PUBLISHED', published_version = (fact ->> TG_ARGV[1])::bigint
+    WHERE p.entity_id = plan.entity_id AND p.proposal_id = plan.proposal_id;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+
 -- The customer's four automatic limits, as published. A withdrawal keeps the
--- version it was judged by.
+-- version it was judged by. All four at zero send everything to a person.
 CREATE TABLE withdraw_auto_policies (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     currency text NOT NULL CHECK (currency IN ('USD', 'USDT')),
@@ -558,19 +741,73 @@ CREATE TABLE withdraw_auto_policies (
     global_hour_limit numeric NOT NULL CONSTRAINT withdraw_auto_policies_global_hour_limit_amount CHECK (valid_wallet_amount(currency, global_hour_limit)),
     global_day_limit numeric NOT NULL CONSTRAINT withdraw_auto_policies_global_day_limit_amount CHECK (valid_wallet_amount(currency, global_day_limit)),
     target_cooldown_hours integer NOT NULL CHECK (target_cooldown_hours BETWEEN 0 AND 720),
+    -- Up to here one person approves what was sent to a person. Without a value it takes two.
+    review_single_limit numeric CONSTRAINT withdraw_auto_policies_review_single_limit_amount CHECK (review_single_limit IS NULL OR valid_wallet_amount(currency, review_single_limit)),
+    proposal_id text NOT NULL,
     requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
-    approved_by text NOT NULL CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    -- Nobody has approved a stop.
+    approved_by text CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, currency, version),
-    CONSTRAINT withdraw_policy_two_people CHECK (requested_by <> approved_by),
+    FOREIGN KEY (entity_id, proposal_id) REFERENCES wallet_policy_proposals (entity_id, proposal_id),
+    CONSTRAINT withdraw_policy_two_people CHECK (approved_by IS NULL OR requested_by <> approved_by),
     CONSTRAINT withdraw_policy_order CHECK (single_limit <= client_day_limit AND client_day_limit <= global_day_limit
         AND single_limit <= global_hour_limit AND global_hour_limit <= global_day_limit)
 );
 CREATE TRIGGER withdraw_auto_policies_clock BEFORE INSERT ON withdraw_auto_policies
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER withdraw_auto_policies_lock BEFORE INSERT ON withdraw_auto_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_alone('WITHDRAW_LIMITS', 'currency');
 CREATE TRIGGER withdraw_auto_policies_version BEFORE INSERT ON withdraw_auto_policies
     FOR EACH ROW EXECUTE FUNCTION wallet_append_version('version', 'entity_id', 'currency');
+CREATE TRIGGER withdraw_auto_policies_publish AFTER INSERT ON withdraw_auto_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_publish('WITHDRAW_LIMITS', 'version', '{"single_limit":"0","client_day_limit":"0","global_hour_limit":"0","global_day_limit":"0"}', 'currency');
 CREATE TRIGGER withdraw_auto_policies_facts BEFORE UPDATE OR DELETE ON withdraw_auto_policies
+    FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
+
+-- What the customer pays for a withdrawal: a fixed part and a share of the amount,
+-- rounded up to the smallest unit.
+-- +goose StatementBegin
+CREATE FUNCTION withdraw_fee(asset text, requested numeric, fixed numeric, rate numeric) RETURNS numeric LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE asset WHEN 'USD' THEN ceil((fixed + requested * rate) * 100) * 0.01 WHEN 'USDT' THEN ceil((fixed + requested * rate) * 1000000) * 0.000001 END;
+$$;
+-- +goose StatementEnd
+
+-- The fee of a rail as published, for a wire abroad also of who bears its charges. One
+-- count for the whole organization, so that a number alone names a fee. The smallest
+-- amount leaves something after the fee, and so does every larger one. Both bounds are
+-- of the amount asked for, which includes the fee.
+CREATE TABLE withdraw_fee_policies (
+    entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
+    revision bigint NOT NULL CHECK (revision > 0),
+    rail text NOT NULL CHECK (rail IN ('USD_ABA', 'USD_SWIFT', 'ERC20', 'TRC20', 'SOL')),
+    charge_bearer text CHECK (charge_bearer IN ('SHA', 'OUR')),
+    fixed_fee numeric NOT NULL CONSTRAINT withdraw_fee_policies_fixed_fee_amount CHECK (valid_wallet_amount(CASE WHEN rail IN ('USD_ABA', 'USD_SWIFT') THEN 'USD' ELSE 'USDT' END, fixed_fee)),
+    fee_rate numeric NOT NULL CHECK (valid_magnitude(fee_rate) AND scale(fee_rate) <= 8 AND fee_rate < 1),
+    min_amount numeric NOT NULL CONSTRAINT withdraw_fee_policies_min_amount_amount CHECK (valid_wallet_amount(CASE WHEN rail IN ('USD_ABA', 'USD_SWIFT') THEN 'USD' ELSE 'USDT' END, min_amount)),
+    max_amount numeric NOT NULL CONSTRAINT withdraw_fee_policies_max_amount_amount CHECK (valid_wallet_amount(CASE WHEN rail IN ('USD_ABA', 'USD_SWIFT') THEN 'USD' ELSE 'USDT' END, max_amount)),
+    proposal_id text NOT NULL,
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    approved_by text NOT NULL CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (entity_id, revision),
+    -- For the withdrawals that will name their fee.
+    UNIQUE (entity_id, rail, revision),
+    FOREIGN KEY (entity_id, proposal_id) REFERENCES wallet_policy_proposals (entity_id, proposal_id),
+    CONSTRAINT withdraw_fee_two_people CHECK (requested_by <> approved_by),
+    CONSTRAINT withdraw_fee_bearer CHECK ((charge_bearer IS NOT NULL) = (rail = 'USD_SWIFT')),
+    CONSTRAINT withdraw_fee_range CHECK (min_amount <= max_amount),
+    CONSTRAINT withdraw_fee_net CHECK (min_amount > withdraw_fee(CASE WHEN rail IN ('USD_ABA', 'USD_SWIFT') THEN 'USD' ELSE 'USDT' END, min_amount, fixed_fee, fee_rate))
+);
+CREATE TRIGGER withdraw_fee_policies_clock BEFORE INSERT ON withdraw_fee_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_clock('created_at');
+CREATE TRIGGER withdraw_fee_policies_lock BEFORE INSERT ON withdraw_fee_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_alone('WITHDRAW_FEES', 'rail', 'charge_bearer');
+CREATE TRIGGER withdraw_fee_policies_version BEFORE INSERT ON withdraw_fee_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_append_version('revision', 'entity_id');
+CREATE TRIGGER withdraw_fee_policies_publish AFTER INSERT ON withdraw_fee_policies
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_publish('WITHDRAW_FEES', 'revision', '', 'rail', 'charge_bearer');
+CREATE TRIGGER withdraw_fee_policies_facts BEFORE UPDATE OR DELETE ON withdraw_fee_policies
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
 -- settled is what the recipient was paid, without the fee.
@@ -770,15 +1007,20 @@ CREATE TABLE wallet_overpayments (
 CREATE INDEX wallet_overpayments_account ON wallet_overpayments (entity_id, wallet_account_id);
 CREATE INDEX wallet_overpayments_payout ON wallet_overpayments (entity_id, payout_id);
 
+-- One person stops and two people open. Without a row it is stopped.
 CREATE TABLE wallet_controls (
     entity_id text NOT NULL CHECK (entity_id ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     control text NOT NULL CHECK (control IN ('WITHDRAWAL', 'PAYOUT')),
     version bigint NOT NULL DEFAULT 1,
     halted boolean NOT NULL,
-    changed_by text NOT NULL CHECK (changed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
-    reason text NOT NULL CHECK (btrim(reason) <> '' AND length(reason) <= 500),
+    proposal_id text NOT NULL,
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    approved_by text CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    reason text NOT NULL CHECK (btrim(reason) <> '' AND length(reason) <= 120),
     changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (entity_id, control)
+    PRIMARY KEY (entity_id, control),
+    FOREIGN KEY (entity_id, proposal_id) REFERENCES wallet_policy_proposals (entity_id, proposal_id),
+    CONSTRAINT wallet_control_two_people CHECK (approved_by IS NULL OR requested_by <> approved_by)
 );
 
 CREATE TABLE wallet_control_events (
@@ -786,19 +1028,22 @@ CREATE TABLE wallet_control_events (
     control text NOT NULL,
     version bigint NOT NULL,
     halted boolean NOT NULL,
-    changed_by text NOT NULL CHECK (changed_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    proposal_id text NOT NULL,
+    requested_by text NOT NULL CHECK (requested_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
+    approved_by text CHECK (approved_by ~ '^[a-z0-9][a-z0-9_.-]{0,119}$'),
     reason text NOT NULL,
     changed_at timestamptz NOT NULL,
     PRIMARY KEY (entity_id, control, version),
-    FOREIGN KEY (entity_id, control) REFERENCES wallet_controls (entity_id, control)
+    FOREIGN KEY (entity_id, control) REFERENCES wallet_controls (entity_id, control),
+    FOREIGN KEY (entity_id, proposal_id) REFERENCES wallet_policy_proposals (entity_id, proposal_id)
 );
 
 -- The history is written by the switch itself, never by a caller.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_control_log() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    INSERT INTO wallet_control_events (entity_id, control, version, halted, changed_by, reason, changed_at)
-    VALUES (NEW.entity_id, NEW.control, NEW.version, NEW.halted, NEW.changed_by, NEW.reason, NEW.changed_at);
+    INSERT INTO wallet_control_events (entity_id, control, version, halted, proposal_id, requested_by, approved_by, reason, changed_at)
+    VALUES (NEW.entity_id, NEW.control, NEW.version, NEW.halted, NEW.proposal_id, NEW.requested_by, NEW.approved_by, NEW.reason, NEW.changed_at);
     RETURN NULL;
 END;
 $$;
@@ -807,13 +1052,17 @@ $$;
 CREATE TRIGGER wallet_controls_clock BEFORE INSERT OR UPDATE ON wallet_controls
     FOR EACH ROW EXECUTE FUNCTION wallet_clock('+changed_at');
 CREATE TRIGGER wallet_controls_columns BEFORE UPDATE OR DELETE ON wallet_controls
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('version', 'halted', 'changed_by', 'reason', 'changed_at');
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('version', 'halted', 'proposal_id', 'requested_by', 'approved_by', 'reason', 'changed_at');
+CREATE TRIGGER wallet_controls_lock BEFORE INSERT OR UPDATE ON wallet_controls
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_alone('WALLET_CONTROL', 'control');
 CREATE TRIGGER wallet_controls_once_first BEFORE INSERT ON wallet_controls
     FOR EACH ROW WHEN (NEW.version <> 1) EXECUTE FUNCTION wallet_once();
 CREATE TRIGGER wallet_controls_revision BEFORE UPDATE ON wallet_controls
     FOR EACH ROW EXECUTE FUNCTION wallet_next_revision('version');
 CREATE TRIGGER wallet_controls_log AFTER INSERT OR UPDATE ON wallet_controls
     FOR EACH ROW EXECUTE FUNCTION wallet_control_log();
+CREATE TRIGGER wallet_controls_publish AFTER INSERT OR UPDATE ON wallet_controls
+    FOR EACH ROW EXECUTE FUNCTION wallet_policy_publish('WALLET_CONTROL', 'version', '{"halted":"true"}', 'control');
 CREATE TRIGGER wallet_control_events_direct BEFORE INSERT ON wallet_control_events
     FOR EACH ROW EXECUTE FUNCTION wallet_direct();
 CREATE TRIGGER wallet_control_events_facts BEFORE UPDATE OR DELETE ON wallet_control_events
@@ -1255,14 +1504,17 @@ DECLARE
     closed boolean := NEW.status IN ('COMPLETED', 'REJECTED_REFUNDED', 'FAILED_REFUNDED', 'PARTIAL_REFUNDED');
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        -- Without a switch in the open position nothing is accepted.
+        -- Without a switch in the open position nothing is accepted. The lock lets a stop
+        -- go before every request that comes later. The row itself refuses a transaction
+        -- that still sees it as it was before the stop.
+        PERFORM wallet_policy_lock('WALLET_CONTROL', NEW.entity_id, 'WITHDRAWAL', false);
         PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'WITHDRAWAL' AND NOT c.halted FOR SHARE;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'withdrawals are stopped' USING ERRCODE = 'LP013';
         END IF;
         PERFORM FROM wallet_beneficiaries b JOIN wallet_accounts a USING (entity_id, wallet_account_id)
         WHERE b.entity_id = NEW.entity_id AND b.wallet_account_id = NEW.wallet_account_id AND b.beneficiary_id = NEW.beneficiary_id
-          AND b.deleted_at IS NULL AND a.status = 'ACTIVE' FOR SHARE;
+          AND b.deleted_at IS NULL AND b.revoked_at IS NULL AND a.status = 'ACTIVE' FOR SHARE;
         IF NOT FOUND THEN
             RAISE EXCEPTION 'the account or the target is not open for withdrawals' USING ERRCODE = 'LP013';
         END IF;
@@ -1493,6 +1745,7 @@ BEGIN
     IF TG_OP = 'UPDATE' THEN
         -- Without a switch in the open position nothing is sent.
         IF NEW.dispatched_at IS DISTINCT FROM OLD.dispatched_at THEN
+            PERFORM wallet_policy_lock('WALLET_CONTROL', NEW.entity_id, 'PAYOUT', false);
             PERFORM FROM wallet_controls c WHERE c.entity_id = NEW.entity_id AND c.control = 'PAYOUT' AND NOT c.halted FOR SHARE;
             IF NOT FOUND THEN
                 RAISE EXCEPTION 'payments are stopped' USING ERRCODE = 'LP013';
@@ -1613,8 +1866,8 @@ $$;
 -- +goose Down
 -- The older schema has no place for these facts.
 LOCK TABLE channel_transfers, wallet_deposit_policies, wallet_deposits, wallet_deposit_events, wallet_hold_actions,
-    withdraw_auto_policies, wallet_withdrawals, wallet_withdrawal_events, withdraw_quota_reservations,
-    wallet_payouts, wallet_payout_facts, wallet_payout_bounces, wallet_overpayments, wallet_controls, wallet_control_events IN ACCESS EXCLUSIVE MODE;
+    withdraw_auto_policies, withdraw_fee_policies, wallet_withdrawals, wallet_withdrawal_events, withdraw_quota_reservations,
+    wallet_payouts, wallet_payout_facts, wallet_payout_bounces, wallet_overpayments, wallet_controls, wallet_control_events, wallet_policy_proposals IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -1622,9 +1875,9 @@ DECLARE
     live boolean;
 BEGIN
     FOREACH kept IN ARRAY ARRAY['channel_transfers', 'wallet_deposit_policies', 'wallet_deposits', 'wallet_deposit_events', 'wallet_hold_actions',
-        'withdraw_auto_policies', 'wallet_withdrawals', 'wallet_withdrawal_events',
+        'withdraw_auto_policies', 'withdraw_fee_policies', 'wallet_withdrawals', 'wallet_withdrawal_events',
         'withdraw_quota_reservations', 'wallet_payouts', 'wallet_payout_facts', 'wallet_payout_bounces', 'wallet_overpayments',
-        'wallet_controls', 'wallet_control_events'] LOOP
+        'wallet_controls', 'wallet_control_events', 'wallet_policy_proposals'] LOOP
         EXECUTE format('SELECT EXISTS (SELECT FROM %I)', kept) INTO live;
         IF live THEN
             RAISE EXCEPTION 'refusing to drop live wallet movements in %', kept USING ERRCODE = 'LP007';
@@ -1640,13 +1893,14 @@ ALTER TABLE wallet_payouts DROP CONSTRAINT wallet_payout_unpaid_fact;
 ALTER TABLE wallet_hold_actions DROP CONSTRAINT wallet_hold_bounce, DROP CONSTRAINT wallet_hold_late_payout;
 DROP FUNCTION wallet_payouts_of(text, text, text, text), wallet_paid(wallet_payouts);
 DROP TABLE wallet_overpayments, wallet_payout_bounces, wallet_payout_facts, wallet_payouts, withdraw_quota_reservations, wallet_withdrawal_events, wallet_withdrawals,
-    withdraw_auto_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, wallet_deposit_policies, channel_transfers,
-    wallet_control_events, wallet_controls;
+    withdraw_auto_policies, withdraw_fee_policies, wallet_hold_actions, wallet_deposit_events, wallet_deposits, wallet_deposit_policies, channel_transfers,
+    wallet_control_events, wallet_controls, wallet_policy_proposals;
 DROP FUNCTION channel_transfer_guard(), channel_transfer_adopted(), channel_lookup_lost(), wallet_high_risk(text, text), wallet_deposit_known(), wallet_transfer_owner(text, text), wallet_held_by(text, bigint), wallet_arrived(text, text), wallet_no_recovery(text, text), wallet_deposit_guard(), wallet_deposit_journal(),
     wallet_hold_action_guard(), wallet_hold_journal(), wallet_deposit_ledger(),
     wallet_withdrawal_guard(), wallet_withdrawal_journal(), wallet_withdrawal_event_journal(), wallet_withdrawal_ledger(), withdraw_quota_release(),
     wallet_payout_guard(), wallet_payout_fact_sent(), wallet_payout_fact_disputes(), wallet_payments(text, text, text, text, text), wallet_payment_route(text, text, text, text),
     wallet_overpaid(text, text, text, text, text), wallet_overpaid_payment(), wallet_overpaid_source(), wallet_overpayment_guard(),
-    wallet_bounce_guard(), wallet_bounce_journal(), wallet_bounce_ledger(), wallet_control_log(),
+    wallet_bounce_guard(), wallet_bounce_journal(), wallet_bounce_ledger(), wallet_control_log(), withdraw_fee(text, numeric, numeric, numeric),
+    wallet_policy_carried(), wallet_policy_people(), wallet_policy_lock(text, text, text, boolean), wallet_policy_key(jsonb, text[]), wallet_policy_content(jsonb, text, text[]), wallet_policy_alone(), wallet_policy_publish(),
     wallet_check_journal(text, text, bigint, text, text, text, text, text, numeric, numeric, text, text[], jsonb);
 DROP FUNCTION valid_wallet_amount(text, numeric);

@@ -152,7 +152,8 @@ SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relki
         "UPDATE wallet_payouts SET amount=amount WHERE false", "UPDATE channel_transfers SET line_index=line_index WHERE false",
         "UPDATE channel_cases SET rounds=rounds WHERE false", "UPDATE channel_own_receivers SET vault=vault WHERE false",
         "UPDATE channel_facts SET subject=subject WHERE false", "UPDATE channel_fact_seals SET name=name WHERE false",
-        "UPDATE withdraw_auto_policies SET single_limit=single_limit WHERE false",
+        "UPDATE withdraw_auto_policies SET single_limit=single_limit WHERE false", "UPDATE withdraw_fee_policies SET fixed_fee=fixed_fee WHERE false",
+        "UPDATE wallet_policy_proposals SET content=content WHERE false", "UPDATE wallet_control_events SET halted=halted WHERE false",
         "UPDATE wallet_key_versions SET closed_at=NULL WHERE false",
         "INSERT INTO wallet_key_versions(table_name,key_column,key_version,registered_by,reference) VALUES('wallet_beneficiaries','target_key_version',2,'x','x')",
         "INSERT INTO channel_requests(entity_id,request,used_for) VALUES('issuer','x','channel_cases.propose_request')")]
