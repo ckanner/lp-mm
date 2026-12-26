@@ -94,6 +94,8 @@ func TestChannelDayCut(t *testing.T) {
 	const day, before, early, first, second = "test_day()", "test_end()-interval '25 hours'", "test_end()-interval '1 microsecond'", "test_end()", "test_end()+interval '1 hour'"
 	d.run(t, read("1", before, "7", "8"))
 	d.refuse(t, []refusal{
+		{"day of another zone", "LP014 time zone in force", read("2", first, "7") + strings.Replace(dayCut("pool", day, "2", first), "test_zone()", "'Asia/Hong_Kong'", 1)},
+		{"day before any limits", "LP014 time zone in force", history("DELETE FROM wallet_recon_policies") + ";" + read("2", first, "7") + dayCut("pool", day, "2", first)},
 		{"day that was not over", "23514 channel_day_cut_after", read("2", early, "7") + dayCut("pool", day, "2", early)},
 		{"cut that was not read", "LP014 not the current cut", read("2", first, "7") + dayCut("pool", day, "3", first)},
 		{"cut of an account without balances", "LP014 not the current cut", dayCut("pool-2", day, "1", first)},

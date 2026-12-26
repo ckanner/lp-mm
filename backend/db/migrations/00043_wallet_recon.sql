@@ -60,6 +60,17 @@ CREATE TRIGGER wallet_recon_policies_zone BEFORE INSERT ON wallet_recon_policies
 CREATE TRIGGER wallet_recon_policies_facts BEFORE UPDATE OR DELETE ON wallet_recon_policies
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 
+-- When the result of a day becomes final, and how old its last confirmation may be by
+-- then. That was settled when the day ended. What is published later is for later days,
+-- and a day that ended before, or in another zone, has no window.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_recon_window(org text, day date, place text) RETURNS TABLE (closes_at timestamptz, statement interval) LANGUAGE sql STABLE AS $$
+    SELECT wallet_day_end(day, place) + p.window_seconds * interval '1 second', p.statement_seconds * interval '1 second'
+    FROM (SELECT * FROM wallet_recon_policies l WHERE l.entity_id = org AND l.created_at <= wallet_day_end(day, place) ORDER BY l.version DESC LIMIT 1) p
+    WHERE p.zone = place;
+$$;
+-- +goose StatementEnd
+
 -- What a bank or a custodian reported for one pool, whenever that changed. A vault
 -- has its own row, whatever the custodian calls it: only HOT and COLD are mapped to
 -- the books. Held money and money on its way out are part of the posted balance.
@@ -224,6 +235,10 @@ CREATE TABLE channel_day_cut_pools (
 -- +goose StatementBegin
 CREATE FUNCTION channel_day_cut_first() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    -- Before the first limits are published nobody knows when a day ends.
+    IF NEW.zone IS DISTINCT FROM (SELECT p.zone FROM wallet_recon_policies p WHERE p.entity_id = NEW.entity_id ORDER BY p.version DESC LIMIT 1) THEN
+        RAISE EXCEPTION 'this is not the time zone in force' USING ERRCODE = 'LP014';
+    END IF;
     IF (SELECT count(*) FILTER (WHERE h.cut_no = NEW.cut_no) = 0 OR bool_or(h.cut_no > NEW.cut_no OR h.cut_no = NEW.cut_no AND h.as_of <> NEW.as_of) FROM channel_balance_heads h
         WHERE (h.entity_id, h.environment, h.provider, h.provider_account) = (NEW.entity_id, NEW.environment, NEW.provider, NEW.provider_account)) THEN
         RAISE EXCEPTION 'this is not the current cut' USING ERRCODE = 'LP014';
@@ -444,6 +459,9 @@ CREATE TABLE wallet_recon_items (
         WHEN 0 THEN num_nonnulls(held, in_transit) = 0 AND (provider IS NULL OR coalesce(reason IN ('NOT_LISTED', 'UNMAPPED'), false)) ELSE false END
         AND (level <> 'LINE' OR num_nonnulls(held, in_transit) = 0))
 );
+-- One pool has one result.
+CREATE UNIQUE INDEX wallet_recon_item_once ON wallet_recon_items (entity_id, business_day, check_code, version, provider, provider_account, network, currency, vault) NULLS NOT DISTINCT
+    WHERE level = 'ACCOUNT';
 -- Where a later round may go on from.
 CREATE INDEX wallet_recon_item_bases ON wallet_recon_items (entity_id, environment, provider, provider_account, network, currency, vault, cut_no DESC)
     WHERE level = 'ACCOUNT' AND state = 'MATCHED';
@@ -475,13 +493,25 @@ CREATE TABLE wallet_recon_heads (
     version bigint NOT NULL,
     digest text NOT NULL,
     confirmed_at timestamptz NOT NULL DEFAULT transaction_timestamp(),
-    -- The oldest outside balance that the last round has used.
+    -- The oldest outside balance that the last round has used, as the database finds it.
     as_of timestamptz,
     PRIMARY KEY (entity_id, business_day, check_code, phase),
     FOREIGN KEY (entity_id, business_day, check_code, version, phase, digest)
         REFERENCES wallet_recon_runs (entity_id, business_day, check_code, version, phase, digest),
     CONSTRAINT wallet_recon_head_time CHECK (as_of < confirmed_at + interval '5 minutes')
 );
+
+-- The balances that count for a result: the current ones, or those of the first cut
+-- after the end of the day.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_recon_pools(r wallet_recon_runs) RETURNS TABLE (provider text, provider_account text, network text, currency text, vault text,
+    snapshot_id bigint, cut_no bigint, as_of timestamptz, posted numeric, held numeric, in_transit numeric) LANGUAGE sql STABLE AS $$
+    SELECT b.provider, b.provider_account, b.network, b.currency, b.vault, b.snapshot_id, b.cut_no, b.as_of, b.posted, b.held, b.in_transit
+    FROM channel_balance_current b WHERE r.phase = 'INTRADAY' AND (b.entity_id, b.environment) = (r.entity_id, r.environment)
+    UNION ALL SELECT b.provider, b.provider_account, b.network, b.currency, b.vault, b.snapshot_id, b.cut_no, b.as_of, b.posted, b.held, b.in_transit
+    FROM channel_balance_closing b WHERE r.phase = 'CLOSING' AND (b.entity_id, b.environment, b.business_day, b.zone) = (r.entity_id, r.environment, r.business_day, r.zone);
+$$;
+-- +goose StatementEnd
 
 -- +goose StatementBegin
 CREATE FUNCTION wallet_recon_cut() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -512,9 +542,6 @@ $$;
 -- At commit the result, its head and all rows below it fit together.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_recon_complete() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    closes timestamptz;
-    oldest timestamptz;
 BEGIN
     IF NOT EXISTS (SELECT FROM wallet_recon_heads h WHERE (h.entity_id, h.business_day, h.check_code, h.phase, h.version) = (NEW.entity_id, NEW.business_day, NEW.check_code, NEW.phase, NEW.version)) THEN
         RAISE EXCEPTION 'a result needs its head' USING ERRCODE = 'LP016';
@@ -535,30 +562,19 @@ BEGIN
               AND (l.provider, l.provider_account, l.network, l.currency, l.vault) IS NOT DISTINCT FROM (a.provider, a.provider_account, a.network, a.currency, a.vault))) THEN
         RAISE EXCEPTION 'the state of an account is not that of its lines' USING ERRCODE = 'LP014';
     END IF;
-    -- A round names the balance that it has used, and has used the one that counts: the
-    -- current one, or that of the first cut after the end of the day.
+    -- A round names the cut that it has used, and has used the one that counts.
     IF EXISTS (SELECT FROM wallet_recon_items i
         WHERE (i.entity_id, i.business_day, i.check_code, i.version) = (NEW.entity_id, NEW.business_day, NEW.check_code, NEW.version) AND i.snapshot_id IS NOT NULL
-          AND NOT EXISTS (
-            SELECT FROM (SELECT snapshot_id, cut_no, as_of, posted, held, in_transit, entity_id, environment, provider, provider_account, network, currency, vault
-                    FROM channel_balance_current WHERE NEW.phase = 'INTRADAY'
-                UNION ALL SELECT snapshot_id, cut_no, as_of, posted, held, in_transit, entity_id, environment, provider, provider_account, network, currency, vault
-                    FROM channel_balance_closing WHERE NEW.phase = 'CLOSING' AND business_day = NEW.business_day AND zone = NEW.zone) b
-            WHERE (b.snapshot_id, b.cut_no, b.as_of) = (i.snapshot_id, i.cut_no, i.as_of)
-              AND (b.entity_id, b.environment, b.provider, b.provider_account, b.network, b.currency, b.vault)
-                IS NOT DISTINCT FROM (i.entity_id, i.environment, i.provider, i.provider_account, i.network, i.currency, i.vault)
-              AND (i.level = 'LINE' OR coalesce(i.outside, b.posted) = b.posted AND (b.held, b.in_transit) IS NOT DISTINCT FROM (i.held, i.in_transit)))) THEN
-        RAISE EXCEPTION 'this is not the balance that counts' USING ERRCODE = 'LP014';
+          AND NOT EXISTS (SELECT FROM wallet_recon_pools(NEW) b WHERE (b.snapshot_id, b.cut_no, b.as_of) = (i.snapshot_id, i.cut_no, i.as_of)
+            AND (b.provider, b.provider_account, b.network, b.currency, b.vault) IS NOT DISTINCT FROM (i.provider, i.provider_account, i.network, i.currency, i.vault))) THEN
+        RAISE EXCEPTION 'this is not the cut that counts' USING ERRCODE = 'LP014';
     END IF;
-    -- What was read after the window, on either side, does not settle the day, and in
-    -- the course of a day an old balance shows nothing.
-    SELECT wallet_day_end(NEW.business_day, NEW.zone) + p.window_seconds * interval '1 second', NEW.cut_at - p.statement_seconds * interval '1 second' INTO closes, oldest
-    FROM wallet_recon_policies p WHERE p.entity_id = NEW.entity_id AND p.version = NEW.policy_version;
+    -- Only the end of a day has a next one, and only a published limit lets a line wait.
     IF EXISTS (SELECT FROM wallet_recon_items i
-        WHERE (i.entity_id, i.business_day, i.check_code, i.version) = (NEW.entity_id, NEW.business_day, NEW.check_code, NEW.version)
-          AND (NEW.phase = 'INTRADAY' AND i.reason = 'NEXT_DAY' OR i.snapshot_id IS NOT NULL AND i.state <> 'MISSING'
-            AND coalesce(CASE NEW.phase WHEN 'INTRADAY' THEN i.as_of < oldest ELSE greatest(NEW.cut_at, i.as_of) > closes END, true))) THEN
-        RAISE EXCEPTION 'the balance is too old or too late to count' USING ERRCODE = 'LP014';
+        WHERE (i.entity_id, i.business_day, i.check_code, i.version) = (NEW.entity_id, NEW.business_day, NEW.check_code, NEW.version) AND i.level = 'LINE'
+          AND (NEW.phase = 'INTRADAY' AND i.reason = 'NEXT_DAY' OR i.state = 'UNBOOKED' AND NOT EXISTS (SELECT FROM wallet_recon_policies p
+            WHERE p.entity_id = NEW.entity_id AND p.version = NEW.policy_version AND to_jsonb(p)->>(lower(i.reason) || '_seconds') IS NOT NULL))) THEN
+        RAISE EXCEPTION 'nothing lets this line wait' USING ERRCODE = 'LP014';
     END IF;
     RETURN NULL;
 END;
@@ -568,6 +584,8 @@ $$;
 -- A round that finds nothing new moves only the time of the head.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_recon_confirm() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    run wallet_recon_runs%ROWTYPE;
 BEGIN
     IF current_setting('transaction_isolation') NOT IN ('repeatable read', 'serializable') THEN
         RAISE EXCEPTION 'a round reads one snapshot' USING ERRCODE = 'LP013';
@@ -580,25 +598,90 @@ BEGIN
         IF NEW.version > OLD.version AND NEW.digest = OLD.digest THEN
             RAISE EXCEPTION 'the result has not changed' USING ERRCODE = 'LP013';
         END IF;
-        IF NEW.phase = 'CLOSING' AND EXISTS (SELECT FROM wallet_recon_runs r JOIN wallet_recon_policies p ON p.entity_id = r.entity_id AND p.version = r.policy_version
-            WHERE (r.entity_id, r.business_day, r.check_code, r.version) = (OLD.entity_id, OLD.business_day, OLD.check_code, OLD.version)
-              AND wallet_day_end(r.business_day, r.zone) + p.window_seconds * interval '1 second' < NEW.confirmed_at) THEN
+        IF NEW.phase = 'CLOSING' AND EXISTS (SELECT FROM wallet_recon_runs r CROSS JOIN LATERAL wallet_recon_window(r.entity_id, r.business_day, r.zone) w
+            WHERE (r.entity_id, r.business_day, r.check_code, r.version) = (OLD.entity_id, OLD.business_day, OLD.check_code, OLD.version) AND w.closes_at < NEW.confirmed_at) THEN
             RAISE EXCEPTION 'the day is closed' USING ERRCODE = 'LP013';
         END IF;
     END IF;
+    SELECT * INTO run FROM wallet_recon_runs r WHERE (r.entity_id, r.business_day, r.check_code, r.version) = (NEW.entity_id, NEW.business_day, NEW.check_code, NEW.version);
+    -- Only where nothing has been published there are no limits to name.
+    IF FOUND AND run.policy_version IS DISTINCT FROM (SELECT max(p.version) FROM wallet_recon_policies p WHERE p.entity_id = NEW.entity_id) THEN
+        RAISE EXCEPTION 'these are not the limits in force' USING ERRCODE = 'LP013';
+    END IF;
+    NEW.as_of := (SELECT min(b.as_of) FROM wallet_recon_items i JOIN wallet_recon_pools(run) b
+        ON (b.provider, b.provider_account, b.network, b.currency, b.vault) IS NOT DISTINCT FROM (i.provider, i.provider_account, i.network, i.currency, i.vault)
+        WHERE (i.entity_id, i.business_day, i.check_code, i.version) = (NEW.entity_id, NEW.business_day, NEW.check_code, NEW.version) AND i.state <> 'MISSING');
     RETURN NEW;
 END;
 $$;
 -- +goose StatementEnd
 
--- Bank, custody and coverage are found together or not at all, by the same rules.
+-- Whether a result is new or found once more, it speaks of the balances of now, or of
+-- the end of the day. A later cut may stand behind them.
+-- +goose StatementBegin
+CREATE FUNCTION wallet_recon_holds() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    run wallet_recon_runs%ROWTYPE;
+BEGIN
+    SELECT * INTO STRICT run FROM wallet_recon_runs r WHERE (r.entity_id, r.business_day, r.check_code, r.version) = (NEW.entity_id, NEW.business_day, NEW.check_code, NEW.version);
+    IF run.result = 'FAILED' THEN
+        RETURN NULL;
+    END IF;
+    IF EXISTS (SELECT FROM wallet_recon_pools(run) b WHERE run.check_code = CASE WHEN b.network IS NULL THEN 'RECON-W1' ELSE 'RECON-W2' END
+        AND NOT EXISTS (SELECT FROM wallet_recon_items i
+            WHERE (i.entity_id, i.business_day, i.check_code, i.version, i.level) = (run.entity_id, run.business_day, run.check_code, run.version, 'ACCOUNT')
+              AND (b.provider, b.provider_account, b.network, b.currency, b.vault) IS NOT DISTINCT FROM (i.provider, i.provider_account, i.network, i.currency, i.vault))) THEN
+        RAISE EXCEPTION 'a reported pool has been left out' USING ERRCODE = 'LP014';
+    END IF;
+    IF EXISTS (SELECT FROM wallet_recon_items i
+        WHERE (i.entity_id, i.business_day, i.check_code, i.version) = (run.entity_id, run.business_day, run.check_code, run.version) AND i.level <> 'LINE' AND i.snapshot_id IS NOT NULL
+          AND NOT EXISTS (SELECT FROM wallet_recon_pools(run) b
+            WHERE (b.provider, b.provider_account, b.network, b.currency, b.vault) IS NOT DISTINCT FROM (i.provider, i.provider_account, i.network, i.currency, i.vault)
+              AND coalesce(i.outside, b.posted) = b.posted AND (b.held, b.in_transit) IS NOT DISTINCT FROM (i.held, i.in_transit))) THEN
+        RAISE EXCEPTION 'this is not the balance that counts' USING ERRCODE = 'LP014';
+    END IF;
+    -- What was read after the window, on either side, does not settle the day, and in
+    -- the course of a day an old balance shows nothing.
+    IF EXISTS (SELECT FROM wallet_recon_items i JOIN wallet_recon_pools(run) b
+            ON (b.provider, b.provider_account, b.network, b.currency, b.vault) IS NOT DISTINCT FROM (i.provider, i.provider_account, i.network, i.currency, i.vault)
+        WHERE (i.entity_id, i.business_day, i.check_code, i.version) = (run.entity_id, run.business_day, run.check_code, run.version) AND i.state <> 'MISSING'
+          AND coalesce(CASE run.phase
+            WHEN 'INTRADAY' THEN NEW.confirmed_at - b.as_of > (SELECT p.statement_seconds * interval '1 second' FROM wallet_recon_policies p WHERE p.entity_id = run.entity_id AND p.version = run.policy_version)
+            ELSE greatest(NEW.confirmed_at, b.as_of) > (SELECT w.closes_at FROM wallet_recon_window(run.entity_id, run.business_day, run.zone) w) END, true)) THEN
+        RAISE EXCEPTION 'the balance is too old or too late to count' USING ERRCODE = 'LP014';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+-- +goose StatementEnd
+
+-- Bank, custody and coverage are found together or not at all, by the same rules, and
+-- the coverage says of each pool what its own check says.
 -- +goose StatementBegin
 CREATE FUNCTION wallet_recon_round() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    apart boolean;
 BEGIN
-    IF (SELECT count(*) <> 3 OR count(DISTINCT (r.environment, r.zone, r.policy_version)) <> 1
+    IF (SELECT count(*) <> 3 OR count(DISTINCT (r.environment, r.zone)) <> 1
         FROM wallet_recon_heads h JOIN wallet_recon_runs r USING (entity_id, business_day, check_code, version)
         WHERE (h.entity_id, h.business_day, h.phase, h.confirmed_at) = (NEW.entity_id, NEW.business_day, NEW.phase, NEW.confirmed_at)) THEN
         RAISE EXCEPTION 'a round has three results' USING ERRCODE = 'LP016';
+    END IF;
+    WITH results AS (
+        SELECT r.* FROM wallet_recon_heads h JOIN wallet_recon_runs r USING (entity_id, business_day, check_code, version)
+        WHERE (h.entity_id, h.business_day, h.phase) = (NEW.entity_id, NEW.business_day, NEW.phase)
+    ), below AS (SELECT i.* FROM results JOIN wallet_recon_items i USING (entity_id, business_day, check_code, version)),
+    -- A check without pools leaves its currencies open.
+    absent AS (SELECT r.check_code, r.result FROM results r WHERE r.check_code <> 'RECON-W3' AND r.result IN ('FAILED', 'NOT_CONFIGURED'))
+    SELECT NEW.check_code = 'RECON-W3' AND (SELECT r.result <> 'FAILED' FROM results r WHERE r.check_code = 'RECON-W3') AND (
+        EXISTS (SELECT FROM below i WHERE i.provider IS NOT NULL AND i.level <> 'LINE' GROUP BY i.provider, i.provider_account, i.network, i.currency, i.vault
+            HAVING count(*) FILTER (WHERE i.level = 'ACCOUNT') <> 1 OR count(*) <> 2 OR count(DISTINCT (i.state, i.book, i.outside)) <> 1)
+        OR EXISTS (SELECT FROM absent w WHERE w.result = 'FAILED' AND NOT EXISTS (SELECT FROM below i WHERE i.kind = 'EXISTENCE' AND i.subject = w.check_code))
+        OR EXISTS (SELECT FROM below c WHERE c.kind = 'COVERAGE' AND c.state <> 'MISSING' AND (
+            EXISTS (SELECT FROM below i WHERE i.level = 'ACCOUNT' AND i.currency = c.currency AND i.state IN ('MISSING', 'DIFFERENT'))
+            OR EXISTS (SELECT FROM absent w WHERE w.check_code = CASE c.currency WHEN 'USD' THEN 'RECON-W1' ELSE 'RECON-W2' END)))) INTO apart;
+    IF apart THEN
+        RAISE EXCEPTION 'the coverage is not that of the pools' USING ERRCODE = 'LP014';
     END IF;
     RETURN NULL;
 END;
@@ -623,9 +706,11 @@ CREATE TRIGGER wallet_recon_debts_late BEFORE INSERT ON wallet_recon_debts
 CREATE TRIGGER wallet_recon_debts_facts BEFORE UPDATE OR DELETE ON wallet_recon_debts
     FOR EACH ROW EXECUTE FUNCTION reject_fact_mutation();
 CREATE TRIGGER wallet_recon_heads_columns BEFORE UPDATE OR DELETE ON wallet_recon_heads
-    FOR EACH ROW EXECUTE FUNCTION wallet_columns('version', 'digest', 'confirmed_at', 'as_of');
+    FOR EACH ROW EXECUTE FUNCTION wallet_columns('version', 'digest', 'confirmed_at');
 CREATE TRIGGER wallet_recon_heads_confirm BEFORE INSERT OR UPDATE ON wallet_recon_heads
     FOR EACH ROW EXECUTE FUNCTION wallet_recon_confirm();
+CREATE CONSTRAINT TRIGGER wallet_recon_heads_holds AFTER INSERT OR UPDATE ON wallet_recon_heads
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_recon_holds();
 CREATE CONSTRAINT TRIGGER wallet_recon_heads_round AFTER INSERT OR UPDATE ON wallet_recon_heads
     DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wallet_recon_round();
 
@@ -653,6 +738,8 @@ CREATE TABLE wallet_recon_notes (
     request text NOT NULL CHECK (request ~ '^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (entity_id, business_day, check_code, version, item_no, note_no),
+    -- A note verifies an earlier one, and never itself.
+    CONSTRAINT wallet_recon_note_order CHECK (verifies < note_no),
     CONSTRAINT wallet_recon_note_request UNIQUE (entity_id, request),
     CONSTRAINT wallet_recon_note_once UNIQUE (entity_id, business_day, check_code, version, item_no, verifies),
     FOREIGN KEY (entity_id, business_day, check_code, version, item_no) REFERENCES wallet_recon_items (entity_id, business_day, check_code, version, item_no),
@@ -732,10 +819,9 @@ CREATE VIEW wallet_recon_days AS
  SELECT d.entity_id, d.business_day, d.closes_at, CASE WHEN statement_timestamp() <= d.closes_at THEN 'OPEN' WHEN d.settled THEN 'MATCHED' ELSE 'BROKEN' END AS state
  FROM (
     SELECT h.entity_id, h.business_day, min(c.closes_at) AS closes_at,
-     count(*) = 3 AND coalesce(bool_and(r.result = 'MATCHED' AND h.confirmed_at BETWEEN c.closes_at - p.statement_seconds * interval '1 second' AND c.closes_at), false) AS settled
+     count(*) = 3 AND coalesce(bool_and(r.result = 'MATCHED' AND h.confirmed_at BETWEEN c.closes_at - c.statement AND c.closes_at), false) AS settled
     FROM wallet_recon_heads h JOIN wallet_recon_runs r USING (entity_id, business_day, check_code, version)
-    LEFT JOIN wallet_recon_policies p ON p.entity_id = r.entity_id AND p.version = r.policy_version
-    CROSS JOIN LATERAL (SELECT wallet_day_end(r.business_day, r.zone) + p.window_seconds * interval '1 second' AS closes_at) c
+    LEFT JOIN LATERAL wallet_recon_window(r.entity_id, r.business_day, r.zone) c ON true
     WHERE h.phase = 'CLOSING' GROUP BY h.entity_id, h.business_day
  ) d;
 
@@ -749,10 +835,11 @@ CREATE VIEW wallet_recon_bases AS
  WHERE i.level = 'ACCOUNT' AND i.state = 'MATCHED' AND r.cluster = (SELECT wallet_recon_cluster());
 
 -- Differences that nobody has explained. A verified note holds for the same finding
--- in later versions of the same day.
+-- in later versions of the same day. The coverage check repeats the state of each pool,
+-- which is explained where it was found.
 CREATE VIEW wallet_recon_unexplained AS
  SELECT h.phase, i.* FROM wallet_recon_heads h JOIN wallet_recon_items i USING (entity_id, business_day, check_code, version)
- WHERE i.state = 'DIFFERENT' AND i.reason IS NOT NULL AND NOT EXISTS (
+ WHERE i.state = 'DIFFERENT' AND i.reason IS NOT NULL AND i.kind IS DISTINCT FROM 'EXISTENCE' AND NOT EXISTS (
     SELECT FROM wallet_recon_notes n JOIN wallet_recon_items w USING (entity_id, business_day, check_code, version, item_no)
     WHERE (n.entity_id, n.business_day, n.check_code) = (i.entity_id, i.business_day, i.check_code) AND n.verifies IS NOT NULL AND wallet_recon_same(w, i));
 
@@ -812,9 +899,11 @@ $$;
 DROP VIEW wallet_held_funds, wallet_recon_unexplained, wallet_recon_bases, wallet_recon_days, wallet_recon_current, channel_balance_closing, channel_balance_current;
 DROP TRIGGER wallet_recon_journal ON journals;
 DROP FUNCTION wallet_recon_same(wallet_recon_items, wallet_recon_items);
+DROP FUNCTION wallet_recon_pools(wallet_recon_runs);
 DROP FUNCTION wallet_recon_since(text, pg_snapshot);
+DROP FUNCTION wallet_recon_window(text, date, text);
 DROP TABLE wallet_recon_notes, wallet_recon_heads, wallet_recon_debts, wallet_recon_items, wallet_recon_runs, wallet_recon_policies, wallet_recon_journals,
     channel_day_cut_pools, channel_day_cuts, channel_balance_heads, channel_balance_snapshots, channel_health;
 DROP FUNCTION wallet_recon_zone(), wallet_recon_cluster(), wallet_recon_posted(), wallet_recon_cut(), wallet_recon_late(), wallet_recon_complete(), wallet_recon_confirm(),
-    wallet_recon_round(), wallet_recon_note_guard(), channel_snapshot_changed(), channel_snapshot_current(), channel_balance_moved(), channel_day_cut_first(), channel_day_cut_filled(),
+    wallet_recon_holds(), wallet_recon_round(), wallet_recon_note_guard(), channel_snapshot_changed(), channel_snapshot_current(), channel_balance_moved(), channel_day_cut_first(), channel_day_cut_filled(),
     channel_health_mark(), wallet_day_end(date, text);

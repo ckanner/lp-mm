@@ -1058,9 +1058,10 @@ func testWalletConvertUpgrade(t *testing.T) {
 	run(`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
 		INSERT INTO wallet_recon_runs(entity_id,business_day,check_code,version,phase,environment,zone,cut_at,policy_version,result,compared,differences,missing,unbooked,items,debts,digest,started_by)
 		 SELECT 'issuer',(now() AT TIME ZONE 'UTC')::date,v.*,encode(sha256('x'),'hex'),'job-1' FROM (VALUES ('RECON-W1',1,'INTRADAY','SIMULATED','UTC',now(),1,'MISSING_EXTERNAL',0,0,1,0,1,0),
-		  ('RECON-W2',1,'INTRADAY','SIMULATED','UTC',now(),1,'NOT_CONFIGURED',0,0,0,0,0,0),('RECON-W3',1,'INTRADAY','SIMULATED','UTC',now(),1,'NO_ITEMS',0,0,0,0,0,1)) v;
-		INSERT INTO wallet_recon_items(entity_id,business_day,check_code,version,item_no,level,environment,provider,provider_account,currency,book,state,reason,snapshot_id,cut_no,as_of)
-		 SELECT entity_id,(now() AT TIME ZONE 'UTC')::date,'RECON-W1',1,1,'ACCOUNT',environment,provider,provider_account,currency,10,'MISSING','STALE',snapshot_id,cut_no,as_of FROM channel_balance_current;
+		  ('RECON-W2',1,'INTRADAY','SIMULATED','UTC',now(),1,'NOT_CONFIGURED',0,0,0,0,0,0),('RECON-W3',1,'INTRADAY','SIMULATED','UTC',now(),1,'MISSING_EXTERNAL',0,0,1,0,1,1)) v;
+		INSERT INTO wallet_recon_items(entity_id,business_day,check_code,version,item_no,level,kind,environment,provider,provider_account,currency,book,state,reason,snapshot_id,cut_no,as_of)
+		 SELECT entity_id,(now() AT TIME ZONE 'UTC')::date,v.*,environment,provider,provider_account,currency,10,'MISSING','STALE',snapshot_id,cut_no,as_of
+		 FROM channel_balance_current,(VALUES ('RECON-W1',1,1,'ACCOUNT',NULL),('RECON-W3',1,1,'INDICATOR','EXISTENCE')) v;
 		INSERT INTO wallet_recon_debts(entity_id,business_day,check_code,version,kind,currency,amount,customers,booked) VALUES('issuer',(now() AT TIME ZONE 'UTC')::date,'RECON-W3',1,'OVERPAID','USD',1,1,false);
 		INSERT INTO wallet_recon_heads(entity_id,business_day,check_code,phase,version,digest) SELECT entity_id,business_day,check_code,phase,version,digest FROM wallet_recon_runs`)
 	run("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;UPDATE wallet_recon_heads SET confirmed_at=now()")

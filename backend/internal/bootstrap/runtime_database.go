@@ -136,7 +136,7 @@ const walletGrant = `
  GRANT UPDATE(released_at) ON withdraw_quota_reservations TO lpmm_app;
  GRANT UPDATE(consumed_by) ON wallet_convert_quotes TO lpmm_app;
  GRANT UPDATE(intent_hmac,intent_hmac_key_version) ON wallet_convert_orders TO lpmm_app;
- GRANT UPDATE(version,digest,confirmed_at,as_of) ON wallet_recon_heads TO lpmm_app;
+ GRANT UPDATE(version,digest,confirmed_at) ON wallet_recon_heads TO lpmm_app;
  GRANT UPDATE(snapshot_id,cut_no,as_of,prior_snapshot_id,prior_cut_no,prior_as_of,confirmed_at) ON channel_balance_heads TO lpmm_app;
  GRANT UPDATE(status,error_code,checked_at,last_success_at) ON channel_health TO lpmm_app;`
 
