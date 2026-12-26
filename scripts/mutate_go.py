@@ -3067,7 +3067,7 @@ def main():
         ('internal/adapters/postgres', 'orders_gate.go', 'errors.Is(err, risk.ErrUnpriced)', 'false', 'TestQuoteRejectionFacts'),
         ('internal/adapters/postgres', 'orders_gate.go', '!o.At.After(g.At) && ', '', 'TestAllLegControlsBeforePortfolio'),
         ('internal/adapters/postgres', 'orders_gate.go', '&& g.At.Before(o.Until)', '', 'TestAllLegControlsBeforePortfolio'),
-        ('internal/adapters/postgres', 'orders_gate.go', 'g.marks[asset+"/USD"]', 'g.marks[asset]', 'TestQuoteRejectionFacts'),
+        ('internal/adapters/postgres', 'orders_gate.go', 'g.marks[asset+"/USD"]', 'g.marks[asset]', 'TestAllLegControlsBeforePortfolio'),
         ('internal/adapters/postgres', 'risk_control.go', 'risk.ErrUnpriced', 'risk.ErrInvalid', 'TestEvaluateTransaction'),
         ('internal/bootstrap', 'local_seed.go', 'market.StableDollar: stable', '"USDT": stable', 'TestLiveControlWindow'),
         ('internal/domain/orders', 'routes.go', 'Price: b.Peg.Bid', 'Price: b.Peg.Ask', 'TestBookMarkDirections'),

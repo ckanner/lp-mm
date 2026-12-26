@@ -67,7 +67,7 @@ func TestQuoteRejectionFacts(t *testing.T) {
 	ctrl.Until = sampleTime
 	m.scope.Controls[m.source.Pair] = ctrl
 	check(untilStep(m.gates(), "OtherRiskPositions"), orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
-	// A stable coin position takes its price from the settlement observation.
+	// A conversion is noted beside the decision and never stops it.
 	m = orderFixture(t)
 	holding := func(pair string) []sqlStep {
 		steps := m.gates()
@@ -77,8 +77,8 @@ func TestQuoteRejectionFacts(t *testing.T) {
 		_, err := f.RequestQuote(t.Context(), m.scope, m.req)
 		return err
 	}, nil)
-	// Its price ends with the observation. So does that of any other position
-	// without a market. Only the quote stops, with the reason in the audit.
+	// Any other position without a market does. Only the quote stops, with the
+	// reason in the audit.
 	check(holding("ETH/USDT"), orders.ErrUnavailable, "QUOTE_RISK_VALUATION")
 	m = orderFixture(t)
 	m.req.Quantity = "4"
@@ -205,6 +205,16 @@ func TestAllLegControlsBeforePortfolio(t *testing.T) {
 			}, fails)
 		}
 	}
+	// Until then the conversion has its price, and only under its own pair.
+	o.At, o.Until = sampleTime, sampleTime.Add(time.Microsecond)
+	coin.observations["USDT"] = o
+	orderRun(t, []sqlStep{rowOf("OtherRiskPositions", [][]any{{market.StableDollar, "1"}})}, func(f *Facts) error {
+		err := f.prepareControls(t.Context(), &coin, nil)
+		if got := coin.marks[market.StableDollar]; !got.Valid() || got.Long != o.Price || got.Short != o.High {
+			t.Fatal(got)
+		}
+		return err
+	}, nil)
 	halted := controls[m.source.Pair]
 	halted.Halted = true
 	controls[m.source.Pair] = halted
